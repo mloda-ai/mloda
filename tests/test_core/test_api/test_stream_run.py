@@ -23,13 +23,4 @@ class TestStreamRunReturnsGenerator:
 
         assert isinstance(result, collections.abc.Generator), f"stream_run must return a generator, got {type(result)}"
         assert isinstance(result, ResultStream), f"stream_run must return a ResultStream, got {type(result)}"
-
-    def test_stream_run_is_not_a_list(self) -> None:
-        """stream_run must NOT return a list (distinguishing it from run)."""
-        session = mlodaAPI(
-            Features([Feature(name="EngineRunnerTest1", initial_requested_data=True)]),
-            compute_frameworks=[PyArrowTable],
-        )
-        result = session.stream_run(parallelization_modes={ParallelizationMode.SYNC})
-
         assert not isinstance(result, list), "stream_run must return a generator, not a list"

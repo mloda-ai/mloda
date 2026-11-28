@@ -71,13 +71,21 @@ class TestNodeCentralityFeatureGroup:
         with pytest.raises(ValueError):
             NodeCentralityFeatureGroup.parse_centrality_prefix("degree_centrality_website")
 
-    def test_get_centrality_type(self) -> None:
-        """Test the get_centrality_type method."""
-        assert NodeCentralityFeatureGroup.get_centrality_type("user__degree_centrality") == "degree"
-        assert NodeCentralityFeatureGroup.get_centrality_type("product__betweenness_centrality") == "betweenness"
-        assert NodeCentralityFeatureGroup.get_centrality_type("website__closeness_centrality") == "closeness"
-        assert NodeCentralityFeatureGroup.get_centrality_type("node__eigenvector_centrality") == "eigenvector"
-        assert NodeCentralityFeatureGroup.get_centrality_type("page__pagerank_centrality") == "pagerank"
+    @pytest.mark.parametrize(
+        "name,centrality_type,source",
+        [
+            ("user__degree_centrality", "degree", "user"),
+            ("product__betweenness_centrality", "betweenness", "product"),
+            ("website__closeness_centrality", "closeness", "website"),
+            ("node__eigenvector_centrality", "eigenvector", "node"),
+            ("page__pagerank_centrality", "pagerank", "page"),
+        ],
+    )
+    def test_extract_centrality_and_source_feature_from_name(
+        self, name: str, centrality_type: str, source: str
+    ) -> None:
+        feature = Feature(name)
+        assert NodeCentralityFeatureGroup._extract_centrality_and_source_feature(feature) == (centrality_type, source)
 
     def test_input_features(self) -> None:
         """Test the input_features method."""

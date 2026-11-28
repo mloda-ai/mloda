@@ -55,6 +55,7 @@ class TestClusteringFeatureGroup:
             ("x__cluster_kmeans_5", ("kmeans", 5)),
             ("x__cluster_dbscan_auto", ("dbscan", "auto")),
             ("s__mean_imputed__cluster_kmeans_5", ("kmeans", 5)),
+            ("x__cluster_hierarchical_3", ("hierarchical", 3)),
         ],
     )
     def test_extract_clustering_params_reads_the_named_captures(
@@ -97,16 +98,9 @@ class TestClusteringFeatureGroup:
         algorithm, _ = ClusteringFeatureGroup.parse_clustering_prefix("transaction_patterns__cluster_hierarchical_3")
         assert algorithm == "hierarchical"
 
-    def test_get_k_value(self) -> None:
-        """Test the get_k_value method."""
-        assert ClusteringFeatureGroup.get_k_value("customer_behavior__cluster_kmeans_5") == 5
-        assert ClusteringFeatureGroup.get_k_value("sensor_readings__cluster_dbscan_auto") == "auto"
-        assert ClusteringFeatureGroup.get_k_value("transaction_patterns__cluster_hierarchical_3") == 3
-
     def test_public_helpers_accept_chained_names(self) -> None:
         chained = "s__mean_imputed__cluster_kmeans_5"
 
-        assert ClusteringFeatureGroup.get_k_value(chained) == 5
         assert ClusteringFeatureGroup.parse_clustering_prefix(chained) == ("kmeans", "5")
 
     @pytest.mark.parametrize(
@@ -123,8 +117,7 @@ class TestClusteringFeatureGroup:
     def test_names_the_hand_parser_rejected_are_still_rejected(self, name: str) -> None:
         with pytest.raises(ValueError):
             ClusteringFeatureGroup.parse_clustering_prefix(name)
-        with pytest.raises(ValueError):
-            ClusteringFeatureGroup.get_k_value(name)
+        assert not ClusteringFeatureGroup.match_feature_group_criteria(name, Options())
 
     @pytest.mark.parametrize(
         ("name", "expected"),

@@ -137,16 +137,6 @@ class SklearnPipelineFeatureGroup(FeatureChainParserMixin, OperationFeatureGroup
         return SklearnArtifact
 
     @classmethod
-    def get_pipeline_name(cls, feature_name: str) -> str:
-        """Extract the pipeline name from the feature name."""
-        prefix_part = cls.resolve_feature_name(feature_name).value_for(cls.PIPELINE_NAME)
-        if prefix_part is None:
-            raise ValueError(f"Invalid sklearn pipeline feature name format: {feature_name}")
-
-        # The regex already extracts just the pipeline name (e.g., "scaling" from "income__sklearn_pipeline_scaling")
-        return prefix_part
-
-    @classmethod
     def match_feature_group_criteria(
         cls,
         feature_name: FeatureName | str,

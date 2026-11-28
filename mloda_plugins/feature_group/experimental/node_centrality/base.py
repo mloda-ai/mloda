@@ -212,11 +212,6 @@ class NodeCentralityFeatureGroup(FeatureChainParserMixin, OperationFeatureGroup)
         return centrality_type
 
     @classmethod
-    def get_centrality_type(cls, feature_name: str) -> str:
-        """Extract the centrality type from the feature name."""
-        return cls.parse_centrality_prefix(feature_name)
-
-    @classmethod
     def centrality(
         cls,
         data: Any,

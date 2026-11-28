@@ -81,27 +81,6 @@ class TestTimeWindowFeatureGroup:
         with pytest.raises(ValueError):
             TimeWindowFeatureGroup.parse_time_window_prefix("invalid_3_day_window_temperature")
 
-    def test_get_window_function(self) -> None:
-        """Test extraction of window function from feature name."""
-        assert TimeWindowFeatureGroup.get_window_function("temperature__avg_3_day_window") == "avg"
-        assert TimeWindowFeatureGroup.get_window_function("humidity__max_7_hour_window") == "max"
-        assert TimeWindowFeatureGroup.get_window_function("pressure__min_2_day_window") == "min"
-        assert TimeWindowFeatureGroup.get_window_function("wind_speed__sum_4_day_window") == "sum"
-
-    def test_get_window_size(self) -> None:
-        """Test extraction of window size from feature name."""
-        assert TimeWindowFeatureGroup.get_window_size("temperature__avg_3_day_window") == 3
-        assert TimeWindowFeatureGroup.get_window_size("humidity__max_7_hour_window") == 7
-        assert TimeWindowFeatureGroup.get_window_size("pressure__min_2_day_window") == 2
-        assert TimeWindowFeatureGroup.get_window_size("wind_speed__sum_4_day_window") == 4
-
-    def test_get_time_unit(self) -> None:
-        """Test extraction of time unit from feature name."""
-        assert TimeWindowFeatureGroup.get_time_unit("temperature__avg_3_day_window") == "day"
-        assert TimeWindowFeatureGroup.get_time_unit("humidity__max_7_hour_window") == "hour"
-        assert TimeWindowFeatureGroup.get_time_unit("pressure__min_2_minute_window") == "minute"
-        assert TimeWindowFeatureGroup.get_time_unit("wind_speed__sum_4_second_window") == "second"
-
     def test_match_feature_group_criteria(self) -> None:
         """Test match_feature_group_criteria method."""
         options = Options()
@@ -321,11 +300,18 @@ class TestTimeWindowFeatureGroup:
         df = pd.DataFrame({"x": [1.0]})
         assert_core_rejects_missing_input(PandasTimeWindow, df, "x__sum_2_hour_window", (REFERENCE_TIME,), ("x",))
 
-    def test_extract_time_window_params_string_based(self) -> None:
+    @pytest.mark.parametrize(
+        "name,expected",
+        [
+            ("temperature__avg_3_day_window", ("avg", 3, "day")),
+            ("humidity__max_7_hour_window", ("max", 7, "hour")),
+            ("pressure__min_2_minute_window", ("min", 2, "minute")),
+            ("wind_speed__sum_4_second_window", ("sum", 4, "second")),
+        ],
+    )
+    def test_extract_time_window_params_string_based(self, name: str, expected: tuple[str, int, str]) -> None:
         """Test _extract_time_window_params with a string-parseable feature name."""
-        feature = Feature("temperature__avg_3_day_window")
-        result = TimeWindowFeatureGroup._extract_time_window_params(feature)
-        assert result == ("avg", 3, "day")
+        assert TimeWindowFeatureGroup._extract_time_window_params(Feature(name)) == expected
 
     def test_extract_time_window_params_chained_name(self) -> None:
         feature = Feature("price__mean_imputed__sum_7_day_window")

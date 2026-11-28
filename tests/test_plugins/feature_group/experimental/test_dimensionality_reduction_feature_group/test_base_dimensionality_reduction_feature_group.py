@@ -68,37 +68,14 @@ class TestDimensionalityReductionFeatureGroup:
         assert DimensionalityReductionFeatureGroup.match_feature_group_criteria("x__pca_2d", Options())
         assert rejection_window == {}
 
-    @pytest.mark.parametrize("name", ["x__pca_2d", "s__mean_imputed__pca_2d"])
+    @pytest.mark.parametrize(
+        "name", ["x__pca_2d", "s__mean_imputed__pca_2d", "a__b__c__pca_2d", "a,b__mean_imputed__pca_2d"]
+    )
     def test_extract_dim_reduction_params_reads_the_named_captures(self, name: str) -> None:
         algorithm, dimension, _ = DimensionalityReductionFeatureGroup._extract_dim_reduction_params(Feature(name))
         assert algorithm == "pca"
         assert dimension == 2
         assert isinstance(dimension, int)
-
-    def test_parse_reduction_suffix(self) -> None:
-        """Test the parse_reduction_suffix method."""
-        # Valid feature names
-        algorithm, dimension = DimensionalityReductionFeatureGroup.parse_reduction_suffix("customer_metrics__pca_2d")
-        assert algorithm == "pca"
-        assert dimension == 2
-
-        algorithm, dimension = DimensionalityReductionFeatureGroup.parse_reduction_suffix("product_features__tsne_3d")
-        assert algorithm == "tsne"
-        assert dimension == 3
-
-        # Invalid feature names
-        with pytest.raises(ValueError):
-            DimensionalityReductionFeatureGroup.parse_reduction_suffix("customer_metrics__invalid_2d")
-
-        with pytest.raises(ValueError):
-            DimensionalityReductionFeatureGroup.parse_reduction_suffix("customer_metrics__pca_invalid")
-
-        with pytest.raises(ValueError):
-            DimensionalityReductionFeatureGroup.parse_reduction_suffix("customer_metrics_pca_2d")
-
-    @pytest.mark.parametrize("name", ["x__mean_imputed__pca_2d", "a__b__c__pca_2d", "a,b__mean_imputed__pca_2d"])
-    def test_chained_source_name_parses_from_the_last_suffix(self, name: str) -> None:
-        assert DimensionalityReductionFeatureGroup.parse_reduction_suffix(name) == ("pca", 2)
 
     @pytest.mark.parametrize(
         "name",
@@ -113,14 +90,17 @@ class TestDimensionalityReductionFeatureGroup:
         ],
     )
     def test_names_the_hand_parser_rejected_are_still_rejected(self, name: str) -> None:
-        with pytest.raises(ValueError):
-            DimensionalityReductionFeatureGroup.parse_reduction_suffix(name)
+        assert not DimensionalityReductionFeatureGroup.match_feature_group_criteria(name, Options())
+
+    def test_extract_dim_reduction_params_rejects_a_zero_dimension(self) -> None:
+        with pytest.raises(ValueError, match="Invalid dimension"):
+            DimensionalityReductionFeatureGroup._extract_dim_reduction_params(Feature("x__pca_0d"))
 
     @pytest.mark.parametrize(
         ("name", "expected"),
         [("x__pca_2dim", ("pca", 2)), ("x__mean_imputed__tsne_3dim", ("tsne", 3))],
     )
-    def test_parse_reduction_suffix_follows_an_overridden_prefix_pattern(
+    def test_extract_dim_reduction_params_follows_an_overridden_prefix_pattern(
         self, name: str, expected: tuple[str, int]
     ) -> None:
         """Parts are read from PREFIX_PATTERN."""
@@ -128,9 +108,9 @@ class TestDimensionalityReductionFeatureGroup:
         class DimPatternGroup(DimensionalityReductionFeatureGroup):
             PREFIX_PATTERN = r".*__(?P<algorithm>[\w]+)_(?P<dimension>\d+)dim$"
 
-        assert DimPatternGroup.parse_reduction_suffix(name) == expected
-        with pytest.raises(ValueError):
-            DimPatternGroup.parse_reduction_suffix("x__pca_2d")
+        assert DimPatternGroup._extract_dim_reduction_params(Feature(name))[:2] == expected
+        assert DimPatternGroup.match_feature_group_criteria(name, Options())
+        assert not DimPatternGroup.match_feature_group_criteria("x__pca_2d", Options())
 
     def test_umap_is_not_declared(self) -> None:
         """umap is not implemented by any compute framework, so it must not be declared."""

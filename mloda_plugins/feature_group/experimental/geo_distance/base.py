@@ -122,32 +122,6 @@ class GeoDistanceFeatureGroup(FeatureChainParserMixin, OperationFeatureGroup):
     }
 
     @classmethod
-    def get_distance_type(cls, feature_name: str) -> str:
-        """Extract the distance type from the feature name."""
-        distance_type = cls.resolve_feature_name(feature_name).value_for(cls.DISTANCE_TYPE)
-        if distance_type is None:
-            raise ValueError(f"Invalid geo distance feature name format: {feature_name}")
-
-        if distance_type not in cls.DISTANCE_TYPES:
-            raise ValueError(
-                f"Unsupported distance type: {distance_type}. Supported types: {', '.join(cls.DISTANCE_TYPES.keys())}"
-            )
-
-        return distance_type
-
-    @classmethod
-    def get_point_features(cls, feature_name: str) -> tuple[str, str]:
-        """Extract the two point features from the feature name."""
-        resolution = cls.resolve_feature_name(feature_name)
-        if not resolution.parsed.matched or not resolution.sources:
-            raise ValueError(f"Invalid geo distance feature name format: {feature_name}")
-
-        reason = cls.source_features_reason(feature_name, resolution.sources)
-        if reason is not None:
-            raise ValueError(reason)
-        return resolution.sources[0], resolution.sources[1]
-
-    @classmethod
     def measure(
         cls,
         data: Any,

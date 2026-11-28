@@ -82,6 +82,7 @@ class TestSqliteMergeEngineValueInspection:
             {"ts": ["2024-01-01T00:00:00", "2024-06-01T12:30:00"]},
         )
         sem = self._engine()._column_semantics(rel, "ts")
+        assert sem.is_ordered is False
         assert sem.is_temporal is True
         assert sem.is_tz_aware is False
 

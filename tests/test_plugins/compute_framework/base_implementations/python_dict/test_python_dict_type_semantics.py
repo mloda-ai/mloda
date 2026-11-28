@@ -6,14 +6,49 @@ Because python_dict carries no schema, the function inspects the first non-null 
 Expected to fail at import time (ModuleNotFoundError) until Green implements it.
 """
 
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta, timezone
 from typing import Any
 from zoneinfo import ZoneInfo
 
+import pytest
+
 from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnSemantics
+from mloda_plugins.compute_framework.base_implementations.python_dict.python_dict_merge_engine import (
+    PythonDictMergeEngine,
+)
 from mloda_plugins.compute_framework.base_implementations.python_dict.python_dict_type_semantics import (
     column_semantics,
 )
+
+
+SEMANTICS_ENTRY_POINTS = [
+    pytest.param(PythonDictMergeEngine()._column_semantics, id="merge_engine"),
+]
+
+ORDERED_TEMPORAL_CASES = [
+    pytest.param(["2024-01-01T00:00:00", "2024-06-01T12:30:00"], False, True, id="iso_text"),
+    pytest.param([1, "a"], False, False, id="int_then_str"),
+    pytest.param([datetime(2021, 1, 1), "a"], False, True, id="datetime_then_str"),
+    pytest.param(["2024-01-01T00:00:00", 1], False, False, id="iso_text_then_int"),
+    pytest.param([True, False], False, False, id="bool"),
+    pytest.param([timedelta(days=1)], True, False, id="timedelta"),
+    pytest.param([], True, False, id="empty"),
+    pytest.param([None, None], True, False, id="all_none"),
+]
+
+
+@pytest.mark.parametrize("entry_point", SEMANTICS_ENTRY_POINTS)
+@pytest.mark.parametrize("values,expected_is_ordered,expected_is_temporal", ORDERED_TEMPORAL_CASES)
+def test_ordered_and_temporal_matrix(
+    entry_point: Callable[[dict[str, list[Any]], str], ColumnSemantics],
+    values: list[Any],
+    expected_is_ordered: bool,
+    expected_is_temporal: bool,
+) -> None:
+    sem = entry_point({"c": values}, "c")
+    assert sem.is_ordered is expected_is_ordered
+    assert sem.is_temporal is expected_is_temporal
 
 
 class TestPythonDictColumnSemantics:

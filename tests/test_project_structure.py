@@ -370,6 +370,13 @@ class TestToxConfig:
         ]
         assert not overridden, f"[testenv:lint] must inherit the full [testenv] install, overrides: {overridden}"
 
+    def test_windows_lint_matches_linux_ci(self) -> None:
+        """Windows tox lint must type-check as linux and not rewrite ATTRIBUTION.md."""
+        with (PROJECT_ROOT / "pyproject.toml").open("rb") as handle:
+            assert tomllib.load(handle)["tool"]["mypy"]["platform"] == "linux"
+        setenv_lines = [line.strip() for line in self._tox_parser().get("testenv", "setenv").splitlines()]
+        assert "win32: NO_WRITE_ATTRIBUTION_MD = 1" in setenv_lines
+
     def test_bandit_exclude_dirs_skip_only_artifact_dirs(self) -> None:
         """Bandit exclude entries must match only artifact dirs, never shipped or test files."""
         with (PROJECT_ROOT / "pyproject.toml").open("rb") as handle:

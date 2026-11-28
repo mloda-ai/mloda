@@ -75,7 +75,7 @@ def _no_feature_group_registry_pollution(request: pytest.FixtureRequest) -> Any:
 
 
 @pytest.fixture(autouse=True)
-def _no_cwd_change() -> Iterator[None]:
+def _no_test_cwd_change() -> Iterator[None]:
     """Fail a test leaving the process cwd changed, restoring it so one leak does not cascade."""
     # No monkeypatch here: a test's own monkeypatch.chdir undo must run before this check.
     before = os.getcwd()

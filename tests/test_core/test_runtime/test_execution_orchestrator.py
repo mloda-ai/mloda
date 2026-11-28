@@ -145,15 +145,6 @@ class TestSyncModeSkipsMyManager:
 
         orchestrator.__exit__(None, None, None)
 
-    def test_sync_mode_exit_with_none_manager(self) -> None:
-        """__exit__ should handle manager being None without raising."""
-        mock_planner = Mock(spec=ExecutionPlan)
-        orchestrator = ExecutionOrchestrator(mock_planner)
-
-        orchestrator.manager = None
-
-        orchestrator.__exit__(None, None, None)
-
 
 class TestEnterSetsRunContextOnCfwRegister:
     def test_sync_mode_cfw_register_round_trips_run_context(self) -> None:

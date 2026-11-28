@@ -51,14 +51,8 @@ def _():
 
 @app.cell
 def _():
-    # Optional!
-    # We use synthetic dummy data to demonstrate the basic usage.
-    # You can run this cell in your own jupyter notebook.
-    # They are however not relevant for further understanding.
-    #
-    # from examples.mloda_basics import create_synthetic_data
-
-    # create_synthetic_data.create_ml_lifecylce_data()
+    # Optional! The synthetic base_data files are committed.
+    # To regenerate them, run `python create_synthetic_data.py` from this folder.
     return
 
 

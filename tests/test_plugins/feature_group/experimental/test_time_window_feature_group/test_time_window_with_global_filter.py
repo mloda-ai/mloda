@@ -175,20 +175,15 @@ class TestTimeWindowWithGlobalFilter:
 
     def test_time_window_with_custom_time_filter_name(self) -> None:
         """
-        Test time window features with a custom time filter feature name.
+        Test time window features with a custom time column.
 
         This test verifies that:
-        1. The TimeWindowFeatureGroup can work with a custom time filter feature name
-        2. The GlobalFilter can be configured to use the same custom time filter feature name
-        3. The integration works correctly with the custom time filter feature name
+        1. The reference_time option points the TimeWindowFeatureGroup at the custom time column
+        2. The GlobalFilter can be configured to use the same custom time column
+        3. The integration works correctly with the custom time column
         """
         # Define a custom time filter feature name
         custom_time_filter = "event_timestamp"
-
-        # Create a custom time window feature group that uses the custom time filter
-        class CustomTimeWindowFeatureGroup(TimeWindowFeatureGroup):
-            # Override the default time filter feature name
-            DEFAULT_TIME_FILTER_FEATURE = custom_time_filter
 
         # Feature group providing the test data
         # with the custom time filter feature name
@@ -224,9 +219,7 @@ class TestTimeWindowWithGlobalFilter:
         )
 
         # Enable the necessary feature groups
-        plugin_collector = PluginCollector.enabled_feature_groups(
-            {TestCustomTimeDataCreator, CustomTimeWindowFeatureGroup}
-        )
+        plugin_collector = PluginCollector.enabled_feature_groups({TestCustomTimeDataCreator, TimeWindowFeatureGroup})
 
         avg_3_day_window_temperature = Feature(
             name="temperature__avg_3_day_window", options={DefaultOptionKeys.reference_time: custom_time_filter}

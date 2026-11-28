@@ -127,45 +127,6 @@ class TestDimensionalityReductionFeatureGroupIntegration:
         # Validate the results
         validate_dimensionality_reduction_results(result)
 
-    def atest_integration_with_feature_parser(self) -> None:
-        """Test integration with mloda using the parser."""
-        # Enable the necessary feature groups
-        plugin_collector = PluginCollector.enabled_feature_groups(
-            {DimensionalityReductionFeatureTestDataCreator, DimensionalityReductionFeatureGroup}
-        )
-
-        # Create features using the parser configuration
-        pca_feature = Feature(
-            "placeholder",
-            Options(
-                {
-                    DimensionalityReductionFeatureGroup.ALGORITHM: "pca",
-                    DimensionalityReductionFeatureGroup.DIMENSION: 2,
-                    DefaultOptionKeys.in_features: "feature0,feature1,feature2",
-                }
-            ),
-        )
-
-        tsne_feature = Feature(
-            "placeholder",
-            Options(
-                {
-                    DimensionalityReductionFeatureGroup.ALGORITHM: "tsne",
-                    DimensionalityReductionFeatureGroup.DIMENSION: 2,
-                    DefaultOptionKeys.in_features: "feature0,feature1,feature2",
-                }
-            ),
-        )
-
-        # Define the features
-        features: list[str | Feature] = ["feature0", "feature1", "feature2", pca_feature, tsne_feature]
-
-        # Run the mloda
-        result = mloda.run_all(features, compute_frameworks=[PandasDataFrame], plugin_collector=plugin_collector)
-
-        # Validate the results
-        validate_dimensionality_reduction_results(result)
-
     def test_integration_with_different_algorithms(self) -> None:
         """Test integration with mloda using different dimensionality reduction algorithms."""
         # Enable the necessary feature groups

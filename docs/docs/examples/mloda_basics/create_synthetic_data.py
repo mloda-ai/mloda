@@ -162,3 +162,7 @@ def create_ml_lifecylce_data() -> None:
 
     for res in results:
         print(res[:2])
+
+
+if __name__ == "__main__":
+    create_ml_lifecylce_data()

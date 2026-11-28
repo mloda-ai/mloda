@@ -4,11 +4,13 @@ Integration tests for the SklearnPipelineFeatureGroup with mloda.
 
 import pytest
 from typing import Any
+from pathlib import Path
 
 from mloda.user import Feature
 from mloda.user import Options
 from mloda.user import PluginCollector
 from mloda.user import mloda
+import mloda_plugins.feature_group.experimental.sklearn.sklearn_artifact as sklearn_artifact
 from mloda_plugins.compute_framework.base_implementations.pandas.dataframe import PandasDataFrame
 from mloda_plugins.feature_group.experimental.sklearn.pipeline.base import SklearnPipelineFeatureGroup
 from mloda_plugins.feature_group.experimental.sklearn.pipeline.pandas import (
@@ -334,14 +336,13 @@ class TestSklearnPipelineFeatureGroupIntegration:
     @pytest.mark.parametrize(
         "use_custom_path",
         [False, True],
-        ids=["fallback_temp_dir", "custom_path"],
+        ids=["default_dir", "custom_path"],
     )
     def test_artifact_persistence_with_storage_paths(self, use_custom_path: bool, tmp_path: Any) -> None:
         """Test artifact persistence with both fallback and custom storage paths following proper mloda lifecycle."""
         # Skip test if sklearn not available
         try:
-            import sklearn  # noqa: F401  # noqa: F401
-            import os
+            import sklearn  # noqa: F401
         except ImportError:
             pytest.skip("scikit-learn not available")
 
@@ -352,10 +353,8 @@ class TestSklearnPipelineFeatureGroupIntegration:
 
         # Use tmp_path for isolation - each test gets unique directory
         storage_path = str(tmp_path / "sklearn_artifacts")
-        os.makedirs(storage_path, exist_ok=True)
 
-        # Always use explicit storage path to avoid parallel test interference
-        feature_options: dict[str, Any] = {"artifact_storage_path": storage_path}
+        feature_options: dict[str, Any] = {"artifact_storage_path": storage_path} if use_custom_path else {}
 
         # First run - create feature WITHOUT artifact options (mloda will set artifact_to_save)
         feature1 = Feature("income__sklearn_pipeline_scaling", Options(feature_options))
@@ -383,10 +382,10 @@ class TestSklearnPipelineFeatureGroupIntegration:
         # Verify the file exists
         assert expected_file_path.exists(), f"Artifact file should exist at {expected_file_path}"
 
-        # Verify the file is in our isolated test directory
-        assert str(expected_file_path).startswith(storage_path), (
-            f"Artifact should be in test directory {storage_path}, but found at {expected_file_path}"
-        )
+        # Default dir is read at call time: the autouse fixture patches the module attribute
+        expected_dir = Path(storage_path) if use_custom_path else sklearn_artifact.default_storage_dir()
+        assert expected_file_path.parent == expected_dir
+        assert list(expected_dir.glob("sklearn_artifact_*.joblib")), f"No artifact file under {expected_dir}"
 
         # Second run - create feature WITH artifact options (mloda will set artifact_to_load)
         combined_options = {**feature_options, **artifacts1}

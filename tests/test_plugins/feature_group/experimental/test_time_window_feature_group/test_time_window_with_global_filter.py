@@ -175,14 +175,7 @@ class TestTimeWindowWithGlobalFilter:
         ], f"Unexpected humidity__max_3_day_window values: {window_features_df['humidity__max_3_day_window'].tolist()}"
 
     def test_time_window_with_custom_time_filter_name(self) -> None:
-        """
-        Test time window features with a custom time column.
-
-        This test verifies that:
-        1. The reference_time option points the TimeWindowFeatureGroup at the custom time column
-        2. The GlobalFilter can be configured to use the same custom time column
-        3. The integration works correctly with the custom time column
-        """
+        """Time window and GlobalFilter both use a custom time column."""
         # Define a custom time filter feature name
         custom_time_filter = "event_timestamp"
 
@@ -242,9 +235,8 @@ class TestTimeWindowWithGlobalFilter:
         assert temp_df is not None, "DataFrame with temperature not found"
         assert window_df is not None, "DataFrame with temperature__avg_3_day_window not found"
 
-        # GlobalFilter on the custom column keeps days 5 to 10
         assert temp_df["temperature"].tolist() == [25, 21, 18, 20, 22, 24]
-        # Window is computed over the filtered rows (unfiltered, day 5 would be 22.33)
+        # Window runs over the filtered rows only
         assert window_df["temperature__avg_3_day_window"].tolist() == pytest.approx(
             [25.0, 23.0, 64 / 3, 59 / 3, 20.0, 22.0]
         )

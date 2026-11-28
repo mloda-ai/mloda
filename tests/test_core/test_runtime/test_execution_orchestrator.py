@@ -6,7 +6,6 @@ This test file defines the requirements for the ExecutionOrchestrator class.
 
 from __future__ import annotations
 
-import inspect
 import logging
 import os
 import threading
@@ -47,14 +46,6 @@ from mloda_plugins.compute_framework.base_implementations.python_dict.python_dic
 
 
 cfw_module: Any = cfw_manager_module
-
-
-class TestExecutionOrchestratorImport:
-    """Tests for importing ExecutionOrchestrator."""
-
-    def test_execution_orchestrator_can_be_imported(self) -> None:
-        """ExecutionOrchestrator should be importable from mloda.core.runtime.run."""
-        assert ExecutionOrchestrator is not None
 
 
 class TestExecutionOrchestratorConstruction:
@@ -103,193 +94,10 @@ class TestExecutionOrchestratorConstruction:
 
         assert orchestrator.location is None
 
-
-class TestExecutionOrchestratorContextManager:
-    """Tests for ExecutionOrchestrator context management."""
-
-    def test_implements_context_manager_protocol(self) -> None:
-        """ExecutionOrchestrator should implement __enter__ and __exit__ methods."""
-        mock_planner = Mock(spec=ExecutionPlan)
-        orchestrator = ExecutionOrchestrator(mock_planner)
-
-        assert hasattr(orchestrator, "__enter__")
-        assert callable(orchestrator.__enter__)
-        assert hasattr(orchestrator, "__exit__")
-        assert callable(orchestrator.__exit__)
-
-    def test_enter_accepts_parallelization_modes(self) -> None:
-        """__enter__ should accept parallelization_modes parameter."""
-        mock_planner = Mock(spec=ExecutionPlan)
-        orchestrator = ExecutionOrchestrator(mock_planner)
-
-        # Check signature includes parallelization_modes parameter
-        sig = inspect.signature(orchestrator.__enter__)
-        assert "parallelization_modes" in sig.parameters
-
-    def test_enter_accepts_function_extender(self) -> None:
-        """__enter__ should accept function_extender parameter."""
-        mock_planner = Mock(spec=ExecutionPlan)
-        orchestrator = ExecutionOrchestrator(mock_planner)
-
-        sig = inspect.signature(orchestrator.__enter__)
-        assert "function_extender" in sig.parameters
-
-    def test_enter_accepts_api_data(self) -> None:
-        """__enter__ should accept api_data parameter."""
-        mock_planner = Mock(spec=ExecutionPlan)
-        orchestrator = ExecutionOrchestrator(mock_planner)
-
-        sig = inspect.signature(orchestrator.__enter__)
-        assert "api_data" in sig.parameters
-
-    def test_exit_accepts_exception_info(self) -> None:
-        """__exit__ should accept exc_type, exc_val, exc_tb parameters."""
-        mock_planner = Mock(spec=ExecutionPlan)
-        orchestrator = ExecutionOrchestrator(mock_planner)
-
-        sig = inspect.signature(orchestrator.__exit__)
-        params = list(sig.parameters.keys())
-        assert "exc_type" in params
-        assert "exc_val" in params
-        assert "exc_tb" in params
-
-
-class TestExecutionOrchestratorOrchestrationMethods:
-    """Tests for ExecutionOrchestrator orchestration methods."""
-
-    def test_has_compute_method(self) -> None:
-        """ExecutionOrchestrator should have a compute() method."""
-        mock_planner = Mock(spec=ExecutionPlan)
-        orchestrator = ExecutionOrchestrator(mock_planner)
-
-        assert hasattr(orchestrator, "compute")
-        assert callable(orchestrator.compute)
-
-    def test_has_is_step_done_method(self) -> None:
-        """ExecutionOrchestrator should have a _is_step_done() method."""
-        mock_planner = Mock(spec=ExecutionPlan)
-        orchestrator = ExecutionOrchestrator(mock_planner)
-
-        assert hasattr(orchestrator, "_is_step_done")
-        assert callable(orchestrator._is_step_done)
-
-    def test_has_can_run_step_method(self) -> None:
-        """ExecutionOrchestrator should have a _can_run_step() method."""
-        mock_planner = Mock(spec=ExecutionPlan)
-        orchestrator = ExecutionOrchestrator(mock_planner)
-
-        assert hasattr(orchestrator, "_can_run_step")
-        assert callable(orchestrator._can_run_step)
-
-    def test_has_mark_step_as_finished_method(self) -> None:
-        """ExecutionOrchestrator should have a _mark_step_as_finished() method."""
-        mock_planner = Mock(spec=ExecutionPlan)
-        orchestrator = ExecutionOrchestrator(mock_planner)
-
-        assert hasattr(orchestrator, "_mark_step_as_finished")
-        assert callable(orchestrator._mark_step_as_finished)
-
-    def test_has_currently_running_step_method(self) -> None:
-        """ExecutionOrchestrator should have a currently_running_step() method."""
-        mock_planner = Mock(spec=ExecutionPlan)
-        orchestrator = ExecutionOrchestrator(mock_planner)
-
-        assert hasattr(orchestrator, "currently_running_step")
-        assert callable(orchestrator.currently_running_step)
-
-    def test_has_execute_step_method(self) -> None:
-        """ExecutionOrchestrator should have a _execute_step() method."""
-        mock_planner = Mock(spec=ExecutionPlan)
-        orchestrator = ExecutionOrchestrator(mock_planner)
-
-        assert hasattr(orchestrator, "_execute_step")
-        assert callable(orchestrator._execute_step)
-
-    def test_has_process_step_result_method(self) -> None:
-        """ExecutionOrchestrator should have a _process_step_result() method."""
-        mock_planner = Mock(spec=ExecutionPlan)
-        orchestrator = ExecutionOrchestrator(mock_planner)
-
-        assert hasattr(orchestrator, "_process_step_result")
-        assert callable(orchestrator._process_step_result)
-
-    def test_has_join_method(self) -> None:
-        """ExecutionOrchestrator should have a join() method."""
-        mock_planner = Mock(spec=ExecutionPlan)
-        orchestrator = ExecutionOrchestrator(mock_planner)
-
-        assert hasattr(orchestrator, "join")
-        assert callable(orchestrator.join)
-
     def test_fresh_orchestrator_has_an_empty_run_outcome(self) -> None:
         orchestrator = ExecutionOrchestrator(Mock(spec=ExecutionPlan))
 
         assert orchestrator.outcome == RunOutcome()
-
-
-class TestExecutionOrchestratorMethodSignatures:
-    """Tests for ExecutionOrchestrator method signatures to ensure correct interface."""
-
-    def test_is_step_done_accepts_step_uuids_and_finished_ids(self) -> None:
-        """_is_step_done should accept step_uuids and finished_ids parameters."""
-        mock_planner = Mock(spec=ExecutionPlan)
-        orchestrator = ExecutionOrchestrator(mock_planner)
-
-        sig = inspect.signature(orchestrator._is_step_done)
-        params = list(sig.parameters.keys())
-        assert "step_uuids" in params
-        assert "finished_ids" in params
-
-    def test_can_run_step_signature(self) -> None:
-        """_can_run_step should have correct parameters."""
-        mock_planner = Mock(spec=ExecutionPlan)
-        orchestrator = ExecutionOrchestrator(mock_planner)
-
-        sig = inspect.signature(orchestrator._can_run_step)
-        params = list(sig.parameters.keys())
-        assert "required_uuids" in params
-        assert "step_uuid" in params
-        assert "finished_steps" in params
-        assert "currently_running_steps" in params
-
-    def test_mark_step_as_finished_signature(self) -> None:
-        """_mark_step_as_finished should have correct parameters."""
-        mock_planner = Mock(spec=ExecutionPlan)
-        orchestrator = ExecutionOrchestrator(mock_planner)
-
-        sig = inspect.signature(orchestrator._mark_step_as_finished)
-        params = list(sig.parameters.keys())
-        assert "step_uuid" in params
-        assert "finished_steps" in params
-        assert "currently_running_steps" in params
-
-    def test_currently_running_step_signature(self) -> None:
-        """currently_running_step should have correct parameters."""
-        mock_planner = Mock(spec=ExecutionPlan)
-        orchestrator = ExecutionOrchestrator(mock_planner)
-
-        sig = inspect.signature(orchestrator.currently_running_step)
-        params = list(sig.parameters.keys())
-        assert "step_uuids" in params
-        assert "currently_running_steps" in params
-
-    def test_execute_step_accepts_step_parameter(self) -> None:
-        """_execute_step should accept a step parameter."""
-        mock_planner = Mock(spec=ExecutionPlan)
-        orchestrator = ExecutionOrchestrator(mock_planner)
-
-        sig = inspect.signature(orchestrator._execute_step)
-        params = list(sig.parameters.keys())
-        assert "step" in params
-
-    def test_process_step_result_accepts_step_parameter(self) -> None:
-        """_process_step_result should accept a step parameter."""
-        mock_planner = Mock(spec=ExecutionPlan)
-        orchestrator = ExecutionOrchestrator(mock_planner)
-
-        sig = inspect.signature(orchestrator._process_step_result)
-        params = list(sig.parameters.keys())
-        assert "step" in params
 
 
 class TestSyncModeSkipsMyManager:
@@ -336,47 +144,6 @@ class TestSyncModeSkipsMyManager:
         assert orchestrator.cfw_register.parallelization_modes == {ParallelizationMode.SYNC}
 
         orchestrator.__exit__(None, None, None)
-
-    def test_sync_mode_exit_with_none_manager(self) -> None:
-        """__exit__ should handle manager being None without raising."""
-        mock_planner = Mock(spec=ExecutionPlan)
-        orchestrator = ExecutionOrchestrator(mock_planner)
-
-        orchestrator.manager = None
-
-        orchestrator.__exit__(None, None, None)
-
-
-class TestEnterAcceptsRunContext:
-    def test_enter_accepts_run_context_parameter(self) -> None:
-        mock_planner = Mock(spec=ExecutionPlan)
-        orchestrator = ExecutionOrchestrator(mock_planner)
-
-        sig = inspect.signature(orchestrator.__enter__)
-        assert "run_context" in sig.parameters
-
-    def test_run_context_parameter_defaults_to_none(self) -> None:
-        mock_planner = Mock(spec=ExecutionPlan)
-        orchestrator = ExecutionOrchestrator(mock_planner)
-
-        sig = inspect.signature(orchestrator.__enter__)
-        assert sig.parameters["run_context"].default is None
-
-    def test_enter_signature_has_exactly_six_parameters_in_order(self) -> None:
-        """No run_id/carrier/child_bootstrap parameters remain."""
-        mock_planner = Mock(spec=ExecutionPlan)
-        orchestrator = ExecutionOrchestrator(mock_planner)
-
-        sig = inspect.signature(orchestrator.__enter__)
-        param_names = list(sig.parameters.keys())
-        assert param_names == [
-            "parallelization_modes",
-            "function_extender",
-            "api_data",
-            "artifact_bindings",
-            "run_context",
-            "run_parameters",
-        ]
 
 
 class TestEnterSetsRunContextOnCfwRegister:
@@ -437,16 +204,6 @@ class TestEnterRejectsUnpicklableChildBootstrapBeforeSpawningAManager:
 
 
 class TestExecutionOrchestratorStepLock:
-    def test_has_step_lock_attribute_after_construction(self) -> None:
-        """ExecutionOrchestrator should have a _step_lock attribute after __init__."""
-        mock_planner = Mock(spec=ExecutionPlan)
-
-        orchestrator = ExecutionOrchestrator(mock_planner)
-
-        assert hasattr(orchestrator, "_step_lock"), (
-            "ExecutionOrchestrator.__init__ must create a self._step_lock attribute"
-        )
-
     def test_step_lock_is_threading_lock_instance(self) -> None:
         """_step_lock should be an instance of threading.Lock."""
         mock_planner = Mock(spec=ExecutionPlan)

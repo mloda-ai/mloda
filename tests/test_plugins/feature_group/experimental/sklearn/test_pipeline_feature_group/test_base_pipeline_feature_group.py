@@ -44,30 +44,19 @@ class TestSklearnPipelineFeatureGroup:
                 f"Feature name '{name}' should not match criteria"
             )
 
-    def test_get_pipeline_name(self) -> None:
-        """Test extraction of pipeline name from feature name."""
-        test_cases = [
-            ("raw_features__sklearn_pipeline_preprocessing", "preprocessing"),
-            ("income__sklearn_pipeline_scaling", "scaling"),
-            ("customer_data__sklearn_pipeline_feature_engineering", "feature_engineering"),
-            ("missing_data__sklearn_pipeline_imputation", "imputation"),
-        ]
-
-        for feature_name, expected_pipeline_name in test_cases:
-            result = SklearnPipelineFeatureGroup.get_pipeline_name(feature_name)
-            assert result == expected_pipeline_name
-
-    def test_get_pipeline_name_invalid(self) -> None:
-        """Test that invalid feature names raise ValueError."""
-        invalid_names = [
-            "raw_features__sklearn_preprocessing",
-            "invalid_feature_name",
-            "",
-        ]
-
-        for name in invalid_names:
-            with pytest.raises(ValueError, match="Invalid sklearn pipeline feature name format"):
-                SklearnPipelineFeatureGroup.get_pipeline_name(name)
+    @pytest.mark.parametrize(
+        "name,pipeline,source",
+        [
+            ("raw_features__sklearn_pipeline_preprocessing", "preprocessing", "raw_features"),
+            ("income__sklearn_pipeline_scaling", "scaling", "income"),
+            ("customer_data__sklearn_pipeline_feature_engineering", "feature_engineering", "customer_data"),
+            ("missing_data__sklearn_pipeline_imputation", "imputation", "missing_data"),
+        ],
+    )
+    def test_extract_pipeline_name_and_source_features_from_name(self, name: str, pipeline: str, source: str) -> None:
+        feature = Feature(name)
+        result = SklearnPipelineFeatureGroup._extract_pipeline_name_and_source_features(feature)
+        assert result == (pipeline, [source])
 
     def test_input_features_single_source(self) -> None:
         """Test input_features method with single source feature."""

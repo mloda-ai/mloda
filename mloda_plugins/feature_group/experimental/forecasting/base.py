@@ -5,12 +5,12 @@ Base implementation for forecasting feature groups.
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import Any, cast
+from typing import Any
 
 from mloda.provider import ANY_OUTPUT_PART, OperationFeatureGroup
 from mloda.provider import BaseArtifact
 from mloda.user import Feature
-from mloda.provider import FeatureChainParser, FeatureChainParserMixin, FeatureSet
+from mloda.provider import FeatureChainParserMixin, FeatureSet
 from mloda.user import FeatureName
 from mloda.user import Options
 from mloda.provider import DefaultOptionKeys
@@ -206,50 +206,6 @@ class ForecastingFeatureGroup(TimeReferenceMixin, FeatureChainParserMixin, Opera
         """Source features from the shared resolution plus the reference-time feature."""
         source_features = super().input_features(options, feature_name) or set()
         return with_key_features(source_features, [self.get_reference_time_column(options)])
-
-    @classmethod
-    def parse_forecast_suffix(cls, feature_name: str) -> tuple[str, int, str]:
-        """
-        Parse the forecast suffix into its components.
-
-        Args:
-            feature_name: The feature name to parse
-
-        Returns:
-            A tuple containing (algorithm, horizon, time_unit)
-
-        Raises:
-            ValueError: If the suffix doesn't match the expected pattern
-        """
-        parsed = FeatureChainParser.parse_name(feature_name, cls._get_prefix_patterns())
-        if not parsed.matched:
-            raise ValueError(
-                f"Invalid forecast feature name format: {feature_name}. "
-                f"Expected format: {{in_features}}__{{algorithm}}_forecast_{{horizon}}{{time_unit}}"
-            )
-
-        captures = cast(dict[str, str], parsed.named_captures)
-        algorithm = captures[cls.ALGORITHM]
-        horizon_str = captures[cls.HORIZON]
-        time_unit = captures[cls.TIME_UNIT]
-
-        # Validate algorithm
-        if algorithm not in cls.FORECASTING_ALGORITHMS:
-            raise ValueError(
-                f"Unsupported forecasting algorithm: {algorithm}. "
-                f"Supported algorithms: {', '.join(cls.FORECASTING_ALGORITHMS.keys())}"
-            )
-
-        # Validate time unit
-        if time_unit not in cls.TIME_UNITS:
-            raise ValueError(f"Unsupported time unit: {time_unit}. Supported units: {', '.join(cls.TIME_UNITS.keys())}")
-
-        # Convert horizon to integer
-        if int(horizon_str) <= 0:
-            raise ValueError(f"Invalid horizon: {horizon_str}. Must be a positive integer.")
-        horizon = int(horizon_str)
-
-        return algorithm, horizon, time_unit
 
     @classmethod
     def forecast(

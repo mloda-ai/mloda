@@ -206,22 +206,6 @@ class MissingValueFeatureGroup(FeatureChainParserMixin, OperationFeatureGroup):
     }
 
     @classmethod
-    def get_imputation_method(cls, feature_name: str) -> str:
-        """Extract the imputation method from the feature name."""
-        imputation_method = cls.resolve_feature_name(feature_name).value_for(cls.IMPUTATION_METHOD)
-        if imputation_method is None:
-            raise ValueError(f"Invalid missing value feature name format: {feature_name}")
-
-        # Validate imputation method
-        if imputation_method not in cls.IMPUTATION_METHODS:
-            raise ValueError(
-                f"Unsupported imputation method: {imputation_method}. "
-                f"Supported methods: {', '.join(cls.IMPUTATION_METHODS.keys())}"
-            )
-
-        return imputation_method
-
-    @classmethod
     def _group_by_features(cls, options: Options) -> list[Any] | None:
         """The group_by_features option as a list; a bare string is one key."""
         value = options.get("group_by_features")

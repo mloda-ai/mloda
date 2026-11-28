@@ -94,29 +94,17 @@ class TestEncodingFeatureGroup:
                 f"Feature name '{name}' should not match criteria (unsupported encoder)"
             )
 
-    def test_get_encoder_type_valid(self) -> None:
-        """Test extraction of encoder type from valid feature names."""
-        test_cases = [
-            ("category__onehot_encoded", "onehot"),
-            ("status__label_encoded", "label"),
-            ("priority__ordinal_encoded", "ordinal"),
-        ]
-
-        for feature_name, expected_encoder in test_cases:
-            encoder_type = EncodingFeatureGroup.get_encoder_type(feature_name)
-            assert encoder_type == expected_encoder, f"Expected {expected_encoder}, got {encoder_type}"
-
-    def test_get_encoder_type_invalid(self) -> None:
-        """Test that invalid feature names raise ValueError when extracting encoder type."""
-        invalid_names = [
-            "category__invalid_encoded",
-            "category",
-            "category__encoded",
-        ]
-
-        for name in invalid_names:
-            with pytest.raises(ValueError, match="Invalid encoding feature name format"):
-                EncodingFeatureGroup.get_encoder_type(name)
+    @pytest.mark.parametrize(
+        "name,encoder,source",
+        [
+            ("category__onehot_encoded", "onehot", "category"),
+            ("status__label_encoded", "label", "status"),
+            ("priority__ordinal_encoded", "ordinal", "priority"),
+        ],
+    )
+    def test_extract_encoder_type_and_source_feature_from_name(self, name: str, encoder: str, source: str) -> None:
+        feature = Feature(name)
+        assert EncodingFeatureGroup._extract_encoder_type_and_source_feature(feature) == (encoder, source)
 
     def test_parse_feature_suffix_valid(self) -> None:
         """Test parsing of feature suffix from valid feature names."""

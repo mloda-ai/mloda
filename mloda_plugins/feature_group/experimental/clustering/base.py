@@ -192,17 +192,6 @@ class ClusteringFeatureGroup(FeatureChainParserMixin, OperationFeatureGroup):
         return algorithm, k_value
 
     @classmethod
-    def get_k_value(cls, feature_name: str) -> int | str:
-        """
-        Extract the k_value from the feature name.
-
-        Returns:
-            An integer k_value or the string 'auto'
-        """
-        k_value = cls.parse_clustering_prefix(feature_name)[1]
-        return k_value if k_value == "auto" else int(k_value)
-
-    @classmethod
     def _extract_clustering_params(cls, feature: Feature) -> tuple[str | None, int | str | None]:
         """
         Extract algorithm and k_value from a feature.

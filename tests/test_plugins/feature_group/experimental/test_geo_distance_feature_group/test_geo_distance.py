@@ -22,30 +22,9 @@ from mloda_plugins.feature_group.experimental.geo_distance.pandas import PandasG
 class TestGeoDistanceFeatureGroup:
     """Test cases for the GeoDistanceFeatureGroup."""
 
-    def test_feature_name_parsing(self) -> None:
-        """Test parsing of feature names."""
-        # Test valid feature names
-        assert GeoDistanceFeatureGroup.get_distance_type("point1&point2__haversine_distance") == "haversine"
-
-        point1, point2 = GeoDistanceFeatureGroup.get_point_features("point1&point2__haversine_distance")
-        assert point1 == "point1"
-        assert point2 == "point2"
-
-        # Test invalid feature names
-        with pytest.raises(ValueError):
-            GeoDistanceFeatureGroup.get_distance_type("invalid_feature_name")
-
-        with pytest.raises(ValueError):
-            GeoDistanceFeatureGroup.get_point_features("point1__haversine_distance")
-
-    def test_get_point_features_rejects_extra_ampersand_and_non_matching_name(self) -> None:
-        name = "a&b&c__haversine_distance"
-        with pytest.raises(ValueError) as exc_info:
-            GeoDistanceFeatureGroup.get_point_features(name)
-        assert str(exc_info.value) == GeoDistanceFeatureGroup.in_feature_count_reason(name, 3)
-
-        with pytest.raises(ValueError):
-            GeoDistanceFeatureGroup.get_point_features("a&b__custom")
+    def test_extract_geo_distance_parameters_from_name(self) -> None:
+        feature = Feature("point1&point2__haversine_distance")
+        assert GeoDistanceFeatureGroup._extract_geo_distance_parameters(feature) == ("haversine", "point1", "point2")
 
     def test_match_feature_group_criteria(self) -> None:
         """Test matching of feature names to feature group criteria."""
@@ -55,6 +34,9 @@ class TestGeoDistanceFeatureGroup:
         assert GeoDistanceFeatureGroup.match_feature_group_criteria("point1&point2__manhattan_distance", Options())
 
         assert not GeoDistanceFeatureGroup.match_feature_group_criteria("point1&point2__haversine_invalid", Options())
+        assert not GeoDistanceFeatureGroup.match_feature_group_criteria("a&b__custom", Options())
+        assert not GeoDistanceFeatureGroup.match_feature_group_criteria("invalid_feature_name", Options())
+        assert not GeoDistanceFeatureGroup.match_feature_group_criteria("point1__haversine_distance", Options())
 
     @pytest.mark.parametrize("in_features", [["p1", "p2"], ["b", "a"]])
     def test_declared_in_features_contradicting_the_name_aborts(self, in_features: list[str]) -> None:
@@ -123,6 +105,7 @@ class TestGeoDistanceFeatureGroup:
         "feature,count",
         [
             (Feature("a&b&c__haversine_distance"), 3),
+            (Feature("point1__haversine_distance"), 1),
             (
                 Feature(
                     "x",
@@ -148,7 +131,7 @@ class TestGeoDistanceFeatureGroup:
                 3,
             ),
         ],
-        ids=["name_3", "config_1", "config_3"],
+        ids=["name_3", "name_1", "config_1", "config_3"],
     )
     def test_extract_geo_distance_parameters_wrong_count_uses_standard_message(
         self, feature: Feature, count: int
@@ -186,9 +169,6 @@ class TestGeoDistanceFeatureGroup:
         assert GeoDistanceFeatureGroup.match_feature_group_criteria("my&name__custom_distance", options) is False
         assert len(rejection_window) == 1
         assert "custom" in next(iter(rejection_window.values())).reason
-
-    def test_valid_name_still_resolves_the_distance_type(self) -> None:
-        assert GeoDistanceFeatureGroup.get_distance_type("p1&p2__haversine_distance") == "haversine"
 
 
 class TestPandasGeoDistance:

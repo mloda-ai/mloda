@@ -248,21 +248,6 @@ class TimeWindowFeatureGroup(TimeReferenceMixin, FeatureChainParserMixin, Operat
         return window_function, window_size, time_unit
 
     @classmethod
-    def get_window_function(cls, feature_name: str) -> str:
-        """Extract the window function from the feature name."""
-        return cls.parse_time_window_prefix(feature_name)[0]
-
-    @classmethod
-    def get_window_size(cls, feature_name: str) -> int:
-        """Extract the window size from the feature name."""
-        return cls.parse_time_window_prefix(feature_name)[1]
-
-    @classmethod
-    def get_time_unit(cls, feature_name: str) -> str:
-        """Extract the time unit from the feature name."""
-        return cls.parse_time_window_prefix(feature_name)[2]
-
-    @classmethod
     def _window_span(cls, window_size: int, time_unit: str, rule: TimeRule = DEFAULT_TIME_RULE) -> WindowSpan:
         """Validate the unit and return the window span, shared by both backends."""
         rule.clock(time_unit)

@@ -129,14 +129,6 @@ class AggregatedFeatureGroup(FeatureChainParserMixin, OperationFeatureGroup):
     }
 
     @classmethod
-    def get_aggregation_type(cls, feature_name: str) -> str:
-        """Extract the aggregation type from the feature name."""
-        prefix_part = cls.resolve_feature_name(feature_name).value_for(cls.AGGREGATION_TYPE)
-        if prefix_part is None:
-            raise ValueError(f"Could not extract aggregation type from feature name: {feature_name}")
-        return prefix_part
-
-    @classmethod
     def _extract_aggr_and_source_feature(cls, feature: Feature) -> tuple[str, str]:
         """
         Extract aggregation type and source feature name from a feature.

@@ -53,26 +53,17 @@ class TestScalingFeatureGroup:
 
         assert ScalingFeatureGroup.match_feature_group_criteria("x__standard_scaled", options) is True
 
-    def test_get_scaler_type(self) -> None:
-        """Test the get_scaler_type method."""
-        # Valid feature names
-        assert ScalingFeatureGroup.get_scaler_type("income__standard_scaled") == "standard"
-        assert ScalingFeatureGroup.get_scaler_type("age__minmax_scaled") == "minmax"
-        assert ScalingFeatureGroup.get_scaler_type("outlier_prone_feature__robust_scaled") == "robust"
-        assert ScalingFeatureGroup.get_scaler_type("feature_vector__normalizer_scaled") == "normalizer"
-
-        # Invalid feature names
-        with pytest.raises(ValueError):
-            ScalingFeatureGroup.get_scaler_type("income__scaled_standard")
-
-        with pytest.raises(ValueError):
-            ScalingFeatureGroup.get_scaler_type("income__invalid_scaled")
-
-        with pytest.raises(ValueError):
-            ScalingFeatureGroup.get_scaler_type("income__standard_scale")
-
-        with pytest.raises(ValueError):
-            ScalingFeatureGroup.get_scaler_type("income_standard_scaled")
+    @pytest.mark.parametrize(
+        "name,scaler,source",
+        [
+            ("income__standard_scaled", "standard", "income"),
+            ("age__minmax_scaled", "minmax", "age"),
+            ("outlier_prone_feature__robust_scaled", "robust", "outlier_prone_feature"),
+            ("feature_vector__normalizer_scaled", "normalizer", "feature_vector"),
+        ],
+    )
+    def test_extract_scaler_type_and_source_feature_from_name(self, name: str, scaler: str, source: str) -> None:
+        assert ScalingFeatureGroup._extract_scaler_type_and_source_feature(Feature(name)) == (scaler, source)
 
     def test_resolve_operation_reads_the_name_capture(self) -> None:
         assert (

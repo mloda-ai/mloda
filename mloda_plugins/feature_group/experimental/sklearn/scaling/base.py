@@ -113,20 +113,6 @@ class ScalingFeatureGroup(FeatureChainParserMixin, OperationFeatureGroup):
         return SklearnArtifact
 
     @classmethod
-    def get_scaler_type(cls, feature_name: str) -> str:
-        """Extract the scaler type from the feature name."""
-        scaler_type = cls.resolve_feature_name(feature_name).value_for(cls.SCALER_TYPE)
-        if scaler_type is None:
-            raise ValueError(f"Invalid scaling feature name format: {feature_name}")
-
-        if scaler_type not in cls.SUPPORTED_SCALERS:
-            raise ValueError(
-                f"Unsupported scaler type: {scaler_type}. Supported types: {', '.join(cls.SUPPORTED_SCALERS.keys())}"
-            )
-
-        return scaler_type
-
-    @classmethod
     def scale(
         cls,
         data: Any,

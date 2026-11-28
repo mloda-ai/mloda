@@ -51,24 +51,19 @@ def feature_set_sum() -> FeatureSet:
 class TestAggregatedFeatureGroup:
     """Tests for the AggregatedFeatureGroup class."""
 
-    def test_get_aggregation_type(self) -> None:
-        """Test extraction of aggregation type from feature name."""
-        assert AggregatedFeatureGroup.get_aggregation_type("sales__sum_aggr") == "sum"
-        assert AggregatedFeatureGroup.get_aggregation_type("quantity__min_aggr") == "min"
-        assert AggregatedFeatureGroup.get_aggregation_type("price__max_aggr") == "max"
-        assert AggregatedFeatureGroup.get_aggregation_type("discount__avg_aggr") == "avg"
-        assert AggregatedFeatureGroup.get_aggregation_type("quantity__count_aggr") == "count"
-        assert AggregatedFeatureGroup.get_aggregation_type("discount__median_aggr") == "median"
-
-        # Test with invalid feature names
-        with pytest.raises(ValueError):
-            AggregatedFeatureGroup.get_aggregation_type("invalid_feature_name")
-
-        with pytest.raises(ValueError):
-            AggregatedFeatureGroup.get_aggregation_type("sales__aggr_")
-
-        with pytest.raises(ValueError):
-            AggregatedFeatureGroup.get_aggregation_type("__sum_aggr")
+    @pytest.mark.parametrize(
+        "name,aggregation_type,source",
+        [
+            ("sales__sum_aggr", "sum", "sales"),
+            ("quantity__min_aggr", "min", "quantity"),
+            ("price__max_aggr", "max", "price"),
+            ("discount__avg_aggr", "avg", "discount"),
+            ("quantity__count_aggr", "count", "quantity"),
+            ("discount__median_aggr", "median", "discount"),
+        ],
+    )
+    def test_extract_aggr_and_source_feature_from_name(self, name: str, aggregation_type: str, source: str) -> None:
+        assert AggregatedFeatureGroup._extract_aggr_and_source_feature(Feature(name)) == (aggregation_type, source)
 
     def test_match_feature_group_criteria(self) -> None:
         """Test match_feature_group_criteria method."""
@@ -93,6 +88,8 @@ class TestAggregatedFeatureGroup:
         assert not AggregatedFeatureGroup.match_feature_group_criteria("invalid_feature_name", options)
         assert not AggregatedFeatureGroup.match_feature_group_criteria("sum_invalid_sales", options)
         assert not AggregatedFeatureGroup.match_feature_group_criteria("sales__invalid", options)
+        assert not AggregatedFeatureGroup.match_feature_group_criteria("sales__aggr_", options)
+        assert not AggregatedFeatureGroup.match_feature_group_criteria("__sum_aggr", options)
 
     def test_bogus_name_aggregation_is_rejected_despite_a_valid_option(
         self, rejection_window: dict[str, MatchRejection]

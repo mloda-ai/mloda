@@ -58,24 +58,6 @@ class TestForecastingFeatureGroup:
         self.options = Options({DefaultOptionKeys.reference_time: "time_filter"})
         self.feature_set.options = self.options
 
-    def test_feature_name_parsing(self) -> None:
-        """Test parsing of feature names."""
-        feature_name = "sales__linear_forecast_7day"
-        algorithm, horizon, time_unit = ForecastingFeatureGroup.parse_forecast_suffix(feature_name)
-
-        assert algorithm == "linear"
-        assert horizon == 7
-        assert time_unit == "day"
-
-        chained = "category__onehot_encoded__linear_forecast_7day"
-        assert ForecastingFeatureGroup.parse_forecast_suffix(chained) == ("linear", 7, "day")
-
-        split = FeatureGroup.split_output_part("sales__linear_forecast_7day~0")
-        assert split == ("sales__linear_forecast_7day", "0")
-        assert ForecastingFeatureGroup.parse_forecast_suffix(split[0]) == ("linear", 7, "day")
-        selected_chain = "x__linear_forecast_7day~0__linear_forecast_3day"
-        assert ForecastingFeatureGroup.parse_forecast_suffix(selected_chain) == ("linear", 3, "day")
-
     def test_match_feature_group_criteria(self) -> None:
         """Test matching of feature names to the feature group criteria."""
         # Valid feature names
@@ -486,23 +468,11 @@ class TestForecastingFeatureGroup:
             "x__linear_forecast_0day",
             "a__lin_ear_forecast_7day",
             "x__mean_imputed__linear_forecast_0day",
-        ],
-    )
-    def test_names_the_hand_parser_rejected_are_still_rejected(self, name: str) -> None:
-        with pytest.raises(ValueError):
-            ForecastingFeatureGroup.parse_forecast_suffix(name)
-        assert not ForecastingFeatureGroup.match_feature_group_criteria(name, Options())
-
-    @pytest.mark.parametrize(
-        "name",
-        [
             "x__linear_forecast_7day_extra",
             "x__mean_imputed__linear_forecast_7day_extra",
         ],
     )
-    def test_trailing_part_after_the_time_unit_is_rejected(self, name: str) -> None:
-        with pytest.raises(ValueError):
-            ForecastingFeatureGroup.parse_forecast_suffix(name)
+    def test_malformed_names_are_rejected(self, name: str) -> None:
         assert not ForecastingFeatureGroup.match_feature_group_criteria(name, Options())
 
     @pytest.mark.parametrize(
@@ -530,17 +500,14 @@ class TestForecastingFeatureGroup:
         assert not ForecastingFeatureGroup.match_feature_group_criteria(split[0], Options())
         assert not ForecastingFeatureGroup.match_feature_group_criteria(name, Options())
 
-    def test_empty_source_raises(self) -> None:
-        name = "__linear_forecast_7day"
-        with pytest.raises(ValueError):
-            ForecastingFeatureGroup.parse_forecast_suffix(name)
-        assert not ForecastingFeatureGroup.match_feature_group_criteria(name, Options())
+    def test_empty_source_is_rejected(self) -> None:
+        assert not ForecastingFeatureGroup.match_feature_group_criteria("__linear_forecast_7day", Options())
 
     @pytest.mark.parametrize(
         ("name", "expected"),
         [("x__linear_fcst_7day", ("linear", 7, "day")), ("x__mean_imputed__ridge_fcst_3hour", ("ridge", 3, "hour"))],
     )
-    def test_parse_forecast_suffix_follows_an_overridden_prefix_pattern(
+    def test_extract_forecast_params_follows_an_overridden_prefix_pattern(
         self, name: str, expected: tuple[str, int, str]
     ) -> None:
         """Parts are read from PREFIX_PATTERN."""
@@ -548,18 +515,21 @@ class TestForecastingFeatureGroup:
         class FcstPatternGroup(ForecastingFeatureGroup):
             PREFIX_PATTERN = r".*__(?P<algorithm>[\w]+)_fcst_(?P<horizon>\d+)(?P<time_unit>[\w]+)$"
 
-        assert FcstPatternGroup.parse_forecast_suffix(name) == expected
+        assert FcstPatternGroup._extract_forecast_params(Feature(name)) == expected
         assert FcstPatternGroup.match_feature_group_criteria(name, Options())
-        with pytest.raises(ValueError):
-            FcstPatternGroup.parse_forecast_suffix("x__linear_forecast_7day")
+        assert not FcstPatternGroup.match_feature_group_criteria("x__linear_forecast_7day", Options())
 
-    def test_extract_forecast_params_string_based(self) -> None:
+    @pytest.mark.parametrize(
+        ("name", "expected"),
+        [
+            ("sales__linear_forecast_7day", ("linear", 7, "day")),
+            ("category__onehot_encoded__linear_forecast_7day", ("linear", 7, "day")),
+            ("x__linear_forecast_7day~0__linear_forecast_3day", ("linear", 3, "day")),
+        ],
+    )
+    def test_extract_forecast_params_string_based(self, name: str, expected: tuple[str, int, str]) -> None:
         """Test that _extract_forecast_params extracts parameters from a string-based feature name."""
-        feature = Feature("sales__linear_forecast_7day")
-        algorithm, horizon, time_unit = ForecastingFeatureGroup._extract_forecast_params(feature)
-        assert algorithm == "linear"
-        assert horizon == 7
-        assert time_unit == "day"
+        assert ForecastingFeatureGroup._extract_forecast_params(Feature(name)) == expected
 
     def test_extract_forecast_params_config_fallback(self) -> None:
         """Test that _extract_forecast_params falls back to configuration-based options."""

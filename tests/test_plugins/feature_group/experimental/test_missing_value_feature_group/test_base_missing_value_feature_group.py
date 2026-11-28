@@ -91,18 +91,20 @@ class TestMissingValueFeatureGroup:
             == "income"
         )
 
-    def test_get_imputation_method(self) -> None:
-        """Test extraction of imputation method from feature name."""
-        assert MissingValueFeatureGroup.get_imputation_method("income__mean_imputed") == "mean"
-        assert MissingValueFeatureGroup.get_imputation_method("age__median_imputed") == "median"
-        assert MissingValueFeatureGroup.get_imputation_method("category__mode_imputed") == "mode"
-        assert MissingValueFeatureGroup.get_imputation_method("status__constant_imputed") == "constant"
-        assert MissingValueFeatureGroup.get_imputation_method("temperature__ffill_imputed") == "ffill"
-        assert MissingValueFeatureGroup.get_imputation_method("humidity__bfill_imputed") == "bfill"
-
-        # Test with invalid feature names
-        with pytest.raises(ValueError):
-            MissingValueFeatureGroup.get_imputation_method("invalid_feature_name")
+    @pytest.mark.parametrize(
+        "name,method,source",
+        [
+            ("income__mean_imputed", "mean", "income"),
+            ("age__median_imputed", "median", "age"),
+            ("category__mode_imputed", "mode", "category"),
+            ("status__constant_imputed", "constant", "status"),
+            ("temperature__ffill_imputed", "ffill", "temperature"),
+            ("humidity__bfill_imputed", "bfill", "humidity"),
+        ],
+    )
+    def test_extract_imputation_method_and_source_feature_from_name(self, name: str, method: str, source: str) -> None:
+        feature = Feature(name)
+        assert MissingValueFeatureGroup._extract_imputation_method_and_source_feature(feature) == (method, source)
 
     def test_match_feature_group_criteria(self) -> None:
         """Test match_feature_group_criteria method."""

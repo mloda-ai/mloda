@@ -213,44 +213,6 @@ class DimensionalityReductionFeatureGroup(FeatureChainParserMixin, OperationFeat
         return tuple(f"dim{i + 1}" for i in range(dimension))
 
     @classmethod
-    def parse_reduction_suffix(cls, feature_name: str) -> tuple[str, int]:
-        """
-        Parse the dimensionality reduction suffix into its components.
-
-        Args:
-            feature_name: The feature name to parse
-
-        Returns:
-            A tuple containing (algorithm, dimension)
-
-        Raises:
-            ValueError: If the suffix doesn't match the expected pattern
-        """
-        parsed = FeatureChainParser.parse_name(feature_name, cls._get_prefix_patterns())
-        if not parsed.matched:
-            raise ValueError(
-                f"Invalid dimensionality reduction feature name format: {feature_name}. "
-                f"Expected format: {{in_features}}__{{algorithm}}_{{dimension}}d"
-            )
-
-        captures = cast(dict[str, str], parsed.named_captures)
-        algorithm = captures[cls.ALGORITHM]
-        dimension_str = captures[cls.DIMENSION]
-
-        # Validate algorithm
-        if algorithm not in cls.REDUCTION_ALGORITHMS:
-            raise ValueError(
-                f"Unsupported dimensionality reduction algorithm: {algorithm}. "
-                f"Supported algorithms: {', '.join(cls.REDUCTION_ALGORITHMS.keys())}"
-            )
-
-        # Validate dimension
-        dimension = int(dimension_str)
-        if dimension <= 0:
-            raise ValueError(f"Invalid dimension: {dimension_str}. Must be a positive integer.")
-        return algorithm, dimension
-
-    @classmethod
     def _extract_algorithm_dimension_and_source_features(cls, feature: Feature) -> tuple[str, int, list[str], Options]:
         """
         Extract algorithm, dimension, source features, and algorithm-specific options from a feature.

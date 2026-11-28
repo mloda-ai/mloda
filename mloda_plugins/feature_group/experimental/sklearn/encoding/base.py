@@ -205,20 +205,6 @@ class EncodingFeatureGroup(FeatureChainParserMixin, OperationFeatureGroup):
         return [cls.get_column_base_feature(source) for source in name_sources]
 
     @classmethod
-    def get_encoder_type(cls, feature_name: str) -> str:
-        """Extract the encoder type from the feature name."""
-        encoder_type = cls.resolve_feature_name(feature_name).value_for(cls.ENCODER_TYPE)
-        if encoder_type is None:
-            raise ValueError(f"Invalid encoding feature name format: {feature_name}")
-
-        if encoder_type not in cls.SUPPORTED_ENCODERS:
-            raise ValueError(
-                f"Unsupported encoder type: {encoder_type}. Supported types: {', '.join(cls.SUPPORTED_ENCODERS.keys())}"
-            )
-
-        return encoder_type
-
-    @classmethod
     def encode(
         cls,
         data: Any,

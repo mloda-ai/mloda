@@ -104,7 +104,7 @@ class BaseMergeEngine(ABC):
     def _column_semantics(self, data: Any, column: str) -> ColumnSemantics:
         """Observed semantics of a column, used by both as-of and equi-join validation.
 
-        Opt-in hook (Option B, epic #518): the equi-join timezone/unit guard only calls
+        Opt-in hook (Option B, epic #518): the equi-join timezone guard only calls
         this when the engine sets ``provides_column_semantics = True``. An engine that
         opts in promises to expose its framework-native ColumnSemantics; the base raises
         NotImplementedError so a forgotten override fails loudly. As-of engines override
@@ -144,7 +144,7 @@ class BaseMergeEngine(ABC):
     def _validate_equi_join_time_columns(
         self, left_data: Any, right_data: Any, left_index: Index, right_index: Index
     ) -> None:
-        """Guard that aligned equi-join key pairs are timezone/unit compatible.
+        """Guard that aligned equi-join key pairs are timezone compatible.
 
         Reuses the as-of ComparisonContract machinery: require_compatible no-ops unless
         BOTH key columns are temporal, so string/integer/mismatched-type keys are

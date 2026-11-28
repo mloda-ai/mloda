@@ -49,8 +49,6 @@ class TestNaiveDatetimeStrings:
         assert isinstance(sem, ColumnSemantics)
         assert sem.is_temporal is True
         assert sem.is_ordered is True
-        assert sem.is_numeric is False
-        assert sem.unit is None
         assert sem.is_tz_aware is False
 
 

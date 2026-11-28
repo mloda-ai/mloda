@@ -77,7 +77,5 @@ def iso8601_string_semantics(values: Iterable[Any], sample_size: int = 100) -> C
     return ColumnSemantics(
         is_ordered=True,
         is_temporal=True,
-        is_numeric=False,
-        unit=None,
         is_tz_aware=is_tz_aware,
     )

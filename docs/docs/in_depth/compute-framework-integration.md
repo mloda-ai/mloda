@@ -214,7 +214,7 @@ off `HookContext` (`rows_in`/`rows_out`) on the `FEATURE_GROUP_CALCULATE_FEATURE
 query the data: `DuckDBFramework` and `SqliteFramework` both return `None` for their relation
 objects, since `len()` on either runs a real `COUNT(*)` query rather than reading metadata.
 
-### Timezone and unit validation (merge and filter engines)
+### Timezone validation (merge and filter engines)
 
 A custom compute framework's merge and filter engines can opt into the [comparison contract](comparison-contract.md#per-engine-capability) by setting `provides_column_semantics = True` and implementing `_column_semantics(data, column)`. What a framework does with the zone of a timezone-aware column when data moves in or out is in the [time zone computation rule](timezone-computation.md#compute-frameworks).
 

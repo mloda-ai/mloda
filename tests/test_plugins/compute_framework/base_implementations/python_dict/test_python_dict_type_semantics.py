@@ -33,33 +33,25 @@ class TestPythonDictColumnSemantics:
         assert isinstance(sem, ColumnSemantics)
         assert sem.is_ordered is True
         assert sem.is_temporal is True
-        assert sem.is_numeric is False
         assert sem.is_tz_aware is False
-        assert sem.unit is None
 
     def test_ts_aware(self) -> None:
         sem = column_semantics(self.data(), "ts_aware")
         assert sem.is_ordered is True
         assert sem.is_temporal is True
-        assert sem.is_numeric is False
         assert sem.is_tz_aware is True
-        assert sem.unit is None
 
     def test_num(self) -> None:
         sem = column_semantics(self.data(), "num")
         assert sem.is_ordered is True
         assert sem.is_temporal is False
-        assert sem.is_numeric is True
         assert sem.is_tz_aware is False
-        assert sem.unit is None
 
     def test_s(self) -> None:
         sem = column_semantics(self.data(), "s")
         assert sem.is_ordered is False
         assert sem.is_temporal is False
-        assert sem.is_numeric is False
         assert sem.is_tz_aware is False
-        assert sem.unit is None
 
 
 class TestPythonDictIso8601StringColumns:
@@ -76,9 +68,7 @@ class TestPythonDictIso8601StringColumns:
         assert isinstance(sem, ColumnSemantics)
         assert sem.is_temporal is True
         assert sem.is_ordered is True
-        assert sem.is_numeric is False
         assert sem.is_tz_aware is False
-        assert sem.unit is None
 
     def test_offset_iso_datetime_strings_are_tz_aware(self) -> None:
         data: dict[str, list[Any]] = {"ts": ["2024-01-01T00:00:00+00:00", "2024-06-01T12:30:00+00:00"]}
@@ -97,9 +87,7 @@ class TestPythonDictIso8601StringColumns:
         sem = column_semantics(data, "s")
         assert sem.is_temporal is False
         assert sem.is_ordered is False
-        assert sem.is_numeric is False
         assert sem.is_tz_aware is False
-        assert sem.unit is None
 
 
 class TestPythonDictDatetimeObjectRegression:

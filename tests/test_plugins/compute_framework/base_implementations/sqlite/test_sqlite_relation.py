@@ -935,4 +935,9 @@ class TestSqliteDatetimeAdapter:
             else:
                 SqliteRelation.from_dict(connection, {"ts": cells})
         assert "ts" in str(error.value)
+        assert "sub-microsecond" in str(error.value)
         assert connection.execute("SELECT name FROM sqlite_temp_master WHERE type = 'table'").fetchall() == []
+
+    def test_all_null_ns_column_builds_without_raising(self, connection: sqlite3.Connection) -> None:
+        rel = SqliteRelation.from_arrow(connection, pa.table({"ts": pa.array([None, None], pa.timestamp("ns"))}))
+        assert rel.to_arrow_table().column("ts").to_pylist() == [None, None]

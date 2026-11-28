@@ -28,6 +28,7 @@ except Exception as e:
 
 @pytest.mark.timeout(30)
 def test_sqlite_from_arrow_sub_microsecond_raises_value_error_without_pandas() -> None:
+    pytest.importorskip("pyarrow")
     result = run_blocked(_BODY, module="pandas")
 
     assert result.returncode == 0, f"Body crashed.\nstdout: {result.stdout}\nstderr:\n{result.stderr}"

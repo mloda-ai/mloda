@@ -429,8 +429,42 @@ class Engine:
             return plan_object
         return self._snapshots[id(plan_object)].copy_for_plan()
 
+    @staticmethod
+    def _kahn(edges: list[set[int]]) -> list[int]:
+        """Topological order, lowest ready index first; nodes on or behind a cycle are omitted."""
+        indegree = [0] * len(edges)
+        for targets in edges:
+            for t in targets:
+                indegree[t] += 1
+        ready = [i for i, d in enumerate(indegree) if d == 0]
+        heapq.heapify(ready)
+        order: list[int] = []
+        while ready:
+            i = heapq.heappop(ready)
+            order.append(i)
+            for t in edges[i]:
+                indegree[t] -= 1
+                if indegree[t] == 0:
+                    heapq.heappush(ready, t)
+        return order
+
+    @staticmethod
+    def _reaches(edges: list[set[int]], start: int, goal: int) -> bool:
+        """Whether goal is reachable from start along edges."""
+        seen = {start}
+        stack = [start]
+        while stack:
+            node = stack.pop()
+            if node == goal:
+                return True
+            for t in edges[node]:
+                if t not in seen:
+                    seen.add(t)
+                    stack.append(t)
+        return False
+
     def _consumers_first(self, features: Features) -> list[Feature]:
-        """Stable topological order: each request precedes every seeded request its options name."""
+        """Each request precedes every requested Feature its options name; requests naming one keep listed order."""
         requests = list(features)
         index = {id(r): i for i, r in reversed(list(enumerate(requests)))}
         edges: list[set[int]] = [set() for _ in requests]
@@ -454,20 +488,19 @@ class Engine:
                     stack.extend(value.values())
                 elif isinstance(value, (list, tuple, set, frozenset)):
                     stack.extend(value)
-        indegree = [0] * len(requests)
-        for targets in edges:
+        stuck = set(range(len(requests))).difference(self._kahn(edges))
+        consumers: dict[int, list[int]] = {}
+        for i, targets in enumerate(edges):
             for t in targets:
-                indegree[t] += 1
-        ready = [i for i, d in enumerate(indegree) if d == 0]
-        heapq.heapify(ready)
-        order: list[int] = []
-        while ready:
-            i = heapq.heappop(ready)
-            order.append(i)
-            for t in edges[i]:
-                indegree[t] -= 1
-                if indegree[t] == 0:
-                    heapq.heappush(ready, t)
+                consumers.setdefault(t, []).append(i)
+        for t in sorted(consumers):
+            listed = consumers[t]
+            for a, i in enumerate(listed):
+                for j in listed[a + 1 :]:
+                    if i in stuck or self._reaches(edges, j, i):
+                        continue
+                    edges[i].add(j)
+        order = self._kahn(edges)
         placed = set(order)
         order.extend(i for i in range(len(requests)) if i not in placed)
         return [requests[i] for i in order]

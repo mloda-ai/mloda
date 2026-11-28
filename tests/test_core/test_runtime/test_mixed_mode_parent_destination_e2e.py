@@ -1300,7 +1300,8 @@ class TestTransformFrameworkStepSourceRootDropTiming:
         # Drain and finalize in `finally` regardless of the assertion's outcome: see the
         # analogous comment on the cross-framework join hop test above.
         try:
-            mid_run_keys = MlodaTestRunner.flight_table_keys(flight_server.location)
+            # The drop is async: wait for the source root to leave the flight server.
+            mid_run_keys = _flight_table_keys_once_dropped(flight_server.location, source_root_uuids[0])
             assert source_root_uuids[0] not in mid_run_keys, (
                 f"TransformFrameworkStep source root {source_root_uuids[0]} is still on the flight "
                 f"server right after its own hop finished: {mid_run_keys}; it should have been "

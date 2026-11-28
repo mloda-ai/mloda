@@ -656,9 +656,10 @@ Options(
   A requested `Feature` object named by another request is planned after that request and
   takes its pushed or pulled context and forwarded options; when several requests name it,
   the first listed of them taking it as an input does, unless naming between the requests
-  forces another order, and the others plan their own copies. A `Feature` object returned
-  by several consumers' `input_features` gives each consumer its own copy (equal copies
-  merge). A shared root feature is exempt.
+  or the listed order of another requested `Feature` they share forces another order, and
+  the others plan their own copies; requests on a naming cycle plan last. A `Feature` object
+  returned by several consumers' `input_features` gives each consumer its own copy (equal
+  copies merge). A shared root feature is exempt.
 - Two requests of one input that differ in compute framework resolve their inputs separately.
   When only one of them cascades a key, the plan fails with an error that the input is read
   from two steps whose options differ. Declare the same `cascade_context_keys` on both.

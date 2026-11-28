@@ -449,22 +449,19 @@ class Engine:
         return order
 
     @staticmethod
-    def _reaches(edges: list[set[int]], start: int, goal: int) -> bool:
-        """Whether goal is reachable from start along edges."""
+    def _reachable(adj: list[set[int]], start: int) -> set[int]:
+        """Nodes reachable from start along adj, including start."""
         seen = {start}
         stack = [start]
         while stack:
-            node = stack.pop()
-            if node == goal:
-                return True
-            for t in edges[node]:
+            for t in adj[stack.pop()]:
                 if t not in seen:
                     seen.add(t)
                     stack.append(t)
-        return False
+        return seen
 
     def _consumers_first(self, features: Features) -> list[Feature]:
-        """Each request precedes every requested Feature its options name; requests naming one keep listed order."""
+        """Each request precedes the requested Features its options name; those naming a shared one keep listed order."""
         requests = list(features)
         index = {id(r): i for i, r in reversed(list(enumerate(requests)))}
         edges: list[set[int]] = [set() for _ in requests]
@@ -490,16 +487,26 @@ class Engine:
                     stack.extend(value)
         stuck = set(range(len(requests))).difference(self._kahn(edges))
         consumers: dict[int, list[int]] = {}
+        reverse: list[set[int]] = [set() for _ in requests]
         for i, targets in enumerate(edges):
             for t in targets:
                 consumers.setdefault(t, []).append(i)
-        for t in sorted(consumers):
-            listed = consumers[t]
-            for a, i in enumerate(listed):
-                for j in listed[a + 1 :]:
-                    if i in stuck or self._reaches(edges, j, i):
-                        continue
-                    edges[i].add(j)
+                reverse[t].add(i)
+        naming = [set(targets) for targets in edges]
+        for j in range(len(requests)):
+            if j in stuck:
+                continue
+            earlier = sorted({i for t in naming[j] for i in consumers[t] if i < j and i not in stuck}, reverse=True)
+            if not earlier:
+                continue
+            ahead = self._reachable(edges, j)
+            behind = self._reachable(reverse, j)
+            for i in earlier:
+                if i in ahead or i in behind:
+                    continue
+                edges[i].add(j)
+                reverse[j].add(i)
+                behind |= self._reachable(reverse, i)
         order = self._kahn(edges)
         placed = set(order)
         order.extend(i for i in range(len(requests)) if i not in placed)

@@ -280,6 +280,19 @@ class TestConsumersFirst:
                     continue
                 assert ordered.index(consumer) < ordered.index(target)
 
+    def test_many_consumers_of_several_shared_features_plan_in_listed_order(self) -> None:
+        bases = [Feature(f"consumers_first_base{i}") for i in range(2)]
+        consumers = [
+            Feature(f"consumers_first_consumer{i}", options=Options(context={"meta": list(bases)})) for i in range(300)
+        ]
+        features = [*bases, *consumers]
+        engine = Engine.__new__(Engine)
+        engine._requested = {id(f): f for f in features}
+
+        ordered = list(engine._consumers_first(Features(features)))
+
+        assert [f.name for f in ordered] == [f.name for f in [*consumers, *bases]]
+
 
 class TestPlanInput:
     @pytest.mark.parametrize("second_alias", [False, True])

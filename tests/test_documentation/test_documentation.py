@@ -95,6 +95,7 @@ def run_md_files_isolated(fpaths: Sequence[Path]) -> None:
         [sys.executable, "-X", "utf8", "-c", _DOC_CHECK_DRIVER, *map(str, kept_paths)],
         capture_output=True,
         encoding="utf-8",
+        errors="replace",
         timeout=110,
     )
     lines = result.stdout.splitlines()

@@ -55,14 +55,21 @@ def _doc_with(source: str) -> str:
 
 @pytest.mark.timeout(120)
 def test_runner_calls_doc_defined_test_functions(tmp_path: Path) -> None:
-    """A failing doc test_* fails the run naming doc and function; a passing one does not."""
+    """A failing doc test_* (even with invalid UTF-8 output) fails the run naming doc and function."""
     passing = tmp_path / "passing.md"
     passing.write_text(_doc_with("def test_ok(): assert True"), encoding="utf-8")
     run_md_file_isolated(passing)
 
     failing = tmp_path / "failing.md"
     failing.write_text(
-        _doc_with('def test_ok(): pass\ndef test_fails(): raise AssertionError("doc test ran")'),
+        _doc_with(
+            "def test_ok(): pass\n"
+            "def test_fails():\n"
+            "    import sys\n"
+            '    sys.stdout.buffer.write(b"\\xff\\n")\n'
+            "    sys.stdout.flush()\n"
+            '    raise AssertionError("doc test ran")'
+        ),
         encoding="utf-8",
     )
     with pytest.raises(AssertionError) as exc:

@@ -335,6 +335,7 @@ class TestDuckdbRelation(SqlRelationWindowSuite):
         columns["lst"] = pa.array([_naive_ts(1)], type=pa.list_(pa.timestamp("us", tz="+05:00")))
         columns["lst_lst"] = pa.array([[_naive_ts(1)]], type=pa.list_(pa.list_(berlin)))
         columns["large"] = pa.array([_naive_ts(1)], type=pa.large_list(pa.timestamp("us", tz="-03:30")))
+        columns["fixed"] = pa.array([_naive_ts(1)], type=pa.list_(pa.timestamp("us", tz="+05:00"), 1))
         columns["lst_naive"] = pa.array([_naive_ts(1)], type=pa.list_(pa.timestamp("us")))
         columns["lst_struct"] = pa.array([[{"ts": _naive_ts(1)[0]}]], type=pa.list_(pa.struct([("ts", berlin)])))
         rel = DuckdbRelation.from_arrow(connection, pa.table(columns))
@@ -345,6 +346,7 @@ class TestDuckdbRelation(SqlRelationWindowSuite):
         assert rel.time_zone("lst") == "+05:00"
         assert rel.time_zone("lst_lst") == "Europe/Berlin"
         assert rel.time_zone("large") == "-03:30"
+        assert rel.time_zone("fixed") is None
         assert rel.time_zone("lst_naive") is None
         assert rel.time_zone("lst_struct") is None
 
@@ -385,6 +387,11 @@ class TestDuckdbRelation(SqlRelationWindowSuite):
 
         assert rel.to_arrow_table().schema.field("ts").type == pa.timestamp("us", tz="+05:00")
         assert str(rel.df()["ts"].dt.tz) == str(pd.DatetimeTZDtype(tz="+05:00").tz)
+
+    def test_to_arrow_table_zero_rows_keeps_list_zone(self, connection: Any) -> None:
+        rel = DuckdbRelation.from_arrow(connection, _shaped_tz_table("list").slice(0, 0))
+
+        assert _leaf(rel.to_arrow_table().schema.field("ts").type) == pa.timestamp("us", tz="+05:00")
 
     @pytest.mark.parametrize(
         ("op", "column", "expected"),

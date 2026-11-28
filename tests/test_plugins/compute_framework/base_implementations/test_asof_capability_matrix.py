@@ -25,15 +25,15 @@ from mloda.user import Index
 
 # Mirrors docs/docs/in_depth/join_data.md; update both together.
 # True = the capability succeeds, False = merge_asof raises ValueError.
-# spark is excluded (its tests run only in the spark tox env); it mirrors duckdb/sqlite:
-# nearest=False, timedelta=False, exclude_exact=True.
+# spark is excluded (its tests run only in the spark tox env); it mirrors duckdb:
+# nearest=False, timedelta=False, exclude_exact=True. sqlite accepts a timedelta on date/timestamp columns.
 ASOF_CAPABILITY_MATRIX: dict[str, dict[str, bool]] = {
     "pandas": {"nearest": True, "timedelta": True, "exclude_exact": True},
     "polars": {"nearest": True, "timedelta": True, "exclude_exact": True},
     "python_dict": {"nearest": True, "timedelta": True, "exclude_exact": True},
     "pyarrow": {"nearest": False, "timedelta": False, "exclude_exact": False},
     "duckdb": {"nearest": False, "timedelta": False, "exclude_exact": True},
-    "sqlite": {"nearest": False, "timedelta": False, "exclude_exact": True},
+    "sqlite": {"nearest": False, "timedelta": True, "exclude_exact": True},
 }
 
 CAPABILITIES = ("nearest", "timedelta", "exclude_exact")

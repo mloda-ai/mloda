@@ -5,7 +5,7 @@ Consumes the shared AsofMergeEngineSuite. SQLite native ASOF cannot express
 'nearest', so a negative test pins that 'nearest' raises a ValueError.
 """
 
-from datetime import timedelta
+from datetime import date, datetime, timedelta, UTC
 from typing import Any
 
 import pytest
@@ -16,6 +16,10 @@ from mloda._testing.compute_framework.merge_suite import AsofMergeEngineSuite, _
 from mloda._testing.framework_adapter import FrameworkAdapter, SqliteAdapter
 from mloda.user import Index
 from mloda.core.abstract_plugins.components.link import AsOfJoinConfig
+
+
+_TS_UTC = pa.timestamp("us", tz="UTC")
+_TS_PLUS2 = pa.timestamp("us", tz="+02:00")
 
 
 def _frame(adapter: FrameworkAdapter, rows: list[dict[str, Any]]) -> Any:
@@ -64,9 +68,8 @@ class TestSqliteAsofMergeEngine(AsofMergeEngineSuite):
             engine.merge_asof(left, right, Index(("k",)), Index(("k",)), cfg)
 
     def test_timedelta_tolerance_raises_value_error(self, adapter: FrameworkAdapter, merge_engine: Any) -> None:
-        """A timedelta tolerance is unsupported on the SQLite SQL backend (which needs a numeric
-        gap). It must raise a clear ValueError mentioning 'timedelta', not the confusing
-        TypeError from float(timedelta)."""
+        """A timedelta tolerance on numeric time columns must raise a clear ValueError mentioning
+        'timedelta', not the confusing TypeError from float(timedelta)."""
         left = _frame(adapter, [{"k": 1, "t": 10, "lv": 100}])
         right = _frame(adapter, [{"k": 1, "t": 8, "rv": 7}])
 
@@ -96,6 +99,163 @@ class TestSqliteAsofMergeEngine(AsofMergeEngineSuite):
         result_dicts = adapter.rows(result)
         assert len(result_dicts) == 1, f"expected 1 row, got {len(result_dicts)}: {result_dicts}"
         assert _norm(result_dicts[0]["rv"]) == 100
+
+    @pytest.mark.parametrize("direction", ["backward", "forward"])
+    @pytest.mark.parametrize("zones", ["naive", "utc", "plus2_utc", "date"])
+    def test_temporal_asof_orders_by_instant(
+        self, zones: str, direction: Any, adapter: FrameworkAdapter, merge_engine: Any
+    ) -> None:
+        if zones == "date":
+            left_type: pa.DataType = pa.date32()
+            right_type: pa.DataType = pa.date32()
+            base: Any = date(2025, 6, 10)
+            before: Any = base - timedelta(days=1)
+            after: Any = base + timedelta(days=1)
+        else:
+            left_tz, right_tz = {"naive": (None, None), "utc": ("UTC", "UTC"), "plus2_utc": ("+02:00", "UTC")}[zones]
+            left_type = pa.timestamp("us", tz=left_tz)
+            right_type = pa.timestamp("us", tz=right_tz)
+            tz_left = tz_right = UTC
+            if zones == "naive":
+                base = datetime(2025, 6, 1, 8, 0, 0)
+                before, after = base - timedelta(microseconds=1), base + timedelta(microseconds=1)
+            else:
+                instant = datetime(2025, 6, 1, 8, 0, 0, tzinfo=UTC)
+                base = instant.astimezone(tz_left)
+                before = (instant - timedelta(microseconds=1)).astimezone(tz_right)
+                after = (instant + timedelta(microseconds=1)).astimezone(tz_right)
+        left = adapter.from_arrow(pa.table({"k": [1, 1], "t": pa.array([base, None], left_type), "lv": [1, 2]}))
+        right = adapter.from_arrow(
+            pa.table(
+                {
+                    "k": [1, 1, 1],
+                    "t": pa.array([before, after, None], right_type),
+                    "rv": ["before", "after", "null"],
+                }
+            )
+        )
+        cfg = AsOfJoinConfig(left_time_column="t", right_time_column="t", direction=direction)
+        result = adapter.rows(merge_engine.merge_asof(left, right, Index(("k",)), Index(("k",)), cfg))
+        rows = {r["lv"]: r["rv"] for r in result}
+        assert rows == {1: "before" if direction == "backward" else "after", 2: None}
+
+    def test_temporal_asof_repro_offset_ignored_by_text(self, adapter: FrameworkAdapter, merge_engine: Any) -> None:
+        left = adapter.from_arrow(
+            pa.table(
+                {
+                    "k": [1],
+                    "t": pa.array([datetime(2025, 6, 1, 8, 0, tzinfo=UTC)], _TS_PLUS2),
+                    "lv": [1],
+                }
+            )
+        )
+        right = adapter.from_arrow(
+            pa.table(
+                {
+                    "k": [1],
+                    "t": pa.array([datetime(2025, 6, 1, 9, 30, tzinfo=UTC)], _TS_UTC),
+                    "rv": [1],
+                }
+            )
+        )
+        cfg = AsOfJoinConfig(left_time_column="t", right_time_column="t", direction="backward")
+        result = adapter.rows(merge_engine.merge_asof(left, right, Index(("k",)), Index(("k",)), cfg))
+        assert [_norm(r["rv"]) for r in result] == [None]
+
+    @pytest.mark.parametrize("exact", [True, False])
+    def test_temporal_asof_same_instant_across_zones(
+        self, exact: bool, adapter: FrameworkAdapter, merge_engine: Any
+    ) -> None:
+        left = adapter.from_arrow(
+            pa.table(
+                {
+                    "k": [1],
+                    "t": pa.array([datetime(2025, 6, 1, 8, 0, 0, 1, tzinfo=UTC)], _TS_PLUS2),
+                    "lv": [1],
+                }
+            )
+        )
+        right = adapter.from_arrow(
+            pa.table(
+                {
+                    "k": [1],
+                    "t": pa.array([datetime(2025, 6, 1, 8, 0, 0, 1, tzinfo=UTC)], _TS_UTC),
+                    "rv": [7],
+                }
+            )
+        )
+        cfg = AsOfJoinConfig(left_time_column="t", right_time_column="t", allow_exact_matches=exact)
+        result = adapter.rows(merge_engine.merge_asof(left, right, Index(("k",)), Index(("k",)), cfg))
+        assert [_norm(r["rv"]) for r in result] == [7 if exact else None]
+
+    def test_temporal_asof_dst_fall_back_orders_by_instant(self, adapter: FrameworkAdapter, merge_engine: Any) -> None:
+        berlin = pa.timestamp("us", tz="Europe/Berlin")
+        utc = UTC
+        # 02:30+02:00 (00:30Z) and 02:10+01:00 (01:10Z) on the October fall-back; left 02:05+01:00 (01:05Z).
+        right = adapter.from_arrow(
+            pa.table(
+                {
+                    "k": [1, 1],
+                    "t": pa.array(
+                        [datetime(2025, 10, 26, 0, 30, tzinfo=utc), datetime(2025, 10, 26, 1, 10, tzinfo=utc)], berlin
+                    ),
+                    "rv": ["cest", "cet"],
+                }
+            )
+        )
+        left = adapter.from_arrow(
+            pa.table({"k": [1], "t": pa.array([datetime(2025, 10, 26, 1, 5, tzinfo=utc)], berlin), "lv": [1]})
+        )
+        backward = AsOfJoinConfig(left_time_column="t", right_time_column="t", direction="backward")
+        forward = AsOfJoinConfig(left_time_column="t", right_time_column="t", direction="forward")
+        result = adapter.rows(merge_engine.merge_asof(left, right, Index(("k",)), Index(("k",)), backward))
+        assert [r["rv"] for r in result] == ["cest"]
+        result = adapter.rows(merge_engine.merge_asof(left, right, Index(("k",)), Index(("k",)), forward))
+        assert [r["rv"] for r in result] == ["cet"]
+
+    @pytest.mark.parametrize("kind", ["timestamp", "date"])
+    def test_numeric_tolerance_on_temporal_columns_raises(
+        self, kind: str, adapter: FrameworkAdapter, merge_engine: Any
+    ) -> None:
+        typ: pa.DataType
+        lt: Any
+        rt: Any
+        if kind == "timestamp":
+            typ = pa.timestamp("us")
+            lt, rt = datetime(2025, 6, 1), datetime(2024, 1, 15)
+        else:
+            typ = pa.date32()
+            lt, rt = date(2025, 6, 1), date(2024, 1, 15)
+        left = adapter.from_arrow(pa.table({"k": [1], "t": pa.array([lt], typ), "lv": [1]}))
+        right = adapter.from_arrow(pa.table({"k": [1], "t": pa.array([rt], typ), "rv": [1]}))
+        cfg = AsOfJoinConfig(left_time_column="t", right_time_column="t", tolerance=5.0)
+        with pytest.raises(ValueError, match="timedelta"):
+            merge_engine.merge_asof(left, right, Index(("k",)), Index(("k",)), cfg)
+
+    @pytest.mark.parametrize(("gap_minutes", "matches"), [(4, True), (5, True), (6, False)])
+    def test_timedelta_tolerance_on_timestamps_cross_zone(
+        self, gap_minutes: int, matches: bool, adapter: FrameworkAdapter, merge_engine: Any
+    ) -> None:
+        left_t = datetime(2025, 6, 1, 8, 0, tzinfo=UTC)
+        right_t = datetime(2025, 6, 1, 8, 0, tzinfo=UTC) - timedelta(minutes=gap_minutes)
+        left = adapter.from_arrow(pa.table({"k": [1], "t": pa.array([left_t], _TS_PLUS2), "lv": [1]}))
+        right = adapter.from_arrow(pa.table({"k": [1], "t": pa.array([right_t], _TS_UTC), "rv": [7]}))
+        cfg = AsOfJoinConfig(left_time_column="t", right_time_column="t", tolerance=timedelta(minutes=5))
+        result = adapter.rows(merge_engine.merge_asof(left, right, Index(("k",)), Index(("k",)), cfg))
+        assert [_norm(r["rv"]) for r in result] == [7 if matches else None]
+
+    @pytest.mark.parametrize("temporal_side", ["left", "right"])
+    def test_one_sided_temporal_vs_numeric_raises(
+        self, temporal_side: str, adapter: FrameworkAdapter, merge_engine: Any
+    ) -> None:
+        ts = pa.array([datetime(2025, 6, 1)], pa.timestamp("us"))
+        num = pa.array([1.0], pa.float64())
+        left_col, right_col = (ts, num) if temporal_side == "left" else (num, ts)
+        left = adapter.from_arrow(pa.table({"k": [1], "tl_x": left_col, "lv": [1]}))
+        right = adapter.from_arrow(pa.table({"k": [1], "tr_x": right_col, "rv": [1]}))
+        cfg = AsOfJoinConfig(left_time_column="tl_x", right_time_column="tr_x")
+        with pytest.raises(ValueError, match=r"(?s)(?=.*tl_x)(?=.*tr_x)"):
+            merge_engine.merge_asof(left, right, Index(("k",)), Index(("k",)), cfg)
 
     def test_case_only_output_collision_raises(self, adapter: FrameworkAdapter, merge_engine: Any) -> None:
         left = _frame(adapter, [{"id": 1, "ts": 10, "val": 100}])

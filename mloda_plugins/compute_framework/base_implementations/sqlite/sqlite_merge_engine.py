@@ -4,7 +4,7 @@ from __future__ import annotations
 import sqlite3
 from collections.abc import Sequence
 from dataclasses import replace
-from datetime import timedelta
+from datetime import datetime, timedelta, UTC
 from typing import Any
 
 from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnSemantics
@@ -28,6 +28,19 @@ try:
     import pyarrow as pa
 except ImportError:
     pa = None  # type: ignore[assignment, unused-ignore]
+
+
+_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+
+
+def _instant_us(value: str | None) -> int | None:
+    """Integer microseconds since the epoch of an ISO-8601 date/datetime text (naive read as UTC)."""
+    if value is None:
+        return None
+    parsed = datetime.fromisoformat(value)
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=UTC)
+    return (parsed - _EPOCH) // timedelta(microseconds=1)
 
 
 class SqliteMergeEngine(SqlBaseMergeEngine):
@@ -105,24 +118,54 @@ class SqliteMergeEngine(SqlBaseMergeEngine):
         lt = quote_ident(asof_config.left_time_column)
         rt = quote_ident(asof_config.right_time_column)
 
-        on_conds = [f"L.{quote_ident(left)} = R.{quote_ident(right)}" for left, right in zip(left_by, right_by)]
-        on_conds.append(f"R.{rt} {op} L.{lt}")
-        if asof_config.tolerance is not None:
-            if isinstance(asof_config.tolerance, timedelta):
-                raise ValueError(
-                    f"{self.__class__.__name__} ASOF does not support a timedelta tolerance; provide a numeric "
-                    "tolerance (e.g. epoch seconds matching the time column)."
-                )
-            tol = float(asof_config.tolerance)
-            on_conds.append(f"ABS(L.{lt} - R.{rt}) <= {tol}")
-        on_clause = " AND ".join(on_conds)
+        left_temporal = self._is_date_or_timestamp(left_data, asof_config.left_time_column)
+        right_temporal = self._is_date_or_timestamp(right_data, asof_config.right_time_column)
+        if left_temporal != right_temporal:
+            raise ValueError(
+                f"As-of time columns '{asof_config.left_time_column}' and '{asof_config.right_time_column}' mix a "
+                "date/timestamp column with a non-date/timestamp column; cast them to the same kind before joining."
+            )
+        temporal = left_temporal
+        self.framework_connection.create_function("_mloda_instant_us", 1, _instant_us, deterministic=True)
 
         taken = {*left_cols, *right_cols}
         lid_name = pick_helper_column_name(taken)
         lid = quote_ident(lid_name)
-        rn = quote_ident(pick_helper_column_name({*taken, lid_name}))
+        rn_name = pick_helper_column_name({*taken, lid_name})
+        rn = quote_ident(rn_name)
+        lkey_name = pick_helper_column_name({*taken, lid_name, rn_name})
+        rkey_name = pick_helper_column_name({*taken, lid_name, rn_name, lkey_name})
 
-        order_keys = [f"(R.{rt} IS NULL)", f"R.{rt} {time_order}"]
+        # Temporal columns compare by exact integer microseconds; julianday/unixepoch are millisecond-grained.
+        lkey = f"L.{quote_ident(lkey_name)}" if temporal else f"L.{lt}"
+        rkey = f"R.{quote_ident(rkey_name)}" if temporal else f"R.{rt}"
+        left_src = f"SELECT *, ROW_NUMBER() OVER () AS {lid}"
+        right_src = right_ref
+        if temporal:
+            left_src += f", _mloda_instant_us({lt}) AS {quote_ident(lkey_name)}"
+            right_src = f"(SELECT *, _mloda_instant_us({rt}) AS {quote_ident(rkey_name)} FROM {right_ref})"
+
+        on_conds = [f"L.{quote_ident(left)} = R.{quote_ident(right)}" for left, right in zip(left_by, right_by)]
+        on_conds.append(f"{rkey} {op} {lkey}")
+        if asof_config.tolerance is not None:
+            if temporal:
+                if not isinstance(asof_config.tolerance, timedelta):
+                    raise ValueError(
+                        f"As-of time columns '{asof_config.left_time_column}' and '{asof_config.right_time_column}' "
+                        "are date/timestamp columns; pass the tolerance as a timedelta, not a number."
+                    )
+                tol_us = asof_config.tolerance // timedelta(microseconds=1)
+                on_conds.append(f"ABS({lkey} - {rkey}) <= {tol_us}")
+            else:
+                if isinstance(asof_config.tolerance, timedelta):
+                    raise ValueError(
+                        f"{self.__class__.__name__} ASOF supports a timedelta tolerance only on date/timestamp time "
+                        "columns; provide a numeric tolerance (e.g. epoch seconds matching the time column)."
+                    )
+                on_conds.append(f"ABS({lkey} - {rkey}) <= {float(asof_config.tolerance)}")
+        on_clause = " AND ".join(on_conds)
+
+        order_keys = [f"({rkey} IS NULL)", f"{rkey} {time_order}"]
         order_keys += [f"R.{quote_ident(c)} ASC" for c in right_extra]
         order_clause = ", ".join(order_keys)
 
@@ -137,14 +180,19 @@ class SqliteMergeEngine(SqlBaseMergeEngine):
             f"SELECT {outer_projection} FROM ("  # nosec
             f"SELECT {inner_projection}, "
             f"ROW_NUMBER() OVER (PARTITION BY L.{lid} ORDER BY {order_clause}) AS {rn} "
-            f"FROM (SELECT *, ROW_NUMBER() OVER () AS {lid} FROM {left_ref}) AS L "
-            f"LEFT JOIN {right_ref} AS R ON {on_clause}"
+            f"FROM ({left_src} FROM {left_ref}) AS L "
+            f"LEFT JOIN {right_src} AS R ON {on_clause}"
             f") WHERE {rn} = 1"
         )
         left_types = dict(zip(left_data.columns, left_data._affinity_types()))
         right_types = dict(zip(right_data.columns, right_data._affinity_types()))
         fallback = [left_types[c] for c in left_cols] + [right_types[c] for c in right_extra]
         return self._execute_sql(sql, fallback_types=fallback)
+
+    @staticmethod
+    def _is_date_or_timestamp(data: Any, column: str) -> bool:
+        arrow_type = data.types[data.columns.index(column)]
+        return bool(pa.types.is_date(arrow_type) or pa.types.is_timestamp(arrow_type))
 
     def validate_asof_time_columns(
         self, left_data: Any, right_data: Any, asof_config: AsOfJoinConfig

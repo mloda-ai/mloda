@@ -150,6 +150,8 @@ def _with_zone(dtype: pa.DataType, zones: dict[tuple[str, ...], str], path: tupl
         return pa.timestamp(dtype.unit, tz=zones[path]) if path in zones else dtype
     if pa.types.is_list(dtype):
         return pa.list_(_with_zone(dtype.value_type, zones, path))
+    if pa.types.is_large_list(dtype):
+        return pa.large_list(_with_zone(dtype.value_type, zones, path))
     if pa.types.is_struct(dtype):
         return pa.struct([pa.field(f.name, _with_zone(f.type, zones, (*path, f.name))) for f in dtype])
     return dtype

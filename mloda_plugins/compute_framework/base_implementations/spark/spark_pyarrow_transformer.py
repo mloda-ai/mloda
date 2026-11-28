@@ -38,19 +38,31 @@ def with_time_zones(sdf: Any, schema: Any) -> Any:
     return with_zone_metadata(sdf, zones)
 
 
+def nested_zone_message(column: str) -> str:
+    return (
+        f"Column {column!r} holds aware datetimes in nested lists or structs; "
+        "Spark keeps the zone of top-level timestamp columns only."
+    )
+
+
+def _has_nested_zone(dtype: Any) -> bool:
+    """True if a tz timestamp sits below the given type (list, struct or map children, any depth)."""
+    if pa.types.is_list(dtype) or pa.types.is_large_list(dtype) or pa.types.is_fixed_size_list(dtype):
+        children = [dtype.value_type]
+    elif pa.types.is_struct(dtype):
+        children = [f.type for f in dtype]
+    elif pa.types.is_map(dtype):
+        children = [dtype.key_type, dtype.item_type]
+    else:
+        return False
+    return any((pa.types.is_timestamp(c) and bool(c.tz)) or _has_nested_zone(c) for c in children)
+
+
 def reject_nested_zones(schema: Any) -> None:
-    """Raise if a column holds tz timestamps inside lists; Spark keeps zones of top-level columns only."""
+    """Raise if a tz timestamp is not a top-level field; Spark keeps zones of top-level columns only."""
     for field in schema:
-        leaf = field.type
-        nested = False
-        while pa.types.is_list(leaf) or pa.types.is_large_list(leaf) or pa.types.is_fixed_size_list(leaf):
-            leaf = leaf.value_type
-            nested = True
-        if nested and pa.types.is_timestamp(leaf) and leaf.tz:
-            raise ValueError(
-                f"Column {field.name!r} holds aware datetimes in nested lists; "
-                "Spark keeps the zone of top-level timestamp columns only."
-            )
+        if _has_nested_zone(field.type):
+            raise ValueError(nested_zone_message(field.name))
 
 
 class SparkPyArrowTransformer(BaseTransformer):

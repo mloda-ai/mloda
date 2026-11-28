@@ -6,6 +6,7 @@ from typing import Any, cast
 
 import pandas as pd
 import pyarrow as pa
+import pyarrow.compute as pc
 import pytest
 
 from mloda_plugins.compute_framework.base_implementations.duckdb.duckdb_relation import (
@@ -335,7 +336,6 @@ class TestDuckdbRelation(SqlRelationWindowSuite):
         columns["lst"] = pa.array([_naive_ts(1)], type=pa.list_(pa.timestamp("us", tz="+05:00")))
         columns["lst_lst"] = pa.array([[_naive_ts(1)]], type=pa.list_(pa.list_(berlin)))
         columns["large"] = pa.array([_naive_ts(1)], type=pa.large_list(pa.timestamp("us", tz="-03:30")))
-        columns["fixed"] = pa.array([_naive_ts(1)], type=pa.list_(pa.timestamp("us", tz="+05:00"), 1))
         columns["lst_naive"] = pa.array([_naive_ts(1)], type=pa.list_(pa.timestamp("us")))
         columns["lst_struct"] = pa.array([[{"ts": _naive_ts(1)[0]}]], type=pa.list_(pa.struct([("ts", berlin)])))
         rel = DuckdbRelation.from_arrow(connection, pa.table(columns))
@@ -346,13 +346,24 @@ class TestDuckdbRelation(SqlRelationWindowSuite):
         assert rel.time_zone("lst") == "+05:00"
         assert rel.time_zone("lst_lst") == "Europe/Berlin"
         assert rel.time_zone("large") == "-03:30"
-        assert rel.time_zone("fixed") is None
         assert rel.time_zone("lst_naive") is None
         assert rel.time_zone("lst_struct") is None
 
+    def test_from_arrow_rejects_fixed_size_list_of_zoned_timestamps_naming_column(self, connection: Any) -> None:
+        fixed = pa.list_(pa.timestamp("us", tz="America/New_York"), 1)
+        table = pa.table({"fx": pa.array([_naive_ts(1)], type=fixed)})
+
+        with pytest.raises(ValueError, match="fx"):
+            DuckdbRelation.from_arrow(connection, table)
+
+    @pytest.mark.parametrize("large_buffer", [False, True], ids=["default", "large_buffer"])
     @pytest.mark.parametrize("shape", ["flat", "list", "list_list"])
     @pytest.mark.parametrize("unit", ["us", "ns"])
-    def test_to_arrow_table_reattaches_zone_with_same_instants(self, connection: Any, unit: str, shape: str) -> None:
+    def test_to_arrow_table_reattaches_zone_with_same_instants(
+        self, connection: Any, unit: str, shape: str, large_buffer: bool
+    ) -> None:
+        if large_buffer:
+            connection.execute("SET arrow_large_buffer_size=true")
         source = _shaped_tz_table(shape, unit)
         rel = DuckdbRelation.from_arrow(connection, source)
         result = rel.to_arrow_table()
@@ -514,9 +525,14 @@ class TestDuckdbRelation(SqlRelationWindowSuite):
         assert result.time_zone("ts2") == "Europe/Berlin"
         out = result.to_arrow_table()
         assert _leaf(out.schema.field("ts2").type) == pa.timestamp("us", tz="Europe/Berlin")
-        if shape == "flat":
-            expected = _tz_table(zone="UTC").column("ts").cast(pa.int64()).to_pylist()
-            assert [v + 3_600_000_000 for v in expected] == out.column("ts2").cast(pa.int64()).to_pylist()
+        source_ts = _shaped_tz_table(shape, zone="UTC").column("ts")
+        if shape != "flat":
+            source_ts = pc.list_flatten(source_ts)
+            out_ts = pc.list_flatten(out.column("ts2"))
+        else:
+            out_ts = out.column("ts2")
+        expected = source_ts.cast(pa.int64()).to_pylist()
+        assert [None if v is None else v + 3_600_000_000 for v in expected] == out_ts.cast(pa.int64()).to_pylist()
 
     def test_native_timestamptz_has_no_recorded_zone_and_reads_back_unchanged(self, connection: Any) -> None:
         native = connection.sql("SELECT TIMESTAMPTZ '2021-01-01 01:30:00+00' AS ts")

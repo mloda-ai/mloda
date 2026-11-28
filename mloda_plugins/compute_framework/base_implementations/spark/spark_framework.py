@@ -16,7 +16,10 @@ from mloda_plugins.compute_framework.base_implementations.pyarrow.arrow_build im
 from mloda_plugins.compute_framework.base_implementations.attribute_column_read import is_attribute_column_read
 from mloda_plugins.compute_framework.base_implementations.spark.spark_filter_engine import SparkFilterEngine
 from mloda_plugins.compute_framework.base_implementations.spark.spark_mask_engine import SparkMaskEngine
-from mloda_plugins.compute_framework.base_implementations.spark.spark_pyarrow_transformer import with_zone_metadata
+from mloda_plugins.compute_framework.base_implementations.spark.spark_pyarrow_transformer import (
+    nested_zone_message,
+    with_zone_metadata,
+)
 from mloda_plugins.compute_framework.base_implementations.sql.sql_utils import pick_helper_column_name
 
 try:
@@ -105,6 +108,9 @@ def _cell(value: Any) -> Any:
 
 
 def _has_aware_in_list(value: Any) -> bool:
+    """True if a list, tuple or dict holds an aware datetime at any depth, skipping gaps."""
+    if isinstance(value, dict):
+        value = list(value.values())
     if isinstance(value, (list, tuple)):
         return any(_has_aware_in_list(v) for v in value if not is_gap(v))
     return isinstance(value, datetime) and value.tzinfo is not None
@@ -112,11 +118,8 @@ def _has_aware_in_list(value: Any) -> bool:
 
 def _column_field(name: str, values: Sequence[Any], infer: Callable[[Any], Any]) -> tuple[Any, str | None]:
     """Return the StructField and the zone (if aware) for a column."""
-    if any(isinstance(v, (list, tuple)) and _has_aware_in_list(v) for v in values if not is_gap(v)):
-        raise ValueError(
-            f"Column {name!r} holds aware datetimes in nested lists; "
-            "Spark keeps the zone of top-level timestamp columns only."
-        )
+    if any(isinstance(v, (list, tuple, dict)) and _has_aware_in_list(v) for v in values if not is_gap(v)):
+        raise ValueError(nested_zone_message(name))
     zone = aware_zone(values, name)
     present = [v for v in values if not is_gap(v)]
     if zone is not None:

@@ -25,7 +25,10 @@ import pytest
 from datetime import datetime
 from typing import Any
 
-from mloda_plugins.compute_framework.base_implementations.spark.spark_pyarrow_transformer import SparkPyArrowTransformer
+from mloda_plugins.compute_framework.base_implementations.spark.spark_pyarrow_transformer import (
+    SparkPyArrowTransformer,
+    reject_nested_zones,
+)
 
 # Import shared fixtures and availability flags from conftest.py
 from tests.test_plugins.compute_framework.base_implementations.spark.conftest import (
@@ -373,37 +376,38 @@ class TestSparkPyArrowTransformer:
         assert sem.time_zone(tagged, "id") is None
 
 
-@pytest.mark.parametrize("kind", ["list", "large_list", "fixed_size_list", "list_of_list"])
+@pytest.mark.parametrize(
+    "kind", ["list", "large_list", "fixed_size_list", "list_of_list", "list_of_struct", "struct", "map"]
+)
 def test_reject_nested_zones_names_column_jvm_free(kind: str) -> None:
-    import pyarrow as pa
-    from mloda_plugins.compute_framework.base_implementations.spark.spark_pyarrow_transformer import (
-        reject_nested_zones,
-    )
-
     ts = pa.timestamp("us", tz="UTC")
     types: dict[str, pa.DataType] = {
         "list": pa.list_(ts),
         "large_list": pa.large_list(ts),
         "fixed_size_list": pa.list_(ts, 2),
         "list_of_list": pa.list_(pa.list_(ts)),
+        "list_of_struct": pa.list_(pa.struct([("ts", ts)])),
+        "struct": pa.struct([("ts", ts)]),
+        "map": pa.map_(pa.string(), ts),
     }
     with pytest.raises(ValueError, match="'n'"):
         reject_nested_zones(pa.schema([("ok", pa.int64()), ("n", types[kind])]))
 
 
 def test_reject_nested_zones_passes_naive_lists_and_flat_zones_jvm_free() -> None:
-    import pyarrow as pa
-    from mloda_plugins.compute_framework.base_implementations.spark.spark_pyarrow_transformer import (
-        reject_nested_zones,
+    reject_nested_zones(
+        pa.schema(
+            [
+                ("naive", pa.list_(pa.timestamp("us"))),
+                ("naive_struct", pa.struct([("ts", pa.timestamp("us"))])),
+                ("flat", pa.timestamp("us", tz="UTC")),
+            ]
+        )
     )
-
-    reject_nested_zones(pa.schema([("naive", pa.list_(pa.timestamp("us"))), ("flat", pa.timestamp("us", tz="UTC"))]))
 
 
 @pytest.mark.parametrize("rows", [1, 0], ids=["rows", "zero_rows"])
 def test_transform_other_fw_to_fw_rejects_nested_zones_jvm_free(rows: int) -> None:
-    import pyarrow as pa
-
     values = [[datetime(2021, 1, 1, 1, 30)]][:rows]
     table = pa.table({"n": pa.array(values, type=pa.list_(pa.timestamp("us", tz="UTC")))})
     with pytest.raises(ValueError, match="'n'"):

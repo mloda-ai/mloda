@@ -50,6 +50,15 @@ def _is_tz_leaf(logical_type: Any) -> bool:
     return is_tz_aware_type(logical_type)
 
 
+def _has_fixed_list_zone(arrow_type: Any, in_fixed: bool = False) -> bool:
+    """True if a tz timestamp sits below a fixed-size list, at any depth within lists."""
+    if pa.types.is_fixed_size_list(arrow_type):
+        return _has_fixed_list_zone(arrow_type.value_type, True)
+    if pa.types.is_list(arrow_type) or pa.types.is_large_list(arrow_type):
+        return _has_fixed_list_zone(arrow_type.value_type, in_fixed)
+    return in_fixed and pa.types.is_timestamp(arrow_type) and bool(arrow_type.tz)
+
+
 def _leaf_zone(arrow_type: Any) -> str | None:
     """Zone of a tz timestamp or of the tz timestamp leaf of nested variable-size lists."""
     while pa.types.is_list(arrow_type) or pa.types.is_large_list(arrow_type):
@@ -309,6 +318,11 @@ class DuckdbRelation(SqlBaseRelation):
     @classmethod
     def from_arrow(cls, connection: duckdb.DuckDBPyConnection, arrow_table: pa.Table) -> "DuckdbRelation":
         ensure_distinct_identifiers(arrow_table.column_names, "from_arrow")
+        for f in arrow_table.schema:
+            if _has_fixed_list_zone(f.type):
+                raise ValueError(
+                    f"Column {f.name!r} is a fixed-size list of aware datetimes; DuckDB cannot keep its zone."
+                )
         relation = connection.from_arrow(arrow_table)
         zones = {f.name: z for f in arrow_table.schema if (z := _leaf_zone(f.type))}
         return cls(connection, relation, zones)

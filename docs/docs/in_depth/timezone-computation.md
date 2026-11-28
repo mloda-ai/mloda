@@ -142,10 +142,11 @@ without a recorded zone is reported as aware against naive.
 mloda's Arrow-based builders, Polars and Spark raise a `ValueError` naming the column and zones when a column
 mixes zones or has a zone with no readable name. They also raise, naming the column, when a column mixes
 naive and aware datetimes (in a datetime column, `None`, `pd.NaT` and NumPy `NaT` count as missing, not naive).
-In the Arrow-based builders and Polars, list columns and struct fields follow the same rules, with the zone decided
-per field, and gaps count as missing at any list depth and in struct fields. DuckDB keeps the zone of list columns
-(a struct field, also inside a list, reads back in UTC). Spark raises, naming the column, for aware datetimes in
-nested lists, on the dict and the Arrow entry.
+In the Arrow-based builders, Polars and DuckDB, list columns follow the same rules, and gaps count as missing at any
+list depth and in struct fields. In the Arrow-based builders and Polars, struct fields follow the same rules too,
+with the zone decided per field. On DuckDB a struct field (also inside a list) reads back in UTC, `df()` returns list
+columns without their zone, and a fixed-size list of aware datetimes raises naming the column. Spark raises, naming
+the column, for aware datetimes in list or struct columns, on the dict and the Arrow entry.
 
 Polars keeps a whole-hour fixed offset as an `Etc/GMT-N` zone (`+05:00` becomes `Etc/GMT-5`) and raises for
 a sub-hour one such as `+05:30`, naming the column, the field (for struct fields) and the zone.

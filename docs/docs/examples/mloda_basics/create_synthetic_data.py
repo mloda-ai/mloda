@@ -165,4 +165,7 @@ def create_ml_lifecylce_data() -> None:
 
 
 if __name__ == "__main__":
+    from mloda.user import PluginLoader
+
+    PluginLoader.all()
     create_ml_lifecylce_data()

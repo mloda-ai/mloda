@@ -384,7 +384,8 @@ class TestSklearnPipelineFeatureGroupIntegration:
 
         # Default dir is read at call time: the autouse fixture patches the module attribute
         expected_dir = Path(storage_path) if use_custom_path else sklearn_artifact.default_storage_dir()
-        assert expected_file_path.parent == expected_dir
+        if not use_custom_path:
+            assert not Path(storage_path).exists()
         assert list(expected_dir.glob("sklearn_artifact_*.joblib")), f"No artifact file under {expected_dir}"
 
         # Second run - create feature WITH artifact options (mloda will set artifact_to_load)

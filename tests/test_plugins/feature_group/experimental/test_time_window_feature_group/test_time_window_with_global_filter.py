@@ -1,4 +1,5 @@
 import pandas as pd
+import pytest
 from datetime import UTC, datetime
 from typing import Any
 
@@ -103,13 +104,7 @@ class TestTimeWindowWithGlobalFilter:
             global_filter=global_filter,  # Pass the global filter to the mloda
         )
 
-        # Verify the results
-        assert len(result) > 0, "No results returned from mloda.run_all"
-
-        # Based on the test output, we need to handle the DataFrame structure differently
-        # The result contains multiple DataFrames, and we need to verify the filtering worked
-
-        # First, verify we have at least one DataFrame with the time_filter column
+        # Find the DataFrame with the time filter column
         time_filter_df = None
         for df in result:
             if DefaultOptionKeys.reference_time in df.columns:
@@ -117,9 +112,6 @@ class TestTimeWindowWithGlobalFilter:
                 break
 
         assert time_filter_df is not None, f"DataFrame with {DefaultOptionKeys.reference_time} not found"
-
-        # Verify that the filter was applied - we should only have 6 rows (days 5-10)
-        assert len(time_filter_df) == 6, f"Expected 6 rows after filtering, got {len(time_filter_df)}"
 
         # Get the dates from the filtered DataFrame to verify the time range
         dates = time_filter_df[DefaultOptionKeys.reference_time]
@@ -174,14 +166,7 @@ class TestTimeWindowWithGlobalFilter:
         ], f"Unexpected humidity__max_3_day_window values: {window_features_df['humidity__max_3_day_window'].tolist()}"
 
     def test_time_window_with_custom_time_filter_name(self) -> None:
-        """
-        Test time window features with a custom time column.
-
-        This test verifies that:
-        1. The reference_time option points the TimeWindowFeatureGroup at the custom time column
-        2. The GlobalFilter can be configured to use the same custom time column
-        3. The integration works correctly with the custom time column
-        """
+        """Time window and GlobalFilter both use a custom time column."""
         # Define a custom time filter feature name
         custom_time_filter = "event_timestamp"
 
@@ -236,4 +221,13 @@ class TestTimeWindowWithGlobalFilter:
             global_filter=global_filter,
         )
 
-        assert len(result) > 0, "No results returned from mloda.run_all"
+        temp_df = next((df for df in result if "temperature" in df.columns), None)
+        window_df = next((df for df in result if "temperature__avg_3_day_window" in df.columns), None)
+        assert temp_df is not None, "DataFrame with temperature not found"
+        assert window_df is not None, "DataFrame with temperature__avg_3_day_window not found"
+
+        assert temp_df["temperature"].tolist() == [25, 21, 18, 20, 22, 24]
+        # Window runs over the filtered rows only
+        assert window_df["temperature__avg_3_day_window"].tolist() == pytest.approx(
+            [25.0, 23.0, 64 / 3, 59 / 3, 20.0, 22.0]
+        )

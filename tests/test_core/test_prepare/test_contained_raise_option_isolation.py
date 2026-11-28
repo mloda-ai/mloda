@@ -26,7 +26,6 @@ SIDE_EFFECT_VALUE = "written_by_the_raising_candidate_845r"
 LINKED_KEY = "linked_reader_845r"
 LINKED_VALUE = "written_by_the_matching_candidate_845r"
 RAISE_MESSAGE = "boom_845r_matcher_raised_after_writing"
-RAISING_CLASS_NAME = "MutatingRaiseFG845r"
 CLEAN_CLASS_NAME = "CleanNameOwnerFG845r"
 LINKING_CLASS_NAME = "MutatingMatchFG845r"
 

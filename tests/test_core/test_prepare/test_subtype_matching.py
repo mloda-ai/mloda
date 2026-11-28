@@ -19,7 +19,6 @@ from tests.test_core.test_prepare.identify_seam import identify_winner
 
 
 MATCH_KEY = "subdeclm_window_function"
-MATCH_WINDOW_UNIVERSE = frozenset({"median", "sum", "lag", "ntile"})
 MATCH_BETA_SUPPORTED = frozenset({"sum", "lag"})
 MATCH_PLAIN_FEATURE = "subdeclm_plain_feature"
 COMPILED_KEY = "subdeclmc_window_function"

@@ -13,7 +13,6 @@ from typing import Any, ClassVar
 
 import pyarrow as pa
 
-from mloda.core.abstract_plugins.components.data_access_collection import DataAccessCollection
 from mloda.core.abstract_plugins.implementation import Implementation
 from mloda.provider import ReadFileFG, SourceMatch
 from mloda_plugins.compute_framework.base_implementations.pyarrow.table import PyArrowTable
@@ -98,7 +97,3 @@ class ToyFilePythonDict(Implementation[ToyFileFormatFG]):
     @classmethod
     def calculate(cls, group: Any, data: SourceMatch, features: Any, framework: Any) -> dict[str, list[Any]]:
         return read_toy_file(data.access, tuple(sorted(features.get_all_names())))
-
-
-def toy_file_dac(path: str | Path, handle: str = "toyfmt_handle") -> DataAccessCollection:
-    return DataAccessCollection(files={handle: str(path)})

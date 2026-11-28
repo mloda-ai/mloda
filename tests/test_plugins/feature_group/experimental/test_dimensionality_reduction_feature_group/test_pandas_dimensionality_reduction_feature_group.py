@@ -210,19 +210,6 @@ class TestPandasDimensionalityReduction:
         assert "feature0,feature1,feature2__pca_2d~dim1" in result.columns
         assert "feature0,feature1,feature2__pca_2d~dim2" in result.columns
 
-    # def test_calculate_feature_tsne(self, sample_data: pd.DataFrame) -> None:
-    #    """Test the calculate_feature method with t-SNE."""
-    # Create a feature set (use a small subset for t-SNE to speed up the test)
-    #    small_sample = sample_data.iloc[:20].copy()
-    #    feature_set = FeatureSet()
-    #    feature_set.add(Feature("feature0,feature1,feature2__tsne_2d"))
-
-    # Calculate the feature
-
-    #    # Check that the result has the expected columns
-    #    assert "feature0,feature1,feature2__tsne_2d~dim1" in result.columns
-    #    assert "feature0,feature1,feature2__tsne_2d~dim2" in result.columns
-
     def test_calculate_feature_multiple(self, sample_data: pd.DataFrame) -> None:
         """Test the calculate_feature method with multiple dimensionality reduction features."""
         # Create a feature set (use a small subset to speed up the test)

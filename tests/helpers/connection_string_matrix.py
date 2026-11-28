@@ -43,14 +43,14 @@ TRAILINGS = {
 }
 HOST_STOPS = ["!", "{", "}", ",", "|", "*", "+", "$", "^", "("]
 
-# Combinations left out of the product, each with the reason.
-EXCLUSIONS = {
-    "unquoted multi-word values": "indistinguishable from prose after the secret",
-    "quote-wrapped value in a dict repr or json item with a matching quote": "the wrapper quote ends the value early",
-    "quoted-free-text wrapper around a case containing a quote": "the wrapper quote ends the value early",
-}
 
-
+# Combinations left out of the product:
+# - quote-wrapped value in a dict repr or json item with a matching quote (the wrapper quote ends the
+#   value early): handled by `_excluded`.
+# - unquoted multi-word values other than the Bearer scheme (indistinguishable from prose after the
+#   secret): absent from VALUES.
+# - quoted free-text wrappers around a case containing a quote (the wrapper quote ends the value
+#   early): absent from TRAILINGS.
 def _excluded(trailing: str, value: str) -> bool:
     quoted = value[0] in "'\""
     wrapper_quote = TRAILINGS[trailing][0][-1:]

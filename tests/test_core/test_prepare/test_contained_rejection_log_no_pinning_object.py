@@ -129,7 +129,6 @@ CRLOG2_KEY = "crlog_rejected_key_creds"
 CRLOG2_VALUE = f"http://u:{_LEAK_MARKER}@h"
 CRLOG2_FEATURE = "source__rejected_crlog_creds"
 CRLOG2_PATTERN = r".*__rejected_crlog_creds$"
-CRLOG2_CLASS_NAME = "RejectingValueFGCrlogCreds"
 
 
 def _crlog2_validator_raises(value: Any) -> bool:

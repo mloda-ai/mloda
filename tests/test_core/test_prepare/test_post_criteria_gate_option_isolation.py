@@ -32,7 +32,6 @@ LEAK_KEY = "leaked_option_os061"
 LEAK_VALUE = "written_by_the_domain_rejected_candidate_os061"
 REQUESTED_DOMAIN = "requested_domain_os061"
 WRONG_DOMAIN = "wrong_domain_os061"
-REJECTED_CLASS_NAME = "DomainRejectedMatchFG_os061"
 WINNER_CLASS_NAME = "DomainMatchingFG_os061"
 
 T = TypeVar("T")

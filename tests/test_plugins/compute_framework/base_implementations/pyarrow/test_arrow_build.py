@@ -145,6 +145,8 @@ class TestArrowBuild:
                 pa.struct([("stamp", pa.timestamp("us", tz="Asia/Tokyo"))]),
                 True,
             ),
+            ([[(1, NOON_NY)], [(2, LATER_NY)]], pa.map_(pa.int64(), _NY_TYPE), True),
+            ([[(1, NOON_NY), (2, pd.NaT)]], pa.map_(pa.int64(), _NY_TYPE), True),
         ],
         ids=[
             "none_gap",
@@ -165,12 +167,18 @@ class TestArrowBuild:
             "struct_of_list",
             "struct_in_struct",
             "struct_typed_mixed_zones",
+            "map_tuple_pairs",
+            "map_tuple_pairs_nat",
         ],
     )
     def test_nested_array_keeps_instants_and_zone(self, values: Any, want_type: pa.DataType, explicit: bool) -> None:
         arr = _builders().arrow_array(values, type=want_type) if explicit else _builders().arrow_array(values)
         assert arr.type == want_type
         assert _utc_nested(arr.to_pylist()) == _utc_nested(values)
+
+    def test_map_dict_cells_keep_instants(self) -> None:
+        arr = _builders().arrow_array([{1: NOON_NY}, {2: LATER_NY}], type=pa.map_(pa.int64(), _NY_TYPE))
+        assert _utc_nested(arr.to_pylist()) == _utc_nested([[(1, NOON_NY)], [(2, LATER_NY)]])
 
     def test_struct_missing_key_reads_back_as_null(self) -> None:
         arr = _builders().arrow_array([{"stamp": NOON_NY, "n": 1}, {"n": 2}])
@@ -207,8 +215,18 @@ class TestArrowBuild:
                 pa.struct([("first", pa.timestamp("us", tz="UTC")), ("stamp", pa.timestamp("us", tz="UTC"))]),
                 "field 'stamp'",
             ),
+            (
+                [[(1, _NAIVE)], [(2, _UTC_NOON)]],
+                pa.map_(pa.int64(), pa.timestamp("us", tz="UTC")),
+                "field 'value'",
+            ),
+            (
+                [{1: _UTC_NOON}, {2: _NAIVE}],
+                pa.map_(pa.int64(), pa.timestamp("us", tz="UTC")),
+                "field 'value'",
+            ),
         ],
-        ids=["flat", "nested", "struct", "struct_aware_sibling_first"],
+        ids=["flat", "nested", "struct", "struct_aware_sibling_first", "map_tuple_pairs", "map_dict_cells"],
     )
     def test_explicit_type_rejects_naive_aware_mix(
         self, values: list[Any], target: pa.DataType, field: str | None
@@ -329,6 +347,11 @@ class TestArrowBuildUnchanged:
                 [{1: _NAIVE}, {2: None}],
                 [pa.map_(pa.int64(), pa.timestamp("us"))],
             ),
+            (
+                [[(1, _NAIVE), (2, pd.NaT)]],
+                [[(1, _NAIVE), (2, None)]],
+                [pa.map_(pa.int64(), pa.timestamp("us"))],
+            ),
         ],
         ids=[
             "naive_nat",
@@ -349,6 +372,7 @@ class TestArrowBuildUnchanged:
             "list_in_struct_nat",
             "struct_in_list_nat",
             "map_int_keys",
+            "map_tuple_pairs",
         ],
     )
     def test_nat_list_matches_none_substituted(
@@ -665,6 +689,48 @@ class TestEntryPointsKeepNonUtcInstants:
         assert field_type.tz == "America/New_York"
         assert _utc(table.column("t").to_pylist()) == [NOON_NY.astimezone(UTC), None]
 
+    @pytest.mark.parametrize("shape", ["struct", "list_of_struct", "struct_of_list", "struct_in_struct"])
+    @pytest.mark.parametrize("build", _NESTED_ENTRY_POINTS, ids=lambda f: f.__name__.lstrip("_"))
+    def test_dict_build_struct_keeps_instants_and_zone_per_field(
+        self, build: Callable[[dict[str, list[Any]]], Any], shape: str
+    ) -> None:
+        plus5 = timezone(timedelta(hours=5))
+        ny, off = NOON_NY, LATER_NY.astimezone(plus5)
+
+        def row(stamp: Any, at: Any) -> dict[str, Any]:
+            return {"ny": stamp, "off": at, "n": 1}
+
+        rows = [row(ny, off), row(pd.NaT, None)]
+        want_rows = [row(ny, off), row(None, None)]
+        cells: dict[str, Callable[[list[Any]], list[Any]]] = {
+            "struct": lambda r: [r[0], r[1]],
+            "list_of_struct": lambda r: [r, None],
+            "struct_of_list": lambda r: [{k: [r[0][k], r[1][k]] for k in r[0]}, None],
+            "struct_in_struct": lambda r: [{"s": r[0]}, {"s": r[1]}],
+        }
+        values = cells[shape](rows)
+        want = cells[shape](want_rows)
+        table = _arrow_of(build({"t": values}))
+        got = table.column("t").to_pylist()
+        assert _utc_nested(got) == _utc_nested(want)
+        if "duckdb" in build.__name__:
+            return
+        field_type = table.schema.field("t").type
+        while not pa.types.is_struct(field_type):
+            field_type = field_type.value_type
+        if shape == "struct_in_struct":
+            field_type = field_type.field("s").type
+        names = {f.name: f.type for f in field_type}
+        ny_type = names["ny"].value_type if shape == "struct_of_list" else names["ny"]
+        assert ny_type.tz == "America/New_York"
+        first = got[0]
+        if shape == "list_of_struct":
+            first = first[0]
+        if shape == "struct_in_struct":
+            first = first["s"]
+        off_value = first["off"][0] if shape == "struct_of_list" else first["off"]
+        assert off_value.utcoffset() == off.utcoffset()
+
     @pytest.mark.parametrize("hours", [5, -3], ids=["plus_05", "minus_03"])
     @pytest.mark.parametrize("build", _ENTRY_POINTS, ids=lambda f: f.__name__.lstrip("_"))
     def test_dict_build_keeps_whole_hour_offset(self, build: Callable[[dict[str, list[Any]]], Any], hours: int) -> None:
@@ -753,18 +819,31 @@ def test_dict_build_nested_nat_matches_none(
 
 
 class TestEntryPointsRejectUnnameableZones:
-    @pytest.mark.parametrize("shape", ["cell", "rows"])
+    @pytest.mark.parametrize(
+        "shape", ["cell", "rows", "struct", "list_of_struct", "struct_of_list", "struct_in_struct"]
+    )
     @pytest.mark.parametrize("kind", ["mixed", "keyless", "custom", "aware_naive", "naive_aware"])
     @pytest.mark.parametrize("build", _NESTED_ENTRY_POINTS, ids=lambda f: f.__name__.lstrip("_"))
     def test_nested_dict_build_raises_naming_column_and_zone(
         self, build: Callable[[dict[str, list[Any]]], Any], kind: str, shape: str
     ) -> None:
-        values, texts = bad_zone_values(kind)
-        nested = [values, None] if shape == "cell" else [[v] for v in values]
+        (v0, v1), texts = bad_zone_values(kind)
+        shapes: dict[str, list[Any]] = {
+            "cell": [[v0, v1], None],
+            "rows": [[v0], [v1]],
+            "struct": [{"stamp": v0}, {"stamp": v1}],
+            "list_of_struct": [[{"stamp": v0}, {"stamp": v1}], None],
+            "struct_of_list": [{"stamp": [v0, v1]}, None],
+            "struct_in_struct": [{"s": {"stamp": v0}}, {"s": {"stamp": v1}}],
+        }
+        nested = shapes[shape]
         with pytest.raises(ValueError) as error:
             build({"zoned": nested})
+        message = str(error.value)
         for text in ["zoned", *texts]:
-            assert text in str(error.value)
+            assert text in message
+        if shape in {"struct", "list_of_struct", "struct_of_list", "struct_in_struct"}:
+            assert ("field 's.stamp'" if shape == "struct_in_struct" else "field 'stamp'") in message.lower()
 
     @pytest.mark.parametrize("kind", ["mixed", "keyless", "custom", "aware_naive", "naive_aware"])
     @pytest.mark.parametrize("build", _ENTRY_POINTS, ids=lambda f: f.__name__.lstrip("_"))
@@ -778,15 +857,24 @@ class TestEntryPointsRejectUnnameableZones:
             assert text in str(error.value)
 
     @pytest.mark.parametrize("build", _POLARS_ENTRY_POINTS, ids=lambda f: f.__name__.lstrip("_"))
-    @pytest.mark.parametrize("nested", [False, True], ids=["flat", "nested"])
+    @pytest.mark.parametrize("shape", ["flat", "nested", "struct", "list_of_struct", "struct_of_list"])
     def test_polars_rejects_sub_hour_offset_naming_column_and_zone(
-        self, build: Callable[[dict[str, list[Any]]], Any], nested: bool
+        self, build: Callable[[dict[str, list[Any]]], Any], shape: str
     ) -> None:
-        values: list[Any] = [NOON_NY.astimezone(KOLKATA), LATER_NY.astimezone(KOLKATA)]
+        v0, v1 = NOON_NY.astimezone(KOLKATA), LATER_NY.astimezone(KOLKATA)
+        shapes: dict[str, list[Any]] = {
+            "flat": [v0, v1],
+            "nested": [[v0, v1], None],
+            "struct": [{"a": v0}, {"a": v1}],
+            "list_of_struct": [[{"a": v0}, {"a": v1}], None],
+            "struct_of_list": [{"a": [v0, v1]}, None],
+        }
+        values = shapes[shape]
         with pytest.raises(ValueError) as error:
-            build({"zoned": [values, None] if nested else values})
-        for text in ["zoned", "+05:30"]:
-            assert text in str(error.value)
+            build({"zoned": values})
+        message = str(error.value)
+        for text in ["zoned", "+05:30", *([] if shape in {"flat", "nested"} else ["field 'a'"])]:
+            assert text in message
 
 
 def _ny_column(values: list[datetime | None]) -> pa.Array:

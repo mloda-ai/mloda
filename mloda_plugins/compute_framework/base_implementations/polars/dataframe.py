@@ -13,9 +13,9 @@ from mloda_plugins.compute_framework.base_implementations.polars.polars_filter_e
 from mloda_plugins.compute_framework.base_implementations.polars.polars_mask_engine import PolarsMaskEngine
 from mloda_plugins.compute_framework.base_implementations.pyarrow.arrow_build import (
     aware_zone,
+    datetime_fields,
     has_gap,
     is_gap,
-    nested_leaves,
     null_gaps,
     utc_copy,
 )
@@ -37,11 +37,15 @@ def _polars_zone(zone: str) -> str:
     return zone
 
 
-def _with_polars_zone(dtype: Any, zone: str) -> Any:
-    """The nested dtype with its Datetime leaf in the zone."""
+def _with_polars_zone(dtype: Any, zones: dict[tuple[Any, ...], str], path: tuple[Any, ...] = ()) -> Any:
+    """The nested dtype with the Datetime leaves at the given struct-field paths in their zones."""
     if isinstance(dtype, pl.List):
-        return pl.List(_with_polars_zone(dtype.inner, zone))
-    return pl.Datetime(dtype.time_unit, zone) if isinstance(dtype, pl.Datetime) else dtype
+        return pl.List(_with_polars_zone(dtype.inner, zones, path))
+    if isinstance(dtype, pl.Struct):
+        return pl.Struct([pl.Field(f.name, _with_polars_zone(f.dtype, zones, (*path, f.name))) for f in dtype.fields])
+    if isinstance(dtype, pl.Datetime) and path in zones:
+        return pl.Datetime(dtype.time_unit, zones[path])
+    return dtype
 
 
 _POLARS_EXACT: dict[Any, DataType] = (
@@ -129,12 +133,17 @@ class PolarsDataFrame(ComputeFramework):
         series = {}
         for name, values in columns.items():
             if isinstance(values, (list, tuple)):
-                leaves = nested_leaves(values)
-                nested_zone = None if leaves is None else aware_zone(leaves, name)
-                if nested_zone is not None:
-                    reject_sub_hour_zone(name, nested_zone)
+                first = next((v for v in values if not is_gap(v)), None)
+                zones = {}
+                if isinstance(first, (list, tuple, dict)):
+                    for path, (field, group) in datetime_fields(values).items():
+                        zone = aware_zone(group, name, field)
+                        if zone is not None:
+                            reject_sub_hour_zone(name, zone, field=field)
+                            zones[path] = _polars_zone(zone)
+                if zones:
                     nested = pl.Series(name, utc_copy(values))
-                    series[name] = nested.cast(_with_polars_zone(nested.dtype, _polars_zone(nested_zone)))
+                    series[name] = nested.cast(_with_polars_zone(nested.dtype, zones))
                     continue
                 zone = aware_zone(values, name)
                 if zone is not None:

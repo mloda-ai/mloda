@@ -147,6 +147,7 @@ class TestArrowBuild:
             ),
             ([[(1, NOON_NY)], [(2, LATER_NY)]], pa.map_(pa.int64(), _NY_TYPE), True),
             ([[(1, NOON_NY), (2, pd.NaT)]], pa.map_(pa.int64(), _NY_TYPE), True),
+            ([[[(1, NOON_NY), (2, pd.NaT)]], None], pa.large_list(pa.map_(pa.int64(), _NY_TYPE)), True),
         ],
         ids=[
             "none_gap",
@@ -169,6 +170,7 @@ class TestArrowBuild:
             "struct_typed_mixed_zones",
             "map_tuple_pairs",
             "map_tuple_pairs_nat",
+            "large_list_of_map_tuple_pairs",
         ],
     )
     def test_nested_array_keeps_instants_and_zone(self, values: Any, want_type: pa.DataType, explicit: bool) -> None:
@@ -297,6 +299,7 @@ class TestArrowBuildUnchanged:
             [None, None],
             [{}, None],
             [{"a": 1}, {"b": "x"}],
+            [[1.5, 2.5], None],
         ],
         ids=[
             "naive",
@@ -308,6 +311,7 @@ class TestArrowBuildUnchanged:
             "all_none",
             "empty_dict",
             "dict_rows_union_keys",
+            "nested_floats",
         ],
     )
     @ENV_VALUES

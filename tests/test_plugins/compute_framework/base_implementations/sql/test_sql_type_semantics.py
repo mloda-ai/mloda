@@ -1,10 +1,7 @@
-"""Failing tests for the SQL-family column-semantics helper (epic #518, Phase 1).
+"""Tests for the SQL-family ``column_semantics_from_arrow`` helper.
 
-Defines the not-yet-implemented module-level function
-``column_semantics_from_arrow(arrow_type, value_sample=None)`` in
-``mloda_plugins.compute_framework.base_implementations.sql.sql_type_semantics``.
-This helper backs both duckdb and sqlite (which store datetimes as ISO TEXT).
-Expected to fail at import time (ModuleNotFoundError) until Green implements it.
+Covers timestamp/int/string Arrow types, optional value samples for ISO-TEXT datetime
+detection (including large_string), and timezone reporting for duckdb and sqlite.
 """
 
 import pytest

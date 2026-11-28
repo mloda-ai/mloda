@@ -1,15 +1,8 @@
-"""Failing tests for sqlite ISO-TEXT datetime value-inspection (epic #518, follow-up).
+"""Tests for sqlite ISO-TEXT datetime value inspection.
 
-sqlite stores datetimes as ISO-8601 TEXT, so schema-only introspection reports
-such columns as plain (non-temporal) strings. This lets a tz-aware-vs-tz-naive
-mismatch slip through the cross-engine comparison contract. The fix is for the
-sqlite filter/merge engines' ``_column_semantics`` to sample actual values from
-the relation and classify ISO-TEXT datetime columns as temporal with the correct
-timezone awareness.
-
-These tests build a ``SqliteRelation`` whose datetime column is stored as TEXT
-(ISO strings) and assert the classification. They fail until Green wires value
-inspection into ``_column_semantics``.
+Covers ``SqliteFilterEngine`` and ``SqliteMergeEngine`` sampling actual values so
+ISO-8601 datetime columns classify as temporal with correct tz awareness, while
+plain text columns stay non-temporal.
 """
 
 import logging

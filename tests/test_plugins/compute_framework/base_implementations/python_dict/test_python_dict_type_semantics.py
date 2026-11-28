@@ -1,9 +1,7 @@
-"""Failing tests for the python_dict column-semantics introspector (epic #518, Phase 1).
+"""Tests for the python_dict ``column_semantics`` introspector.
 
-Defines the not-yet-implemented module-level function ``column_semantics(rows, column)``
-in ``mloda_plugins.compute_framework.base_implementations.python_dict.python_dict_type_semantics``.
-Because python_dict carries no schema, the function inspects the first non-null value.
-Expected to fail at import time (ModuleNotFoundError) until Green implements it.
+Covers first-non-null value inference for datetime/numeric/string columns, ISO-8601
+string columns, and the reported timezone.
 """
 
 from datetime import UTC, datetime, timedelta, timezone

@@ -1,8 +1,6 @@
-"""Failing tests for the pyarrow column-semantics introspector (epic #518, Phase 1).
+"""Tests for the pyarrow ``column_semantics`` introspector.
 
-Defines the not-yet-implemented module-level function ``column_semantics(table, column)``
-in ``mloda_plugins.compute_framework.base_implementations.pyarrow.pyarrow_type_semantics``.
-Expected to fail at import time (ModuleNotFoundError) until Green implements it.
+Covers naive/aware timestamp, integer and string columns through ``ColumnSemantics``.
 """
 
 import pytest

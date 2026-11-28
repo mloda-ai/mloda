@@ -1,9 +1,7 @@
-"""Failing tests for the pandas column-semantics introspector (epic #518, Phase 1).
+"""Tests for the pandas ``column_semantics`` introspector.
 
-These tests define the behaviour of the not-yet-implemented module-level function
-``column_semantics(df, column)`` living in
-``mloda_plugins.compute_framework.base_implementations.pandas.pandas_type_semantics``.
-They are expected to fail at import time (ModuleNotFoundError) until Green implements it.
+Covers naive/aware datetime, numeric and string columns, ArrowDtype-backed columns,
+and timezone reporting through ``ColumnSemantics``.
 """
 
 import pytest

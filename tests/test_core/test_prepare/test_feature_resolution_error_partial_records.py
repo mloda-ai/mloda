@@ -1,17 +1,8 @@
-"""Failing tests for the diagnose refactor: FeatureResolutionError carries the partial resolution records.
+"""Tests for partial resolution records carried on ``FeatureResolutionError``.
 
-Contract under test (PR #836):
-  * ``PARTIAL_RECORDS_CAP`` is a module-level int constant (1000) in ``resolution_types``.
-  * ``FeatureResolutionError.__init__`` accepts ``partial_records: Sequence[ResolutionRecord] = ()`` and stores
-    it as a tuple truncated to the LAST ``PARTIAL_RECORDS_CAP`` entries; ``__reduce__`` round-trips it via pickle.
-  * The raising ``mloda.prepare`` path attaches the records resolved before the failure to the error, and
-    ``mloda.diagnose`` sources its failure projection records from that payload instead of a retained engine.
-  * ``SetupConfigurationError`` (a ValueError, not a FeatureResolutionError) replaces the plain ValueError for
-    setup-phase configuration errors, and the ``_defer_planning`` / ``auto_plan`` / ``Engine.plan`` hack is gone.
-
-All fixture feature-group names carry an ``_836pr`` suffix and root feature names a ``partial_records_`` prefix:
-test feature groups become global subclasses and a data creator group's name claim is registry-wide, so a shared
-name would leak into another module's candidate universe in the parallel suite.
+Covers the ``PARTIAL_RECORDS_CAP`` constant, the capped tail-only ``partial_records`` tuple,
+pickle round-trips, records attached by the raising ``prepare`` path, ``SetupConfigurationError``,
+diagnose's failure projection, and the removed planning hacks.
 """
 
 import inspect

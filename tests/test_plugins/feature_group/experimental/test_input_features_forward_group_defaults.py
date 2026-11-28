@@ -1,31 +1,9 @@
-"""
-Failing tests for the forward-by-default follow-up of issue #579.
+"""Tests that experimental ``input_features`` leave children at the default
+``forward_group`` None sentinel so the engine forwards options by default.
 
-The engine now forwards ALL consumer group options (except in_features) to input
-features whose forward_group is left at the unspecified None sentinel. Plugins
-therefore no longer need to stamp forward_group=True on their children, and they
-must not: stamping destroys the None sentinel and with it the distinction
-between "unspecified" and an explicit author directive.
-
-Spec under test:
-
-* every child returned from ``input_features`` must be left at the default None
-  sentinel (``forward_group is None``); the engine default does the forwarding
-* explicit user directives on config-declared children (an allowlist frozenset
-  or the False opt-out) are preserved, never overwritten
-* an out-of-range config-path in_features count raises the mixin's standard message
-
-Covered plugins:
-
-- ForecastingFeatureGroup (including its time_filter child)
-- GeoDistanceFeatureGroup
-- EncodingFeatureGroup (sklearn)
-- SklearnPipelineFeatureGroup (sklearn)
-- TimeWindowFeatureGroup (including its time_filter child)
-- SourceInputFeatureComposite (str sources and SourceTuple sources)
-
-The concrete Pandas subclasses are instantiated because the base classes are
-abstract; ``input_features`` itself is defined on the bases under test.
+Covers forecasting, geo-distance, sklearn encoding/pipeline, time-window and source
+input plugins, preserved explicit user directives, an end-to-end part request, and
+the standard config-path count error wording.
 """
 
 from __future__ import annotations

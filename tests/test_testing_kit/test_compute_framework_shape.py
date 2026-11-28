@@ -145,6 +145,37 @@ def make_filter_engine_instance_method() -> type[ComputeFramework]:
     return CfShapeInstanceFilter
 
 
+def make_divergence_records_not_a_tuple() -> type[ComputeFramework]:
+    class CfShapeRecordsList(ComputeFramework):
+        @classmethod
+        def divergence_records(cls) -> Any:
+            return []
+
+    return CfShapeRecordsList
+
+
+def make_divergence_record_wrong_source() -> type[ComputeFramework]:
+    from mloda.core.abstract_plugins.components.divergence import Divergence, DivergenceKind, DivergenceSource, stamped
+    from mloda.provider import Cause
+
+    class CfShapeRecordSource(ComputeFramework):
+        @classmethod
+        def divergence_records(cls) -> Any:
+            record = Divergence(kind=DivergenceKind.GAP, cause=Cause.BACKEND, name="nan_is_null", reason="r")
+            return (stamped(record, DivergenceSource.IMPLEMENTATION, cls.get_class_name()),)
+
+    return CfShapeRecordSource
+
+
+def make_divergence_records_raises() -> type[ComputeFramework]:
+    class CfShapeRecordsRaise(ComputeFramework):
+        @classmethod
+        def divergence_records(cls) -> Any:
+            raise ValueError("boom")
+
+    return CfShapeRecordsRaise
+
+
 def test_empty_framework_passes_with_no_aspects() -> None:
     cls = make_empty()
     result = check_compute_framework_shape(cls)
@@ -252,6 +283,9 @@ def test_serves_connection_requires_an_overridden_connection_matches() -> None:
         (make_constant_uuid, "construct:", "share"),
         (make_mask_engine_not_implemented, "mask_engine:", "None or"),
         (make_filter_engine_instance_method, "filter_engine:", "classmethod"),
+        (make_divergence_records_not_a_tuple, "divergence_records:", "CfShapeRecordsList"),
+        (make_divergence_record_wrong_source, "divergence_records:", "CfShapeRecordSource"),
+        (make_divergence_records_raises, "divergence_records: raised", "boom"),
     ],
 )
 def test_broken_framework_fails_only_its_check(make: Factory, prefix: str, message: str) -> None:

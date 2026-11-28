@@ -47,7 +47,7 @@ Sorted JSON with a `format` number (not in the content hash), the `requested_fea
 | `credential_handles` | Declared and bound handle names, sorted, `<unnamed>` for an auto handle, `<pointer>` for a credential not in the collection, both reserved so no handle can use them. | only when the step has any | no |
 | `runtime_parameters` | The runtime parameter keys the step declares, sorted. | only when the step declares any | no |
 | `contract_version` | The group's `CONTRACT_VERSION`. | only when set | yes |
-| `divergences` | The stamped, scrubbed records of the group and its serving implementation that apply, each with `source`, `framework`, `kind`, `cause`, `subtypes`, `outputs`, `reason`, `variant` and `docs`, sorted. | only when non-empty | no |
+| `divergences` | The stamped, scrubbed records of the group, its serving implementation and its compute framework that apply, each with `source`, `framework`, `kind`, `cause`, `subtypes`, `outputs`, `reason`, `variant`, `docs` and `name`, sorted. | only when non-empty | no |
 | `allowed_variants` | The rule variants the step's features allow, sorted. | only when non-empty | no |
 | `potential_nan_null_loss` | `true` when the step has a requested result conversion onto a framework that folds NaN into null. | only when true | no |
 
@@ -75,7 +75,7 @@ Sorted JSON with a `format` number (not in the content hash), the `requested_fea
 
 For `leaves_connection`, a step bound implicitly to the same handle as its parent counts as on that connection.
 
-An older lock of a plan whose records carry `feature_group_hash`, `credential_handles` or `divergences` fails once until rewritten; for `credential_handles` that includes a plan whose source binds a handle sorting before a declared one. `allowed_variants` came without a format bump, so existing locks stay valid. `potential_nan_null_loss` also came without one, but a lock of a plan with such a step fails `check_plan_lock` once; rewrite it with `write_plan_lock`. A `format` bump (now 9) makes a lock file written by an older mloda fail `check_plan_lock` until rewritten with `write_plan_lock`.
+An older lock of a plan whose records carry `feature_group_hash`, `credential_handles` or `divergences` fails once until rewritten; for `credential_handles` that includes a plan whose source binds a handle sorting before a declared one. `allowed_variants` came without a format bump, so existing locks stay valid. `potential_nan_null_loss` also came without one, but a lock of a plan with such a step fails `check_plan_lock` once; rewrite it with `write_plan_lock`. A `format` bump (now 10) makes a lock file written by an older mloda fail `check_plan_lock` until rewritten with `write_plan_lock`.
 
 When the only difference from the lock is a group's `contract_version`, `check_plan_lock` does not raise: it warns with `PlanLockContractVersionWarning` (from `mloda.steward`), naming each group with its locked and resolved version. A steward makes it fail with `warnings.filterwarnings("error", category=PlanLockContractVersionWarning)`.
 

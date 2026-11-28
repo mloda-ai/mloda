@@ -1578,6 +1578,16 @@ class TestSuccess:
             DivergenceSource.FEATURE_GROUP,
             None,
         )
+        framework = stamped(
+            Divergence(
+                kind=DivergenceKind.GAP,
+                cause=Cause.BACKEND,
+                name="nan_is_null",
+                reason="holds NaN as null",
+            ),
+            DivergenceSource.COMPUTE_FRAMEWORK,
+            "PandasDataFrame",
+        )
         step = PlanStep(
             step_kind="compute",
             feature_names=("a",),
@@ -1586,7 +1596,7 @@ class TestSuccess:
             source_feature_group=None,
             source_compute_framework=None,
             contract_version=3,
-            divergences=(implementation, group),
+            divergences=(framework, implementation, group),
             allowed_variants=("fast", "skip_nan"),
         )
 
@@ -1605,6 +1615,7 @@ class TestSuccess:
                 "reason": "variant reason",
                 "variant": "fast",
                 "docs": "https://example.org/x",
+                "name": None,
             },
             {
                 "source": "implementation",
@@ -1616,6 +1627,19 @@ class TestSuccess:
                 "reason": "skips NaN",
                 "variant": None,
                 "docs": None,
+                "name": None,
+            },
+            {
+                "source": "compute_framework",
+                "framework": "PandasDataFrame",
+                "kind": "gap",
+                "cause": "backend",
+                "subtypes": [],
+                "outputs": [],
+                "reason": "holds NaN as null",
+                "variant": None,
+                "docs": None,
+                "name": "nan_is_null",
             },
         ]
 

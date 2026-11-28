@@ -20,12 +20,14 @@ from mloda.core.abstract_plugins.components.divergence import (
 from mloda.core.abstract_plugins.components.feature_chainer.feature_chain_parser import ANY_OUTPUT_PART
 from mloda.core.abstract_plugins.components.feature import Feature
 from mloda.core.abstract_plugins.components.feature_set import FeatureSet
+from mloda.core.abstract_plugins.compute_framework import ComputeFramework
 from mloda.core.abstract_plugins.feature_group import FeatureGroup
 from mloda.core.abstract_plugins.implementation import Implementation
 from mloda.provider import Cause, OperationFeatureGroup, SubtypeDeclaration, property_spec
 from mloda.user import Options
 from mloda.user.pyarrow import PyArrowTable
 from mloda.user.python_dict import PythonDictFramework
+from mloda_plugins.compute_framework.base_implementations.pandas.dataframe import PandasDataFrame
 
 KEY = "divtest_kind"
 V = DivergenceKind.VALUE
@@ -75,6 +77,7 @@ class TestConstruction:
         assert record.outputs == frozenset()
         assert record.variant is None
         assert record.docs is None
+        assert record.name is None
         assert record.source is None
         assert record.framework is None
 
@@ -106,6 +109,8 @@ class TestConstruction:
             {"variant": 3, "kind": DivergenceKind.VARIANT},
             {"subtypes": {"sum": "skips NaN"}},
             {"outputs": {"a": "skips NaN"}},
+            {"name": 3},
+            {"name": b"nan_is_null"},
         ],
         ids=[
             "kind",
@@ -119,6 +124,8 @@ class TestConstruction:
             "variant",
             "mapping_subtypes",
             "mapping_outputs",
+            "int_name",
+            "bytes_name",
         ],
     )
     def test_wrong_types_raise_type_error(self, kwargs: dict[str, Any]) -> None:
@@ -153,6 +160,13 @@ class TestConstruction:
             {"kind": DivergenceKind.VARIANT, "variant": "x" * (MAX_REASON_LENGTH + 1)},
             {"outputs": ["*"]},
             {"outputs": ["*", "col1"]},
+            {"name": "has space"},
+            {"name": "Upper"},
+            {"name": "1leading_digit"},
+            {"name": "one\ntwo"},
+            {"name": "trailing\n"},
+            {"name": ""},
+            {"name": "x" * (MAX_REASON_LENGTH + 1)},
         ],
         ids=[
             "empty_subtype",
@@ -180,6 +194,13 @@ class TestConstruction:
             "variant_too_long",
             "any_output_part",
             "any_output_part_with_a_name",
+            "name_with_space",
+            "name_upper_case",
+            "name_leading_digit",
+            "name_newline",
+            "name_trailing_newline",
+            "name_empty",
+            "name_too_long",
         ],
     )
     def test_wrong_values_raise_value_error(self, kwargs: dict[str, Any]) -> None:
@@ -236,6 +257,15 @@ class TestConstruction:
     def test_a_name_of_exactly_the_limit_is_accepted(self, field: str) -> None:
         name = "x" * MAX_REASON_LENGTH
         assert getattr(_record(**{field: [name]}), field) == frozenset({name})
+
+    @pytest.mark.parametrize("name", ["nan_is_null", "a", "a1_b2", "x" * MAX_REASON_LENGTH])
+    def test_a_lower_snake_case_name_is_accepted(self, name: str) -> None:
+        assert _record(name=name).name == name
+
+    def test_the_name_is_part_of_equality(self) -> None:
+        assert _record(name="a") == _record(name="a")
+        assert _record(name="a") != _record(name="b")
+        assert _record(name="a") != _record()
 
     def test_not_implemented_needs_no_reason(self) -> None:
         assert _record(cause=Cause.NOT_IMPLEMENTED, reason="").reason == ""
@@ -303,6 +333,11 @@ class TestStamped:
         record = _record(subtypes={"sum"}, reason="r")
         copy = stamped(record, DivergenceSource.FEATURE_GROUP, "F")
         assert (copy.kind, copy.cause, copy.subtypes, copy.reason) == (V, B, frozenset({"sum"}), "r")
+
+    def test_stamped_keeps_the_name(self) -> None:
+        copy = stamped(_record(name="nan_is_null"), DivergenceSource.COMPUTE_FRAMEWORK, "F")
+        assert copy.name == "nan_is_null"
+        assert copy.source is DivergenceSource.COMPUTE_FRAMEWORK
 
 
 class TestStampedScrub:
@@ -667,13 +702,15 @@ class TestDivergencesFor:
 
 
 class TestStepDivergences:
-    """The step-level union of group and serving-implementation records over a FeatureSet."""
+    """The step-level union of group, serving-implementation and compute framework records over a FeatureSet."""
 
     @staticmethod
-    def _call(group: Any, impl: Any, features: Any) -> tuple[Divergence, ...]:
+    def _call(group: Any, impl: Any, features: Any, framework: Any = None) -> tuple[Divergence, ...]:
         from mloda.core.abstract_plugins.implementation import step_divergences
 
-        return tuple(step_divergences(group, impl, features))
+        if framework is None:
+            return tuple(step_divergences(group, impl, features))
+        return tuple(step_divergences(group, impl, features, compute_framework=framework))
 
     def test_group_and_implementation_records_are_joined(self) -> None:
         group = _make_group(DIVERGENCES=(_record(kind=DivergenceKind.TYPE, reason="floats"),))
@@ -729,6 +766,47 @@ class TestStepDivergences:
     def test_a_plain_group_without_records_yields_nothing(self) -> None:
         plain = type("DivTestPlainEmpty", (FeatureGroup,), {})
         assert self._call(plain, None, _feature_set(_feature("divtest_plain", None))) == ()
+        assert self._call(plain, None, _feature_set(_feature("divtest_plain", None)), PyArrowTable) == ()
+        (record,) = self._call(plain, None, _feature_set(_feature("divtest_plain", None)), PandasDataFrame)
+        assert (record.source, record.framework, record.name) == (
+            DivergenceSource.COMPUTE_FRAMEWORK,
+            "PandasDataFrame",
+            "nan_is_null",
+        )
+
+    def test_the_framework_record_sorts_after_group_and_implementation_records(self) -> None:
+        group = _make_group(DIVERGENCES=(_record(kind=DivergenceKind.TYPE, reason="floats"),))
+        impl = _make_impl(group, PandasDataFrame, divergences=(_record(subtypes={"sum"}),))
+
+        found = self._call(group, impl, _feature_set(_feature()), PandasDataFrame)
+
+        assert [r.source for r in found] == [
+            DivergenceSource.FEATURE_GROUP,
+            DivergenceSource.IMPLEMENTATION,
+            DivergenceSource.COMPUTE_FRAMEWORK,
+        ]
+
+    def test_the_framework_record_is_kept_when_every_group_record_is_for_another_subtype(self) -> None:
+        group = _make_group(DIVERGENCES=(_record(subtypes={"mean"}),))
+        features = _feature_set(_feature("divtest_a", "sum"), _feature("divtest_b", "sum"))
+
+        (record,) = self._call(group, None, features, PandasDataFrame)
+
+        assert (record.source, record.name) == (DivergenceSource.COMPUTE_FRAMEWORK, "nan_is_null")
+
+    def test_an_invalid_framework_record_raises_naming_the_framework(self) -> None:
+        class BadRecordFramework(ComputeFramework):
+            @staticmethod
+            def is_available() -> bool:
+                return False
+
+            @classmethod
+            def divergence_records(cls) -> tuple[Divergence, ...]:
+                return (_record(name="nan_is_null"),)
+
+        plain = type("DivTestPlainBad", (FeatureGroup,), {})
+        with pytest.raises(ValueError, match="BadRecordFramework"):
+            self._call(plain, None, _feature_set(_feature("divtest_plain", None)), BadRecordFramework)
 
     def test_duplicates_across_features_are_collapsed(self) -> None:
         group = _make_group(DIVERGENCES=(_record(reason="once"),))
@@ -767,3 +845,85 @@ class TestStepDivergences:
         assert divergence_order(stamped(variants[1], DivergenceSource.FEATURE_GROUP, None)) < divergence_order(
             stamped(variants[0], DivergenceSource.FEATURE_GROUP, None)
         )
+
+    def test_ties_on_everything_but_the_name_order_by_name(self) -> None:
+        from mloda.core.abstract_plugins.components.divergence import divergence_order
+
+        named = [_record(name=n, reason="same") for n in ("b", "a")]
+        group = _make_group(DIVERGENCES=(*named, _record(reason="same")))
+
+        found = self._call(group, None, _feature_set(_feature()))
+
+        assert [r.name for r in found] == [None, "a", "b"]
+        assert list(found) == sorted(found, key=divergence_order)
+
+
+class TestDivergenceDicts:
+    def test_every_record_carries_the_name_key(self) -> None:
+        from mloda.core.abstract_plugins.components.divergence import divergence_dicts
+
+        records = [
+            stamped(_record(name="nan_is_null"), DivergenceSource.COMPUTE_FRAMEWORK, "F"),
+            stamped(_record(), DivergenceSource.FEATURE_GROUP, None),
+        ]
+
+        dicts = divergence_dicts(records)
+
+        assert [d["name"] for d in dicts] == [None, "nan_is_null"]
+        assert all("name" in d for d in dicts)
+
+
+class TestFrameworkDivergenceProblems:
+    FRAMEWORK = "Fw"
+
+    @staticmethod
+    def _derived(**kwargs: Any) -> Divergence:
+        base: dict[str, Any] = {"kind": DivergenceKind.GAP, "name": "nan_is_null"}
+        return stamped(_record(**{**base, **kwargs}), DivergenceSource.COMPUTE_FRAMEWORK, "Fw")
+
+    def _problems(self, records: object) -> list[str]:
+        from mloda.core.abstract_plugins.components.divergence import framework_divergence_problems
+
+        return framework_divergence_problems(self.FRAMEWORK, records)
+
+    def test_the_derived_record_has_no_problems(self) -> None:
+        assert self._problems((self._derived(),)) == []
+        assert self._problems(()) == []
+
+    def _smuggled(self, field: str, value: Any) -> Divergence:
+        record = self._derived()
+        object.__setattr__(record, field, value)
+        return record
+
+    @pytest.mark.parametrize(
+        "make",
+        [
+            lambda self: stamped(_record(kind=DivergenceKind.GAP, name="n"), DivergenceSource.IMPLEMENTATION, "Fw"),
+            lambda self: stamped(
+                _record(kind=DivergenceKind.GAP, name="n"), DivergenceSource.COMPUTE_FRAMEWORK, "Other"
+            ),
+            lambda self: self._derived(kind=DivergenceKind.TYPE),
+            lambda self: self._derived(subtypes={"sum"}),
+            lambda self: self._derived(outputs={"a"}),
+            lambda self: self._smuggled("variant", "fast"),
+            lambda self: self._derived(name=None),
+            lambda self: self._derived(cause=Cause.ENVIRONMENT, reason="needs a setup"),
+        ],
+        ids=["wrong_source", "foreign_stamp", "not_gap", "subtypes", "outputs", "variant", "no_name", "not_backend"],
+    )
+    def test_each_violation_is_one_problem_naming_the_framework(self, make: Any) -> None:
+        problems = self._problems((make(self),))
+        assert len(problems) == 1
+        assert "Fw" in problems[0]
+
+    @pytest.mark.parametrize("records", [[], None, "x", 3, {"a": 1}], ids=["list", "none", "str", "int", "dict"])
+    def test_a_non_tuple_container_is_reported_without_raising(self, records: object) -> None:
+        problems = self._problems(records)
+        assert problems
+        assert all("Fw" in p for p in problems)
+
+    @pytest.mark.parametrize("entry", ["sum", None, 3, {"kind": V}])
+    def test_a_non_record_entry_is_reported_without_raising(self, entry: object) -> None:
+        problems = self._problems((entry,))
+        assert problems
+        assert all("Fw" in p for p in problems)

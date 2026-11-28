@@ -18,10 +18,11 @@ import pandas as pd
 import pyarrow as pa
 import pytest
 
-from mloda.provider import FeatureSet, DataCreatorFeatureGroup
+from mloda.provider import Cause, FeatureSet, DataCreatorFeatureGroup
 from mloda.user import DataAccessCollection, DataType, GlobalFilter, Index, Options, PluginCollector, mloda
 
 from mloda.core.abstract_plugins.components.feature import Feature
+from mloda.core.abstract_plugins.components.divergence import DivergenceKind, DivergenceSource
 from mloda.core.abstract_plugins.components.feature_name import FeatureName
 from mloda.core.abstract_plugins.components.framework_transformer.base_transformer import BaseTransformer
 from mloda.core.abstract_plugins.components.framework_transformer.cfw_transformer import ComputeFrameworkTransformer
@@ -306,9 +307,38 @@ def test_nan_is_null_per_shipped_framework(module: str, name: str, _requirement:
 
     assert framework.nan_is_null() is (name in {"PandasDataFrame", "SqliteFramework"})
 
+    records = framework.divergence_records()
+    if name not in {"PandasDataFrame", "SqliteFramework"}:
+        assert records == ()
+        return
+    (record,) = records
+    assert record.source is DivergenceSource.COMPUTE_FRAMEWORK
+    assert record.framework == name
+    assert record.kind is DivergenceKind.GAP
+    assert record.cause is Cause.BACKEND
+    assert record.name == "nan_is_null"
+    assert (record.subtypes, record.outputs, record.variant) == (frozenset(), frozenset(), None)
+    assert record.docs
+
 
 def test_nan_is_null_is_false_on_the_base_class() -> None:
     assert ComputeFramework.nan_is_null() is False
+    assert ComputeFramework.divergence_records() == ()
+
+
+def test_a_truthy_non_bool_nan_is_null_still_yields_the_record() -> None:
+    class TruthyNanFramework(ComputeFramework):
+        @staticmethod
+        def is_available() -> bool:
+            return False
+
+        @classmethod
+        def nan_is_null(cls) -> bool:
+            return 1  # type: ignore[return-value]
+
+    (record,) = TruthyNanFramework.divergence_records()
+    assert record.framework == "TruthyNanFramework"
+    assert record.name == "nan_is_null"
 
 
 def test_connection_requirement_members() -> None:

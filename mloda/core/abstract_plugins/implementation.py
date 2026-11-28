@@ -18,6 +18,7 @@ from mloda.core.abstract_plugins.components.divergence import (
     DivergenceSource,
     allowed_variants,
     divergence_order,
+    framework_divergence_problems,
     stamped,
     validate_divergences,
 )
@@ -207,17 +208,26 @@ class Implementation(ABC, Generic[G]):
 
 
 def step_divergences(
-    group: type[FeatureGroup], implementation: type[Implementation[Any]] | None, features: FeatureSet
+    group: type[FeatureGroup],
+    implementation: type[Implementation[Any]] | None,
+    features: FeatureSet,
+    compute_framework: type[ComputeFramework] | None = None,
 ) -> tuple[Divergence, ...]:
-    """Stamped group and implementation records applying to any feature of the set, GAP included, sorted."""
+    """Stamped group, implementation and compute framework records applying to the feature set, GAP included."""
+    framework_records: tuple[Divergence, ...] = ()
+    if compute_framework is not None:
+        name = compute_framework.get_class_name()
+        framework_records = compute_framework.divergence_records()
+        problems = framework_divergence_problems(name, framework_records)
+        if problems:
+            raise ValueError("; ".join(problems))
     records = group.divergence_records() + (implementation.divergence_records() if implementation else ())
-    if not records:
-        return ()
-    found: set[Divergence] = set()
-    for feature in features.features:
-        subtype = _canonical_subtype(group, str(feature.name), feature.options)
-        parts = feature.requested_parts if feature.parts_only else None
-        found.update(r for r in records if r.applies_to(subtype, parts))
+    found: set[Divergence] = set(framework_records)
+    if records:
+        for feature in features.features:
+            subtype = _canonical_subtype(group, str(feature.name), feature.options)
+            parts = feature.requested_parts if feature.parts_only else None
+            found.update(r for r in records if r.applies_to(subtype, parts))
     return tuple(sorted(found, key=divergence_order))
 
 

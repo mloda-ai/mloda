@@ -15,7 +15,7 @@ from mloda.core.abstract_plugins.components.divergence import divergence_dicts
 from mloda.core.api.plan_info import PlanStep
 from mloda.core.prepare.stable_text import stable_text
 
-PLAN_LOCK_FORMAT = 9
+PLAN_LOCK_FORMAT = 10
 
 
 class PlanLockContractVersionWarning(UserWarning):

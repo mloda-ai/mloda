@@ -6,14 +6,15 @@ A divergence record says where a feature group or one of its Implementations dif
 
 | Field | Meaning |
 | --- | --- |
-| `source` | `feature_group` or `implementation`, stamped by mloda. |
-| `framework` | The compute framework an Implementation record applies on, stamped by mloda; `None` for a group record. |
+| `source` | `feature_group`, `implementation` or `compute_framework`, stamped by mloda. |
+| `framework` | The compute framework an Implementation or compute framework record applies on, stamped by mloda; `None` for a group record. |
 | `kind` | `value`, `type`, `variant` (follows a named rule variant) or `gap` (a known shortfall that is shown but never ranks). |
 | `cause` | `not_implemented`, `backend`, `environment` or `other`. |
 | `reason` | One printable line; `describe()` returns `not implemented` for a reasonless `not_implemented` record, while the surfaces carry an empty reason. |
 | `subtypes` / `outputs` | The subtypes or output parts it covers; both empty means the whole plugin. |
 | `variant` | The rule variant name, on `variant` records only. |
 | `docs` | Further explanation, required for cause `other`. |
+| `name` | An optional lower snake case machine key, such as `nan_is_null`; `None` when unset. |
 
 Text fields are credential-scrubbed when stamped. A group may also declare `CONTRACT_VERSION`, an int of at least 1 naming the version of the reference contract it follows.
 
@@ -30,7 +31,7 @@ Text fields are credential-scrubbed when stamped. A group may also declare `CONT
 
 `PlanStep`, the plan lock, and the service and CLI step records also carry `potential_nan_null_loss` ([Frameworks that hold NaN as null](#frameworks-that-hold-nan-as-null)).
 
-A step lists the records of its group and its serving Implementation that apply, `gap` records included; `gap` records never rank an Implementation.
+A step lists the records of its group, its serving Implementation and its compute framework that apply, `gap` records included; `gap` records never rank an Implementation.
 
 ## Rule variants
 
@@ -44,9 +45,9 @@ When the group does not list the variant, the line ends `which MyOperationFG.VAR
 
 ## Frameworks that hold NaN as null
 
-`ComputeFramework.nan_is_null()` declares that a framework cannot tell NaN from null (Pandas and SQLite return `True`, every other shipped framework `False`). The plan marks `potential_nan_null_loss` on a transfer or a requested result conversion onto such a framework. A join step is never marked; the transform into its destination carries it. A source load is not marked either: a load is where the data is born, and the plan cannot tell whether the source held both values. The mark is advisory: nothing is rerouted and no `allow_variants` is needed.
+`ComputeFramework.nan_is_null()` declares that a framework cannot tell NaN from null (Pandas and SQLite return `True`, every other shipped framework `False`). The plan marks `potential_nan_null_loss` on a transfer or a requested result conversion onto such a framework. A join step is never marked; the transform into its destination carries it. A source load is not marked either: a load is where the data is born, and the plan cannot tell whether the source held both values. The declaration also puts a `gap` record named `nan_is_null` on every compute step the framework serves, source loads included. The mark and the record are advisory: nothing is rerouted and no `allow_variants` is needed.
 
-The declaration replaces the `nan_as_null` operation records that only restate it: NaN and null merging as partition or group keys, tying in `order_by`, or being treated as the same missing value in fill, offset and smoothing operations. Records for what an operation does with a missing value stay, such as skipping NaN in `sum` or not counting it in `count`. Until the registry retires the old records, the fact is stated twice.
+The declaration replaces the `nan_as_null` operation records that only restate it: NaN and null merging as partition or group keys, tying in `order_by`, or being treated as the same missing value in fill, offset and smoothing operations. Records for what an operation does with a missing value stay, such as skipping NaN in `sum` or not counting it in `count`.
 
 Known gap: Pandas is declared as folding NaN into null because mloda's transfers into it produce float64. A user-built nullable `Float64` frame moving to SQLite loses the distinction without a mark.
 

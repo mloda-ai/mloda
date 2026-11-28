@@ -119,7 +119,8 @@ class PlanStep:
 
     ``runtime_parameters``: the sorted runtime parameter keys a compute step declares, else (); excluded from equality.
 
-    ``divergences``: the stamped, scrubbed records of the group and its implementation that apply, else ().
+    ``divergences``: the stamped, scrubbed records of the group, its implementation and its compute framework that
+    apply, else ().
     ``contract_version``: the step's feature group CONTRACT_VERSION, else None.
     ``allowed_variants``: the sorted rule variants the step's features allow, else ().
 

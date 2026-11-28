@@ -18,6 +18,13 @@ from mloda.core.abstract_plugins.components.credential_access import (
 )
 from mloda.core.abstract_plugins.components.credential_handle import unset_credential_handle_options
 from mloda.core.abstract_plugins.components.data_types import DataType
+from mloda.core.abstract_plugins.components.divergence import (
+    Cause,
+    Divergence,
+    DivergenceKind,
+    DivergenceSource,
+    stamped,
+)
 from mloda.core.abstract_plugins.components.handle_option_names import CONNECTION_HANDLE_OPTION
 from mloda.core.abstract_plugins.components.framework_transformer.cfw_transformer import (
     ComputeFrameworkTransformer,
@@ -336,6 +343,20 @@ class ComputeFramework(ABC):
     def nan_is_null(cls) -> bool:
         """True when the framework holds NaN as null, so it cannot tell the two apart."""
         return False
+
+    @classmethod
+    def divergence_records(cls) -> tuple[Divergence, ...]:
+        """The stamped records this framework declares about how it holds data; today only NaN held as null."""
+        if not bool(cls.nan_is_null()):
+            return ()
+        record = Divergence(
+            kind=DivergenceKind.GAP,
+            cause=Cause.BACKEND,
+            name="nan_is_null",
+            reason="holds NaN as null: a float column that holds both reads them as one",
+            docs="https://mloda-ai.github.io/mloda/in_depth/divergence-records/#frameworks-that-hold-nan-as-null",
+        )
+        return (stamped(record, DivergenceSource.COMPUTE_FRAMEWORK, cls.get_class_name()),)
 
     @classmethod
     def filter_engine(cls) -> type[BaseFilterEngine]:
@@ -1247,7 +1268,6 @@ class ComputeFramework(ABC):
     def _build_hook_context(
         self, hook: ExtenderHook, feature_group: Any, features: Any, facts: _StepFacts | None = None
     ) -> HookContext:
-        from mloda.core.abstract_plugins.components.divergence import Divergence
         from mloda.core.abstract_plugins.components.feature_set import FeatureSet
         from mloda.core.abstract_plugins.components.input_data.source_feature_group import implementation_path
 

@@ -1,3 +1,4 @@
+import multiprocessing
 import os
 import sys
 from pathlib import Path
@@ -12,6 +13,7 @@ def test_leave_parent_working_directory_moves_out_of_cwd_and_absolutizes_sys_pat
 ) -> None:
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(os, "name", "nt")
+    monkeypatch.setattr(multiprocessing, "parent_process", lambda: object())
     monkeypatch.setattr(sys, "path", [".", ""])
     expected_path = [os.path.abspath("."), os.path.abspath("")]
 
@@ -21,9 +23,13 @@ def test_leave_parent_working_directory_moves_out_of_cwd_and_absolutizes_sys_pat
     assert sys.path == expected_path
 
 
-def test_leave_parent_working_directory_is_noop_off_windows(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize(("os_name", "parent"), [("posix", object()), ("nt", None)])
+def test_leave_parent_working_directory_is_noop_unless_windows_child(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, os_name: str, parent: object
+) -> None:
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(os, "name", "posix")
+    monkeypatch.setattr(os, "name", os_name)
+    monkeypatch.setattr(multiprocessing, "parent_process", lambda: parent)
     monkeypatch.setattr(sys, "path", [".", ""])
 
     leave_parent_working_directory()

@@ -104,8 +104,7 @@ class TestTimeWindowWithGlobalFilter:
             global_filter=global_filter,  # Pass the global filter to the mloda
         )
 
-        # Verify the results
-        # First, verify we have at least one DataFrame with the time_filter column
+        # Find the DataFrame with the time filter column
         time_filter_df = None
         for df in result:
             if DefaultOptionKeys.reference_time in df.columns:

@@ -893,8 +893,10 @@ def test_column_field_types_jvm_free(values: list[Any], expected: str, zone: str
         pytest.param([[date(2023, 3, 12)]], ["unsupported", "date"], id="date_leaf"),
         pytest.param([[np.float64(1.5)]], ["unsupported", "float64"], id="numpy_float_leaf"),
         pytest.param([{1: "a"}], ["non-str"], id="non_str_dict_key"),
-        pytest.param([[_NY_START.astimezone(_NY)]], ["aware"], id="aware_in_list"),
         pytest.param([{"a": 1}, {"a": "x"}], ["mixes", "field 'a'"], id="mixed_kinds_in_struct_key"),
+        pytest.param([[_NY_START.astimezone(_NY)]], ["nested"], id="aware_in_list"),
+        pytest.param([None, (_NY_START.astimezone(_NY),)], ["nested"], id="aware_in_tuple_leading_none"),
+        pytest.param([pd.NaT, [[_NY_START.astimezone(_NY)]]], ["nested"], id="aware_in_list_of_lists_leading_nat"),
     ],
 )
 def test_column_field_rejects_mixed_columns_naming_column_jvm_free(values: list[Any], words: list[str]) -> None:
@@ -905,3 +907,30 @@ def test_column_field_rejects_mixed_columns_naming_column_jvm_free(values: list[
         _column_field("n", values, framework._infer_spark_type)
     for text in ["'n'", *words]:
         assert text in str(error.value)
+
+
+@pytest.mark.parametrize("kind", ["list", "large_list", "fixed_size_list", "list_of_list"])
+def test_reject_nested_zones_names_column_jvm_free(kind: str) -> None:
+    import pyarrow as pa
+    from mloda_plugins.compute_framework.base_implementations.spark.spark_pyarrow_transformer import (
+        reject_nested_zones,
+    )
+
+    ts = pa.timestamp("us", tz="UTC")
+    types: dict[str, pa.DataType] = {
+        "list": pa.list_(ts),
+        "large_list": pa.large_list(ts),
+        "fixed_size_list": pa.list_(ts, 2),
+        "list_of_list": pa.list_(pa.list_(ts)),
+    }
+    with pytest.raises(ValueError, match="'n'"):
+        reject_nested_zones(pa.schema([("ok", pa.int64()), ("n", types[kind])]))
+
+
+def test_reject_nested_zones_passes_naive_lists_and_flat_zones_jvm_free() -> None:
+    import pyarrow as pa
+    from mloda_plugins.compute_framework.base_implementations.spark.spark_pyarrow_transformer import (
+        reject_nested_zones,
+    )
+
+    reject_nested_zones(pa.schema([("naive", pa.list_(pa.timestamp("us"))), ("flat", pa.timestamp("us", tz="UTC"))]))

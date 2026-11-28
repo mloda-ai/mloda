@@ -677,8 +677,7 @@ class TestEntryPointsKeepNonUtcInstants:
         field_type = table.schema.field("t").type
         assert pa.types.is_list(field_type) or pa.types.is_large_list(field_type)
         assert pa.types.is_timestamp(field_type.value_type)
-        if "duckdb" not in build.__name__:
-            assert field_type.value_type.tz == "America/New_York"
+        assert field_type.value_type.tz == "America/New_York"
         assert _utc_nested(table.column("t").to_pylist()) == _utc_nested(values)
 
     @pytest.mark.parametrize("hours", [5, -3], ids=["plus_05", "minus_03"])
@@ -690,9 +689,8 @@ class TestEntryPointsKeepNonUtcInstants:
         values: list[list[datetime | None]] = [[NOON_NY.astimezone(offset), None], [LATER_NY.astimezone(offset)]]
         got = _arrow_of(build({"t": values})).column("t").to_pylist()
         assert _utc_nested(got) == _utc_nested(values)
-        if "duckdb" not in build.__name__:
-            offsets = [[None if v is None else v.utcoffset() for v in row] for row in got]
-            assert offsets == [[None if v is None else v.utcoffset() for v in row] for row in values]
+        offsets = [[None if v is None else v.utcoffset() for v in row] for row in got]
+        assert offsets == [[None if v is None else v.utcoffset() for v in row] for row in values]
 
     @pytest.mark.parametrize("first", [NOON_NY, pd.Timestamp(NOON_NY)], ids=["datetime", "pd_timestamp"])
     @pytest.mark.parametrize("build", _ENTRY_POINTS, ids=lambda f: f.__name__.lstrip("_"))

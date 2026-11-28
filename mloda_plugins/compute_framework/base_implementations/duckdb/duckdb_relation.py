@@ -15,6 +15,7 @@ except ImportError:
     pa = None  # type: ignore[assignment, unused-ignore]
 
 from mloda_plugins.compute_framework.base_implementations.duckdb.duckdb_type_semantics import is_tz_aware_type
+from mloda_plugins.compute_framework.base_implementations.pyarrow.arrow_build import _with_zone
 from mloda_plugins.compute_framework.base_implementations.pyarrow.arrow_build import arrow_table as arrow_table_from
 from mloda_plugins.compute_framework.base_implementations.sql.sql_base_relation import SqlBaseRelation
 from mloda_plugins.compute_framework.base_implementations.sql.sql_utils import (
@@ -42,6 +43,20 @@ __all__ = [
 ]
 
 
+def _is_tz_leaf(logical_type: Any) -> bool:
+    """True if the DuckDB type is a tz timestamp, possibly inside lists."""
+    while getattr(logical_type, "id", None) == "list":
+        logical_type = logical_type.child
+    return is_tz_aware_type(logical_type)
+
+
+def _leaf_zone(arrow_type: Any) -> str | None:
+    """Zone of a tz timestamp or of the tz timestamp leaf of nested variable-size lists."""
+    while pa.types.is_list(arrow_type) or pa.types.is_large_list(arrow_type):
+        arrow_type = arrow_type.value_type
+    return arrow_type.tz if pa.types.is_timestamp(arrow_type) else None
+
+
 class DuckdbRelation(SqlBaseRelation):
     """Lazy wrapper around DuckDBPyRelation.
 
@@ -66,7 +81,7 @@ class DuckdbRelation(SqlBaseRelation):
         self._alias: str | None = None
         self._time_zones: dict[str, str] = {}
         if time_zones:
-            tz_aware = {c for c, t in zip(relation.columns, relation.dtypes) if is_tz_aware_type(t)}
+            tz_aware = {c for c, t in zip(relation.columns, relation.dtypes) if _is_tz_leaf(t)}
             self._time_zones = {c: z for c, z in time_zones.items() if c in tz_aware}
 
     def _derive(
@@ -88,7 +103,7 @@ class DuckdbRelation(SqlBaseRelation):
     def with_time_zone(self, column: str, zone: str) -> "DuckdbRelation":
         """Return a relation whose tz-aware ``column`` carries ``zone``."""
         self._require_columns(column)
-        if not is_tz_aware_type(self._relation.dtypes[self._relation.columns.index(column)]):
+        if not _is_tz_leaf(self._relation.dtypes[self._relation.columns.index(column)]):
             raise ValueError(f"Column {column!r} is not a time zone aware timestamp.")
         return self._derive(self._relation, {**self._time_zones, column: zone})
 
@@ -232,10 +247,8 @@ class DuckdbRelation(SqlBaseRelation):
         table = self._relation.arrow().read_all()
         for idx, field in enumerate(table.schema):
             zone = self._time_zones.get(field.name)
-            if zone is not None and pa.types.is_timestamp(field.type):
-                table = table.set_column(
-                    idx, field.name, table.column(idx).cast(pa.timestamp(field.type.unit, tz=zone))
-                )
+            if zone is not None:
+                table = table.set_column(idx, field.name, table.column(idx).cast(_with_zone(field.type, {(): zone})))
         return table
 
     def df(self) -> Any:
@@ -297,7 +310,7 @@ class DuckdbRelation(SqlBaseRelation):
     def from_arrow(cls, connection: duckdb.DuckDBPyConnection, arrow_table: pa.Table) -> "DuckdbRelation":
         ensure_distinct_identifiers(arrow_table.column_names, "from_arrow")
         relation = connection.from_arrow(arrow_table)
-        zones = {f.name: f.type.tz for f in arrow_table.schema if pa.types.is_timestamp(f.type) and f.type.tz}
+        zones = {f.name: z for f in arrow_table.schema if (z := _leaf_zone(f.type))}
         return cls(connection, relation, zones)
 
     @classmethod

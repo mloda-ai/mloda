@@ -104,8 +104,19 @@ def _cell(value: Any) -> Any:
     return None if is_gap(value) else value
 
 
+def _has_aware_in_list(value: Any) -> bool:
+    if isinstance(value, (list, tuple)):
+        return any(_has_aware_in_list(v) for v in value if not is_gap(v))
+    return isinstance(value, datetime) and value.tzinfo is not None
+
+
 def _column_field(name: str, values: Sequence[Any], infer: Callable[[Any], Any]) -> tuple[Any, str | None]:
     """Return the StructField and the zone (if aware) for a column."""
+    if any(isinstance(v, (list, tuple)) and _has_aware_in_list(v) for v in values if not is_gap(v)):
+        raise ValueError(
+            f"Column {name!r} holds aware datetimes in nested lists; "
+            "Spark keeps the zone of top-level timestamp columns only."
+        )
     zone = aware_zone(values, name)
     present = [v for v in values if not is_gap(v)]
     if zone is not None:

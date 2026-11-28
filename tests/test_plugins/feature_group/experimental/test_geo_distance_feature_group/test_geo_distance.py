@@ -22,7 +22,7 @@ from mloda_plugins.feature_group.experimental.geo_distance.pandas import PandasG
 class TestGeoDistanceFeatureGroup:
     """Test cases for the GeoDistanceFeatureGroup."""
 
-    def test_feature_name_parsing(self) -> None:
+    def test_extract_geo_distance_parameters_from_name(self) -> None:
         """Test parsing of feature names."""
         feature = Feature("point1&point2__haversine_distance")
         assert GeoDistanceFeatureGroup._extract_geo_distance_parameters(feature) == ("haversine", "point1", "point2")
@@ -37,6 +37,7 @@ class TestGeoDistanceFeatureGroup:
         assert not GeoDistanceFeatureGroup.match_feature_group_criteria("point1&point2__haversine_invalid", Options())
         assert not GeoDistanceFeatureGroup.match_feature_group_criteria("a&b__custom", Options())
         assert not GeoDistanceFeatureGroup.match_feature_group_criteria("invalid_feature_name", Options())
+        assert not GeoDistanceFeatureGroup.match_feature_group_criteria("point1__haversine_distance", Options())
 
     @pytest.mark.parametrize("in_features", [["p1", "p2"], ["b", "a"]])
     def test_declared_in_features_contradicting_the_name_aborts(self, in_features: list[str]) -> None:

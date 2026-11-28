@@ -69,12 +69,18 @@ class TestDimensionalityReductionFeatureGroup:
         assert rejection_window == {}
 
     @pytest.mark.parametrize(
-        "name", ["x__pca_2d", "s__mean_imputed__pca_2d", "a__b__c__pca_2d", "a,b__mean_imputed__pca_2d"]
+        ("name", "expected"),
+        [
+            ("x__pca_2d", ("pca", 2)),
+            ("s__mean_imputed__pca_2d", ("pca", 2)),
+            ("a__b__c__pca_2d", ("pca", 2)),
+            ("a,b__mean_imputed__pca_2d", ("pca", 2)),
+            ("product_features__tsne_3d", ("tsne", 3)),
+        ],
     )
-    def test_extract_dim_reduction_params_reads_the_named_captures(self, name: str) -> None:
+    def test_extract_dim_reduction_params_reads_the_named_captures(self, name: str, expected: tuple[str, int]) -> None:
         algorithm, dimension, _ = DimensionalityReductionFeatureGroup._extract_dim_reduction_params(Feature(name))
-        assert algorithm == "pca"
-        assert dimension == 2
+        assert (algorithm, dimension) == expected
         assert isinstance(dimension, int)
 
     @pytest.mark.parametrize(

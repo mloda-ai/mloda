@@ -110,6 +110,7 @@ def _no_user(
     monkeypatch: pytest.MonkeyPatch,
     getuser_error: type[Exception] = KeyError,
     login: type[OSError] | str = OSError,
+    fallback: bool = True,
 ) -> None:
     def getuser() -> str:
         raise getuser_error("no user")
@@ -119,6 +120,7 @@ def _no_user(
             return login
         raise login("no terminal")
 
+    monkeypatch.setattr("mloda.interfaces.cli.main.LOGIN_FALLBACK", fallback)
     monkeypatch.setattr(getpass, "getuser", getuser)
     monkeypatch.setattr(os, "getlogin", getlogin)
 
@@ -995,21 +997,26 @@ class TestBuildServices:
     def test_principal_lookup_order(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, getuser_name: str | None, expected: str
     ) -> None:
-        def getuser() -> str:
-            if getuser_name is None:
-                raise KeyError("no passwd entry")
-            return getuser_name
-
-        monkeypatch.setattr(getpass, "getuser", getuser)
-        monkeypatch.setattr(os, "getlogin", lambda: "fallback-user" if getuser_name is None else "getlogin-user")
+        if getuser_name is None:
+            _no_user(monkeypatch, login="fallback-user")
+        else:
+            name = getuser_name
+            monkeypatch.setattr(getpass, "getuser", lambda: name)
+            monkeypatch.setattr(os, "getlogin", lambda: "getlogin-user")
 
         _, planner, _ = build_services(self._settings(tmp_path), env=ENV, plugin_collector=_base(), clock=_clock)
 
         assert _plan_payload(planner.explain(REQUEST)["plan_id"])["sub"] == expected
 
     @pytest.mark.parametrize(
-        ("getuser_error", "login"),
-        [(KeyError, OSError), (OSError, OSError), (ModuleNotFoundError, OSError), (KeyError, "")],
+        ("getuser_error", "login", "fallback"),
+        [
+            (KeyError, OSError, True),
+            (OSError, OSError, True),
+            (ModuleNotFoundError, OSError, True),
+            (KeyError, "", True),
+            (KeyError, "session-user", False),
+        ],
     )
     def test_no_user_is_a_config_error(
         self,
@@ -1017,8 +1024,9 @@ class TestBuildServices:
         monkeypatch: pytest.MonkeyPatch,
         getuser_error: type[Exception],
         login: type[OSError] | str,
+        fallback: bool,
     ) -> None:
-        _no_user(monkeypatch, getuser_error, login)
+        _no_user(monkeypatch, getuser_error, login, fallback)
 
         with pytest.raises(ConfigError, match=re.escape(NO_USER)):
             build_services(self._settings(tmp_path), env=ENV, plugin_collector=_base(), clock=_clock)

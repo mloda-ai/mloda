@@ -36,15 +36,19 @@ FORMATS = ("json", "jsonl", "csv")
 FAILED = 2
 FAILED_ROWS = 3
 NO_USER = "cannot determine the current user, who owns the plans; set USER (USERNAME on Windows)"
+# On POSIX os.getlogin names the login session's user, not the process user.
+LOGIN_FALLBACK = sys.platform == "win32"
 
 
 def _current_user() -> str | None:
-    """Return the OS user, or None when neither getpass nor os.getlogin can name one."""
+    """Return the OS user, or None when getpass (and os.getlogin on Windows) cannot name one."""
     # getuser signals a missing user only by raising.
     try:
         return getpass.getuser()
     except (ImportError, KeyError, OSError):
         pass
+    if not LOGIN_FALLBACK:
+        return None
     # getlogin signals a missing login terminal only by raising.
     try:
         return os.getlogin() or None

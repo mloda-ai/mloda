@@ -129,7 +129,9 @@ class TestEncodingFeatureGroup:
         ]
 
         for feature_name, expected_source in test_cases:
-            source_feature = FeatureChainParser.extract_in_feature(feature_name, EncodingFeatureGroup.PREFIX_PATTERN)
+            source_feature = FeatureChainParser.parse_feature_name(feature_name, [EncodingFeatureGroup.PREFIX_PATTERN])[
+                1
+            ]
             assert source_feature == expected_source, f"Expected {expected_source}, got {source_feature}"
 
     def test_supported_encoders(self) -> None:

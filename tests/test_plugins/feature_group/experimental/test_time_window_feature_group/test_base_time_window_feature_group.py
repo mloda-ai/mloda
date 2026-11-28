@@ -48,7 +48,8 @@ class TestTimeWindowFeatureGroup:
 
         # Test that FeatureChainParser methods work with the PREFIX_PATTERN
         assert (
-            FeatureChainParser.extract_in_feature(feature_name, TimeWindowFeatureGroup.PREFIX_PATTERN) == "temperature"
+            FeatureChainParser.parse_feature_name(feature_name, [TimeWindowFeatureGroup.PREFIX_PATTERN])[1]
+            == "temperature"
         )
 
     def test_parse_time_window_prefix(self) -> None:

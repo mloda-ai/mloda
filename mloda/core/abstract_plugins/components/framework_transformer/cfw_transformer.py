@@ -160,11 +160,6 @@ class ComputeFrameworkTransformer:
                     loader.load_matching("compute_framework", f"{directory}/*transformer*")
                     cls._lazy_dirs_loaded.add(directory)
 
-    @classmethod
-    def load_all_transformers(cls) -> None:
-        """Load every backend's transformer files, whether or not its library is imported yet."""
-        cls._load_available(force=True)
-
     def __reduce__(self) -> tuple[Any, ...]:
         """Pickle and deepcopy rebuild the registry from what the receiving process has loaded, not the parent's map."""
         carried = tuple(

@@ -60,6 +60,9 @@ def ignore_timezone_env(monkeypatch: pytest.MonkeyPatch, ignore_timezone: str | 
         monkeypatch.setenv("PYARROW_IGNORE_TIMEZONE", ignore_timezone)
 
 
+_STAMP_N_STRUCT = pa.struct([("stamp", pa.timestamp("us", tz="UTC")), ("n", pa.int64())])
+
+
 def _utc(values: list[Any]) -> list[datetime | None]:
     return [None if v is None or v is pd.NaT or isinstance(v, np.generic) else v.astimezone(UTC) for v in values]
 
@@ -183,11 +186,33 @@ class TestArrowBuild:
         [
             ([{1: NOON_NY}, {2: LATER_NY}], pa.map_(pa.int64(), _NY_TYPE), [[(1, NOON_NY)], [(2, LATER_NY)]]),
             ([{NOON_NY: 1}, {LATER_NY: 2}], pa.map_(_NY_TYPE, pa.int64()), [[(NOON_NY, 1)], [(LATER_NY, 2)]]),
+            (
+                [(NOON_NY, 1), None, (LATER_NY, 2)],
+                _STAMP_N_STRUCT,
+                [{"stamp": NOON_NY, "n": 1}, None, {"stamp": LATER_NY, "n": 2}],
+            ),
+            (
+                [[(NOON_NY, 1), (LATER_NY, 2)]],
+                pa.list_(_STAMP_N_STRUCT),
+                [[{"stamp": NOON_NY, "n": 1}, {"stamp": LATER_NY, "n": 2}]],
+            ),
+            (
+                [(NOON_NY, _NAIVE)],
+                pa.struct([("a", pa.timestamp("us", tz="UTC")), ("b", pa.timestamp("us"))]),
+                [{"a": NOON_NY, "b": _NAIVE}],
+            ),
         ],
-        ids=["datetime_values", "datetime_keys"],
+        ids=[
+            "datetime_values",
+            "datetime_keys",
+            "struct_tuple_cells",
+            "list_of_struct_tuple_cells",
+            "struct_tuple_aware_and_naive_fields",
+        ],
     )
-    def test_map_dict_cells_keep_instants(self, values: Any, want_type: pa.DataType, want: Any) -> None:
+    def test_explicit_type_cells_keep_instants(self, values: Any, want_type: pa.DataType, want: Any) -> None:
         arr = _builders().arrow_array(values, type=want_type)
+        assert arr.type == want_type
         assert _utc_nested(arr.to_pylist()) == _utc_nested(want)
 
     def test_struct_missing_key_reads_back_as_null(self) -> None:
@@ -235,8 +260,17 @@ class TestArrowBuild:
                 pa.map_(pa.int64(), pa.timestamp("us", tz="UTC")),
                 "field 'value'",
             ),
+            ([(_NAIVE,), (_UTC_NOON,)], pa.struct([("stamp", pa.timestamp("us", tz="UTC"))]), "field 'stamp'"),
         ],
-        ids=["flat", "nested", "struct", "struct_aware_sibling_first", "map_tuple_pairs", "map_dict_cells"],
+        ids=[
+            "flat",
+            "nested",
+            "struct",
+            "struct_aware_sibling_first",
+            "map_tuple_pairs",
+            "map_dict_cells",
+            "struct_tuple",
+        ],
     )
     def test_explicit_type_rejects_naive_aware_mix(
         self, values: list[Any], target: pa.DataType, field: str | None

@@ -24,12 +24,12 @@ VOCABULARY_HINT = (
 ILLUSTRATIVE_BLOCK_ALLOWLIST: dict[str, int] = {
     "README.md": 4,
     "docs/docs/chapter1/compute-frameworks.md": 2,
-    "docs/docs/chapter1/extender.md": 1,
     "docs/docs/in_depth/access-feature-data.md": 3,
     "docs/docs/in_depth/artifacts.md": 1,
     "docs/docs/in_depth/compute-framework-integration.md": 10,
     "docs/docs/in_depth/data-access-patterns.md": 1,
     "docs/docs/in_depth/discover-plugins.md": 1,
+    "docs/docs/in_depth/extenders.md": 1,
     "docs/docs/in_depth/feature-chain-parser.md": 6,
     "docs/docs/in_depth/feature-group-matching.md": 3,
     "docs/docs/in_depth/feature-group-testing.md": 1,

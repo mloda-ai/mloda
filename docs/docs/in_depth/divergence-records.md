@@ -23,7 +23,7 @@ Text fields are credential-scrubbed when stamped. A group may also declare `CONT
 | --- | --- |
 | `PlanStep`, and so `explain()` | `divergences`, `contract_version`, `allowed_variants` ([explain and resolved_plan](mloda-api.md#explain-and-resolved_plan)) |
 | Plan lock | the same keys on compute records ([What the file holds](plan-lock.md#what-the-file-holds)) |
-| `HookContext` | `divergences`, `contract_version`, `allowed_variants` ([Reading call facts via HookContext](../chapter1/extender.md#5-reading-call-facts-via-hookcontext)) |
+| `HookContext` | `divergences`, `contract_version`, `allowed_variants` ([Reading call facts via HookContext](extenders.md#reading-call-facts-via-hookcontext)) |
 | `FeatureGroupInfo` | `contract_version`, `divergences`, `variants` ([Inspecting Feature Groups](discover-plugins.md#inspecting-feature-groups)) |
 | Service, MCP and CLI explain step record | `contract_version`, `divergences`, `allowed_variants` ([MCP Server and CLI](mcp-server.md#tools)) |
 | OpenLineage | the registry's `mlodaStep` facet |

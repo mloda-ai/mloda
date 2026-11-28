@@ -4,6 +4,7 @@ The doc runner executes ```python fences, but defining a class never calls get_d
 filter matches framework names case-insensitively, and a fenced identifier is never resolved.
 """
 
+import dataclasses
 import difflib
 import re
 
@@ -15,6 +16,7 @@ from mloda.core.abstract_plugins.compute_framework import ComputeFramework
 from mloda.core.abstract_plugins.feature_group import FeatureGroup
 from mloda.core.prepare.resolution_failure_renderer import render_resolution_failure
 from mloda.core.prepare.resolution_types import EvaluationResult, RenderFacts
+from mloda.steward import HookContext
 from mloda.user import PluginLoader
 
 from tests.docs_corpus import PYTHON_BLOCK_PATTERN, REPO_ROOT, doc_files
@@ -373,3 +375,15 @@ class TestTroubleshootingAbstractOnlyBlocksAreLiveRendererOutput:
         assert result.failure_kind == "abstract_only"
         _, frameworks_block = _abstract_only_doc_blocks()
         assert render_resolution_failure(result, Feature("my_feature")) == frameworks_block
+
+
+EXTENDERS_PAGE = "docs/docs/in_depth/extenders.md"
+
+
+def test_extenders_page_tables_every_hook_context_field() -> None:
+    """Each HookContext field name is a row of the fields table on the extender reference page."""
+    page = REPO_ROOT / EXTENDERS_PAGE
+    assert page.is_file(), f"{page} is missing; update EXTENDERS_PAGE if it moved"
+    text = page.read_text(encoding="utf-8")
+    missing = [f.name for f in dataclasses.fields(HookContext) if f"\n| `{f.name}`" not in f"\n{text}"]
+    assert not missing, f"{page} has no fields-table row for HookContext field(s): {missing}"

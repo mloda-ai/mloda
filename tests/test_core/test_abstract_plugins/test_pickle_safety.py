@@ -187,7 +187,7 @@ class TestWarnOncePerInstanceCopyResetsWarnedState:
 
 
 class _SinkHost:
-    """Mirrors the Extender __getstate__ composition sketch in docs/docs/chapter1/extender.md:
+    """Mirrors the Extender __getstate__ composition sketch in docs/docs/in_depth/extenders.md:
     trial-pickles its own `_sink` attribute and uses a `WarnOncePerInstance` guard to warn once
     if the sink must be dropped. `warnings` is test-only bookkeeping, excluded from pickled state."""
 

@@ -47,6 +47,7 @@ nav:
       - Plugin Registry: in_depth/plugin_registry.md
       - Plan Lock: in_depth/plan-lock.md
       - Divergence Records: in_depth/divergence-records.md
+      - Extender Reference: in_depth/extenders.md
       - MCP Server and CLI: in_depth/mcp-server.md
     - Data Type Enforcement: in_depth/data-type-enforcement.md
     - Comparison Contract: in_depth/comparison-contract.md

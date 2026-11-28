@@ -207,7 +207,7 @@ mloda matches column and feature names exactly (case-sensitive) in every lookup,
 
 `ComputeFramework._row_count(self, data) -> int | None` supplies the row counts extenders read
 off `HookContext` (`rows_in`/`rows_out`) on the `FEATURE_GROUP_CALCULATE_FEATURE` and
-`INPUT_DATA_LOAD` hooks (see [Extender](../chapter1/extender.md)). The default,
+`INPUT_DATA_LOAD` hooks (see [Extender Reference](extenders.md#input_data_load)). The default,
 `HookContext.row_count(data)`, is a best-effort `len(data)` that already counts a columnar
 `dict[str, list]` by its first column, so `PythonDictFramework` needs no override. Override
 `_row_count` only when the native type's `__len__` is missing, wrong, or would materialize or
@@ -295,7 +295,14 @@ mloda picks one compute framework per step group (the features of one FeatureGro
 - **Joins**: a link's child runs on one of its two sides. RIGHT joins run on the right side's framework, unless the consumers cannot run there, then on the left side's (only for links joining two different FeatureGroups). APPEND and UNION on the left. Children of one link agree on the side.
 - **Filters**: a filter pinned to a framework moves its host feature onto that framework.
 - **Conversions**: a transformer chain must exist between every parent and child on different frameworks.
-- **Choice among valid plans**: lowest cost first (one point per conversion, plus one point when a source read from a connection in the DataAccessCollection runs off a framework that accepts that connection, ranked before any conversion; reason `reads in place`; without a `compute_frameworks` list, a source group declaring `neutral_type` likewise pays one conversion off a framework that takes that type or serves the group through an Implementation, reason `loads natively`; with a list, its order decides), then the plan that converts later (a conversion deeper in the feature graph, by longest path from a root, of the features that convert, or at the end into `output_framework`), then the order of the run's `compute_frameworks` list, then the default order. The default order puts Pandas, Polars, PyArrow before `SELF_MANAGED` frameworks (Spark, Iceberg), before `REQUIRED` ones (DuckDB, SQLite), then class name.
+- **Choice among valid plans**: the lowest cost wins, compared in this order:
+  - An implementation that matches the reference contract before a divergent one (only for unpinned operation group blocks; `GAP` records are ignored).
+  - Then fewer conversions, one point each, including a final conversion into `output_framework`.
+  - A source whose connection is in the DataAccessCollection pays one extra point when it runs off a framework that both accepts that connection and serves the group through an Implementation; that point ranks as the earliest conversion. Reason `reads in place`.
+  - On a run without a `compute_frameworks` list, a source group declaring `neutral_type` pays one point off a framework that takes that type as is or serves the group through an Implementation. Reason `loads natively`. With a list there is no such charge, and its order decides.
+  - Then the plan that converts later: a conversion deeper in the feature graph (longest path from a root, of the features that convert) is later, and a conversion into `output_framework` sits after the deepest requested feature.
+  - Then the order of the run's `compute_frameworks` list.
+  - Then the default order: frameworks needing no connection (Pandas, Polars, PyArrow, PythonDict), then `SELF_MANAGED` (Spark, Iceberg), then `REQUIRED` (DuckDB, SQLite); by class name within a tier.
 - **Reason**: each step records why it got its framework: `pinned`, `only allowed framework`, `rules exclude preferred frameworks`, `saves N conversion(s)`, `converts later`, `reads in place`, `loads natively`, `your list order` or `default order`. "saves N conversions" counts the conversions added by moving only that step to a preferred framework. Frameworks dropped for the step's connection or file source follow as `<Framework>: <why>` clauses, separated by `; `.
 - **Plans equal in cost and lateness**: blocks are settled in a fixed order (by FeatureGroup and feature names), each taking the most preferred framework still possible.
 - **Both ways**: a Polars-only consumer pulls its unrestricted source onto Polars, and a Polars-only source pulls its unrestricted consumers, so no transform step is needed.

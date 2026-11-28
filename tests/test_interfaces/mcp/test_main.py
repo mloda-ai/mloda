@@ -4,9 +4,11 @@ Without the ``mcp`` extra both entry points print the install hint and exit 2.
 """
 
 import ast
+import getpass
 import importlib.util
 import io
 import json
+import os
 import subprocess  # nosec B404
 import sys
 import tomllib
@@ -21,6 +23,7 @@ import pytest
 import mloda.interfaces.cli.main as cli_main
 import mloda.interfaces.mcp.main as mcp_main
 from mloda.core.abstract_plugins.components import log_masking
+from mloda.interfaces.cli.main import NO_USER
 from mloda.interfaces.service.config import Settings, load_settings
 from tests.helpers.docs_scope import shipped_feature_group_registry
 
@@ -486,6 +489,27 @@ class TestCliMcpServe:
 
         assert outcome.code == 2
         assert INSTALL_HINT in outcome.err
+        assert served == []
+
+    def test_no_user_is_a_stderr_error_with_exit_2_and_nothing_is_served(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, served: list[_Served]
+    ) -> None:
+        _elsewhere(tmp_path, monkeypatch)
+
+        def no_user() -> str:
+            raise KeyError("no user")
+
+        def no_login() -> str:
+            raise OSError("no terminal")
+
+        monkeypatch.setattr(getpass, "getuser", no_user)
+        monkeypatch.setattr(os, "getlogin", no_login)
+
+        outcome = _cli(["mcp", "serve", "--no-config"])
+
+        assert outcome.code == 2
+        assert outcome.out == ""
+        assert outcome.err == f"mloda: error: {NO_USER}\n"
         assert served == []
 
     def test_help_lists_the_mcp_command(self) -> None:

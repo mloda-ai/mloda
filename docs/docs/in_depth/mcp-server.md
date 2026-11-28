@@ -176,7 +176,8 @@ Credentials a group reads at run time with `read_credential` stay here too (see 
 - A filter on a column the preview withholds is refused as `policy_denied`: row counts would reveal its values.
 - Descriptions and previewed values come from plugins and data: the server marks them untrusted.
 - Each call writes one audit record to the `mloda.interfaces.mcp` logger, without argument values. The principal is the
-  local OS user. Unexpected failures log a traceback without exception messages.
+  local OS user; when it cannot be determined, `mloda` exits with an error and `create_app` raises `ConfigError`.
+  Unexpected failures log a traceback without exception messages.
 
 `default_classification` replaces `unclassified` for every leaf column without its own entry, including columns a
 FeatureGroup loads itself; derived features still take the strictest input. A permissive label such as `public` exposes

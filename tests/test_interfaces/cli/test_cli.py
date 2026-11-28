@@ -10,6 +10,8 @@ import getpass
 import io
 import json
 import logging
+import os
+import re
 import tomllib
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -22,7 +24,7 @@ from mloda.core.abstract_plugins.components.input_data.api_data_fg import ApiDat
 from mloda.core.abstract_plugins.components.options import RESERVED_READER_OPTION_KEY
 from mloda.core.abstract_plugins.feature_group import FeatureGroup
 from mloda.interfaces.cli import demo
-from mloda.interfaces.cli.main import build_services, main
+from mloda.interfaces.cli.main import NO_USER, build_services, main
 from mloda.interfaces.service.catalog import Catalog
 from mloda.interfaces.service.config import ConfigError, Settings, load_settings
 from mloda.interfaces.service.errors import is_error
@@ -102,6 +104,25 @@ class _Outcome:
     def json(self) -> dict[str, Any]:
         result: dict[str, Any] = json.loads(self.out)
         return result
+
+
+def _no_user(
+    monkeypatch: pytest.MonkeyPatch,
+    getuser_error: type[Exception] = KeyError,
+    login: type[OSError] | str = OSError,
+    fallback: bool = True,
+) -> None:
+    def getuser() -> str:
+        raise getuser_error("no user")
+
+    def getlogin() -> str:
+        if isinstance(login, str):
+            return login
+        raise login("no terminal")
+
+    monkeypatch.setattr("mloda.interfaces.cli.main.LOGIN_FALLBACK", fallback)
+    monkeypatch.setattr(getpass, "getuser", getuser)
+    monkeypatch.setattr(os, "getlogin", getlogin)
 
 
 def _cli(
@@ -969,6 +990,47 @@ class TestBuildServices:
 
         assert _plan_payload(plan_id)["sub"] == getpass.getuser()
 
+    @pytest.mark.parametrize(
+        ("getuser_name", "expected"),
+        [(None, "fallback-user"), ("getuser-user", "getuser-user")],
+    )
+    def test_principal_lookup_order(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, getuser_name: str | None, expected: str
+    ) -> None:
+        if getuser_name is None:
+            _no_user(monkeypatch, login="fallback-user")
+        else:
+            name = getuser_name
+            monkeypatch.setattr(getpass, "getuser", lambda: name)
+            monkeypatch.setattr(os, "getlogin", lambda: "getlogin-user")
+
+        _, planner, _ = build_services(self._settings(tmp_path), env=ENV, plugin_collector=_base(), clock=_clock)
+
+        assert _plan_payload(planner.explain(REQUEST)["plan_id"])["sub"] == expected
+
+    @pytest.mark.parametrize(
+        ("getuser_error", "login", "fallback"),
+        [
+            (KeyError, OSError, True),
+            (OSError, OSError, True),
+            (ModuleNotFoundError, OSError, True),
+            (KeyError, "", True),
+            (KeyError, "session-user", False),
+        ],
+    )
+    def test_no_user_is_a_config_error(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        getuser_error: type[Exception],
+        login: type[OSError] | str,
+        fallback: bool,
+    ) -> None:
+        _no_user(monkeypatch, getuser_error, login, fallback)
+
+        with pytest.raises(ConfigError, match=re.escape(NO_USER)):
+            build_services(self._settings(tmp_path), env=ENV, plugin_collector=_base(), clock=_clock)
+
     def test_clock_is_passed_to_the_planner(self, tmp_path: Path) -> None:
         settings = self._settings(tmp_path)
         _, planner, _ = build_services(settings, env=ENV, plugin_collector=_base(), clock=_clock)
@@ -1154,6 +1216,15 @@ class TestDemo:
         assert outcome.code == 0, outcome.err
         assert outcome.out == DEMO_STDOUT
         assert outcome.err == ""
+
+    def test_demo_without_a_user_is_a_stderr_error_with_exit_2(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        _no_user(monkeypatch)
+
+        outcome = _cli(["demo"])
+
+        assert outcome.code == 2
+        assert outcome.out == ""
+        assert outcome.err == f"mloda: error: {NO_USER}\n"
 
 
 class TestPackaging:

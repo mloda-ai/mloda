@@ -35,6 +35,25 @@ SIGNING_KEY_ENV = "MLODA_MCP_SIGNING_KEY"
 FORMATS = ("json", "jsonl", "csv")
 FAILED = 2
 FAILED_ROWS = 3
+NO_USER = "cannot determine the current user, who owns the plans; set USER (USERNAME on Windows)"
+# On POSIX os.getlogin names the login session's user, not the process user.
+LOGIN_FALLBACK = sys.platform == "win32"
+
+
+def _current_user() -> str | None:
+    """Return the OS user, or None when getpass (and os.getlogin on Windows) cannot name one."""
+    # getuser signals a missing user only by raising.
+    try:
+        return getpass.getuser()
+    except (ImportError, KeyError, OSError):
+        pass
+    if not LOGIN_FALLBACK:
+        return None
+    # getlogin signals a missing login terminal only by raising.
+    try:
+        return os.getlogin() or None
+    except OSError:
+        return None
 
 
 def build_services(
@@ -50,7 +69,9 @@ def build_services(
     if problem is not None:
         raise ConfigError(problem)
     key = env.get(SIGNING_KEY_ENV)
-    principal = getpass.getuser()
+    principal = _current_user()
+    if principal is None:
+        raise ConfigError(NO_USER)
     credentials = ServiceCredentials(settings.credentials, env, data_access_collection)
     with MLODA_LOCK:
         credentials.collection({})
@@ -352,6 +373,9 @@ def main(
     args = _parse(argv, out, err)
     if isinstance(args, int):
         return args
+    if _current_user() is None:
+        err.write(f"mloda: error: {NO_USER}\n")
+        return FAILED
     if args.command == "mcp":
         return _serve_mcp(args, env, err)
     is_demo = args.command == "demo"

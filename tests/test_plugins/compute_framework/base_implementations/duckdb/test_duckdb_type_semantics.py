@@ -1,6 +1,6 @@
 """Column-semantics introspection for duckdb relations (epic #518, Fix 3).
 
-A duckdb ``INTERVAL`` type must be reported as temporal and ordered.
+Per-type ordered/temporal classification (incl. ``INTERVAL``) and zones for duckdb types.
 """
 
 from typing import Any

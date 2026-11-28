@@ -27,7 +27,7 @@ class TestEnums:
 
 
 class TestDataclassDefaults:
-    """ColumnSemantics and ComparisonContract are frozen dataclasses with defaults."""
+    """ColumnSemantics and ComparisonContract are frozen dataclasses."""
 
     def test_column_semantics_defaults(self) -> None:
         semantics = ColumnSemantics(is_ordered=True, is_temporal=False)

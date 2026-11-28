@@ -23,12 +23,24 @@ except ImportError:
 
 
 @pytest.mark.skipif(duckdb is None, reason="DuckDB is not installed. Skipping this test.")
-class TestDuckdbIntervalSemantics:
-    def test_interval_is_temporal_and_ordered(self, connection: Any) -> None:
-        relation = connection.sql("SELECT INTERVAL 1 HOUR AS c")
-        sem = column_semantics(relation, "c")
-        assert sem.is_temporal is True
-        assert sem.is_ordered is True
+class TestDuckdbOrderedTemporalSemantics:
+    @pytest.mark.parametrize(
+        "expr, ordered, temporal",
+        [
+            ("INTERVAL 1 HOUR", True, True),
+            ("42::INTEGER", True, False),
+            ("42::BIGINT", True, False),
+            ("1.5::DOUBLE", True, False),
+            ("1.5::DECIMAL(10,2)", True, False),
+            ("'x'::VARCHAR", False, False),
+            ("TRUE", False, False),
+            ("TIMESTAMP '2021-01-01'", True, True),
+            ("DATE '2021-01-01'", True, True),
+        ],
+    )
+    def test_ordered_and_temporal_per_type(self, connection: Any, expr: str, ordered: bool, temporal: bool) -> None:
+        sem = column_semantics(connection.sql(f"SELECT {expr} AS c"), "c")
+        assert (sem.is_ordered, sem.is_temporal) == (ordered, temporal)
 
 
 @pytest.mark.skipif(duckdb is None, reason="DuckDB is not installed. Skipping this test.")

@@ -16,6 +16,7 @@ from mloda._testing.compute_framework.merge_suite import AsofMergeEngineSuite, _
 from mloda._testing.framework_adapter import FrameworkAdapter, SqliteAdapter
 from mloda.user import Index
 from mloda.core.abstract_plugins.components.link import AsOfJoinConfig
+from mloda_plugins.compute_framework.base_implementations.sqlite import sqlite_merge_engine
 
 
 _TS_UTC = pa.timestamp("us", tz="UTC")
@@ -114,15 +115,8 @@ class TestSqliteAsofMergeEngine(AsofMergeEngineSuite):
             left_tz, right_tz = {"naive": (None, None), "utc": ("UTC", "UTC"), "plus2_utc": ("+02:00", "UTC")}[zones]
             left_type = pa.timestamp("us", tz=left_tz)
             right_type = pa.timestamp("us", tz=right_tz)
-            tz_left = tz_right = UTC
-            if zones == "naive":
-                base = datetime(2025, 6, 1, 8, 0, 0)
-                before, after = base - timedelta(microseconds=1), base + timedelta(microseconds=1)
-            else:
-                instant = datetime(2025, 6, 1, 8, 0, 0, tzinfo=UTC)
-                base = instant.astimezone(tz_left)
-                before = (instant - timedelta(microseconds=1)).astimezone(tz_right)
-                after = (instant + timedelta(microseconds=1)).astimezone(tz_right)
+            base = datetime(2025, 6, 1, 8, 0, 0, tzinfo=None if zones == "naive" else UTC)
+            before, after = base - timedelta(microseconds=1), base + timedelta(microseconds=1)
         left = adapter.from_arrow(pa.table({"k": [1, 1], "t": pa.array([base, None], left_type), "lv": [1, 2]}))
         right = adapter.from_arrow(
             pa.table(
@@ -242,6 +236,42 @@ class TestSqliteAsofMergeEngine(AsofMergeEngineSuite):
         cfg = AsOfJoinConfig(left_time_column="t", right_time_column="t", tolerance=timedelta(minutes=5))
         result = adapter.rows(merge_engine.merge_asof(left, right, Index(("k",)), Index(("k",)), cfg))
         assert [_norm(r["rv"]) for r in result] == [7 if matches else None]
+
+    def test_instant_function_runs_once_per_input_row(
+        self, monkeypatch: pytest.MonkeyPatch, adapter: FrameworkAdapter, merge_engine: Any
+    ) -> None:
+        calls = 0
+        original = sqlite_merge_engine._instant_us
+
+        def counting(value: str | None) -> int | None:
+            nonlocal calls
+            calls += 1
+            return original(value)
+
+        monkeypatch.setattr(sqlite_merge_engine, "_instant_us", counting)
+        n = 50
+        start = datetime(2025, 6, 1)
+        left = adapter.from_arrow(
+            pa.table(
+                {
+                    "k": [1] * n,
+                    "t": pa.array([start + timedelta(minutes=i) for i in range(n)], pa.timestamp("us")),
+                    "lv": list(range(n)),
+                }
+            )
+        )
+        right = adapter.from_arrow(
+            pa.table(
+                {
+                    "k": [1] * n,
+                    "t": pa.array([start + timedelta(seconds=30 + 60 * i) for i in range(n)], pa.timestamp("us")),
+                    "rv": list(range(n)),
+                }
+            )
+        )
+        cfg = AsOfJoinConfig(left_time_column="t", right_time_column="t", direction="backward")
+        adapter.rows(merge_engine.merge_asof(left, right, Index(("k",)), Index(("k",)), cfg))
+        assert calls <= 2 * (n + n), calls
 
     @pytest.mark.parametrize(("tolerance_days", "matches"), [(2, True), (1, False)])
     def test_timedelta_tolerance_on_dates(

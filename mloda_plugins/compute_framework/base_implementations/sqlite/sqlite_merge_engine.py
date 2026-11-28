@@ -126,7 +126,6 @@ class SqliteMergeEngine(SqlBaseMergeEngine):
                 "date/timestamp column with a non-date/timestamp column; cast them to the same kind before joining."
             )
         temporal = left_temporal
-        self.framework_connection.create_function("_mloda_instant_us", 1, _instant_us, deterministic=True)
 
         taken = {*left_cols, *right_cols}
         lid_name = pick_helper_column_name(taken)
@@ -135,6 +134,7 @@ class SqliteMergeEngine(SqlBaseMergeEngine):
         rn = quote_ident(rn_name)
         lkey_name = pick_helper_column_name({*taken, lid_name, rn_name})
         rkey_name = pick_helper_column_name({*taken, lid_name, rn_name, lkey_name})
+        rid_name = pick_helper_column_name({*taken, lid_name, rn_name, lkey_name, rkey_name})
 
         # Exact integer microseconds; julianday/unixepoch are only millisecond-grained.
         lkey = f"L.{quote_ident(lkey_name)}" if temporal else f"L.{lt}"
@@ -142,8 +142,13 @@ class SqliteMergeEngine(SqlBaseMergeEngine):
         left_src = f"SELECT *, ROW_NUMBER() OVER () AS {lid}"
         right_src = right_ref
         if temporal:
+            self.framework_connection.create_function("_mloda_instant_us", 1, _instant_us, deterministic=True)
             left_src += f", _mloda_instant_us({lt}) AS {quote_ident(lkey_name)}"
-            right_src = f"(SELECT *, _mloda_instant_us({rt}) AS {quote_ident(rkey_name)} FROM {right_ref})"
+            # The window column keeps SQLite from flattening the subquery, so the key is computed once per row.
+            right_src = (
+                f"(SELECT *, _mloda_instant_us({rt}) AS {quote_ident(rkey_name)}, "  # nosec
+                f"ROW_NUMBER() OVER () AS {quote_ident(rid_name)} FROM {right_ref})"
+            )
 
         on_conds = [f"L.{quote_ident(left)} = R.{quote_ident(right)}" for left, right in zip(left_by, right_by)]
         on_conds.append(f"{rkey} {op} {lkey}")

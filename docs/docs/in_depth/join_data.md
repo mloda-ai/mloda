@@ -72,7 +72,8 @@ Other cross-backend caveats:
     SQL/`polars`/`python_dict` backends keep the left column and drop the right one. Rename
     conflicting columns upstream if you need both.
 -   **`sqlite` date/timestamp columns** match by instant (UTC offsets and DST respected). A numeric
-    `tolerance` on them raises; pass a `timedelta`.
+    `tolerance` on them raises; pass a `timedelta`. Naive timestamps and dates are read as UTC (a date is
+    midnight); string columns coerced with `coerce_time_columns` keep a numeric tolerance in days.
 -   **Time-column dtype.** As-of time columns must be ordered (datetime, numeric, or timedelta). A
     non-ordered column (e.g. ISO-date strings / object dtype) raises a clear `ValueError` naming the
     column; cast it to a real datetime or numeric before joining. This is enforced uniformly across

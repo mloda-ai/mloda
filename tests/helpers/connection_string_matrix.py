@@ -45,12 +45,9 @@ HOST_STOPS = ["!", "{", "}", ",", "|", "*", "+", "$", "^", "("]
 
 
 # Combinations left out of the product:
-# - quote-wrapped value in a dict repr or json item with a matching quote: the wrapper quote ends the
-#   value early. `_excluded` implements this case.
-# - unquoted multi-word values (indistinguishable from prose after the secret): left out by the choice
-#   of VALUES, which has only the single-token `plain` unquoted value plus the `Bearer` scheme.
-# - quoted free-text wrapper around a case containing a quote: left out by the choice of TRAILINGS,
-#   which has no such wrapper beyond json-list-item and dict-repr.
+# - quote-wrapped value in a dict repr or json item with a matching quote (the wrapper quote ends the
+#   value early): handled by `_excluded`.
+# - unquoted multi-word values and quoted free-text wrappers: absent from VALUES and TRAILINGS.
 def _excluded(trailing: str, value: str) -> bool:
     quoted = value[0] in "'\""
     wrapper_quote = TRAILINGS[trailing][0][-1:]

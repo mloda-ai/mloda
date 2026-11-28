@@ -8,8 +8,10 @@ from tests.docs_corpus import (
     OUTPUT_TAG,
     REPO_ROOT,
     RUNNABLE_TAG,
+    blank_fenced_lines,
     doc_files,
     is_python_fence,
+    scan_fence_lines,
 )
 
 PYTHON_LOOKING_INFO_STRINGS = (
@@ -76,3 +78,27 @@ def test_doc_id_returns_repo_relative_posix_path() -> None:
     assert result == fpath.relative_to(REPO_ROOT).as_posix()
     assert not result.startswith("/")
     assert "\\" not in result
+
+
+BLANK_CASES = {
+    "info-string-closer": ("```\na\n```py\nb\n```\nc", "\n\n\n\n\nc"),
+    "shorter-closer": ("````\na\n```\nb\n````\nc", "\n\n\n\n\nc"),
+    "tilde-keeps-backtick-open": ("```\na\n~~~\nb\n```\nc", "\n\n\n\n\nc"),
+    "indented-fence": ("- item\n\n  ```\n  code\n  ```\nafter", "- item\n\n\n\n\nafter"),
+    "unclosed-after-closed": ("```\na\n```\nkeep\n```\nx\ny", "\n\n\nkeep\n\n\n"),
+    "inline-backticks-not-a-fence": ("a\n```python``` is the tag\nb", "a\n```python``` is the tag\nb"),
+    "trailing-newline": ("```\nx\n```\nkeep\n", "\n\n\nkeep\n"),
+    "no-fences": ("one\n\ntwo\nthree", "one\n\ntwo\nthree"),
+}
+
+
+@pytest.mark.parametrize("text,expected", BLANK_CASES.values(), ids=BLANK_CASES.keys())
+def test_blank_fenced_lines(text: str, expected: str) -> None:
+    result = blank_fenced_lines(text)
+    assert result == expected
+    assert result.count("\n") == text.count("\n")
+
+
+def test_scan_fence_lines_reports_unclosed_opening_line() -> None:
+    _, _, unclosed = scan_fence_lines(BLANK_CASES["unclosed-after-closed"][0])
+    assert unclosed == 5

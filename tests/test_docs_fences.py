@@ -4,7 +4,6 @@ Pure string parsing with no runtime dependency, so it lives outside
 tests/test_documentation, which the default tox env ignores.
 """
 
-import re
 from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
 from typing import cast
@@ -12,7 +11,15 @@ from typing import cast
 import pytest
 from mktestdocs import grab_code_blocks
 
-from tests.docs_corpus import ILLUSTRATIVE_TAG, OUTPUT_TAG, REPO_ROOT, RUNNABLE_TAG, doc_files, is_python_fence
+from tests.docs_corpus import (
+    ILLUSTRATIVE_TAG,
+    OUTPUT_TAG,
+    REPO_ROOT,
+    RUNNABLE_TAG,
+    doc_files,
+    is_python_fence,
+    scan_fence_lines,
+)
 
 VOCABULARY_HINT = (
     f"Use ```{RUNNABLE_TAG} when the block runs, ```{ILLUSTRATIVE_TAG} when it is an "
@@ -47,9 +54,6 @@ ILLUSTRATIVE_BLOCK_ALLOWLIST: dict[str, int] = {
 }
 
 MAX_REPORTED_VIOLATIONS = 60
-
-
-FENCE_OPENING = re.compile(r"(?P<marker>`{3,}|~{3,})(?P<info>.*)$")
 
 
 class Fence:
@@ -92,20 +96,14 @@ def _scan_fences(path: Path) -> tuple[list[Fence], Fence | None]:
     """Return the opening fences of a markdown file and the one left unclosed, if any."""
     # CommonMark closing rules; mktestdocs instead toggles on any line containing three
     # backticks, so a doc showing a fence inside a fence would desynchronize the two.
-    openings: list[Fence] = []
-    open_fence: Fence | None = None
-    for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
-        match = FENCE_OPENING.match(line.lstrip())
-        if match is None:
-            continue
-        marker, info = match.group("marker"), match.group("info")
-        if open_fence is not None:
-            closes = marker[0] == open_fence.marker[0] and len(marker) >= len(open_fence.marker)
-            if closes and not info.strip():
-                open_fence = None
-            continue
-        open_fence = Fence(path=path, lineno=lineno, text=line.lstrip(), marker=marker, info=info)
-        openings.append(open_fence)
+    text = path.read_text(encoding="utf-8")
+    lines = text.splitlines()
+    found, _, unclosed = scan_fence_lines(text)
+    openings = [
+        Fence(path=path, lineno=n, text=lines[n - 1].lstrip(), marker=m.group("marker"), info=m.group("info"))
+        for n, m in found
+    ]
+    open_fence = next((f for f in openings if f.lineno == unclosed), None)
     return openings, open_fence
 
 

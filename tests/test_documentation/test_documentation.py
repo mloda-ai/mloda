@@ -3,6 +3,8 @@ from pathlib import Path
 import re
 import subprocess  # nosec B404
 import sys
+import unicodedata
+from typing import Literal
 
 import pytest
 
@@ -10,7 +12,7 @@ import pytest
 from typing import Any
 import time
 from mloda.steward import ExtenderHook, Extender
-from tests.docs_corpus import PYTHON_BLOCK_PATTERN, RUNNABLE_TAG, doc_files, doc_id
+from tests.docs_corpus import PYTHON_BLOCK_PATTERN, RUNNABLE_TAG, blank_fenced_lines, doc_files, doc_id
 import logging
 
 logger = logging.getLogger(__name__)
@@ -152,37 +154,54 @@ REPO_MARKDOWN = [
 SITE_URL = "https://mloda-ai.github.io/mloda/"
 ABSOLUTE_LINK_PATTERN = re.compile(r"\[([^\]]*)\]\(https://mloda-ai\.github\.io/mloda/[^)]*\)")
 MARKDOWN_LINK_PATTERN = re.compile(r"\[([^\]]*)\]\(([^)]+)\)")
-HEADING_PATTERN = re.compile(r"^#{1,6}\s+(.+)$", re.MULTILINE)
+HEADING_PATTERN = re.compile(r"^#{1,6}[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*$", re.MULTILINE)
 
 
-def _heading_to_anchor(heading: str) -> str:
-    anchor = heading.strip().lower()
-    anchor = re.sub(r"[^\w\s-]", "", anchor)
-    anchor = re.sub(r"\s+", "-", anchor)
-    return anchor
+Renderer = Literal["mkdocs", "github"]
+RULE_SET_NAMES = {"mkdocs": "MkDocs", "github": "GitHub"}
 
 
-def _extract_headings(md_path: Path) -> set[str]:
-    text = md_path.read_text(encoding="utf-8")
-    return {_heading_to_anchor(m.group(1)) for m in HEADING_PATTERN.finditer(text)}
+def _slug(heading: str, renderer: Renderer) -> str:
+    if renderer == "mkdocs":
+        value = unicodedata.normalize("NFKD", heading).encode("ascii", "ignore").decode("ascii")
+        value = re.sub(r"[^\w\s-]", "", value).strip().lower()
+        return re.sub(r"[-\s]+", "-", value)
+    value = re.sub(r"[^\w\s-]", "", heading.strip().lower())
+    return re.sub(r"\s", "-", value)
 
 
-def _broken_internal_links(fpath: Path) -> list[str]:
-    text = fpath.read_text(encoding="utf-8")
+def _extract_headings(md_path: Path, renderer: Renderer) -> set[str]:
+    text = blank_fenced_lines(md_path.read_text(encoding="utf-8"))
+    separator = "_" if renderer == "mkdocs" else "-"
+    anchors: set[str] = set()
+    for m in HEADING_PATTERN.finditer(text):
+        base = _slug(m.group(1), renderer)
+        anchor, n = base, 0
+        while anchor in anchors:
+            n += 1
+            anchor = f"{base}{separator}{n}"
+        anchors.add(anchor)
+    return anchors
+
+
+def _broken_internal_links(fpath: Path, docs_root: Path = DOCS_ROOT) -> list[str]:
+    text = blank_fenced_lines(fpath.read_text(encoding="utf-8"))
     errors: list[str] = []
+    in_docs = fpath.resolve().is_relative_to(docs_root.resolve())
 
     for match in MARKDOWN_LINK_PATTERN.finditer(text):
         link_text, target = match.group(1), match.group(2)
 
         path_part, _, anchor = target.partition("#")
 
-        if target.startswith(SITE_URL):
+        is_site = target.startswith(SITE_URL)
+        if is_site:
             site_path = path_part[len(SITE_URL) :].strip("/")
-            resolved = DOCS_ROOT / "index.md"
+            resolved = docs_root / "index.md"
             if site_path:
-                resolved = DOCS_ROOT / f"{site_path}.md"
-                if not resolved.exists() and (DOCS_ROOT / site_path / "index.md").exists():
-                    resolved = DOCS_ROOT / site_path / "index.md"
+                resolved = docs_root / f"{site_path}.md"
+                if not resolved.exists() and (docs_root / site_path / "index.md").exists():
+                    resolved = docs_root / site_path / "index.md"
         elif target.startswith(("http://", "https://", "mailto:")):
             continue
         else:
@@ -191,10 +210,14 @@ def _broken_internal_links(fpath: Path) -> list[str]:
             errors.append(f"[{link_text}]({target}) -> file not found: {resolved}")
             continue
 
-        if anchor:
-            headings = _extract_headings(resolved)
-            if anchor not in headings:
-                errors.append(f"[{link_text}]({target}) -> anchor #{anchor} not found in {resolved.name}")
+        if anchor and resolved.is_file() and resolved.suffix == ".md":
+            # The renderer the reader follows the link on: site for docs pages and site URLs, GitHub otherwise.
+            renderer: Renderer = "mkdocs" if is_site or in_docs else "github"
+            if anchor not in _extract_headings(resolved, renderer):
+                errors.append(
+                    f"[{link_text}]({target}) -> anchor #{anchor} not found in {resolved.name} "
+                    f"({RULE_SET_NAMES[renderer]} slugs)"
+                )
 
     return errors
 
@@ -217,16 +240,84 @@ def test_broken_internal_links_are_reported(tmp_path: Path) -> None:
     page = tmp_path / "page.md"
     page.write_text(
         "# Real Heading\n\n[ok](#real-heading)\n[top](#)\n[bad](#missing-heading)\n"
-        "[f](nofile.md)\n[x](other.md#nope)\n[y](other.md#other-heading)\n",
+        "[f](nofile.md)\n[x](other.md#nope)\n[y](other.md#other-heading)\n"
+        "[p](mod.py#L1)\n[d](subdir#frag)\n[m](missing.py#L1)\n"
+        "```\n[z](fenced-missing.md)\n```\n"
+        "````\n```\n[w](fenced-missing2.md)\n````\n",
         encoding="utf-8",
     )
+    (tmp_path / "mod.py").write_text("x = 1\n", encoding="utf-8")
+    (tmp_path / "subdir").mkdir()
 
-    errors = _broken_internal_links(page)
+    errors = _broken_internal_links(page, docs_root=tmp_path / "docs")
 
-    assert len(errors) == 3
+    assert len(errors) == 4
     assert sum("#missing-heading" in e for e in errors) == 1
     assert sum("nofile.md" in e for e in errors) == 1
     assert sum("#nope" in e for e in errors) == 1
+    assert sum("missing.py" in e and "file not found" in e for e in errors) == 1
+    assert not any("fenced-missing" in e for e in errors)
+    assert all("GitHub" in e for e in errors if "anchor" in e)
+
+
+def test_renderer_follows_the_source_file(tmp_path: Path) -> None:
+    docs = tmp_path / "docs"
+    docs.mkdir()
+    (docs / "target.md").write_text("# A - B\n", encoding="utf-8")
+    page = tmp_path / "outside.md"
+    page.write_text("[ok](docs/target.md#a---b)\n[bad](docs/target.md#a-b)\n", encoding="utf-8")
+
+    errors = _broken_internal_links(page, docs_root=docs)
+
+    assert len(errors) == 1
+    assert "anchor #a-b not found" in errors[0]
+    assert "GitHub" in errors[0]
+
+
+# (renderer, page body, accepted anchors, rejected anchors)
+SLUG_CASES = {
+    "mkdocs-hyphen-run": ("mkdocs", "# A - B\n", ["a-b"], ["a---b"]),
+    "github-hyphen-run": ("github", "# A - B\n", ["a---b"], ["a-b"]),
+    "mkdocs-parens": ("mkdocs", "# prepare() + run()\n", ["prepare-run"], ["prepare--run"]),
+    "github-parens": ("github", "# prepare() + run()\n", ["prepare--run"], ["prepare-run"]),
+    "mkdocs-umlaut": ("mkdocs", "# Über\n", ["uber"], ["über"]),
+    "github-umlaut": ("github", "# Über\n", ["über"], ["uber"]),
+    "mkdocs-trailing-punct": ("mkdocs", "# A !\n", ["a"], ["a-"]),
+    "github-trailing-punct": ("github", "# A !\n", ["a-"], ["a"]),
+    "mkdocs-duplicates": ("mkdocs", "# x\n\n# x\n\n# x\n", ["x", "x_1", "x_2"], ["x-1"]),
+    "github-duplicates": ("github", "# x\n\n# x\n\n# x\n", ["x", "x-1", "x-2"], ["x_1"]),
+    "backtick-fence": ("github", "# Real\n\n```\n# Hidden\n```\n", ["real"], ["hidden"]),
+    "tilde-fence": ("github", "# Real\n\n~~~\n# Hidden\n~~~\n", ["real"], ["hidden"]),
+    "unclosed-fence": ("github", "# Real\n\n```\n# Hidden\n", ["real"], ["hidden"]),
+    "lone-hash": ("github", "#\n\nfoo\n", [], ["foo"]),
+    "github-closing-hashes": ("github", "## Foo ##\n", ["foo"], ["foo-"]),
+    "mkdocs-closing-hashes": ("mkdocs", "## Foo ##\n", ["foo"], ["foo-"]),
+    "inline-backticks-line": ("github", "```python``` is the tag\n\n# After\n", ["after"], ["nope"]),
+    "fenced-duplicate": ("mkdocs", "# x\n\n```\n# x\n```\n\n# x\n", ["x", "x_1"], ["x_2"]),
+}
+
+
+@pytest.mark.parametrize("renderer,body,accepted,rejected", SLUG_CASES.values(), ids=SLUG_CASES.keys())
+def test_anchor_slug_rules_per_renderer(
+    tmp_path: Path, renderer: str, body: str, accepted: list[str], rejected: list[str]
+) -> None:
+    docs = tmp_path / "docs"
+    docs.mkdir()
+    page_dir = docs if renderer == "mkdocs" else tmp_path / "outside"
+    page_dir.mkdir(exist_ok=True)
+    page = page_dir / "page.md"
+    links = "".join(f"[l](#{a})\n" for a in accepted + rejected)
+    page.write_text(links + "\n" + body, encoding="utf-8")
+
+    errors = _broken_internal_links(page, docs_root=docs)
+
+    for anchor in accepted:
+        assert not any(f"anchor #{anchor} not found" in e for e in errors), errors
+    for anchor in rejected:
+        assert sum(f"anchor #{anchor} not found" in e for e in errors) == 1, errors
+    assert len(errors) == len(rejected)
+    rule_set = "MkDocs" if renderer == "mkdocs" else "GitHub"
+    assert all(rule_set in e for e in errors)
 
 
 def test_broken_site_links_are_reported(tmp_path: Path) -> None:
@@ -248,6 +339,18 @@ def test_broken_site_links_are_reported(tmp_path: Path) -> None:
     assert len(errors) == 2
     assert sum("no-such-page" in e for e in errors) == 1
     assert sum("#no-such-anchor" in e for e in errors) == 1
+
+    docs = tmp_path / "docs"
+    docs.mkdir()
+    (docs / "page.md").write_text("# A - B\n", encoding="utf-8")
+    synthetic = tmp_path / "from_site.md"
+    synthetic.write_text(f"[ok]({site}page/#a-b)\n[bad]({site}page/#a---b)\n", encoding="utf-8")
+
+    errors = _broken_internal_links(synthetic, docs_root=docs)
+
+    assert len(errors) == 1
+    assert "anchor #a---b not found" in errors[0]
+    assert "MkDocs" in errors[0]
 
 
 @pytest.mark.timeout(120)

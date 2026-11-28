@@ -28,24 +28,6 @@ from mloda.user import Feature, PluginCollector, mloda
 from mloda_plugins.compute_framework.base_implementations.python_dict.python_dict_framework import PythonDictFramework
 
 
-class TestComputeStreamExists:
-    """Tests that compute_stream exists and has the correct interface."""
-
-    def test_compute_stream_method_exists(self) -> None:
-        """ExecutionOrchestrator should have a compute_stream method."""
-        mock_planner = Mock(spec=ExecutionPlan)
-        orchestrator = ExecutionOrchestrator(mock_planner)
-
-        assert hasattr(orchestrator, "compute_stream")
-
-    def test_compute_stream_is_callable(self) -> None:
-        """compute_stream should be callable."""
-        mock_planner = Mock(spec=ExecutionPlan)
-        orchestrator = ExecutionOrchestrator(mock_planner)
-
-        assert callable(orchestrator.compute_stream)
-
-
 class TestComputeStreamReturnsGenerator:
     """Tests that compute_stream returns a generator."""
 

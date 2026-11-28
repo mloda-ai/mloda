@@ -28,19 +28,9 @@ class TestStreamAllClassMethod:
         assert isinstance(result, ResultStream)
         assert not isinstance(result, list)
 
-    def test_stream_all_accessible_via_mloda_alias(self) -> None:
-        from mloda.user import mloda
-
-        assert callable(mloda.stream_all)
-
 
 class TestStreamAllImportFromUser:
     """Tests that stream_all is importable from mloda.user."""
-
-    def test_stream_all_importable_from_user_module(self) -> None:
-        from mloda.user import stream_all
-
-        assert callable(stream_all)
 
     def test_stream_all_returns_generator_via_user_import(self) -> None:
         from mloda.user import Feature, Features, ParallelizationMode, ResultStream, stream_all

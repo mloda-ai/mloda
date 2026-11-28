@@ -63,46 +63,6 @@ class TestClusteringFeatureGroup:
     ) -> None:
         assert ClusteringFeatureGroup._extract_clustering_params(Feature(name)) == expected
 
-    def test_parse_clustering_prefix(self) -> None:
-        """Test the parse_clustering_prefix method."""
-        # Valid feature names
-        algorithm, k_value = ClusteringFeatureGroup.parse_clustering_prefix("customer_behavior__cluster_kmeans_5")
-        assert algorithm == "kmeans"
-        assert k_value == "5"
-
-        algorithm, k_value = ClusteringFeatureGroup.parse_clustering_prefix("sensor_readings__cluster_dbscan_auto")
-        assert algorithm == "dbscan"
-        assert k_value == "auto"
-
-        # Invalid feature names
-        with pytest.raises(ValueError):
-            ClusteringFeatureGroup.parse_clustering_prefix("customer_behavior__kmeans_cluster_5")
-
-        with pytest.raises(ValueError):
-            ClusteringFeatureGroup.parse_clustering_prefix("customer_behavior__cluster_invalid_5")
-
-        with pytest.raises(ValueError):
-            ClusteringFeatureGroup.parse_clustering_prefix("customer_behavior__cluster_kmeans_invalid")
-
-        with pytest.raises(ValueError):
-            ClusteringFeatureGroup.parse_clustering_prefix("customer_behavior_cluster_kmeans_5")
-
-    def test_get_algorithm(self) -> None:
-        """Test extracting algorithm from feature names using parse_clustering_prefix."""
-        algorithm, _ = ClusteringFeatureGroup.parse_clustering_prefix("customer_behavior__cluster_kmeans_5")
-        assert algorithm == "kmeans"
-
-        algorithm, _ = ClusteringFeatureGroup.parse_clustering_prefix("sensor_readings__cluster_dbscan_auto")
-        assert algorithm == "dbscan"
-
-        algorithm, _ = ClusteringFeatureGroup.parse_clustering_prefix("transaction_patterns__cluster_hierarchical_3")
-        assert algorithm == "hierarchical"
-
-    def test_parse_clustering_prefix_accepts_chained_names(self) -> None:
-        chained = "s__mean_imputed__cluster_kmeans_5"
-
-        assert ClusteringFeatureGroup.parse_clustering_prefix(chained) == ("kmeans", "5")
-
     @pytest.mark.parametrize(
         "name",
         [
@@ -114,26 +74,22 @@ class TestClusteringFeatureGroup:
             "__cluster_kmeans_5",
         ],
     )
-    def test_names_the_hand_parser_rejected_are_still_rejected(self, name: str) -> None:
-        with pytest.raises(ValueError):
-            ClusteringFeatureGroup.parse_clustering_prefix(name)
+    def test_malformed_names_are_rejected(self, name: str) -> None:
         assert not ClusteringFeatureGroup.match_feature_group_criteria(name, Options())
 
     @pytest.mark.parametrize(
         ("name", "expected"),
-        [("x__grp_kmeans_5", ("kmeans", "5")), ("x__mean_imputed__grp_dbscan_auto", ("dbscan", "auto"))],
+        [("x__grp_kmeans_5", ("kmeans", 5)), ("x__mean_imputed__grp_dbscan_auto", ("dbscan", "auto"))],
     )
-    def test_parse_clustering_prefix_follows_an_overridden_prefix_pattern(
-        self, name: str, expected: tuple[str, str]
-    ) -> None:
+    def test_overridden_prefix_pattern_drives_extraction(self, name: str, expected: tuple[str, int | str]) -> None:
         """Parts are read from PREFIX_PATTERN."""
 
         class GrpPatternGroup(ClusteringFeatureGroup):
             PREFIX_PATTERN = r".*__grp_(?P<algorithm>[\w]+)_(?P<k_value>[\w]+)$"
 
-        assert GrpPatternGroup.parse_clustering_prefix(name) == expected
-        with pytest.raises(ValueError):
-            GrpPatternGroup.parse_clustering_prefix("x__cluster_kmeans_5")
+        assert GrpPatternGroup.match_feature_group_criteria(name, Options())
+        assert GrpPatternGroup._extract_clustering_params(Feature(name)) == expected
+        assert not GrpPatternGroup.match_feature_group_criteria("x__cluster_kmeans_5", Options())
 
     def test_input_features(self) -> None:
         """Test the input_features method."""

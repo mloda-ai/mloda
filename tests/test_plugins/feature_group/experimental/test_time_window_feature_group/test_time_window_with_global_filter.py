@@ -226,6 +226,8 @@ class TestTimeWindowWithGlobalFilter:
         assert temp_df is not None, "DataFrame with temperature not found"
         assert window_df is not None, "DataFrame with temperature__avg_3_day_window not found"
 
+        # The GlobalFilter keeps only days 5-10, so six rows reach the window
+        assert len(temp_df) == 6
         assert temp_df["temperature"].tolist() == [25, 21, 18, 20, 22, 24]
         # Window runs over the filtered rows only
         assert window_df["temperature__avg_3_day_window"].tolist() == pytest.approx(

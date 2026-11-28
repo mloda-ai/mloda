@@ -1,6 +1,7 @@
 import ast
 import configparser
 import fnmatch
+import ntpath
 import re
 import tomllib
 from pathlib import Path
@@ -369,23 +370,39 @@ class TestToxConfig:
         ]
         assert not overridden, f"[testenv:lint] must inherit the full [testenv] install, overrides: {overridden}"
 
+    def test_windows_lint_matches_linux_ci(self) -> None:
+        """Windows tox lint must type-check as linux and not rewrite ATTRIBUTION.md."""
+        with (PROJECT_ROOT / "pyproject.toml").open("rb") as handle:
+            assert tomllib.load(handle)["tool"]["mypy"]["platform"] == "linux"
+        setenv_lines = [line.strip() for line in self._tox_parser().get("testenv", "setenv").splitlines()]
+        assert "win32: NO_WRITE_ATTRIBUTION_MD = 1" in setenv_lines
+
     def test_bandit_exclude_dirs_skip_only_artifact_dirs(self) -> None:
         """Bandit exclude entries must match only artifact dirs, never shipped or test files."""
         with (PROJECT_ROOT / "pyproject.toml").open("rb") as handle:
             entries = tomllib.load(handle)["tool"]["bandit"]["exclude_dirs"]
 
-        def excluded(path: str) -> bool:
-            return any(entry in path or fnmatch.fnmatch(path, entry) for entry in entries)
+        def excluded_forms(path: str) -> set[str]:
+            win_path = ("." + ntpath.sep if path.startswith("./") else "") + ntpath.normpath(path)
+            forms: set[str] = set()
+            if any(entry in path or fnmatch.fnmatchcase(path, entry) for entry in entries):
+                forms.add("posix")
+            if any(
+                entry in win_path or fnmatch.fnmatchcase(ntpath.normcase(win_path), ntpath.normcase(entry))
+                for entry in entries
+            ):
+                forms.add("windows")
+            return forms
 
         skipped: list[str] = []
         for top in ("mloda", "mloda_plugins"):
             for file in (PROJECT_ROOT / top).rglob("*.py"):
                 path = "./" + file.relative_to(PROJECT_ROOT).as_posix()
-                if excluded(path):
+                if excluded_forms(path):
                     skipped.append(path)
         for file in (PROJECT_ROOT / "tests").rglob("*.py"):
             path = file.relative_to(PROJECT_ROOT).as_posix()
-            if excluded(path):
+            if excluded_forms(path):
                 skipped.append(path)
         assert not skipped, f"bandit would skip shipped or test files: {skipped}"
 
@@ -402,8 +419,8 @@ class TestToxConfig:
             "./.vscode/x.py",
             "./lib/site-packages/x.py",
         ]
-        kept = [path for path in artifacts if not excluded(path)]
-        assert not kept, f"bandit must exclude artifact paths: {kept}"
+        kept = [path for path in artifacts if excluded_forms(path) != {"posix", "windows"}]
+        assert not kept, f"bandit must exclude artifact paths under POSIX and Windows matching: {kept}"
 
     def _env_setenv_defaults(self, env: str) -> tuple[dict[str, str], dict[str, str], str]:
         parser = self._tox_parser()

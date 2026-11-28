@@ -26,7 +26,7 @@ logger = logging.getLogger(__name__)
 
 
 def leave_parent_working_directory() -> None:
-    """Windows only: moves this process out of the parent's working directory.
+    """Windows child processes only: moves this process out of the parent's working directory.
 
     A spawned child chdirs into the parent's working directory at start, and Windows refuses to
     delete or rename a directory while a process has it as its current directory. Long-lived
@@ -34,7 +34,7 @@ def leave_parent_working_directory() -> None:
     working directory in use until interpreter exit. sys.path entries are made absolute first, so
     user modules imported later while unpickling still resolve to the same places.
     """
-    if os.name != "nt":
+    if os.name != "nt" or multiprocessing.parent_process() is None:
         return
     sys.path[:] = [os.path.abspath(entry) for entry in sys.path]
     os.chdir(os.path.expanduser("~"))

@@ -130,19 +130,19 @@ namespaces = true
 include-package-data = true
 
 [tool.bandit]
-# Bandit matches entries as substrings of scanned paths; anchored to "./" because tox scans "." from the repo root.
+# Globs anchored to "./" because tox scans "." from the repo root; fnmatch also matches Windows "\" separators.
 exclude_dirs = [
-    "./venv/",
-    "./.venv/",
-    "./build/",
-    "./dist/",
-    "./.tox/",
-    "./.vscode/",
-    "./attribution/",
-    "./.cache/",
-    "./.claude/",
+    "./venv/*",
+    "./.venv/*",
+    "./build/*",
+    "./dist/*",
+    "./.tox/*",
+    "./.vscode/*",
+    "./attribution/*",
+    "./.cache/*",
+    "./.claude/*",
     "*.egg-info/*",
-    "/site-packages/"
+    "*/site-packages/*"
 ]
 skips = [
     "B101", # Use of assert detected. The enclosed code will be removed when compiling to optimised byte code.
@@ -150,6 +150,8 @@ skips = [
 ]
 
 [tool.mypy]
+# Type-check against CI's platform, so Windows hosts do not flag POSIX-only names.
+platform = "linux"
 explicit_package_bases = true
 namespace_packages = true
 # marimo notebooks are unannotated reactive cells; validated by execution, not mypy.

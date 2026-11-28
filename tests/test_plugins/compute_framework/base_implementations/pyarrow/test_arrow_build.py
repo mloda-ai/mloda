@@ -48,6 +48,8 @@ _UTC_NOON = datetime(2023, 3, 11, 12, 0, tzinfo=UTC)
 _NP_NAT = np.datetime64("NaT")
 _NY_TYPE = pa.timestamp("us", tz="America/New_York")
 _STRUCT_TS = pa.struct([("a", pa.timestamp("us"))])
+_STAMP_N_STRUCT = pa.struct([("stamp", pa.timestamp("us", tz="UTC")), ("n", pa.int64())])
+_AWARE_NAIVE_STRUCT = pa.struct([("a", pa.timestamp("us", tz="UTC")), ("b", pa.timestamp("us"))])
 
 ENV_VALUES = pytest.mark.parametrize("ignore_timezone", [None, "1"], ids=["unset", "pyarrow_ignore_timezone"])
 
@@ -58,9 +60,6 @@ def ignore_timezone_env(monkeypatch: pytest.MonkeyPatch, ignore_timezone: str | 
         monkeypatch.delenv("PYARROW_IGNORE_TIMEZONE", raising=False)
     else:
         monkeypatch.setenv("PYARROW_IGNORE_TIMEZONE", ignore_timezone)
-
-
-_STAMP_N_STRUCT = pa.struct([("stamp", pa.timestamp("us", tz="UTC")), ("n", pa.int64())])
 
 
 def _utc(values: list[Any]) -> list[datetime | None]:
@@ -196,24 +195,39 @@ class TestArrowBuild:
                 pa.list_(_STAMP_N_STRUCT),
                 [[{"stamp": NOON_NY, "n": 1}, {"stamp": LATER_NY, "n": 2}]],
             ),
-            (
-                [(NOON_NY, _NAIVE)],
-                pa.struct([("a", pa.timestamp("us", tz="UTC")), ("b", pa.timestamp("us"))]),
-                [{"a": NOON_NY, "b": _NAIVE}],
-            ),
         ],
-        ids=[
-            "datetime_values",
-            "datetime_keys",
-            "struct_tuple_cells",
-            "list_of_struct_tuple_cells",
-            "struct_tuple_aware_and_naive_fields",
-        ],
+        ids=["datetime_values", "datetime_keys", "struct_tuple_cells", "list_of_struct_tuple_cells"],
     )
     def test_explicit_type_cells_keep_instants(self, values: Any, want_type: pa.DataType, want: Any) -> None:
         arr = _builders().arrow_array(values, type=want_type)
         assert arr.type == want_type
         assert _utc_nested(arr.to_pylist()) == _utc_nested(want)
+
+    @pytest.mark.usefixtures("new_york_local")
+    @pytest.mark.parametrize(
+        "values, given_type, want_type",
+        [
+            ([{"a": NOON_NY, "b": _NAIVE}], _AWARE_NAIVE_STRUCT, _AWARE_NAIVE_STRUCT),
+            ([(NOON_NY, _NAIVE)], _AWARE_NAIVE_STRUCT, _AWARE_NAIVE_STRUCT),
+            (
+                [{"a": NOON_NY, "b": _NAIVE}],
+                None,
+                pa.struct([("a", _NY_TYPE), ("b", pa.timestamp("us"))]),
+            ),
+        ],
+        ids=["dict_cells_typed", "tuple_cells_typed", "dict_cells_inferred"],
+    )
+    def test_struct_naive_sibling_field_keeps_wall_time(
+        self, values: Any, given_type: pa.DataType | None, want_type: pa.DataType
+    ) -> None:
+        arr = (
+            _builders().arrow_array(values) if given_type is None else _builders().arrow_array(values, type=given_type)
+        )
+        assert arr.type == want_type
+        row = arr.to_pylist()[0]
+        assert row["b"] == _NAIVE
+        assert row["b"].tzinfo is None
+        assert row["a"].astimezone(UTC) == NOON_NY.astimezone(UTC)
 
     def test_struct_missing_key_reads_back_as_null(self) -> None:
         arr = _builders().arrow_array([{"stamp": NOON_NY, "n": 1}, {"n": 2}])
@@ -260,7 +274,11 @@ class TestArrowBuild:
                 pa.map_(pa.int64(), pa.timestamp("us", tz="UTC")),
                 "field 'value'",
             ),
-            ([(_NAIVE,), (_UTC_NOON,)], pa.struct([("stamp", pa.timestamp("us", tz="UTC"))]), "field 'stamp'"),
+            (
+                [(_UTC_NOON, _NAIVE), (_UTC_NOON, _UTC_NOON)],
+                pa.struct([("first", pa.timestamp("us", tz="UTC")), ("stamp", pa.timestamp("us", tz="UTC"))]),
+                "field 'stamp'",
+            ),
         ],
         ids=[
             "flat",
@@ -681,6 +699,14 @@ _NESTED_ENTRY_POINTS = [build for build in _ENTRY_POINTS if build is not _sqlite
 @ENV_VALUES
 @pytest.mark.usefixtures("ignore_timezone_env")
 class TestEntryPointsKeepNonUtcInstants:
+    @pytest.mark.usefixtures("new_york_local")
+    def test_polars_struct_naive_sibling_field_keeps_wall_time(self) -> None:
+        table = _arrow_of(_polars_framework({"t": [{"a": NOON_NY, "b": _NAIVE}]}))
+        row = table.column("t").to_pylist()[0]
+        assert row["b"] == _NAIVE
+        assert row["b"].tzinfo is None
+        assert row["a"].astimezone(UTC) == NOON_NY.astimezone(UTC)
+
     @pytest.mark.parametrize("zone_source", ["zoneinfo", "dateutil"])
     @pytest.mark.parametrize("build", _ENTRY_POINTS, ids=lambda f: f.__name__.lstrip("_"))
     def test_dict_build_keeps_instants_and_zone(

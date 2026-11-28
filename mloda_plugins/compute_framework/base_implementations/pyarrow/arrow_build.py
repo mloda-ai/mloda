@@ -145,7 +145,7 @@ def utc_copy(values: Any) -> Any:
         return {utc_copy(k): utc_copy(v) for k, v in values.items()}
     if is_gap(values):
         return None
-    return values.astimezone(UTC) if isinstance(values, datetime) else values
+    return values.astimezone(UTC) if isinstance(values, datetime) and values.tzinfo is not None else values
 
 
 def _with_zone(dtype: pa.DataType, zones: dict[tuple[str, ...], str], path: tuple[str, ...] = ()) -> pa.DataType:

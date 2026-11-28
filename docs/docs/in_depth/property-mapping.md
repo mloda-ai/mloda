@@ -115,18 +115,20 @@ matches by name and input data, so its `PROPERTY_MAPPING` is enforced on the raw
 
 ## Validating a plain dict
 
-`validate_property_values(values, mapping, *, closed_world)` (from `mloda.provider`) checks a plain dict, such as a
-credentials dict, against a `PropertySpec` mapping. It raises `PropertyValidationError` (a `ValueError` with `key`
-and `reason`) on the first failure.
+`validate_property_values(values, mapping, *, closed_world, present_only=False)` (from `mloda.provider`) checks a
+plain dict, such as a credentials dict, against a `PropertySpec` mapping. It raises `PropertyValidationError` (a
+`ValueError` with `key` and `reason`) on the first failure, key by key in mapping order.
 
-- It checks required presence, `required_when`, scalar shape, and strict values.
+- It checks required presence, `required_when`, scalar shape, strict values, and `match_guard`.
 - `required_when` runs only when the key is absent.
 - `scalar=True` rejects containers (see the field table), even without `strict_validation`.
-- Ignored: `match_guard`, `deferred_binding`, and `context`.
+- `match_guard` runs last on a present value, raw and whole, on strict and non-strict specs alike; a falsy return or a raise always rejects, with `must be <expected>` (a generic reason without `expected`).
+- `present_only=True` skips absent keys (no required presence, no `required_when`); a `None` without `allow_explicit_none` counts as absent.
+- Ignored: `deferred_binding` and `context`.
 - `closed_world=True` rejects undeclared keys; `False` ignores them.
 - Defaults are never applied: `required_when` receives an `Options` of the raw values, unlike on a feature group.
 - Errors and logs never contain a value.
-- A raise marked with `escalate_match_abort` (from an `element_validator`, a `required_when` predicate or a value's `__eq__`) propagates unchanged instead of becoming a `PropertyValidationError`.
+- A raise marked with `escalate_match_abort` (from an `element_validator`, a `required_when` predicate, a `match_guard` or a value's `__eq__`) propagates unchanged instead of becoming a `PropertyValidationError`.
 
 ## Choosing a mechanism
 
@@ -179,7 +181,7 @@ The two callables differ on both axes, which is what their names say:
   the user instead of failing silently. Declaring `expected` reports the rejection too, even on a
   non-strict spec, with a message naming what the guard accepts instead of the generic strict text.
 
-A key that must reject a collection outright sets `scalar=True`. A runtime key cannot carry a `match_guard`, and `validate_property_values` ignores guards.
+A key that must reject a collection outright sets `scalar=True`. A runtime key cannot carry a `match_guard`.
 
 Both run on both match paths, so declaring both on one spec is about **what** is judged, not
 about where: `element_validator` judges each element and produces the message, while

@@ -37,22 +37,24 @@ def _log_raise(key: str, what: str, exc: Exception) -> None:
     )
 
 
-def _required_by_predicate(predicate: Callable[[Any], Any], key: str, options: Options) -> bool | None:
-    """Predicate verdict, or None when it raised an unmarked exception (logged by type name only)."""
+def _contained_call(fn: Callable[[Any], Any], arg: Any, key: str, what: str) -> bool | None:
+    """Verdict of fn(arg), or None when it raised an unmarked exception (logged by type name only)."""
     try:
-        return bool(predicate(options))
+        return bool(fn(arg))
     except Exception as exc:
         if is_match_abort(exc):
             raise
-        _log_raise(key, "required_when", exc)
+        _log_raise(key, what, exc)
         return None
 
 
-def _rejection(key: str, spec: PropertySpec, value: Any, options: Options) -> str | None:
+def _rejection(key: str, spec: PropertySpec, value: Any, options: Options, present_only: bool) -> str | None:
     """The rejection reason for one declared key, or None when it is fine."""
     if not option_key_is_present(spec, key, options):
+        if present_only:
+            return None
         if spec.required_when is not None:
-            verdict = _required_by_predicate(spec.required_when, key, options)
+            verdict = _contained_call(spec.required_when, options, key, "required_when")
             if verdict is None:
                 return "required_when raised, so the key is rejected"
             return "is required but absent" if verdict else None
@@ -61,20 +63,25 @@ def _rejection(key: str, spec: PropertySpec, value: Any, options: Options) -> st
     if scalar_refuses(spec, value):
         return f"must be a scalar, got a {type(value).__name__}"
 
-    if not spec.strict_validation:
-        return None
-
     def log_check_raise(exc: Exception) -> None:
         _log_raise(key, "value check", exc)
 
-    for element in FeatureChainParser._unpack_property_value(value):
-        if not element_admitted(spec, element, log_check_raise):
-            return "has a value that is not accepted"
+    if spec.strict_validation:
+        for element in FeatureChainParser._unpack_property_value(value):
+            if not element_admitted(spec, element, log_check_raise):
+                return "has a value that is not accepted"
+
+    if spec.match_guard is not None and not _contained_call(spec.match_guard, value, key, "match_guard"):
+        return f"must be {spec.expected}" if spec.expected is not None else "is rejected by its match_guard"
     return None
 
 
 def validate_property_values(
-    values: Mapping[str, Any], mapping: Mapping[str, PropertySpec], *, closed_world: bool
+    values: Mapping[str, Any],
+    mapping: Mapping[str, PropertySpec],
+    *,
+    closed_world: bool,
+    present_only: bool = False,
 ) -> None:
     """Raise PropertyValidationError when values break the mapping; defaults are never applied."""
     for key, spec in mapping.items():
@@ -88,6 +95,6 @@ def validate_property_values(
 
     options = Options(group=dict(values))
     for key, spec in mapping.items():
-        reason = _rejection(key, spec, values.get(key), options)
+        reason = _rejection(key, spec, values.get(key), options, present_only)
         if reason is not None:
             raise PropertyValidationError(key, reason)

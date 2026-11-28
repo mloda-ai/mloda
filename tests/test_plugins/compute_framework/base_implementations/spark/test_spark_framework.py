@@ -33,6 +33,7 @@ from mloda._testing.compute_framework.output_schema_suite import OutputSchemaSui
 from mloda.provider import Cause
 from mloda._testing.framework_adapter import FrameworkAdapter, SparkAdapter
 from mloda.user import JoinType
+import numpy as np
 import pandas as pd
 import pytest
 from tests.helpers.time_zones import bad_zone_values
@@ -263,6 +264,8 @@ class TestSparkFrameworkComputeFramework:
             "nat": ([[pd.NaT, 1], [2], [3]], "array<int>"),
             "nested": ([[[1], [2, 3]], [[4]], []], "array<array<int>>"),
             "cells": ([{"a": 1, "b": "x"}, {"a": 2}, {"a": pd.NaT, "b": "y"}], "struct<a:int,b:string>"),
+            "dicts": ([[{"a": 1}, {"a": 2, "b": 1.5}], [], None], "array<struct<a:int,b:double>>"),
+            "empty": ([[], [], []], "array<string>"),
         }
         expected: dict[str, list[Any]] = {
             "ints": [[1, 2], [], [3]],
@@ -271,6 +274,8 @@ class TestSparkFrameworkComputeFramework:
             "nat": [[None, 1], [2], [3]],
             "nested": [[[1], [2, 3]], [[4]], []],
             "cells": [{"a": 1, "b": "x"}, {"a": 2, "b": None}, {"a": None, "b": "y"}],
+            "dicts": [[{"a": 1, "b": None}, {"a": 2, "b": 1.5}], [], None],
+            "empty": [[], [], []],
         }
         data = {name: cells for name, (cells, _) in columns.items()}
         with SparkAdapter() as adapter:
@@ -878,37 +883,21 @@ def test_column_field_types_jvm_free(values: list[Any], expected: str, zone: str
             [datetime(2023, 3, 12, 6, 30), _NY_START.astimezone(_NY)], ["naive", "aware"], id="naive_and_aware"
         ),
         pytest.param([_NY_START.astimezone(_NY), _NY_START.astimezone(_PLUS_0530)], [], id="mixed_zones"),
+        pytest.param([[1], 2], ["mixes"], id="list_then_scalar"),
+        pytest.param([1, [2]], ["mixes"], id="scalar_then_list"),
+        pytest.param([{"a": 1}, [1]], ["mixes"], id="dict_and_list"),
+        pytest.param([[1, 2.5]], ["mixes"], id="int_and_float"),
+        pytest.param([[1, True]], ["mixes"], id="int_and_bool"),
+        pytest.param([[1, "a"]], ["mixes"], id="int_and_str"),
+        pytest.param([[Decimal("1.5")]], ["unsupported", "Decimal"], id="decimal_leaf"),
+        pytest.param([[date(2023, 3, 12)]], ["unsupported", "date"], id="date_leaf"),
+        pytest.param([[np.float64(1.5)]], ["unsupported", "float64"], id="numpy_float_leaf"),
+        pytest.param([{1: "a"}], ["non-str"], id="non_str_dict_key"),
+        pytest.param([[_NY_START.astimezone(_NY)]], ["aware"], id="aware_in_list"),
+        pytest.param([{"a": 1}, {"a": "x"}], ["mixes", "field 'a'"], id="mixed_kinds_in_struct_key"),
     ],
 )
 def test_column_field_rejects_mixed_columns_naming_column_jvm_free(values: list[Any], words: list[str]) -> None:
-    from mloda_plugins.compute_framework.base_implementations.spark.spark_framework import _column_field
-
-    framework = SparkFramework(mode=ParallelizationMode.SYNC, children_if_root=frozenset())
-    with pytest.raises(ValueError) as error:
-        _column_field("n", values, framework._infer_spark_type)
-    for text in ["n", *words]:
-        assert text in str(error.value)
-
-
-@pytest.mark.parametrize(
-    ("values", "words"),
-    [
-        pytest.param([[1], 2], [], id="list_then_scalar"),
-        pytest.param([1, [2]], [], id="scalar_then_list"),
-        pytest.param([{"a": 1}, [1]], [], id="dict_and_list"),
-        pytest.param([[1, 2.5]], [], id="int_and_float"),
-        pytest.param([[1, True]], [], id="int_and_bool"),
-        pytest.param([[1, "a"]], [], id="int_and_str"),
-        pytest.param([[Decimal("1.5")]], [], id="decimal_leaf"),
-        pytest.param([[date(2023, 3, 12)]], [], id="date_leaf"),
-        pytest.param([{1: "a"}], [], id="non_str_dict_key"),
-        pytest.param([[_NY_START.astimezone(_NY)]], ["aware"], id="aware_in_list"),
-        pytest.param([{"a": 1}, {"a": "x"}], ["field 'a'"], id="mixed_kinds_in_struct_key"),
-        pytest.param([[_DT, _NY_START.astimezone(_NY)]], ["aware"], id="naive_and_aware_in_list"),
-    ],
-)
-def test_nested_column_field_rejects_naming_column_jvm_free(values: list[Any], words: list[str]) -> None:
-    _spark_types()
     from mloda_plugins.compute_framework.base_implementations.spark.spark_framework import _column_field
 
     framework = SparkFramework(mode=ParallelizationMode.SYNC, children_if_root=frozenset())

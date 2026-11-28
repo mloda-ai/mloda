@@ -57,17 +57,6 @@ _SPARK_MISSING_COLUMN_CONDITION = "UNRESOLVED_COLUMN"
 _SPARK_ATTRIBUTE_CONDITION = "ATTRIBUTE_NOT_SUPPORTED"
 
 
-def _scalar_type(value: Any) -> Any:
-    """Spark type of a Python scalar, StringType for anything else."""
-    if isinstance(value, bool):
-        return BooleanType()
-    if isinstance(value, int):
-        return IntegerType()
-    if isinstance(value, float):
-        return DoubleType()
-    return StringType()
-
-
 _LEAF_KINDS = (bool, int, float, str, datetime)
 
 
@@ -76,10 +65,10 @@ def _bag_kind(value: Any) -> Any:
         return list
     if isinstance(value, dict):
         return dict
-    return next((kind for kind in _LEAF_KINDS if isinstance(value, kind)), type(value))
+    return type(value)
 
 
-def _nested_type(name: str, path: str, bag: list[Any]) -> Any:
+def _nested_type(name: str, path: str, bag: list[Any], infer: Callable[[Any], Any]) -> Any:
     """Spark type of a non-empty bag of non-gap values; raises ValueError naming the column."""
     where = f"Column {name!r}" + (f" field {path!r}" if path else "")
     kinds = {_bag_kind(v) for v in bag}
@@ -88,7 +77,7 @@ def _nested_type(name: str, path: str, bag: list[Any]) -> Any:
     kind = kinds.pop()
     if kind is list:
         items = [e for cell in bag for e in cell if not is_gap(e)]
-        return ArrayType(_nested_type(name, path, items) if items else StringType())
+        return ArrayType(_nested_type(name, path, items, infer) if items else StringType())
     if kind is dict:
         keys = list(dict.fromkeys(k for cell in bag for k in cell))
         if not all(isinstance(k, str) for k in keys):
@@ -96,7 +85,7 @@ def _nested_type(name: str, path: str, bag: list[Any]) -> Any:
         fields = []
         for key in keys:
             present = [cell[key] for cell in bag if key in cell and not is_gap(cell[key])]
-            sub = _nested_type(name, f"{path}.{key}" if path else key, present) if present else StringType()
+            sub = _nested_type(name, f"{path}.{key}" if path else key, present, infer) if present else StringType()
             fields.append(StructField(key, sub, True))
         return StructType(fields)
     if kind not in _LEAF_KINDS:
@@ -105,7 +94,7 @@ def _nested_type(name: str, path: str, bag: list[Any]) -> Any:
         if any(v.tzinfo is not None for v in bag):
             raise ValueError(f"{where} has aware datetimes inside a list or dict; use naive datetimes.")
         return TimestampNTZType()
-    return _scalar_type(bag[0])
+    return infer(bag[0])
 
 
 def _cell(value: Any) -> Any:
@@ -124,7 +113,7 @@ def _column_field(name: str, values: Sequence[Any], infer: Callable[[Any], Any])
     if present and all(isinstance(v, datetime) for v in present):
         return StructField(name, TimestampNTZType(), True), None
     if any(isinstance(v, (list, tuple, dict)) for v in present):
-        return StructField(name, _nested_type(name, "", present), True), None
+        return StructField(name, _nested_type(name, "", present, infer), True), None
     return StructField(name, infer(present[0] if present else ""), True), None
 
 
@@ -301,7 +290,14 @@ class SparkFramework(ComputeFramework):
 
     def _infer_spark_type(self, value: Any) -> Any:
         """Infer Spark data type from Python value."""
-        return _scalar_type(value)
+        if isinstance(value, bool):
+            return BooleanType()
+        elif isinstance(value, int):
+            return IntegerType()
+        elif isinstance(value, float):
+            return DoubleType()
+        else:
+            return StringType()
 
     def transform(
         self,

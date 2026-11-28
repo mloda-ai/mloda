@@ -49,22 +49,15 @@ def column_semantics_from_arrow(
         if inspected is not None:
             return inspected
 
-    is_numeric = bool(
-        pa.types.is_integer(arrow_type) or pa.types.is_floating(arrow_type) or pa.types.is_decimal(arrow_type)
-    )
     is_temporal = bool(pa.types.is_temporal(arrow_type))
     is_ordered = is_ordered_arrow_type(arrow_type)
 
-    unit: str | None = None
     tz: str | None = None
     if pa.types.is_timestamp(arrow_type):
-        unit = arrow_type.unit
         tz = arrow_type.tz
 
     return ColumnSemantics(
         is_ordered=is_ordered,
         is_temporal=is_temporal,
-        is_numeric=is_numeric,
-        unit=unit,
         tz=tz,
     )

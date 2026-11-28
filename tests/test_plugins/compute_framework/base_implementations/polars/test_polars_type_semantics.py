@@ -42,45 +42,35 @@ class TestPolarsColumnSemantics:
         assert isinstance(sem, ColumnSemantics)
         assert sem.is_ordered is True
         assert sem.is_temporal is True
-        assert sem.is_numeric is False
         assert sem.is_tz_aware is False
-        assert sem.unit in {"ms", "us", "ns"}
 
     def test_ts_aware(self, df: Any) -> None:
         sem = column_semantics(df, "ts_aware")
         assert sem.is_ordered is True
         assert sem.is_temporal is True
-        assert sem.is_numeric is False
         assert sem.is_tz_aware is True
-        assert sem.unit in {"ms", "us", "ns"}
 
     def test_num(self, df: Any) -> None:
         sem = column_semantics(df, "num")
         assert sem.is_ordered is True
         assert sem.is_temporal is False
-        assert sem.is_numeric is True
         assert sem.is_tz_aware is False
-        assert sem.unit is None
 
     def test_s(self, df: Any) -> None:
         sem = column_semantics(df, "s")
         assert sem.is_ordered is False
         assert sem.is_temporal is False
-        assert sem.is_numeric is False
         assert sem.is_tz_aware is False
-        assert sem.unit is None
 
     def test_lazyframe_ts_aware(self, df: Any) -> None:
         sem = column_semantics(df.lazy(), "ts_aware")
         assert sem.is_temporal is True
         assert sem.is_tz_aware is True
-        assert sem.unit in {"ms", "us", "ns"}
 
     def test_lazyframe_num(self, df: Any) -> None:
         sem = column_semantics(df.lazy(), "num")
-        assert sem.is_numeric is True
         assert sem.is_temporal is False
-        assert sem.unit is None
+        assert sem.is_ordered is True
 
 
 @pytest.mark.skipif(pl is None, reason="Polars is not installed. Skipping this test.")

@@ -184,8 +184,6 @@ class BaseFilterEngine(ABC):
             bound_sem = ColumnSemantics(
                 is_ordered=True,
                 is_temporal=True,
-                is_numeric=False,
-                unit=None,
                 is_tz_aware=bound.tzinfo is not None,
             )
             contract.require_compatible(col_sem, bound_sem, column, "filter bound")

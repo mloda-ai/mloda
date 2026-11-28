@@ -28,21 +28,9 @@ def column_semantics(df: "pd.DataFrame", column: str) -> ColumnSemantics:
     is_ordered = (is_numeric or is_temporal or is_timedelta) and not is_bool
     tz = zone_name(dtype.tz) if isinstance(dtype, pd.DatetimeTZDtype) else None
 
-    unit: str | None = None
-    if is_datetime:
-        unit = getattr(dtype, "unit", None)
-        if unit is None:
-            text = str(dtype)
-            for candidate in ("ns", "us", "ms", "s"):
-                if f"[{candidate}" in text:
-                    unit = candidate
-                    break
-
     return ColumnSemantics(
         is_ordered=is_ordered,
         is_temporal=is_temporal,
-        is_numeric=is_numeric,
-        unit=unit,
         tz=tz,
     )
 

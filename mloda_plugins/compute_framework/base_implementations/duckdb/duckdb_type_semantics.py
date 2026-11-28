@@ -25,29 +25,15 @@ def column_semantics(data: Any, column: str) -> ColumnSemantics:
     type_id = getattr(logical_type, "id", str(logical_type)).lower()
 
     is_temporal = any(token in type_id for token in _TEMPORAL_TOKENS)
-    is_numeric = any(token in type_id for token in _NUMERIC_TOKENS) and not is_temporal
-    is_ordered = is_numeric or is_temporal
+    is_ordered = is_temporal or any(token in type_id for token in _NUMERIC_TOKENS)
 
     is_tz_aware = is_tz_aware_type(logical_type)
     time_zone = getattr(type(data), "time_zone", None)
     tz = time_zone(data, column) if is_tz_aware and time_zone is not None else None
 
-    unit: str | None = None
-    if "timestamp" in type_id:
-        if "timestamp_ns" in type_id or "timestamptz_ns" in type_id:
-            unit = "ns"
-        elif "timestamp_ms" in type_id:
-            unit = "ms"
-        elif "timestamp_s" in type_id:
-            unit = "s"
-        else:
-            unit = "us"
-
     return ColumnSemantics(
         is_ordered=is_ordered,
         is_temporal=is_temporal,
-        is_numeric=is_numeric,
-        unit=unit,
         is_tz_aware=is_tz_aware,
         tz=tz,
     )

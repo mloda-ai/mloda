@@ -12,7 +12,7 @@ checks onto the shared ComparisonContract:
 - A tz-AWARE datetime reference column is ACCEPTED (does not raise). These are
   GUARDS: they pass today (pandas ``is_datetime64_any_dtype`` and pyarrow
   ``is_timestamp`` both accept tz-aware) and must keep passing after the refactor
-  (the contract's default TzPolicy.ANY accepts both naive and aware).
+  (the contract has no tz policy: both naive and aware pass validate).
 """
 
 from __future__ import annotations

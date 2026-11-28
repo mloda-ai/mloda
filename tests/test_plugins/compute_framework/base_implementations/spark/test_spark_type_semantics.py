@@ -63,9 +63,7 @@ class TestSparkColumnSemantics:
         assert isinstance(sem, ColumnSemantics)
         assert sem.is_ordered is True
         assert sem.is_temporal is True
-        assert sem.is_numeric is False
         assert sem.is_tz_aware is False
-        assert sem.unit is None
 
     def test_ts_aware(self, sdf: Any) -> None:
         # Fix 4: spark tz-awareness is deferred (set to False) for TimestampType too,
@@ -73,25 +71,19 @@ class TestSparkColumnSemantics:
         sem = column_semantics(sdf, "ts_aware")
         assert sem.is_ordered is True
         assert sem.is_temporal is True
-        assert sem.is_numeric is False
         assert sem.is_tz_aware is False
-        assert sem.unit is None
 
     def test_num(self, sdf: Any) -> None:
         sem = column_semantics(sdf, "num")
         assert sem.is_ordered is True
         assert sem.is_temporal is False
-        assert sem.is_numeric is True
         assert sem.is_tz_aware is False
-        assert sem.unit is None
 
     def test_s(self, sdf: Any) -> None:
         sem = column_semantics(sdf, "s")
         assert sem.is_ordered is False
         assert sem.is_temporal is False
-        assert sem.is_numeric is False
         assert sem.is_tz_aware is False
-        assert sem.unit is None
 
 
 def _stub_frame(**fields: Any) -> Any:

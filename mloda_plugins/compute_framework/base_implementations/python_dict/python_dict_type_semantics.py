@@ -1,9 +1,7 @@
 """Column-semantics introspector for python_dict data (epic #518, Phase 1).
 
-python_dict carries no schema, so semantics are inferred from the first
-non-null value. ``unit`` is always None (value-level resolution is deferred).
-The native representation is columnar: a mapping of column name to a list of
-values.
+python_dict carries no schema, so semantics are inferred from the first non-null value.
+The native representation is columnar: a mapping of column name to a list of values.
 """
 
 from datetime import date, datetime, timedelta
@@ -28,13 +26,11 @@ def column_semantics(data: dict[str, list[Any]], column: str) -> ColumnSemantics
 
     is_ordered = False
     is_temporal = False
-    is_numeric = False
     tz: str | None = None
 
     if isinstance(value, bool):
         pass
     elif isinstance(value, (int, float)):
-        is_numeric = True
         is_ordered = True
     elif isinstance(value, datetime):
         is_temporal = True
@@ -49,7 +45,5 @@ def column_semantics(data: dict[str, list[Any]], column: str) -> ColumnSemantics
     return ColumnSemantics(
         is_ordered=is_ordered,
         is_temporal=is_temporal,
-        is_numeric=is_numeric,
-        unit=None,
         tz=tz,
     )

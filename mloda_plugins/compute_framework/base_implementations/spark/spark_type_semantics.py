@@ -1,8 +1,8 @@
 """Column-semantics introspector for pyspark DataFrames (epic #518, Phase 1).
 
-Spark exposes no sub-type unit, so ``unit`` is always None. A ``TimestampType`` column is
-aware only when a transfer recorded its zone in the field metadata; otherwise it stays
-naive, as Spark's session-tz instants would raise false positives on naive filter bounds.
+A ``TimestampType`` column is aware only when a transfer recorded its zone in the field
+metadata; otherwise it stays naive, as Spark's session-tz instants would raise false
+positives on naive filter bounds.
 """
 
 from typing import Any
@@ -65,7 +65,5 @@ def column_semantics(sdf: Any, column: str) -> ColumnSemantics:
     return ColumnSemantics(
         is_ordered=is_ordered,
         is_temporal=is_temporal,
-        is_numeric=is_numeric,
-        unit=None,
         tz=tz,
     )

@@ -1,9 +1,6 @@
 """Column-semantics introspection for duckdb relations (epic #518, Fix 3).
 
-A duckdb ``INTERVAL`` type must be treated as temporal but NOT numeric. The
-reader currently reports ``is_numeric=True`` because the substring ``"int"``
-appears inside ``"interval"``. This test pins the correct expectation and
-fails until the numeric-token matching is tightened.
+Per-type ordered/temporal classification (incl. ``INTERVAL``) and zones for duckdb types.
 """
 
 from typing import Any
@@ -26,12 +23,24 @@ except ImportError:
 
 
 @pytest.mark.skipif(duckdb is None, reason="DuckDB is not installed. Skipping this test.")
-class TestDuckdbIntervalSemantics:
-    def test_interval_is_temporal_not_numeric(self, connection: Any) -> None:
-        relation = connection.sql("SELECT INTERVAL 1 HOUR AS c")
-        sem = column_semantics(relation, "c")
-        assert sem.is_temporal is True
-        assert sem.is_numeric is False
+class TestDuckdbOrderedTemporalSemantics:
+    @pytest.mark.parametrize(
+        "expr, ordered, temporal",
+        [
+            ("INTERVAL 1 HOUR", True, True),
+            ("42::INTEGER", True, False),
+            ("42::BIGINT", True, False),
+            ("1.5::DOUBLE", True, False),
+            ("1.5::DECIMAL(10,2)", True, False),
+            ("'x'::VARCHAR", False, False),
+            ("TRUE", False, False),
+            ("TIMESTAMP '2021-01-01'", True, True),
+            ("DATE '2021-01-01'", True, True),
+        ],
+    )
+    def test_ordered_and_temporal_per_type(self, connection: Any, expr: str, ordered: bool, temporal: bool) -> None:
+        sem = column_semantics(connection.sql(f"SELECT {expr} AS c"), "c")
+        assert (sem.is_ordered, sem.is_temporal) == (ordered, temporal)
 
 
 @pytest.mark.skipif(duckdb is None, reason="DuckDB is not installed. Skipping this test.")
@@ -57,21 +66,6 @@ class TestDuckdbZoneSemantics:
         sem = column_semantics(DuckdbRelation.from_arrow(connection, table), "ts")
         assert sem.is_tz_aware is True
         assert sem.tz == "America/New_York"
-
-    @pytest.mark.parametrize("unit", ["s", "ms", "us", "ns"])
-    @pytest.mark.parametrize("tz", [None, "UTC"])
-    def test_unit_matches_stored_duckdb_type(self, connection: Any, unit: str, tz: str | None) -> None:
-        import pyarrow as pa
-
-        from mloda_plugins.compute_framework.base_implementations.duckdb.duckdb_relation import DuckdbRelation
-
-        table = pa.table({"ts": pa.array([1, 2], type=pa.timestamp(unit, tz=tz))})
-        relation = DuckdbRelation.from_arrow(connection, table)
-        if tz is None:
-            expected = unit
-        else:
-            expected = "ns" if str(relation.types[0]).lower().endswith("_ns") else "us"
-        assert column_semantics(relation, "ts").unit == expected
 
     def test_native_timestamptz_without_zone_is_aware_with_unknown_zone(self, connection: Any) -> None:
         from mloda_plugins.compute_framework.base_implementations.duckdb.duckdb_relation import DuckdbRelation

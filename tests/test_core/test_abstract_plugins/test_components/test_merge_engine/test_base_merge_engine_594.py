@@ -16,7 +16,7 @@ class _RecordingMergeEngine(BaseMergeEngine):
 
     def _column_semantics(self, data: Any, column: str) -> ColumnSemantics:
         self.semantics_calls.append((data, column))
-        return ColumnSemantics(is_ordered=False, is_temporal=False, is_numeric=False, unit=None, is_tz_aware=False)
+        return ColumnSemantics(is_ordered=False, is_temporal=False, is_tz_aware=False)
 
 
 class _SchemaSkipMergeEngine(_RecordingMergeEngine):

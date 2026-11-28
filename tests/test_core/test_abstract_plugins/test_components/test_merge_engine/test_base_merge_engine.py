@@ -236,9 +236,7 @@ class TestBaseMergeEngine:
 
         class NonAsofMergeEngine(BaseMergeEngine):
             def _column_semantics(self, data: Any, column: str) -> ColumnSemantics:
-                return ColumnSemantics(
-                    is_ordered=True, is_temporal=False, is_numeric=False, unit=None, is_tz_aware=False
-                )
+                return ColumnSemantics(is_ordered=True, is_temporal=False, is_tz_aware=False)
 
             def merge_inner(
                 self, left_data: Any, right_data: Any, left_index: CoreIndex, right_index: CoreIndex
@@ -276,7 +274,7 @@ class TestBaseMergeEngine:
         """Burden reduction (Option B, epic #518): a subclass overriding ONLY merge_inner,
         without opting in (no ``provides_column_semantics``) and without implementing
         ``_column_semantics``, must run an INNER equi-join WITHOUT raising and return the
-        merge_inner result. The cross-side timezone/unit guard is skipped entirely so a
+        merge_inner result. The cross-side timezone guard is skipped entirely so a
         time-agnostic engine author is never forced to implement ``_column_semantics``.
 
         Real (non-None) small data and a single-column Index drive the equi-join path.
@@ -338,8 +336,6 @@ class TestBaseMergeEngine:
                 return ColumnSemantics(
                     is_ordered=True,
                     is_temporal=True,
-                    is_numeric=False,
-                    unit=None,
                     is_tz_aware=(data == "left"),
                 )
 

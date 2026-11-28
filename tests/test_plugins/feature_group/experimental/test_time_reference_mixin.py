@@ -36,7 +36,6 @@ class TestValidateReferenceTimeColumn:
         semantics = ColumnSemantics(
             is_ordered=True,
             is_temporal=True,
-            is_numeric=False,
             is_tz_aware=False,
         )
         _validator()(semantics, "reference_time")
@@ -50,7 +49,6 @@ class TestValidateReferenceTimeColumn:
         semantics = ColumnSemantics(
             is_ordered=True,
             is_temporal=True,
-            is_numeric=False,
             is_tz_aware=True,
         )
         _validator()(semantics, "reference_time")
@@ -60,7 +58,6 @@ class TestValidateReferenceTimeColumn:
         semantics = ColumnSemantics(
             is_ordered=False,
             is_temporal=False,
-            is_numeric=False,
             is_tz_aware=False,
         )
         with pytest.raises(ValueError, match="reference_time"):

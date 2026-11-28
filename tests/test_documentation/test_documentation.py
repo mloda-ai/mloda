@@ -145,6 +145,10 @@ def test_test_imports_in_illustrative_blocks_are_scanned() -> None:
 
 
 DOCS_ROOT = DOCS_DIR / "docs"
+REPO_MARKDOWN = [
+    REPO_ROOT / p
+    for p in ("README.md", "CONTRIBUTING.md", "mloda/core/README.md", "mloda_plugins/README.md", "tests/README.md")
+]
 ABSOLUTE_LINK_PATTERN = re.compile(r"\[([^\]]*)\]\(https://mloda-ai\.github\.io/mloda/[^)]*\)")
 MARKDOWN_LINK_PATTERN = re.compile(r"\[([^\]]*)\]\(([^)]+)\)")
 HEADING_PATTERN = re.compile(r"^#{1,6}\s+(.+)$", re.MULTILINE)
@@ -162,6 +166,31 @@ def _extract_headings(md_path: Path) -> set[str]:
     return {_heading_to_anchor(m.group(1)) for m in HEADING_PATTERN.finditer(text)}
 
 
+def _broken_internal_links(fpath: Path) -> list[str]:
+    text = fpath.read_text(encoding="utf-8")
+    errors: list[str] = []
+
+    for match in MARKDOWN_LINK_PATTERN.finditer(text):
+        link_text, target = match.group(1), match.group(2)
+
+        if target.startswith(("http://", "https://", "mailto:")):
+            continue
+
+        path_part, _, anchor = target.partition("#")
+
+        resolved = (fpath.parent / path_part).resolve() if path_part else fpath
+        if not resolved.exists():
+            errors.append(f"[{link_text}]({target}) -> file not found: {resolved}")
+            continue
+
+        if anchor:
+            headings = _extract_headings(resolved)
+            if anchor not in headings:
+                errors.append(f"[{link_text}]({target}) -> anchor #{anchor} not found in {resolved.name}")
+
+    return errors
+
+
 @pytest.mark.parametrize("fpath", doc_files(DOCS_ROOT), ids=doc_id)
 def test_no_absolute_site_links(fpath: Path) -> None:
     text = fpath.read_text(encoding="utf-8")
@@ -169,31 +198,28 @@ def test_no_absolute_site_links(fpath: Path) -> None:
     assert not matches, f"{fpath} contains absolute mloda-ai.github.io links (should be relative): {matches}"
 
 
-@pytest.mark.parametrize("fpath", doc_files(DOCS_ROOT), ids=doc_id)
+@pytest.mark.parametrize("fpath", doc_files(DOCS_ROOT) + REPO_MARKDOWN, ids=doc_id)
 def test_internal_link_targets_exist(fpath: Path) -> None:
-    text = fpath.read_text(encoding="utf-8")
-    errors: list[str] = []
-
-    for match in MARKDOWN_LINK_PATTERN.finditer(text):
-        link_text, target = match.group(1), match.group(2)
-
-        if target.startswith(("http://", "https://", "mailto:", "#")):
-            continue
-
-        path_part, _, anchor = target.partition("#")
-
-        if path_part:
-            resolved = (fpath.parent / path_part).resolve()
-            if not resolved.exists():
-                errors.append(f"[{link_text}]({target}) -> file not found: {resolved}")
-                continue
-
-            if anchor:
-                headings = _extract_headings(resolved)
-                if anchor not in headings:
-                    errors.append(f"[{link_text}]({target}) -> anchor #{anchor} not found in {resolved.name}")
-
+    errors = _broken_internal_links(fpath)
     assert not errors, f"{fpath} has broken internal links:\n" + "\n".join(errors)
+
+
+def test_broken_internal_links_are_reported(tmp_path: Path) -> None:
+    (tmp_path / "other.md").write_text("# Other Heading\n", encoding="utf-8")
+    page = tmp_path / "page.md"
+    page.write_text(
+        "# Real Heading\n\n[ok](#real-heading)\n[top](#)\n[bad](#missing-heading)\n"
+        "[f](nofile.md)\n[x](other.md#nope)\n[y](other.md#other-heading)\n",
+        encoding="utf-8",
+    )
+
+    errors = _broken_internal_links(page)
+
+    assert len(errors) == 3
+    assert sum("#missing-heading" in e for e in errors) == 1
+    assert sum("nofile.md" in e for e in errors) == 1
+    assert sum("#nope" in e for e in errors) == 1
+    assert not any("real-heading" in e or "other-heading" in e for e in errors)
 
 
 @pytest.mark.timeout(120)

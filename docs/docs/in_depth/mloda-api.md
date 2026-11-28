@@ -216,7 +216,7 @@ Join semantics:
 - In a tie, a RIGHT join resolves to the declared right side.
 - In a tie, other join types with differing destination and source frameworks resolve by identity against the trekker key.
 - In a tie, other join types with matching frameworks fall back to the link's trekker-key flip flag.
-- Carrier and fanned-out option variant cases can override the side afterwards.
+- Carrier and fanned-out option variant cases can override the side afterwards, as can the case helpers for links joining the same FeatureGroup or whose child runs on the link's right-side framework, which override it by framework identity.
 
 ##### How the engine tracks request provenance
 

@@ -22,19 +22,19 @@ Reference for the `Extender` basics in [Extender](../chapter1/extender.md): `Hoo
 | --- | --- | --- | --- |
 | `hook` | `ExtenderHook` | all | Which hook fired. Required. |
 | `feature_group_class` | `str` or `None` | all | The feature group's `module.qualname`. `None` on `JOIN`, on `INPUT_DATA_MATCH`, and on `FEATURE_GROUP_MATCHED` until the match resolves (written once the match returns). Required, may be `None`. |
-| `feature_group_version` | `str` or `None` | all | The feature group's `version()`. `None` on `JOIN`, and on `FEATURE_GROUP_MATCHED` until the match resolves. Required, may be `None`. |
-| `plugin_version` | `str` or `None` | all | The owning plugin's installed distribution version, resolved in the parent process at prepare and cached for the process's life, so a `MULTIPROCESSING` worker keeps reporting that value even if the package is upgraded on disk afterward. `None` when no installed distribution owns the module, on `FEATURE_GROUP_MATCHED`/`JOIN`, or outside a planned run. Default `None`. |
-| `feature_names` | `tuple[str, ...]` | all | The requested feature names (on `INPUT_DATA_MATCH`, the probed feature names). Default `()`. |
+| `feature_group_version` | `str` or `None` | all | The feature group's `version()`. `None` on `JOIN`, `FEATURE_GROUP_MATCHED` and `INPUT_DATA_MATCH`. Required, may be `None`. |
+| `plugin_version` | `str` or `None` | all | The owning plugin's installed distribution version, resolved in the parent process at prepare and cached for the process's life, so a `MULTIPROCESSING` worker keeps reporting that value even if the package is upgraded on disk afterward. `None` when no installed distribution owns the module, on `FEATURE_GROUP_MATCHED`, `INPUT_DATA_MATCH` or `JOIN`, or outside a planned run. Default `None`. |
+| `feature_names` | `tuple[str, ...]` | all | The requested feature names (on `INPUT_DATA_MATCH`, the probed feature names; `()` on `JOIN`). Default `()`. |
 | `specialized_from` | `tuple[str, ...]` | all | The parent classes (`module.qualname` strings, sorted by that string) the step's feature group replaced via subclass preference, `()` when none. Default `()`. |
 | `input_features` | `frozenset[str]` or `None` | calculate, validate, `INPUT_DATA_LOAD` | The input feature names the engine resolved for the step at planning time. `None` for a root step. Default `None`. |
 | `input_feature_edges` | `dict[str, tuple[str, ...]]` or `None` | calculate, validate, `INPUT_DATA_LOAD` | Maps each output feature name to its declared input names. `None` for a root step. Default `None`; a mapping passed in is copied on construction, like `carrier`. |
-| `input_check` | `InputCheck` or `None` | calculate, validate | `None` until the core declared-input check ran for the step, then `"checked"`, `"skipped_source"` (no incoming data), or `"skipped_empty"` (schema-less empty data). |
+| `input_check` | `str` or `None` | calculate, validate, `INPUT_DATA_LOAD` | `None` until the core declared-input check ran for the step, then `"checked"`, `"skipped_source"` (no incoming data), or `"skipped_empty"` (schema-less empty data). |
 | `compute_framework_name` | `str` or `None` | all | The compute framework's class name. `None` on `FEATURE_GROUP_MATCHED` and on `INPUT_DATA_MATCH`. Required, may be `None`. |
 | `rows_in` | `int` or `None` | calculate, validate | The framework's current data row count. `None` when the framework can't report a count without materializing, e.g. a lazy or SQL-backed frame. See the field notes below. |
 | `rows_out` | `int` or `None` | calculate, `INPUT_DATA_LOAD` | Row count of the wrapped call's result; writable; readable after `func` returns. Stays `None` on `VALIDATE_INPUT_FEATURE`/`VALIDATE_OUTPUT_FEATURE`, since those hooks return no data. |
-| `output_schema` | `tuple[tuple[str, str], ...]` or `None` | calculate, `VALIDATE_OUTPUT_FEATURE` | `(column, dtype)` pairs sorted by name; writable; readable after `func` returns. `None` on `VALIDATE_INPUT_FEATURE` and every other hook. See the field notes below. |
-| `duration_seconds` | `float` or `None` | calculate, validate, `INPUT_DATA_LOAD` | Duration of the wrapped call; writable; readable after `func` returns. |
-| `status` | `str` or `None` | calculate, validate, `INPUT_DATA_LOAD` | `"success"` once the wrapped call returns, `"error"` if it raised; writable; readable after `func` returns. |
+| `output_schema` | `tuple[tuple[str, str or None], ...]` or `None` | calculate, `VALIDATE_OUTPUT_FEATURE` | `(column, dtype)` pairs sorted by name; writable; readable after `func` returns. `None` on `VALIDATE_INPUT_FEATURE` and every other hook. See the field notes below. |
+| `duration_seconds` | `float` or `None` | every hook except `INPUT_DATA_MATCH` | Duration of the wrapped call; writable; readable after `func` returns. |
+| `status` | `str` or `None` | every hook except `INPUT_DATA_MATCH` | `"success"` once the wrapped call returns, `"error"` if it raised; writable; readable after `func` returns. |
 | `run_id` | `str` or `None` | all except `FEATURE_GROUP_MATCHED`, `INPUT_DATA_MATCH` | Minted per execution (each `run()` and each stream). `None` on `FEATURE_GROUP_MATCHED` and `INPUT_DATA_MATCH`. |
 | `plan_id` | `str` or `None` | all | The prepared session's id (stable across its runs). The only id set during `FEATURE_GROUP_MATCHED`. |
 | `structure_hash` | `str` or `None` | calculate, validate, `JOIN`, `INPUT_DATA_LOAD` | The session's `PlanContext.structure_hash`, including in `MULTIPROCESSING` workers. `None` on `FEATURE_GROUP_MATCHED`, on `INPUT_DATA_MATCH`, and outside a planned run. |
@@ -44,16 +44,16 @@ Reference for the `Extender` basics in [Extender](../chapter1/extender.md): `Hoo
 | `tenant_id` | `str` or `None` | all | Server-verified value set via `mloda.steward.verified_context()`; see the field notes below. |
 | `project_id` | `str` or `None` | all | As `tenant_id`. |
 | `principal` | `str` or `None` | all | As `tenant_id`. |
-| `carrier` | `dict[str, str]` or `None` | all | Opaque, forwarded from the run call; see the field notes below. |
-| `worker_index` | `int` or `None` | all | Set only inside a spawned `MULTIPROCESSING` worker. |
+| `carrier` | `dict[str, str]` or `None` | all except `FEATURE_GROUP_MATCHED` and `INPUT_DATA_MATCH` | Opaque, forwarded from the run call; see the field notes below. |
+| `worker_index` | `int` or `None` | all except `FEATURE_GROUP_MATCHED` and `INPUT_DATA_MATCH` | Set only inside a spawned `MULTIPROCESSING` worker. |
 | `data_access_format` | `str` or `None` | `INPUT_DATA_LOAD`, `INPUT_DATA_MATCH` | The data-access format; on `INPUT_DATA_MATCH` the group's `data_access_name()`. |
 | `data_access_dataset_version` | `str` or `None` | `INPUT_DATA_LOAD` | Stays `None`, since no dataset versioning exists yet. |
-| `data_access_loader` | `str` or `None` | `INPUT_DATA_LOAD`, `INPUT_DATA_MATCH` | Names the `Implementation` that ran, or `"neutral"`; see [INPUT_DATA_LOAD](extenders.md#input_data_load). |
-| `implementation` | `str` or `None` | `INPUT_DATA_LOAD`, `INPUT_DATA_MATCH`; calculate and validate for a source or operation group step | Names the `Implementation` that ran, or on calculate and validate the one selected for the step; see [INPUT_DATA_LOAD](extenders.md#input_data_load). |
+| `data_access_loader` | `str` or `None` | `INPUT_DATA_LOAD` | Names the `Implementation` that ran, or `"neutral"`; see [INPUT_DATA_LOAD](extenders.md#input_data_load). |
+| `implementation` | `str` or `None` | `INPUT_DATA_LOAD`; calculate and validate for a source or operation group step | Names the `Implementation` that ran, or on calculate and validate the one selected for the step; see [INPUT_DATA_LOAD](extenders.md#input_data_load). |
 | `implementation_version` | `str` or `None` | as `implementation` | The `Implementation`'s `version()`, `None` when that cannot be computed. |
-| `divergences` | `tuple[Divergence, ...]` | `INPUT_DATA_LOAD`, `INPUT_DATA_MATCH` | The step's stamped, scrubbed divergence records (`divergence_dicts` from `mloda.provider` turns them into plain dicts in the plan lock's order and shape). `()` on other hooks. |
-| `contract_version` | `int` or `None` | `INPUT_DATA_LOAD`, `INPUT_DATA_MATCH` | The group's `CONTRACT_VERSION`. `None` on other hooks. |
-| `allowed_variants` | `tuple[str, ...]` | `INPUT_DATA_LOAD`, `INPUT_DATA_MATCH` | The sorted rule variants the step's features allow. `()` on other hooks. |
+| `divergences` | `tuple[Divergence, ...]` | calculate, validate, `INPUT_DATA_LOAD` | The step's stamped, scrubbed divergence records (`divergence_dicts` from `mloda.provider` turns them into plain dicts in the plan lock's order and shape). `()` on other hooks. |
+| `contract_version` | `int` or `None` | calculate, validate, `INPUT_DATA_LOAD` | The group's `CONTRACT_VERSION`. `None` on other hooks. |
+| `allowed_variants` | `tuple[str, ...]` | calculate, validate, `INPUT_DATA_LOAD` | The sorted rule variants the step's features allow. `()` on other hooks. |
 | `join_type` | `str` or `None` | `JOIN` | From the `Link` being merged. |
 | `join_keys` | `tuple[str, ...]` or `None` | `JOIN` | From the `Link` being merged. |
 | `asof_config` | `AsOfJoinConfig` or `None` | `JOIN` | The link's `AsOfJoinConfig` (exported from `mloda.steward`); `None` for non-asof links. |
@@ -63,7 +63,7 @@ Reference for the `Extender` basics in [Extender](../chapter1/extender.md): `Hoo
 | `plan_node_count` | `int` or `None` | `FEATURE_GROUP_MATCHED` | Counts deduplicated plan nodes, before this match. A running value, not a final total. |
 | `plan_depth` | `int` or `None` | `FEATURE_GROUP_MATCHED` | The recursion depth. A running value, not a final total. |
 | `declared_attributes` | `dict[str, str or int or float or bool]` or `None` | feature group hooks, `INPUT_DATA_LOAD`, `INPUT_DATA_MATCH` | A copy of the feature group's `declared_attributes(features)`, minus non-scalar values, non-finite floats and integers outside the signed 64-bit range (see [Feature Group Matching](feature-group-matching.md#declared-attributes-and-input-requirements)). `None` when that call raises or returns a non-mapping or a non-str key. On `INPUT_DATA_LOAD` it holds the source group's declarations instead of the feature group's; on `INPUT_DATA_MATCH` the group's `declared_attributes(None)` (`None` when that raises, which a gate should treat as a refusal). |
-| `reader_class` | `DataAccessReader` or `None` | `INPUT_DATA_LOAD`, `INPUT_DATA_MATCH` | The source group that loads the data; see [INPUT_DATA_LOAD](extenders.md#input_data_load). |
+| `reader_class` | `type[SourceFeatureGroup]` or `None` | `INPUT_DATA_LOAD`, `INPUT_DATA_MATCH` | The source group that loads the data; see [INPUT_DATA_LOAD](extenders.md#input_data_load). |
 | `result_attributes` | `dict[str, str or int or float or bool]` or `None` | calculate | Scalars a feature group publishes from `calculate_feature`; see below. |
 | `failed_rows` | `tuple[FailedRows, ...]` | calculate | Rows a feature group reported as failed during the wrapped call; see below. `()` when nothing was reported. |
 | `credential_handles` | `tuple[str, ...]` | calculate, validate, `INPUT_DATA_LOAD` | The handles the compute step declares (could read) plus the one its source binds. `()` on the others. |
@@ -218,7 +218,7 @@ Around it:
 
 ### Identity per phase
 
-`FEATURE_GROUP_MATCHED` reads the `mloda.steward.verified_context()` scope active while a session is planned (for example `prepare()`, `explain()`, `diagnose()`, and the planning half of `run_all()`/`stream_all()`). Every other hook reads the scope active at run-call time (`run()`, `stream_run()`, and the run half of `run_all()`/`stream_all()`; for the stream calls that is creation, not first iteration).
+`FEATURE_GROUP_MATCHED` and `INPUT_DATA_MATCH` read the `mloda.steward.verified_context()` scope active while a session is planned (for example `prepare()`, `explain()`, `diagnose()`, and the planning half of `run_all()`/`stream_all()`). Every other hook reads the scope active at run-call time (`run()`, `stream_run()`, and the run half of `run_all()`/`stream_all()`; for the stream calls that is creation, not first iteration).
 
 A session prepared once and run many times reports each hook its own phase's identity, so a match-time gate authorizes the preparer, not the runner.
 
@@ -257,7 +257,7 @@ class FactsExtender(Extender):
 
 ### Unit-testing an extender
 
-To unit-test an extender's `__call__` without running the engine, build a `HookContext` directly and `activate()` it. Only `hook`, `feature_group_class`, `feature_group_version` and `compute_framework_name` are required; the last three may be `None`. `plugin_version`, `input_features` and `input_feature_edges` default to `None` (a mapping passed in is copied), `feature_names` and `specialized_from` default to empty tuples, and every other field defaults to `None`.
+To unit-test an extender's `__call__` without running the engine, build a `HookContext` directly and `activate()` it. Only `hook`, `feature_group_class`, `feature_group_version` and `compute_framework_name` are required; the last three may be `None`. `feature_names`, `specialized_from`, `divergences`, `allowed_variants`, `failed_rows`, `credential_handles` and `credentials_read` default to empty tuples, and every other field defaults to `None` (a mapping passed in is copied).
 
 ```python
 from mloda.steward import ExtenderHook, HookContext

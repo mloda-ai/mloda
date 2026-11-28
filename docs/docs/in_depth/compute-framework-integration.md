@@ -296,7 +296,7 @@ mloda picks one compute framework per step group (the features of one FeatureGro
 - **Filters**: a filter pinned to a framework moves its host feature onto that framework.
 - **Conversions**: a transformer chain must exist between every parent and child on different frameworks.
 - **Choice among valid plans**: the lowest cost wins, compared in this order:
-  - An implementation that matches the reference contract before a divergent one.
+  - An implementation that matches the reference contract before a divergent one (only for unpinned operation group blocks; `GAP` records are ignored).
   - Then fewer conversions, one point each, including a final conversion into `output_framework`.
   - A source whose connection is in the DataAccessCollection pays one extra point when it runs off a framework that both accepts that connection and serves the group through an Implementation; that point ranks as the earliest conversion. Reason `reads in place`.
   - On a run without a `compute_frameworks` list, a source group declaring `neutral_type` pays one point off a framework that takes that type as is or serves the group through an Implementation. Reason `loads natively`. With a list there is no such charge, and its order decides.

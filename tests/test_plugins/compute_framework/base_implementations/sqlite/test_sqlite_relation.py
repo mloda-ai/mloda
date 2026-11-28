@@ -900,3 +900,45 @@ class TestSqliteDatetimeAdapter:
                 [(datetime.datetime(2024, 1, 1, 12, 0),), (datetime.datetime(2024, 1, 2, 12, 0),)],
             )
         conn.close()
+
+    @pytest.mark.parametrize("tz", [None, "UTC"])
+    def test_ns_column_with_microsecond_digits_stores_same_text_as_us_column(
+        self, connection: sqlite3.Connection, tz: str | None
+    ) -> None:
+        zone = datetime.UTC if tz else None
+        values = [datetime.datetime(2024, 1, 1, 12, 0, 0, 123456, tzinfo=zone), None]
+        table = pa.table(
+            {"us": pa.array(values, pa.timestamp("us", tz)), "ns": pa.array(values, pa.timestamp("ns", tz))}
+        )
+        rel = SqliteRelation.from_arrow(connection, table)
+        rows = connection.execute(f"SELECT us, ns FROM {quote_ident(rel._table_name)}").fetchall()  # nosec
+        text = "2024-01-01T12:00:00.123456" + ("+00:00" if tz else "")
+        assert rows == [(text, text), (None, None)]
+        assert rel.to_arrow_table().column("ns").to_pylist() == values
+
+    @pytest.mark.parametrize(
+        "builder,tz",
+        [("from_arrow", None), ("from_arrow", "UTC"), ("from_dict", None)],
+        ids=["arrow", "arrow_tz", "dict"],
+    )
+    def test_sub_microsecond_timestamp_raises_naming_column_and_leaves_no_table(
+        self, connection: sqlite3.Connection, builder: str, tz: str | None
+    ) -> None:
+        if builder == "from_arrow":
+            zone = datetime.UTC if tz else None
+            values = [datetime.datetime(2024, 1, 1, tzinfo=zone), None, datetime.datetime(2024, 1, 2, tzinfo=zone)]
+            arrow = pa.array(values, pa.timestamp("ns", tz))
+            arrow = pa.array([arrow[0].value, None, arrow[2].value + 1], pa.int64()).cast(pa.timestamp("ns", tz))
+        cells: list[Any] = [pd.Timestamp("2024-01-01"), None, pd.Timestamp("2024-01-02 00:00:00.000000001")]
+        with pytest.raises(ValueError) as error:
+            if builder == "from_arrow":
+                SqliteRelation.from_arrow(connection, pa.table({"ts": arrow}))
+            else:
+                SqliteRelation.from_dict(connection, {"ts": cells})
+        assert "ts" in str(error.value)
+        assert "sub-microsecond" in str(error.value)
+        assert connection.execute("SELECT name FROM sqlite_temp_master WHERE type = 'table'").fetchall() == []
+
+    def test_all_null_ns_column_builds_without_raising(self, connection: sqlite3.Connection) -> None:
+        rel = SqliteRelation.from_arrow(connection, pa.table({"ts": pa.array([None, None], pa.timestamp("ns"))}))
+        assert rel.to_arrow_table().column("ts").to_pylist() == [None, None]

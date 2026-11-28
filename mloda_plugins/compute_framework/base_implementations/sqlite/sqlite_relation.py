@@ -19,8 +19,10 @@ from mloda_plugins.compute_framework.base_implementations.sqlite.sqlite_affinity
 
 try:
     import pyarrow as pa
+    import pyarrow.compute as pc
 except ImportError:
     pa = None  # type: ignore[assignment, unused-ignore]
+    pc = None  # type: ignore[assignment, unused-ignore]
 
 
 # Python 3.12 deprecated the built-in sqlite3 datetime adapters; explicit ISO-format
@@ -72,6 +74,31 @@ def _bind_value(v: Any) -> Any:
     if is_gap(v):
         return None
     return datetime.datetime.isoformat(v) if isinstance(v, datetime.datetime) else v
+
+
+def _sub_microsecond_error(column: str) -> ValueError:
+    return ValueError(
+        f"Column {column!r} has timestamps with sub-microsecond digits; "
+        "SQLite stores microseconds, round them to microseconds first."
+    )
+
+
+def _assert_arrow_microsecond_precision(arrow_table: pa.Table) -> None:
+    """Reject ns timestamp columns holding digits below the microsecond."""
+    for column in arrow_table.column_names:
+        col = arrow_table.column(column)
+        if not (pa.types.is_timestamp(col.type) and col.type.unit == "ns"):
+            continue
+        truncated = pc.cast(pc.cast(col, pa.timestamp("us", col.type.tz), safe=False), col.type)
+        if pc.any(pc.not_equal(truncated, col)).as_py():
+            raise _sub_microsecond_error(column)
+
+
+def _assert_dict_microsecond_precision(data: dict[str, list[Any]]) -> None:
+    """Reject datetime values with a non-zero nanosecond attribute (pd.Timestamp)."""
+    for column, values in data.items():
+        if any(isinstance(v, datetime.datetime) and getattr(v, "nanosecond", 0) and not is_gap(v) for v in values):
+            raise _sub_microsecond_error(column)
 
 
 def _assert_nulls_supported(order_by: Sequence[str | OrderBy]) -> None:
@@ -754,6 +781,7 @@ class SqliteRelation(SqlBaseRelation):
     def from_arrow(cls, connection: sqlite3.Connection, arrow_table: pa.Table) -> "SqliteRelation":
         cols = arrow_table.column_names
         ensure_distinct_identifiers(cols, "from_arrow")
+        _assert_arrow_microsecond_precision(arrow_table)
         table_name = _next_table_name()
 
         col_defs = ", ".join(
@@ -784,6 +812,7 @@ class SqliteRelation(SqlBaseRelation):
         if not cols:
             raise ValueError("Cannot create relation from empty dictionary")
         ensure_distinct_identifiers(cols, "from_dict")
+        _assert_dict_microsecond_precision(data)
 
         types = [_infer_arrow_type_from_values(data[column], column) for column in cols]
         sqlite_types = {column: _infer_sqlite_type_from_values(data[column]) for column in cols}

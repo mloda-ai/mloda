@@ -250,7 +250,6 @@ class TestSqliteDtypeExtraction:
 
 
 _NO_LIST_STORAGE = (Cause.BACKEND, "SQLite has no list storage")
-_NO_NS_BIND = (Cause.BACKEND, "nanosecond timestamps convert to pandas Timestamp, which sqlite3 cannot bind")
 
 
 class TestSqliteDataTypeValidatorSuite(DataTypeValidatorSuite):
@@ -261,8 +260,6 @@ class TestSqliteDataTypeValidatorSuite(DataTypeValidatorSuite):
         "list_str_col": _NO_LIST_STORAGE,
         "list_struct_col": _NO_LIST_STORAGE,
         "list_fixed_col": _NO_LIST_STORAGE,
-        "timestamp_ns_col": _NO_NS_BIND,
-        "timestamp_ns_tz_col": _NO_NS_BIND,
     }
     switched_off = {
         "test_int32_column_strict_int32_passes": Cause.BACKEND,

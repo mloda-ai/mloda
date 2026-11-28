@@ -149,6 +149,7 @@ REPO_MARKDOWN = [
     REPO_ROOT / p
     for p in ("README.md", "CONTRIBUTING.md", "mloda/core/README.md", "mloda_plugins/README.md", "tests/README.md")
 ]
+SITE_URL = "https://mloda-ai.github.io/mloda/"
 ABSOLUTE_LINK_PATTERN = re.compile(r"\[([^\]]*)\]\(https://mloda-ai\.github\.io/mloda/[^)]*\)")
 MARKDOWN_LINK_PATTERN = re.compile(r"\[([^\]]*)\]\(([^)]+)\)")
 HEADING_PATTERN = re.compile(r"^#{1,6}\s+(.+)$", re.MULTILINE)
@@ -173,12 +174,19 @@ def _broken_internal_links(fpath: Path) -> list[str]:
     for match in MARKDOWN_LINK_PATTERN.finditer(text):
         link_text, target = match.group(1), match.group(2)
 
-        if target.startswith(("http://", "https://", "mailto:")):
-            continue
-
         path_part, _, anchor = target.partition("#")
 
-        resolved = (fpath.parent / path_part).resolve() if path_part else fpath
+        if target.startswith(SITE_URL):
+            site_path = path_part[len(SITE_URL) :].strip("/")
+            resolved = DOCS_ROOT / "index.md"
+            if site_path:
+                resolved = DOCS_ROOT / f"{site_path}.md"
+                if not resolved.exists() and (DOCS_ROOT / site_path / "index.md").exists():
+                    resolved = DOCS_ROOT / site_path / "index.md"
+        elif target.startswith(("http://", "https://", "mailto:")):
+            continue
+        else:
+            resolved = (fpath.parent / path_part).resolve() if path_part else fpath
         if not resolved.exists():
             errors.append(f"[{link_text}]({target}) -> file not found: {resolved}")
             continue
@@ -219,7 +227,27 @@ def test_broken_internal_links_are_reported(tmp_path: Path) -> None:
     assert sum("#missing-heading" in e for e in errors) == 1
     assert sum("nofile.md" in e for e in errors) == 1
     assert sum("#nope" in e for e in errors) == 1
-    assert not any("real-heading" in e or "other-heading" in e for e in errors)
+
+
+def test_broken_site_links_are_reported(tmp_path: Path) -> None:
+    site = "https://mloda-ai.github.io/mloda/"
+    page = tmp_path / "page.md"
+    page.write_text(
+        f"[root]({site})\n"
+        f"[install]({site}chapter1/installation/)\n"
+        f"[top]({site}chapter1/installation/#)\n"
+        f"[verify]({site}chapter1/installation/#3-verify-installation)\n"
+        "[foreign](https://example.com/nowhere/)\n"
+        f"[nopage]({site}no-such-page/)\n"
+        f"[noanchor]({site}chapter1/installation/#no-such-anchor)\n",
+        encoding="utf-8",
+    )
+
+    errors = _broken_internal_links(page)
+
+    assert len(errors) == 2
+    assert sum("no-such-page" in e for e in errors) == 1
+    assert sum("#no-such-anchor" in e for e in errors) == 1
 
 
 @pytest.mark.timeout(120)

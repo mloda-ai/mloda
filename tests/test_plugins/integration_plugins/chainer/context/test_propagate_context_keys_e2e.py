@@ -381,19 +381,26 @@ class TestPropagateContextKeysE2E:
             name=f"{prefix}_b",
             options=Options(context={DefaultOptionKeys.in_features: "Sales", "ident": "identifier1"}),
         )
+        feat_c = Feature(
+            name=f"{prefix}_c",
+            options=Options(
+                context={DefaultOptionKeys.in_features: feat_b, "ident": "identifier2", "env": "prod"},
+                propagate_context_keys=frozenset({"env"}),
+            ),
+        )
         by_letter = {
             "b": feat_b,
-            "c": Feature(
-                name=f"{prefix}_c",
-                options=Options(
-                    context={DefaultOptionKeys.in_features: feat_b, "ident": "identifier2", "env": "prod"},
-                    propagate_context_keys=frozenset({"env"}),
-                ),
-            ),
+            "c": feat_c,
             "d": Feature(
                 name=f"{prefix}_d",
                 options=Options(
                     group={"grp": 1}, context={DefaultOptionKeys.in_features: feat_b, "ident": "identifier2"}
+                ),
+            ),
+            "e": Feature(
+                name=f"{prefix}_e",
+                options=Options(
+                    context={DefaultOptionKeys.in_features: "Sales", "ident": "identifier1", "meta": feat_c}
                 ),
             ),
         }
@@ -402,7 +409,16 @@ class TestPropagateContextKeysE2E:
     @pytest.mark.parametrize("copy_features", [True, False])
     @pytest.mark.parametrize(
         "order, first_consumer",
-        [("bcd", "c"), ("cdb", "c"), ("cbd", "c"), ("bdc", "d"), ("dcb", "d"), ("dbc", "d")],
+        [
+            ("bcd", "c"),
+            ("cdb", "c"),
+            ("cbd", "c"),
+            ("bdc", "d"),
+            ("dcb", "d"),
+            ("dbc", "d"),
+            ("bcde", "c"),
+            ("bdce", "d"),
+        ],
     )
     def test_requested_input_follows_the_first_listed_consumer(
         self, order: str, first_consumer: str, copy_features: bool

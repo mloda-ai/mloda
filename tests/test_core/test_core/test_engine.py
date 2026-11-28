@@ -4,6 +4,7 @@ from unittest.mock import patch
 from mloda.user import DataType
 
 from mloda.user import Feature
+from mloda.user import Options
 from mloda.user import FeatureName
 from mloda.core.core.engine import Engine
 from mloda.core.prepare.accessible_plugins import PreFilterPlugins
@@ -240,6 +241,57 @@ def _plan_input_engine(plan_object: Feature, alias: Feature | None) -> Engine:
         engine._requested[id(alias)] = plan_object
     engine._snapshots = {}
     return engine
+
+
+_NO_STUCK: frozenset[str] = frozenset()
+
+
+class TestConsumersFirst:
+    @pytest.mark.parametrize(
+        "names, naming, expected, stuck",
+        [
+            ("abc", {}, "abc", _NO_STUCK),
+            ("tx", {"x": "t"}, "xt", _NO_STUCK),
+            ("abcd", {"d": "ab", "c": "b"}, "cdab", _NO_STUCK),
+            ("bcde", {"c": "b", "d": "b", "e": "c"}, "ecdb", _NO_STUCK),
+            ("txy", {"x": "t", "y": "tx"}, "yxt", _NO_STUCK),
+            ("txmyz", {"x": "t", "m": "tx", "y": "t", "z": "x"}, "mzxyt", _NO_STUCK),
+            ("xpqyTS", {"x": "S", "p": "T", "q": "Tx", "y": "pS"}, "ypqxTS", _NO_STUCK),
+            ("tuxwy", {"x": "wt", "w": "x", "y": "tu"}, "yutxw", frozenset("txw")),
+        ],
+    )
+    def test_orders_consumers_ahead_of_the_requests_they_name(
+        self, names: str, naming: dict[str, str], expected: str, stuck: frozenset[str]
+    ) -> None:
+        meta: dict[str, list[Feature]] = {n: [] for n in names}
+        by_name = {n: Feature(f"consumers_first_{n}", options=Options(context={"meta": meta[n]})) for n in names}
+        for consumer, named in naming.items():
+            meta[consumer].extend(by_name[n] for n in named)
+        features = list(by_name.values())
+        engine = Engine.__new__(Engine)
+        engine._requested = {id(f): f for f in features}
+
+        ordered = [str(f.name).removeprefix("consumers_first_") for f in engine._consumers_first(Features(features))]
+
+        assert "".join(ordered) == expected
+        for consumer, named in naming.items():
+            for target in named:
+                if consumer in stuck and target in stuck:
+                    continue
+                assert ordered.index(consumer) < ordered.index(target)
+
+    def test_many_consumers_of_several_shared_features_plan_in_listed_order(self) -> None:
+        bases = [Feature(f"consumers_first_base{i}") for i in range(2)]
+        consumers = [
+            Feature(f"consumers_first_consumer{i}", options=Options(context={"meta": list(bases)})) for i in range(300)
+        ]
+        features = [*bases, *consumers]
+        engine = Engine.__new__(Engine)
+        engine._requested = {id(f): f for f in features}
+
+        ordered = list(engine._consumers_first(Features(features)))
+
+        assert [f.name for f in ordered] == [f.name for f in [*consumers, *bases]]
 
 
 class TestPlanInput:

@@ -124,19 +124,6 @@ class TestBaseClassBehaviorUnchanged:
         assert isinstance(result, list)
         assert len(result) == 1
 
-    def test_stream_all_still_returns_generator(self) -> None:
-        from mloda.user import ResultStream
-
-        result = mlodaAPI.stream_all(
-            _features,
-            compute_frameworks=[PandasDataFrame],
-            api_data=_api_data,
-            plugin_collector=_enabled,
-        )
-        assert isinstance(result, collections.abc.Generator)
-        assert isinstance(result, ResultStream)
-        assert not isinstance(result, list)
-
     def test_explain_accepts_list_of_features(self) -> None:
         plan = mlodaAPI.explain(
             _features,

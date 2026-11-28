@@ -68,8 +68,7 @@ class TestSqliteAsofMergeEngine(AsofMergeEngineSuite):
             engine.merge_asof(left, right, Index(("k",)), Index(("k",)), cfg)
 
     def test_timedelta_tolerance_raises_value_error(self, adapter: FrameworkAdapter, merge_engine: Any) -> None:
-        """A timedelta tolerance on numeric time columns must raise a clear ValueError mentioning
-        'timedelta', not the confusing TypeError from float(timedelta)."""
+        """A timedelta tolerance on numeric time columns raises ValueError, not TypeError."""
         left = _frame(adapter, [{"k": 1, "t": 10, "lv": 100}])
         right = _frame(adapter, [{"k": 1, "t": 8, "rv": 7}])
 
@@ -241,6 +240,16 @@ class TestSqliteAsofMergeEngine(AsofMergeEngineSuite):
         left = adapter.from_arrow(pa.table({"k": [1], "t": pa.array([left_t], _TS_PLUS2), "lv": [1]}))
         right = adapter.from_arrow(pa.table({"k": [1], "t": pa.array([right_t], _TS_UTC), "rv": [7]}))
         cfg = AsOfJoinConfig(left_time_column="t", right_time_column="t", tolerance=timedelta(minutes=5))
+        result = adapter.rows(merge_engine.merge_asof(left, right, Index(("k",)), Index(("k",)), cfg))
+        assert [_norm(r["rv"]) for r in result] == [7 if matches else None]
+
+    @pytest.mark.parametrize(("tolerance_days", "matches"), [(2, True), (1, False)])
+    def test_timedelta_tolerance_on_dates(
+        self, tolerance_days: int, matches: bool, adapter: FrameworkAdapter, merge_engine: Any
+    ) -> None:
+        left = adapter.from_arrow(pa.table({"k": [1], "t": pa.array([date(2025, 6, 10)], pa.date32()), "lv": [1]}))
+        right = adapter.from_arrow(pa.table({"k": [1], "t": pa.array([date(2025, 6, 8)], pa.date32()), "rv": [7]}))
+        cfg = AsOfJoinConfig(left_time_column="t", right_time_column="t", tolerance=timedelta(days=tolerance_days))
         result = adapter.rows(merge_engine.merge_asof(left, right, Index(("k",)), Index(("k",)), cfg))
         assert [_norm(r["rv"]) for r in result] == [7 if matches else None]
 

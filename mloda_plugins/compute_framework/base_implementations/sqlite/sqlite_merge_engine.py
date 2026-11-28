@@ -136,7 +136,7 @@ class SqliteMergeEngine(SqlBaseMergeEngine):
         lkey_name = pick_helper_column_name({*taken, lid_name, rn_name})
         rkey_name = pick_helper_column_name({*taken, lid_name, rn_name, lkey_name})
 
-        # Temporal columns compare by exact integer microseconds; julianday/unixepoch are millisecond-grained.
+        # Exact integer microseconds; julianday/unixepoch are only millisecond-grained.
         lkey = f"L.{quote_ident(lkey_name)}" if temporal else f"L.{lt}"
         rkey = f"R.{quote_ident(rkey_name)}" if temporal else f"R.{rt}"
         left_src = f"SELECT *, ROW_NUMBER() OVER () AS {lid}"

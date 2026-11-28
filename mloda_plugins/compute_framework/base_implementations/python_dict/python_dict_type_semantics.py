@@ -1,9 +1,7 @@
 """Column-semantics introspector for python_dict data (epic #518, Phase 1).
 
-python_dict carries no schema, so semantics are inferred from the first
-non-null value.
-The native representation is columnar: a mapping of column name to a list of
-values.
+python_dict carries no schema, so semantics are inferred from the first non-null value.
+The native representation is columnar: a mapping of column name to a list of values.
 """
 
 from datetime import date, datetime, timedelta

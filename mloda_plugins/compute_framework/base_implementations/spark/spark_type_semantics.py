@@ -1,8 +1,8 @@
 """Column-semantics introspector for pyspark DataFrames (epic #518, Phase 1).
 
-A ``TimestampType`` column is
-aware only when a transfer recorded its zone in the field metadata; otherwise it stays
-naive, as Spark's session-tz instants would raise false positives on naive filter bounds.
+A ``TimestampType`` column is aware only when a transfer recorded its zone in the field
+metadata; otherwise it stays naive, as Spark's session-tz instants would raise false
+positives on naive filter bounds.
 """
 
 from typing import Any

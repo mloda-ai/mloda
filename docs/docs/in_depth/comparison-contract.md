@@ -58,5 +58,5 @@ time columns are intrinsic to the operation. All built-in backends below opt in.
 ## Deferred
 
 - **Value inspection on dynamically typed storage.** sqlite stores datetimes as ISO-8601 text, so
-  timezone is not visible from its schema; these are read only when the column is a native
+  timezone is not visible from its schema; it is read only when the column is a native
   temporal type. A value-scanning fallback is intentionally not implemented yet.

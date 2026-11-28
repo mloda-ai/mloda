@@ -33,12 +33,13 @@ def _sub_hour_zone(arrow_type: Any) -> str | None:
     return None
 
 
-def reject_sub_hour_zone(column: str, zone: str | None) -> None:
+def reject_sub_hour_zone(column: str, zone: str | None, field: str | None = None) -> None:
     """Raise ValueError when zone is a fixed offset with non-zero minutes, which Polars cannot hold."""
     match = _FIXED_OFFSET.fullmatch(zone) if zone else None
     if match and match.group(1) != "00":
+        subject = f"Column '{column}'" if field is None else f"Column '{column}' field '{field}'"
         raise ValueError(
-            f"Column '{column}' has time zone '{zone}', but Polars has no sub-hour fixed offset. "
+            f"{subject} has time zone '{zone}', but Polars has no sub-hour fixed offset. "
             "Convert it to UTC or a named zone first."
         )
 

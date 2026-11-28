@@ -5,7 +5,7 @@ With PYARROW_IGNORE_TIMEZONE=1 plain pyarrow reads the wall time of an aware dat
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping
+from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta, timezone, tzinfo
 from functools import cache
 from typing import Any
@@ -84,46 +84,62 @@ def has_gap(values: Any) -> bool:
 
 
 def null_gaps(values: Any) -> Any:
-    """Copy with every gap at any list depth and in dict values as None."""
+    """Copy with every gap at any list depth and in dict values as None; tuples stay tuples."""
     if isinstance(values, dict):
         return {
             k: null_gaps(v) if isinstance(v, (list, tuple, dict)) else None if is_gap(v) else v
             for k, v in values.items()
         }
-    return [null_gaps(v) if isinstance(v, (list, tuple, dict)) else None if is_gap(v) else v for v in values]
+    items = [null_gaps(v) if isinstance(v, (list, tuple, dict)) else None if is_gap(v) else v for v in values]
+    return tuple(items) if isinstance(values, tuple) else items
 
 
-def nested_leaves(values: Any) -> Iterator[Any] | None:
-    """Lazy non-gap leaves at any list depth if the first non-gap value is a list or tuple, else None."""
-    first = next((v for v in values if not is_gap(v)), None)
-    return _leaves(values) if isinstance(first, (list, tuple)) else None
+def _child_type(dtype: Any, key: Any = None) -> Any:
+    """The Arrow type of a list item (key None) or struct field, None when unknown."""
+    if dtype is None:
+        return None
+    if key is not None:
+        index = dtype.get_field_index(key) if pa.types.is_struct(dtype) and isinstance(key, str) else -1
+        return dtype.field(index).type if index >= 0 else None
+    is_list_like = pa.types.is_list(dtype) or pa.types.is_large_list(dtype) or pa.types.is_fixed_size_list(dtype)
+    return dtype.value_type if is_list_like else None
 
 
-def _leaves(values: Any) -> Iterator[Any]:
+def _walk(values: Any, path: tuple[Any, ...], dtype: Any, groups: dict[Any, list[datetime]], dead: set[Any]) -> None:
+    is_map = dtype is not None and pa.types.is_map(dtype)
     for v in values:
-        if isinstance(v, (list, tuple)):
-            yield from _leaves(v)
-        elif not is_gap(v):
-            yield v
-
-
-def _field_leaves(values: Any, path: tuple[Any, ...] = ()) -> Iterator[tuple[tuple[Any, ...], Any]]:
-    """Lazy (path, leaf) pairs of non-gap leaves; a dict value extends the path with its key."""
-    for v in values:
-        if isinstance(v, (list, tuple)):
-            yield from _field_leaves(v, path)
+        if path in dead:
+            return
+        if is_map and isinstance(v, (list, tuple, dict)):
+            for key, item in v.items() if isinstance(v, dict) else v:
+                _walk([key], (*path, "key"), dtype.key_type, groups, dead)
+                _walk([item], (*path, "value"), dtype.item_type, groups, dead)
+        elif isinstance(v, (list, tuple)):
+            _walk(v, path, _child_type(dtype), groups, dead)
         elif isinstance(v, dict):
             for key, item in v.items():
-                yield from _field_leaves([item], (*path, key))
+                _walk([item], (*path, key), _child_type(dtype, key), groups, dead)
         elif not is_gap(v):
-            yield path, v
+            if isinstance(v, datetime):
+                groups.setdefault(path, []).append(v)
+            else:
+                dead.add(path)
+                groups.pop(path, None)
+
+
+def datetime_fields(values: Any, dtype: Any = None) -> dict[tuple[Any, ...], tuple[str | None, list[datetime]]]:
+    """Datetime leaves per struct-field path with the path's display name; paths with other leaves are dropped."""
+    groups: dict[tuple[Any, ...], list[datetime]] = {}
+    _walk(values, (), dtype, groups, set())
+    return {path: (".".join(map(str, path)) if path else None, group) for path, group in groups.items()}
 
 
 def utc_copy(values: Any) -> Any:
     if isinstance(values, (list, tuple)):
-        return [utc_copy(v) for v in values]
+        items = [utc_copy(v) for v in values]
+        return tuple(items) if isinstance(values, tuple) else items
     if isinstance(values, dict):
-        return {k: utc_copy(v) for k, v in values.items()}
+        return {utc_copy(k): utc_copy(v) for k, v in values.items()}
     if is_gap(values):
         return None
     return values.astimezone(UTC) if isinstance(values, datetime) else values
@@ -197,23 +213,13 @@ def arrow_array(values: Any, type: pa.DataType | None = None, column: str | None
             return pa.array(utc_values, type=type)
         first = next((v for v in values if not is_gap(v)), None)
         if isinstance(first, (list, tuple, dict)):
-            groups: dict[tuple[str, ...], list[Any]] = {}
-            dead: set[tuple[str, ...]] = set()
-            for path, leaf in _field_leaves(values):
-                if path in dead:
-                    continue
-                if isinstance(leaf, datetime):
-                    groups.setdefault(path, []).append(leaf)
-                else:
-                    dead.add(path)
-                    groups.pop(path, None)
-            fields = {path: ".".join(map(str, path)) if path else None for path in groups}
+            fields = datetime_fields(values, type)
             if type is not None:
-                checked = [_aware_values(groups[p], column, fields[p]) for p in groups]
+                checked = [_aware_values(group, column, name) for name, group in fields.values()]
                 if any(c is not None for c in checked):
                     return pa.array(utc_copy(values), type=type)
             else:
-                zones = {p: z for p in groups if (z := aware_zone(groups[p], column, fields[p])) is not None}
+                zones = {p: z for p, (n, g) in fields.items() if (z := aware_zone(g, column, n)) is not None}
                 if zones:
                     arr = pa.array(utc_copy(values))
                     return arr.cast(_with_zone(arr.type, zones))

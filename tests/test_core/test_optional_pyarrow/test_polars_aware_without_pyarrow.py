@@ -166,6 +166,22 @@ try:
     print("SINGLE_OK" if frame.schema["zoned"].time_zone == "America/New_York" else "SINGLE_WRONGZONE")
 except Exception as e:
     print("SINGLE_FAILED:" + type(e).__name__ + ":" + str(e))
+
+try:
+    framework.transform({"zoned": [{"a": ny}, {"a": kolkata}]}, ["zoned"])
+    print("STRUCT_MIXED_NO_RAISE")
+except ValueError as e:
+    ok = "zoned" in str(e) and "field 'a'" in str(e) and "America/New_York" in str(e) and "+05:30" in str(e)
+    print("STRUCT_MIXED_OK" if ok else "STRUCT_MIXED_WRONGMSG:" + str(e))
+except Exception as e:
+    print("STRUCT_MIXED_WRONG:" + type(e).__name__ + ":" + str(e))
+
+try:
+    frame = framework.transform({"zoned": [{"a": ny}, None]}, ["zoned"])
+    zone = frame.schema["zoned"].fields[0].dtype.time_zone
+    print("STRUCT_KEEP_OK" if zone == "America/New_York" else "STRUCT_KEEP_WRONGZONE:" + str(zone))
+except Exception as e:
+    print("STRUCT_KEEP_FAILED:" + type(e).__name__ + ":" + str(e))
 """
 )
 
@@ -198,5 +214,5 @@ def test_polars_dict_build_aware_zones_without_pyarrow() -> None:
     for label in ["APPEND", "LAZY_APPEND", "LAZY_BUILD"]:
         assert f"{label}_OK" in out, f"stdout: {out!r}"
     assert "SINGLE_OK" in out, f"stdout: {out!r}"
-    for label in ["WHOLE_HOUR", "SUB_HOUR", "AWARE_NAIVE", "NAIVE_AWARE"]:
+    for label in ["WHOLE_HOUR", "SUB_HOUR", "AWARE_NAIVE", "NAIVE_AWARE", "STRUCT_MIXED", "STRUCT_KEEP"]:
         assert f"{label}_OK" in out, f"stdout: {out!r}"

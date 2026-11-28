@@ -912,7 +912,8 @@ class TestSqliteDatetimeAdapter:
         )
         rel = SqliteRelation.from_arrow(connection, table)
         rows = connection.execute(f"SELECT us, ns FROM {quote_ident(rel._table_name)}").fetchall()  # nosec
-        assert all(us == ns for us, ns in rows)
+        text = "2024-01-01T12:00:00.123456" + ("+00:00" if tz else "")
+        assert rows == [(text, text), (None, None)]
         assert rel.to_arrow_table().column("ns").to_pylist() == values
 
     @pytest.mark.parametrize(

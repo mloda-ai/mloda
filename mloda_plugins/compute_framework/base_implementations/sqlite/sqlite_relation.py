@@ -19,12 +19,9 @@ from mloda_plugins.compute_framework.base_implementations.sqlite.sqlite_affinity
 
 try:
     import pyarrow as pa
-except ImportError:
-    pa = None  # type: ignore[assignment, unused-ignore]
-
-try:
     import pyarrow.compute as pc
 except ImportError:
+    pa = None  # type: ignore[assignment, unused-ignore]
     pc = None  # type: ignore[assignment, unused-ignore]
 
 
@@ -100,7 +97,7 @@ def _assert_arrow_microsecond_precision(arrow_table: pa.Table) -> None:
 def _assert_dict_microsecond_precision(data: dict[str, list[Any]]) -> None:
     """Reject datetime values with a non-zero nanosecond attribute (pd.Timestamp)."""
     for column, values in data.items():
-        if any(not is_gap(v) and isinstance(v, datetime.datetime) and getattr(v, "nanosecond", 0) for v in values):
+        if any(isinstance(v, datetime.datetime) and getattr(v, "nanosecond", 0) and not is_gap(v) for v in values):
             raise _sub_microsecond_error(column)
 
 

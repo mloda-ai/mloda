@@ -95,7 +95,7 @@ class TestDimensionalityReductionFeatureGroup:
             "x__pca_+2d",
         ],
     )
-    def test_names_the_hand_parser_rejected_are_still_rejected(self, name: str) -> None:
+    def test_malformed_names_are_rejected(self, name: str) -> None:
         assert not DimensionalityReductionFeatureGroup.match_feature_group_criteria(name, Options())
 
     def test_extract_dim_reduction_params_rejects_a_zero_dimension(self) -> None:

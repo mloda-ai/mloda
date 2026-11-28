@@ -23,7 +23,6 @@ class TestGeoDistanceFeatureGroup:
     """Test cases for the GeoDistanceFeatureGroup."""
 
     def test_extract_geo_distance_parameters_from_name(self) -> None:
-        """Test parsing of feature names."""
         feature = Feature("point1&point2__haversine_distance")
         assert GeoDistanceFeatureGroup._extract_geo_distance_parameters(feature) == ("haversine", "point1", "point2")
 

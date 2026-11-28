@@ -98,7 +98,7 @@ class TestClusteringFeatureGroup:
         algorithm, _ = ClusteringFeatureGroup.parse_clustering_prefix("transaction_patterns__cluster_hierarchical_3")
         assert algorithm == "hierarchical"
 
-    def test_public_helpers_accept_chained_names(self) -> None:
+    def test_parse_clustering_prefix_accepts_chained_names(self) -> None:
         chained = "s__mean_imputed__cluster_kmeans_5"
 
         assert ClusteringFeatureGroup.parse_clustering_prefix(chained) == ("kmeans", "5")

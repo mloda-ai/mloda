@@ -1,4 +1,5 @@
 import pandas as pd
+import pytest
 from datetime import UTC, datetime
 from typing import Any
 
@@ -236,4 +237,14 @@ class TestTimeWindowWithGlobalFilter:
             global_filter=global_filter,
         )
 
-        assert len(result) > 0, "No results returned from mloda.run_all"
+        temp_df = next((df for df in result if "temperature" in df.columns), None)
+        window_df = next((df for df in result if "temperature__avg_3_day_window" in df.columns), None)
+        assert temp_df is not None, "DataFrame with temperature not found"
+        assert window_df is not None, "DataFrame with temperature__avg_3_day_window not found"
+
+        # GlobalFilter on the custom column keeps days 5 to 10
+        assert temp_df["temperature"].tolist() == [25, 21, 18, 20, 22, 24]
+        # Window is computed over the filtered rows (unfiltered, day 5 would be 22.33)
+        assert window_df["temperature__avg_3_day_window"].tolist() == pytest.approx(
+            [25.0, 23.0, 64 / 3, 59 / 3, 20.0, 22.0]
+        )

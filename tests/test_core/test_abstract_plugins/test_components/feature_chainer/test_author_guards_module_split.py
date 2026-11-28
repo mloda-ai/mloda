@@ -82,7 +82,6 @@ PARSER_KEPT_METHODS = (
     "extract_property_values",
     "name_path_presence_rejection_reason",
     "_presence_rejection_reason",
-    "extract_in_feature",
     "validate_property_mapping_defaults",
 )
 
@@ -175,6 +174,10 @@ def test_moved_names_are_not_reexported_on_the_parser_class() -> None:
     """No compatibility shim: a re-export would let call sites keep the old spelling and undo the split."""
     reexported = [name for name in NO_REEXPORT_NAMES if hasattr(FeatureChainParser, name)]
     assert reexported == [], f"FeatureChainParser still exposes {reexported}, so the split is only cosmetic"
+
+
+def test_removed_extract_in_feature_is_gone() -> None:
+    assert not hasattr(FeatureChainParser, "extract_in_feature")
 
 
 def test_runtime_match_path_stays_on_the_parser_class() -> None:

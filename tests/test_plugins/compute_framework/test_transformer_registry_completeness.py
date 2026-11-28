@@ -51,6 +51,10 @@ def test_registry_is_complete_despite_module_scope_transformer_import() -> None:
     assert not missing, f"Registry incomplete after a module-scope transformer import; missing: {missing}"
 
 
+def test_removed_load_all_transformers_is_gone() -> None:
+    assert not hasattr(ComputeFrameworkTransformer, "load_all_transformers")
+
+
 def test_pickle_and_deepcopy_rebuild_the_registry_instead_of_shipping_it() -> None:
     t = ComputeFrameworkTransformer()
     t.transformer_map[(object, int)] = BaseTransformer  # type: ignore[type-abstract]

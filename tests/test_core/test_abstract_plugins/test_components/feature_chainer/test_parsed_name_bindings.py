@@ -255,13 +255,6 @@ class TestParseName:
 
         assert FeatureChainParser.parse_name("x__pca_2d\n", [pattern]).matched is False
 
-    def test_extract_in_feature_rejects_a_trailing_newline(self) -> None:
-        """extract_in_feature raises for a name with a trailing newline."""
-        pattern = r".*__(?P<algorithm>[\w]+)_(?P<dimension>\d+)d$"
-
-        with pytest.raises(ValueError):
-            FeatureChainParser.extract_in_feature("x__pca_2d\n", pattern)
-
     def test_no_pattern_match_is_a_miss(self) -> None:
         """A name no pattern matches yields matched=False and no facts."""
         parsed = FeatureChainParser.parse_name("unrelated_pnb770", [NamedCaptureGroup.PREFIX_PATTERN])

@@ -831,32 +831,3 @@ class FeatureChainParser:
         if not resolution.parsed.matched:
             return options
         return cls._merge_bindings(options, dict(resolution.bindings), property_mapping)
-
-    @classmethod
-    def extract_in_feature(cls, feature_name: str, suffix_pattern: str) -> str:
-        """
-        Extract the in_feature from a feature name based on the suffix pattern.
-
-        Args:
-            feature_name: The feature name to parse
-            suffix_pattern: Regex pattern for the suffix (e.g., r"^.+__([w]+)$")
-
-        Returns:
-            The in_feature part of the name
-
-        Raises:
-            ValueError: If the feature name doesn't match the expected pattern
-        """
-        match = re.fullmatch(suffix_pattern, feature_name)
-        if not match:
-            raise ValueError(f"Invalid feature name format: {feature_name}")
-
-        # For L→R: source is everything BEFORE the last CHAIN_SEPARATOR
-        suffix_start = feature_name.rfind(CHAIN_SEPARATOR)
-        if suffix_start == -1:
-            raise ValueError(
-                f"Invalid feature name format: {feature_name}. Missing chain separator '{CHAIN_SEPARATOR}'."
-            )
-
-        # Return everything BEFORE the last double underscore (the source)
-        return feature_name[:suffix_start]

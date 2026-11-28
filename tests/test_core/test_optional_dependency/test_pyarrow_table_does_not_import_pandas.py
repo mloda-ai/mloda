@@ -103,7 +103,7 @@ def test_transformer_registry_is_complete_once_every_installed_backend_is_import
         + "def keys():\n"
         + "    return sorted(str(k) for k in ComputeFrameworkTransformer().transformer_map)\n"
         + "before = keys()\n"
-        + "ComputeFrameworkTransformer.load_all_transformers()\n"
+        + "ComputeFrameworkTransformer._load_available(force=True)\n"
         + "print('SAME' if before == keys() else 'DIFFERENT')\n"
     )
     result = _run_probe(body)

@@ -99,7 +99,7 @@ def _child_type(dtype: Any, key: Any = None) -> Any:
     if dtype is None:
         return None
     if key is not None:
-        index = dtype.get_field_index(key) if pa.types.is_struct(dtype) else -1
+        index = dtype.get_field_index(key) if pa.types.is_struct(dtype) and isinstance(key, str) else -1
         return dtype.field(index).type if index >= 0 else None
     is_list_like = pa.types.is_list(dtype) or pa.types.is_large_list(dtype) or pa.types.is_fixed_size_list(dtype)
     return dtype.value_type if is_list_like else None
@@ -139,7 +139,7 @@ def utc_copy(values: Any) -> Any:
         items = [utc_copy(v) for v in values]
         return tuple(items) if isinstance(values, tuple) else items
     if isinstance(values, dict):
-        return {k: utc_copy(v) for k, v in values.items()}
+        return {utc_copy(k): utc_copy(v) for k, v in values.items()}
     if is_gap(values):
         return None
     return values.astimezone(UTC) if isinstance(values, datetime) else values

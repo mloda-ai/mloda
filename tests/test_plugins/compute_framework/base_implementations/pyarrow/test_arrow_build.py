@@ -178,9 +178,17 @@ class TestArrowBuild:
         assert arr.type == want_type
         assert _utc_nested(arr.to_pylist()) == _utc_nested(values)
 
-    def test_map_dict_cells_keep_instants(self) -> None:
-        arr = _builders().arrow_array([{1: NOON_NY}, {2: LATER_NY}], type=pa.map_(pa.int64(), _NY_TYPE))
-        assert _utc_nested(arr.to_pylist()) == _utc_nested([[(1, NOON_NY)], [(2, LATER_NY)]])
+    @pytest.mark.parametrize(
+        "values, want_type, want",
+        [
+            ([{1: NOON_NY}, {2: LATER_NY}], pa.map_(pa.int64(), _NY_TYPE), [[(1, NOON_NY)], [(2, LATER_NY)]]),
+            ([{NOON_NY: 1}, {LATER_NY: 2}], pa.map_(_NY_TYPE, pa.int64()), [[(NOON_NY, 1)], [(LATER_NY, 2)]]),
+        ],
+        ids=["datetime_values", "datetime_keys"],
+    )
+    def test_map_dict_cells_keep_instants(self, values: Any, want_type: pa.DataType, want: Any) -> None:
+        arr = _builders().arrow_array(values, type=want_type)
+        assert _utc_nested(arr.to_pylist()) == _utc_nested(want)
 
     def test_struct_missing_key_reads_back_as_null(self) -> None:
         arr = _builders().arrow_array([{"stamp": NOON_NY, "n": 1}, {"n": 2}])
@@ -344,6 +352,7 @@ class TestArrowBuildUnchanged:
             ([[None], [pd.NaT]], [[None], [None]], [None]),
             ([{"a": _NAIVE}, {"a": pd.NaT}], [{"a": _NAIVE}, {"a": None}], [_STRUCT_TS]),
             ([{"a": _NAIVE}, {"a": _NP_NAT}], [{"a": _NAIVE}, {"a": None}], [_STRUCT_TS]),
+            ([{1: _NAIVE}, {1: pd.NaT}], [{1: _NAIVE}, {1: None}], [_STRUCT_TS]),
             ([{"a": [_NAIVE, pd.NaT]}], [{"a": [_NAIVE, None]}], [pa.struct([("a", pa.list_(pa.timestamp("us")))])]),
             ([[{"a": _NAIVE}, {"a": pd.NaT}]], [[{"a": _NAIVE}, {"a": None}]], [pa.list_(_STRUCT_TS)]),
             (
@@ -373,6 +382,7 @@ class TestArrowBuildUnchanged:
             "nested_all_gap",
             "struct_nat",
             "struct_np_nat",
+            "struct_type_int_keys",
             "list_in_struct_nat",
             "struct_in_list_nat",
             "map_int_keys",
@@ -861,7 +871,9 @@ class TestEntryPointsRejectUnnameableZones:
             assert text in str(error.value)
 
     @pytest.mark.parametrize("build", _POLARS_ENTRY_POINTS, ids=lambda f: f.__name__.lstrip("_"))
-    @pytest.mark.parametrize("shape", ["flat", "nested", "struct", "list_of_struct", "struct_of_list"])
+    @pytest.mark.parametrize(
+        "shape", ["flat", "nested", "struct", "list_of_struct", "struct_of_list", "struct_in_struct"]
+    )
     def test_polars_rejects_sub_hour_offset_naming_column_and_zone(
         self, build: Callable[[dict[str, list[Any]]], Any], shape: str
     ) -> None:
@@ -872,12 +884,14 @@ class TestEntryPointsRejectUnnameableZones:
             "struct": [{"a": v0}, {"a": v1}],
             "list_of_struct": [[{"a": v0}, {"a": v1}], None],
             "struct_of_list": [{"a": [v0, v1]}, None],
+            "struct_in_struct": [{"s": {"a": v0}}, {"s": {"a": v1}}],
         }
         values = shapes[shape]
         with pytest.raises(ValueError) as error:
             build({"zoned": values})
         message = str(error.value)
-        for text in ["zoned", "+05:30", *([] if shape in {"flat", "nested"} else ["field 'a'"])]:
+        want_field = "s.a" if shape == "struct_in_struct" else "a"
+        for text in ["zoned", "+05:30", *([] if shape in {"flat", "nested"} else [f"field '{want_field}'"])]:
             assert text in message
 
 

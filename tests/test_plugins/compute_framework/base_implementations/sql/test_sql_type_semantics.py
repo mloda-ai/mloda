@@ -63,7 +63,7 @@ class TestSqlColumnSemanticsFromArrow:
         # cover large_string (and string_view) column types.
         sem = column_semantics_from_arrow(pa.large_string(), value_sample=["2024-01-01T00:00:00"])
         assert sem.is_temporal is True
-        assert sem.is_ordered is True
+        assert sem.is_ordered is False
 
 
 @pytest.mark.skipif(pa is None, reason="PyArrow is not installed. Skipping this test.")

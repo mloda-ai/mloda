@@ -1,8 +1,7 @@
 """Column-semantics introspector for duckdb relations (epic #518, Phase 3b).
 
 Reads the duckdb ``LogicalType`` of a column (via ``data.types`` / ``data.columns``)
-and derives :class:`ColumnSemantics` from its lowercased string/id, mirroring the
-string-based detection already used by ``_asof_time_column_is_ordered``.
+and derives :class:`ColumnSemantics` from its lowercased string/id.
 """
 
 from typing import Any

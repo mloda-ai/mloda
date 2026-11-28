@@ -42,6 +42,7 @@ class TestSqliteFilterEngineValueInspection:
         )
         sem = SqliteFilterEngine._column_semantics(rel, "ts")
         assert sem.is_temporal is True
+        assert sem.is_ordered is False
         assert sem.is_tz_aware is False
 
     def test_aware_iso_text_column_is_tz_aware(self, connection: sqlite3.Connection) -> None:

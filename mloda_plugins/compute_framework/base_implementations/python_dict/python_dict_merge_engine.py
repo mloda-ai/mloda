@@ -1,5 +1,4 @@
-from dataclasses import replace
-from datetime import date, datetime, timedelta
+from datetime import datetime, timedelta
 from typing import Any
 from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnSemantics
 from mloda.core.abstract_plugins.components.link import AsOfJoinConfig, JoinType
@@ -143,19 +142,7 @@ class PythonDictMergeEngine(BaseMergeEngine):
         return coerced
 
     def _column_semantics(self, data: Any, column: str) -> ColumnSemantics:
-        # The Phase-1 reader infers type/tz from the first non-null value; keep the robust
-        # all-values ordered scan so a heterogeneous (e.g. int-then-string) time column is
-        # still rejected before a raw comparison error can surface.
-        sem = python_dict_type_semantics.column_semantics(data, column)
-        return replace(sem, is_ordered=self._asof_time_column_is_ordered(data, column))
-
-    def _asof_time_column_is_ordered(self, data: Any, column: str) -> bool:
-        for v in data.get(column, []):
-            if v is None:
-                continue
-            if isinstance(v, bool) or not isinstance(v, (int, float, datetime, date, timedelta)):
-                return False
-        return True
+        return python_dict_type_semantics.column_semantics(data, column)
 
     @staticmethod
     def _select_asof_match(

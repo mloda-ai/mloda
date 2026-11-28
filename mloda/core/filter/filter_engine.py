@@ -149,6 +149,7 @@ class BaseFilterEngine(ABC):
         this when the engine sets ``provides_column_semantics = True``. An engine that
         opts in promises to expose its framework-native ColumnSemantics; the base raises
         NotImplementedError so a forgotten override fails loudly.
+        ``is_ordered`` follows the definition on ``ColumnSemantics``: quantity types only, never text.
         """
         raise NotImplementedError(
             f"{cls.__name__} must implement _column_semantics(data, column) "

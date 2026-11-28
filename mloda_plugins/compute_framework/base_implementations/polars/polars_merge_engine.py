@@ -90,10 +90,6 @@ class PolarsMergeEngine(BaseMergeEngine):
     def _column_semantics(self, data: Any, column: str) -> ColumnSemantics:
         return polars_type_semantics.column_semantics(data, column)
 
-    def _asof_time_column_is_ordered(self, data: Any, column: str) -> bool:
-        dtype = data.collect_schema()[column]
-        return bool(dtype.is_numeric() or dtype.is_temporal())
-
     def _coerce_asof_time_column(self, data: Any, column: str) -> Any:
         return data.with_columns(pl.col(column).str.to_datetime(time_unit="us", strict=True))
 

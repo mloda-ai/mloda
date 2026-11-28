@@ -155,22 +155,6 @@ class SparkMergeEngine(BaseMergeEngine):
     def _column_semantics(self, data: Any, column: str) -> ColumnSemantics:
         return spark_type_semantics.column_semantics(data, column)
 
-    def _asof_time_column_is_ordered(self, data: Any, column: str) -> bool:
-        dtype = dict(data.dtypes)[column]
-        ordered_prefixes = (
-            "tinyint",
-            "smallint",
-            "int",
-            "bigint",
-            "float",
-            "double",
-            "decimal",
-            "timestamp",
-            "date",
-            "interval",
-        )
-        return any(dtype.startswith(p) for p in ordered_prefixes)
-
     def _join_logic(
         self, join_type: str, left_data: Any, right_data: Any, left_index: Index, right_index: Index
     ) -> Any:

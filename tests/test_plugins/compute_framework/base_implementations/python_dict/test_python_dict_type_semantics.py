@@ -24,6 +24,7 @@ from mloda_plugins.compute_framework.base_implementations.python_dict.python_dic
 
 SEMANTICS_ENTRY_POINTS = [
     pytest.param(PythonDictMergeEngine()._column_semantics, id="merge_engine"),
+    pytest.param(column_semantics, id="column_semantics"),
 ]
 
 ORDERED_TEMPORAL_CASES = [
@@ -102,7 +103,7 @@ class TestPythonDictIso8601StringColumns:
         sem = column_semantics(data, "ts")
         assert isinstance(sem, ColumnSemantics)
         assert sem.is_temporal is True
-        assert sem.is_ordered is True
+        assert sem.is_ordered is False
         assert sem.is_tz_aware is False
 
     def test_offset_iso_datetime_strings_are_tz_aware(self) -> None:

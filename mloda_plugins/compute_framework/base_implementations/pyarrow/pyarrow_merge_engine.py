@@ -10,7 +10,6 @@ from mloda.user import JoinType
 from mloda.provider import BaseMergeEngine
 from mloda_plugins.compute_framework.base_implementations.pyarrow import pyarrow_type_semantics
 from mloda_plugins.compute_framework.base_implementations.sql.sql_utils import (
-    is_ordered_arrow_type,
     pick_helper_column_name,
 )
 
@@ -286,10 +285,6 @@ class PyArrowMergeEngine(BaseMergeEngine):
 
     def _column_semantics(self, data: Any, column: str) -> ColumnSemantics:
         return pyarrow_type_semantics.column_semantics(data, column)
-
-    def _asof_time_column_is_ordered(self, data: Any, column: str) -> bool:
-        t = data.schema.field(column).type
-        return is_ordered_arrow_type(t)
 
     def join_logic(
         self, join_type: str, left_data: Any, right_data: Any, left_index: Index, right_index: Index, jointype: JoinType

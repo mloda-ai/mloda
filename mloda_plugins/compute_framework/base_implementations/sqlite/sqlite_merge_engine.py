@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import sqlite3
 from collections.abc import Sequence
-from dataclasses import replace
 from datetime import datetime, timedelta, UTC
 from typing import Any
 
@@ -13,7 +12,6 @@ from mloda.core.abstract_plugins.components.link import AsOfJoinConfig
 from mloda_plugins.compute_framework.base_implementations.sql import sql_type_semantics
 from mloda_plugins.compute_framework.base_implementations.sql.sql_base_merge_engine import SqlBaseMergeEngine
 from mloda_plugins.compute_framework.base_implementations.sql.sql_utils import (
-    is_ordered_arrow_type,
     pick_helper_column_name,
     quote_ident,
 )
@@ -205,8 +203,8 @@ class SqliteMergeEngine(SqlBaseMergeEngine):
         # One-sided coercion is unsafe: julianday day numbers cannot be assumed compatible
         # with an already-numeric column of unknown unit (e.g. epoch seconds).
         if asof_config.coerce_time_columns:
-            left_ordered = self._asof_time_column_is_ordered(left_data, asof_config.left_time_column)
-            right_ordered = self._asof_time_column_is_ordered(right_data, asof_config.right_time_column)
+            left_ordered = self._column_semantics(left_data, asof_config.left_time_column).is_ordered
+            right_ordered = self._column_semantics(right_data, asof_config.right_time_column).is_ordered
             if left_ordered != right_ordered:
                 column = asof_config.right_time_column if left_ordered else asof_config.left_time_column
                 raise ValueError(
@@ -228,15 +226,7 @@ class SqliteMergeEngine(SqlBaseMergeEngine):
         # a per-relation sample cache is a possible future optimization.
         is_string_like = sql_type_semantics.is_string_like_arrow_type(arrow_type)
         value_sample = sample_string_values(data, column) if is_string_like else None
-        sem = sql_type_semantics.column_semantics_from_arrow(arrow_type, value_sample=value_sample)
-        # Value-inspection may recognize an ISO-TEXT column as temporal, but the as-of gate
-        # keys off physical order: TEXT storage still needs coercion, so is_ordered is pinned
-        # to the arrow-type check (mirrors PythonDictMergeEngine).
-        return replace(sem, is_ordered=self._asof_time_column_is_ordered(data, column))
-
-    def _asof_time_column_is_ordered(self, data: Any, column: str) -> bool:
-        idx = data.columns.index(column)
-        return is_ordered_arrow_type(data.types[idx])
+        return sql_type_semantics.column_semantics_from_arrow(arrow_type, value_sample=value_sample)
 
     def _coerce_asof_time_column(self, data: Any, column: str) -> Any:
         """Coerce an ISO-8601 TEXT time column to julianday NUMERIC (days since epoch origin).

@@ -17,8 +17,14 @@ timezone-aware column (which clock applies, daylight saving lengths, the zone of
 - `ColumnSemantics` is the framework-neutral view of one column: `is_ordered`, `is_temporal`,
   `is_tz_aware`, `tz`. `tz` is the zone name; giving it makes the column aware,
   and `is_tz_aware=True` with `tz=None` means aware in an unknown zone. Each merge and filter engine
-  (`BaseMergeEngine` / `BaseFilterEngine` subclass) derives it from its framework's native schema via
-  the `_column_semantics(data, column)` hook.
+  (`BaseMergeEngine` / `BaseFilterEngine` subclass) derives it through the
+  `_column_semantics(data, column)` hook from its framework's native schema; sqlite and python_dict
+  also read the values.
+- `is_ordered`: the column's type (for python_dict, the Python type of every non-null value) is a
+  quantity type such as a number, a date, a datetime or a duration; bool does not count. Text is
+  never ordered, also when every value parses as ISO-8601; such a column can still be `is_temporal`.
+  It does not promise that the engine's as-of join accepts every ordered column. Known gap: sqlite
+  reports date and timestamp columns as ordered although it stores and compares them as text.
 - `ComparisonContract.validate(semantics, column)` checks a single column against the required
   dimensions. `require_compatible(left, right, ...)` checks two columns are comparable, using a
   **strict timezone model**: mixing timezone-aware and timezone-naive temporal columns is an error.
@@ -37,13 +43,14 @@ joins and filters are never rejected.
 
 ## Per-engine capability
 
-What each backend can determine from its native schema. `column_semantics` is an opt-in merge- and
-filter-engine hook: an engine enables the timezone guard by setting `provides_column_semantics =
-True` and implementing the hook. Engines that leave the flag `False` (for example a time-agnostic
-custom ComputeFramework) skip the guard entirely and are never forced to implement it. An engine that
-opts in but forgets to implement the hook raises a clear error rather than silently skipping
-validation. As-of joins always require `_column_semantics` regardless of the flag, as ordered
-time columns are intrinsic to the operation. All built-in backends below opt in.
+What each backend can determine from its native schema or, where noted, from its values.
+`column_semantics` is an opt-in merge- and filter-engine hook: an engine enables the timezone guard
+by setting `provides_column_semantics = True` and implementing the hook. Engines that leave the flag
+`False` (for example a time-agnostic custom ComputeFramework) skip the guard entirely and are never
+forced to implement it. An engine that opts in but forgets to implement the hook raises a clear
+error rather than silently skipping validation. As-of joins always require `_column_semantics`
+regardless of the flag, as ordered time columns are intrinsic to the operation. All built-in
+backends below opt in.
 
 | Backend | ordered / temporal | timezone-awareness | zone (`tz`) |
 |---------|:---:|:---:|:---:|
@@ -51,12 +58,6 @@ time columns are intrinsic to the operation. All built-in backends below opt in.
 | polars | yes | yes | native |
 | pyarrow | yes | yes | native |
 | duckdb | yes | yes (`TIMESTAMP WITH TIME ZONE`) | recorded zone, else unknown |
-| sqlite | yes | only for native timestamp columns | native (Arrow type) |
+| sqlite | yes | native timestamp columns, and ISO-8601 text from a value sample | native (Arrow type), unknown for ISO-8601 text |
 | spark | yes | only with a recorded zone | recorded zone from the transfer, else not reported |
-| python_dict | yes (value scan) | yes (value scan) | tzinfo of the first non-null value |
-
-## Deferred
-
-- **Value inspection on dynamically typed storage.** sqlite stores datetimes as ISO-8601 text, so
-  timezone is not visible from its schema; it is read only when the column is a native
-  temporal type. A value-scanning fallback is intentionally not implemented yet.
+| python_dict | ordered from all values, temporal from the first non-null value | from the first non-null value (ISO-8601 text: value sample) | tzinfo of the first non-null value |

@@ -1,21 +1,8 @@
-"""Failing tests for GitHub issue #563: preserve original exception type and cause.
+"""Tests for exception type and cause preservation across ``mloda`` execution paths.
 
-``mlodaAPI.run_all`` currently wraps any worker-step exception in a bare
-``Exception(exc_info, msg)`` (see ``mloda/core/runtime/run.py`` ->
-``ExecutionOrchestrator._check_for_error``). This drops the original exception
-TYPE and the ``__cause__`` chain, so a caller cannot write
-``except ImportError:`` / ``except ValueError:`` around ``run_all``.
-
-These tests define the intended behavior:
-
-* The specific stdlib / custom exception type raised inside ``calculate_feature``
-  must survive out of ``run_all`` (SYNC and THREADING).
-* The ``__cause__`` chain must be preserved.
-* A typed fallback ``MlodaRunError`` must exist and be raised when no original
-  exception object was captured (e.g. the internal ``error_out`` critical path).
-
-They FAIL today because ``run_all`` surfaces a bare ``Exception`` (wrong type)
-and because ``MlodaRunError`` does not yet exist.
+Covers SYNC/THREADING/MULTIPROCESSING runs, the ``MlodaRunError`` fallback, non-picklable
+and unpicklable worker errors, and masking of registered secrets in raised errors, logs,
+extender hooks, native exception fields and credential grants.
 """
 
 from __future__ import annotations

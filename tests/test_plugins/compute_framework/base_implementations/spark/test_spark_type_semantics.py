@@ -1,12 +1,7 @@
-"""Failing tests for the spark column-semantics introspector (epic #518, Phase 1).
+"""Tests for the spark ``column_semantics`` introspector.
 
-Defines the not-yet-implemented module-level function ``column_semantics(sdf, column)``
-in ``mloda_plugins.compute_framework.base_implementations.spark.spark_type_semantics``.
-
-Spark exposes no sub-type unit, so ``unit`` must be None for all columns. Spark
-timezone-awareness is deferred (set to False) for BOTH ``TimestampType`` and
-``TimestampNTZType`` to avoid false positives on naive filter bounds.
-Expected to fail at import time (ModuleNotFoundError) until Green implements it.
+Covers timestamp/numeric/string columns (with tz awareness deferred for timestamps),
+plus timezone read from Spark metadata via ``TIME_ZONE_METADATA_KEY``.
 """
 
 import pytest

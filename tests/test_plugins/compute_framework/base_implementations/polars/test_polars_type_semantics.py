@@ -1,9 +1,7 @@
-"""Failing tests for the polars column-semantics introspector (epic #518, Phase 1).
+"""Tests for the polars ``column_semantics`` introspector.
 
-Defines the not-yet-implemented module-level function ``column_semantics(df, column)``
-in ``mloda_plugins.compute_framework.base_implementations.polars.polars_type_semantics``.
-The function must work for both ``pl.DataFrame`` and ``pl.LazyFrame`` (via collect_schema).
-Expected to fail at import time (ModuleNotFoundError) until Green implements it.
+Covers DataFrame and LazyFrame inputs, naive/aware datetimes, numeric and string
+columns, and timezone reporting.
 """
 
 import pytest

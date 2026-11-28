@@ -74,6 +74,15 @@ def test_runner_calls_doc_defined_test_functions(tmp_path: Path) -> None:
 
 
 @pytest.mark.timeout(120)
+def test_runner_handles_non_ascii_doc_in_utf8_mode(tmp_path: Path) -> None:
+    """Non-ASCII markdown and output survive the doc child (UTF-8 mode)."""
+    source = 'import sys\nassert sys.flags.utf8_mode, "doc child not in UTF-8 mode"\nprint("\u2010")'
+    doc = tmp_path / "non_ascii.md"
+    doc.write_text(f"# Café ⭐\n\n{_doc_with(source)}", encoding="utf-8")
+    run_md_file_isolated(doc)
+
+
+@pytest.mark.timeout(120)
 @pytest.mark.parametrize(
     ("source", "name"),
     [

@@ -90,10 +90,11 @@ def run_md_files_isolated(fpaths: Sequence[Path]) -> None:
     if not kept_paths:
         return
     # Safe: fixed argv (sys.executable, constant driver, file paths), no shell, no user input.
+    # mktestdocs reads markdown without an encoding, so force UTF-8 on both sides.
     result = subprocess.run(  # nosec B603
-        [sys.executable, "-c", _DOC_CHECK_DRIVER, *map(str, kept_paths)],
+        [sys.executable, "-X", "utf8", "-c", _DOC_CHECK_DRIVER, *map(str, kept_paths)],
         capture_output=True,
-        text=True,
+        encoding="utf-8",
         timeout=110,
     )
     lines = result.stdout.splitlines()

@@ -8,8 +8,8 @@ from tests.docs_corpus import (
     OUTPUT_TAG,
     REPO_ROOT,
     RUNNABLE_TAG,
-    doc_files,
     blank_fenced_lines,
+    doc_files,
     is_python_fence,
     scan_fence_lines,
 )
@@ -86,6 +86,8 @@ BLANK_CASES = {
     "tilde-keeps-backtick-open": ("```\na\n~~~\nb\n```\nc", "\n\n\n\n\nc"),
     "indented-fence": ("- item\n\n  ```\n  code\n  ```\nafter", "- item\n\n\n\n\nafter"),
     "unclosed-after-closed": ("```\na\n```\nkeep\n```\nx\ny", "\n\n\nkeep\n\n\n"),
+    "inline-backticks-not-a-fence": ("a\n```python``` is the tag\nb", "a\n```python``` is the tag\nb"),
+    "trailing-newline": ("```\nx\n```\nkeep\n", "\n\n\nkeep\n"),
     "no-fences": ("one\n\ntwo\nthree", "one\n\ntwo\nthree"),
 }
 

@@ -17,7 +17,7 @@ PYTHON_LOOKING = re.compile(r"i?py(thon)?[0-9]*(-repl)?|pycon", re.IGNORECASE)
 PYTHON_BLOCK_PATTERN = re.compile(rf"```(?:{RUNNABLE_TAG}|{ILLUSTRATIVE_TAG})\n(.*?)```", re.DOTALL)
 
 
-FENCE_OPENING = re.compile(r"(?P<marker>`{3,}|~{3,})(?P<info>.*)$")
+FENCE_OPENING = re.compile(r"(?P<marker>`{3,}(?=[^`]*$)|~{3,})(?P<info>.*)$")
 
 
 def scan_fence_lines(text: str) -> tuple[list[tuple[int, re.Match[str]]], set[int], int | None]:
@@ -47,7 +47,8 @@ def scan_fence_lines(text: str) -> tuple[list[tuple[int, re.Match[str]]], set[in
 def blank_fenced_lines(text: str) -> str:
     """The text with every fenced line (opening, body, closing) emptied, keeping line numbers."""
     _, fenced, _ = scan_fence_lines(text)
-    return "\n".join("" if n in fenced else line for n, line in enumerate(text.splitlines(), 1))
+    lines = text.splitlines(keepends=True)
+    return "".join(line[len(line.rstrip("\r\n")) :] if n in fenced else line for n, line in enumerate(lines, 1))
 
 
 def doc_files(root: Path = DOCS_ROOT) -> list[Path]:

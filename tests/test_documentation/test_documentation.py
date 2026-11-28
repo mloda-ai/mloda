@@ -154,7 +154,7 @@ REPO_MARKDOWN = [
 SITE_URL = "https://mloda-ai.github.io/mloda/"
 ABSOLUTE_LINK_PATTERN = re.compile(r"\[([^\]]*)\]\(https://mloda-ai\.github\.io/mloda/[^)]*\)")
 MARKDOWN_LINK_PATTERN = re.compile(r"\[([^\]]*)\]\(([^)]+)\)")
-HEADING_PATTERN = re.compile(r"^#{1,6}\s+(.+)$", re.MULTILINE)
+HEADING_PATTERN = re.compile(r"^#{1,6}[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*$", re.MULTILINE)
 
 
 Renderer = Literal["mkdocs", "github"]
@@ -211,6 +211,7 @@ def _broken_internal_links(fpath: Path, docs_root: Path = DOCS_ROOT) -> list[str
             continue
 
         if anchor and resolved.is_file() and resolved.suffix == ".md":
+            # The renderer the reader follows the link on: site for docs pages and site URLs, GitHub otherwise.
             renderer: Renderer = "mkdocs" if is_site or in_docs else "github"
             if anchor not in _extract_headings(resolved, renderer):
                 errors.append(
@@ -288,6 +289,10 @@ SLUG_CASES = {
     "backtick-fence": ("github", "# Real\n\n```\n# Hidden\n```\n", ["real"], ["hidden"]),
     "tilde-fence": ("github", "# Real\n\n~~~\n# Hidden\n~~~\n", ["real"], ["hidden"]),
     "unclosed-fence": ("github", "# Real\n\n```\n# Hidden\n", ["real"], ["hidden"]),
+    "lone-hash": ("github", "#\n\nfoo\n", [], ["foo"]),
+    "github-closing-hashes": ("github", "## Foo ##\n", ["foo"], ["foo-"]),
+    "mkdocs-closing-hashes": ("mkdocs", "## Foo ##\n", ["foo"], ["foo-"]),
+    "inline-backticks-line": ("github", "```python``` is the tag\n\n# After\n", ["after"], ["nope"]),
     "fenced-duplicate": ("mkdocs", "# x\n\n```\n# x\n```\n\n# x\n", ["x", "x_1"], ["x_2"]),
 }
 

@@ -1,9 +1,7 @@
-"""Failing tests for the python_dict column-semantics introspector (epic #518, Phase 1).
+"""Tests for the python_dict column-semantics introspector.
 
-Defines the not-yet-implemented module-level function ``column_semantics(rows, column)``
-in ``mloda_plugins.compute_framework.base_implementations.python_dict.python_dict_type_semantics``.
-Because python_dict carries no schema, the function inspects the first non-null value.
-Expected to fail at import time (ModuleNotFoundError) until Green implements it.
+python_dict carries no schema: ordered is inferred from all values, temporal and timezone from
+the first non-null value.
 """
 
 from collections.abc import Callable

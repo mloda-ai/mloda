@@ -60,4 +60,4 @@ backends below opt in.
 | duckdb | yes | yes (`TIMESTAMP WITH TIME ZONE`) | recorded zone, else unknown |
 | sqlite | yes | native timestamp columns, and ISO-8601 text from a value sample | native (Arrow type), unknown for ISO-8601 text |
 | spark | yes | only with a recorded zone | recorded zone from the transfer, else not reported |
-| python_dict | ordered from all values, temporal from the first non-null value | from the first non-null value (ISO-8601 text: value sample) | tzinfo of the first non-null value |
+| python_dict | ordered from all values, temporal from the first non-null value (ISO-8601 text: value sample) | from the first non-null value (ISO-8601 text: value sample) | tzinfo of the first non-null value |

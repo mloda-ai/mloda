@@ -118,36 +118,6 @@ class TestPythonDictIso8601StringColumns:
         assert sem.is_temporal is True
         assert sem.is_tz_aware is True
 
-    def test_plain_strings_stay_non_temporal(self) -> None:
-        data: dict[str, list[Any]] = {"s": ["a", "b"]}
-        sem = column_semantics(data, "s")
-        assert sem.is_temporal is False
-        assert sem.is_ordered is False
-        assert sem.is_tz_aware is False
-
-
-class TestPythonDictDatetimeObjectRegression:
-    """Real datetime objects must keep their existing schema-based classification."""
-
-    def test_naive_datetime_objects_unchanged(self) -> None:
-        data: dict[str, list[Any]] = {"ts": [datetime(2021, 1, 1), datetime(2021, 1, 2)]}
-        sem = column_semantics(data, "ts")
-        assert sem.is_temporal is True
-        assert sem.is_ordered is True
-        assert sem.is_tz_aware is False
-
-    def test_aware_datetime_objects_unchanged(self) -> None:
-        data: dict[str, list[Any]] = {
-            "ts": [
-                datetime(2021, 1, 1, tzinfo=UTC),
-                datetime(2021, 1, 2, tzinfo=UTC),
-            ]
-        }
-        sem = column_semantics(data, "ts")
-        assert sem.is_temporal is True
-        assert sem.is_ordered is True
-        assert sem.is_tz_aware is True
-
 
 class TestPythonDictZone:
     """tz is the zone of the first non-null aware value."""

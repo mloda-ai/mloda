@@ -22,7 +22,8 @@ ensure proper resource management across all test methods.
 
 import os
 from collections.abc import Iterator
-from datetime import UTC, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta, timezone
+from decimal import Decimal
 from zoneinfo import ZoneInfo
 from types import SimpleNamespace
 from typing import Any
@@ -250,6 +251,42 @@ class TestSparkFrameworkComputeFramework:
             assert isinstance(frame.schema["t"].dataType, TimestampNTZType)
             rows = {row["id"]: row["t"] for row in frame.collect()}
         assert [rows[i] for i in (1, 2, 3)] == values
+
+    @pytest.mark.parametrize("route", ["dict", "append_columns"])
+    def test_nested_cells_build_typed_and_keep_values(self, spark_session: Any, route: str) -> None:
+        import pyarrow as pa
+
+        columns: dict[str, tuple[list[Any], str]] = {
+            "ints": ([[1, 2], [], [3]], "array<int>"),
+            "tuples": ([(1.5, 2.5), (3.5,), None], "array<double>"),
+            "wall": ([[_DT], [_DT, _DT], [_DT]], "array<timestamp_ntz>"),
+            "nat": ([[pd.NaT, 1], [2], [3]], "array<int>"),
+            "nested": ([[[1], [2, 3]], [[4]], []], "array<array<int>>"),
+            "cells": ([{"a": 1, "b": "x"}, {"a": 2}, {"a": pd.NaT, "b": "y"}], "struct<a:int,b:string>"),
+        }
+        expected: dict[str, list[Any]] = {
+            "ints": [[1, 2], [], [3]],
+            "tuples": [[1.5, 2.5], [3.5], None],
+            "wall": [[_DT], [_DT, _DT], [_DT]],
+            "nat": [[None, 1], [2], [3]],
+            "nested": [[[1], [2, 3]], [[4]], []],
+            "cells": [{"a": 1, "b": "x"}, {"a": 2, "b": None}, {"a": None, "b": "y"}],
+        }
+        data = {name: cells for name, (cells, _) in columns.items()}
+        with SparkAdapter() as adapter:
+            framework = SparkFramework(mode=ParallelizationMode.SYNC, children_if_root=frozenset())
+            framework.set_framework_connection_object(adapter.connection)
+            if route == "dict":
+                frame = framework.transform({"id": [1, 2, 3], **data}, ["id", *data])
+            else:
+                base = adapter.from_arrow(pa.table({"id": pa.array([1, 2, 3], pa.int64())}))
+                frame = framework._append_columns(base, data)
+
+            for name, (_, simple) in columns.items():
+                assert frame.schema[name].dataType.simpleString() == simple
+            rows = {row["id"]: row.asDict(recursive=True) for row in frame.collect()}
+        for name, want in expected.items():
+            assert [rows[i][name] for i in (1, 2, 3)] == want
 
     @pytest.mark.parametrize("route", ["dict", "append_columns"])
     def test_mixed_naive_and_aware_column_raises_naming_column(self, spark_session: Any, route: str) -> None:
@@ -797,26 +834,40 @@ def test_exact_column_data_type_jvm_free() -> None:
     assert framework._exact_column_data_type(frame, "nope") is None
 
 
-@pytest.mark.parametrize(
-    ("values", "type_name", "zone"),
-    [
-        pytest.param([None, 1, 2], "IntegerType", None, id="int_leading_none"),
-        pytest.param([None, datetime(2023, 3, 12, 6, 30)] * 2, "TimestampNTZType", None, id="naive_leading_none"),
-        pytest.param(
-            [_NY_START.astimezone(_NY), pd.NaT, _NY_START.astimezone(_NY) + timedelta(hours=1)],
-            "TimestampType",
-            "America/New_York",
-            id="aware_ny_nat_gap",
-        ),
-    ],
-)
-def test_column_field_types_jvm_free(values: list[Any], type_name: str, zone: str | None) -> None:
-    types = _spark_types()
+_DT = datetime(2023, 3, 12, 6, 30)
+_COLUMN_FIELD_TYPES = [
+    pytest.param([None, 1, 2], "int", None, id="int_leading_none"),
+    pytest.param([None, _DT] * 2, "timestamp_ntz", None, id="naive_leading_none"),
+    pytest.param(
+        [_NY_START.astimezone(_NY), pd.NaT, _NY_START.astimezone(_NY) + timedelta(hours=1)],
+        "timestamp",
+        "America/New_York",
+        id="aware_ny_nat_gap",
+    ),
+    pytest.param([[1, 2], [3]], "array<int>", None, id="list_ints"),
+    pytest.param([[], None, [1.5, 2.5]], "array<double>", None, id="list_floats_leading_empty_and_none"),
+    pytest.param([["a"], ["b", "c"]], "array<string>", None, id="list_strings"),
+    pytest.param([[True, False]], "array<boolean>", None, id="list_bools"),
+    pytest.param([[_DT, _DT]], "array<timestamp_ntz>", None, id="list_naive_datetimes"),
+    pytest.param([(1, 2), (3,)], "array<int>", None, id="tuple_cells"),
+    pytest.param([[pd.NaT, 1]], "array<int>", None, id="list_nat_element_skipped"),
+    pytest.param([[], []], "array<string>", None, id="all_empty_lists"),
+    pytest.param([[[1], [2, 3]], [[4]]], "array<array<int>>", None, id="list_of_lists"),
+    pytest.param([{"a": 1, "b": None}, {"a": 2, "b": pd.NaT}], "struct<a:int,b:string>", None, id="dict_all_gap_key"),
+    pytest.param([{"a": 1}, {"b": "x"}], "struct<a:int,b:string>", None, id="dict_disjoint_keys"),
+    pytest.param([[{"a": 1}, {"a": 2, "b": 1.5}]], "array<struct<a:int,b:double>>", None, id="list_of_dicts"),
+    pytest.param([{}, {}], "struct<>", None, id="empty_dicts"),
+]
+
+
+@pytest.mark.parametrize(("values", "expected", "zone"), _COLUMN_FIELD_TYPES)
+def test_column_field_types_jvm_free(values: list[Any], expected: str, zone: str | None) -> None:
+    _spark_types()
     from mloda_plugins.compute_framework.base_implementations.spark.spark_framework import _column_field
 
     framework = SparkFramework(mode=ParallelizationMode.SYNC, children_if_root=frozenset())
     field, got_zone = _column_field("n", values, framework._infer_spark_type)
-    assert isinstance(field.dataType, getattr(types, type_name))
+    assert field.dataType.simpleString() == expected
     assert got_zone == zone
 
 
@@ -836,4 +887,32 @@ def test_column_field_rejects_mixed_columns_naming_column_jvm_free(values: list[
     with pytest.raises(ValueError) as error:
         _column_field("n", values, framework._infer_spark_type)
     for text in ["n", *words]:
+        assert text in str(error.value)
+
+
+@pytest.mark.parametrize(
+    ("values", "words"),
+    [
+        pytest.param([[1], 2], [], id="list_then_scalar"),
+        pytest.param([1, [2]], [], id="scalar_then_list"),
+        pytest.param([{"a": 1}, [1]], [], id="dict_and_list"),
+        pytest.param([[1, 2.5]], [], id="int_and_float"),
+        pytest.param([[1, True]], [], id="int_and_bool"),
+        pytest.param([[1, "a"]], [], id="int_and_str"),
+        pytest.param([[Decimal("1.5")]], [], id="decimal_leaf"),
+        pytest.param([[date(2023, 3, 12)]], [], id="date_leaf"),
+        pytest.param([{1: "a"}], [], id="non_str_dict_key"),
+        pytest.param([[_NY_START.astimezone(_NY)]], ["aware"], id="aware_in_list"),
+        pytest.param([{"a": 1}, {"a": "x"}], ["field 'a'"], id="mixed_kinds_in_struct_key"),
+        pytest.param([[_DT, _NY_START.astimezone(_NY)]], ["aware"], id="naive_and_aware_in_list"),
+    ],
+)
+def test_nested_column_field_rejects_naming_column_jvm_free(values: list[Any], words: list[str]) -> None:
+    _spark_types()
+    from mloda_plugins.compute_framework.base_implementations.spark.spark_framework import _column_field
+
+    framework = SparkFramework(mode=ParallelizationMode.SYNC, children_if_root=frozenset())
+    with pytest.raises(ValueError) as error:
+        _column_field("n", values, framework._infer_spark_type)
+    for text in ["'n'", *words]:
         assert text in str(error.value)

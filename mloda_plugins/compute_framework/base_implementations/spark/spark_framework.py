@@ -12,7 +12,7 @@ from mloda.user import FeatureName, ParallelizationMode
 from mloda.provider import ComputeFramework, ConnectionRequirement
 from mloda.provider import BaseFilterEngine, BaseMaskEngine
 from mloda.provider import OutputSchema
-from mloda_plugins.compute_framework.base_implementations.pyarrow.arrow_build import aware_zone, is_gap
+from mloda_plugins.compute_framework.base_implementations.pyarrow.arrow_build import aware_zone, is_gap, null_gaps
 from mloda_plugins.compute_framework.base_implementations.attribute_column_read import is_attribute_column_read
 from mloda_plugins.compute_framework.base_implementations.spark.spark_filter_engine import SparkFilterEngine
 from mloda_plugins.compute_framework.base_implementations.spark.spark_mask_engine import SparkMaskEngine
@@ -22,6 +22,7 @@ from mloda_plugins.compute_framework.base_implementations.sql.sql_utils import p
 try:
     from pyspark.sql import SparkSession, DataFrame
     from pyspark.sql.types import (
+        ArrayType,
         StructType,
         StructField,
         StringType,
@@ -39,6 +40,7 @@ except ImportError:
     PySparkAttributeError = None
     SparkSession = None
     DataFrame = None
+    ArrayType = None
     StructType = None
     StructField = None
     StringType = None
@@ -55,6 +57,64 @@ _SPARK_MISSING_COLUMN_CONDITION = "UNRESOLVED_COLUMN"
 _SPARK_ATTRIBUTE_CONDITION = "ATTRIBUTE_NOT_SUPPORTED"
 
 
+def _scalar_type(value: Any) -> Any:
+    """Spark type of a Python scalar, StringType for anything else."""
+    if isinstance(value, bool):
+        return BooleanType()
+    if isinstance(value, int):
+        return IntegerType()
+    if isinstance(value, float):
+        return DoubleType()
+    return StringType()
+
+
+_LEAF_KINDS = (bool, int, float, str, datetime)
+
+
+def _bag_kind(value: Any) -> Any:
+    if isinstance(value, (list, tuple)):
+        return list
+    if isinstance(value, dict):
+        return dict
+    return next((kind for kind in _LEAF_KINDS if isinstance(value, kind)), type(value))
+
+
+def _nested_type(name: str, path: str, bag: list[Any]) -> Any:
+    """Spark type of a non-empty bag of non-gap values; raises ValueError naming the column."""
+    where = f"Column {name!r}" + (f" field {path!r}" if path else "")
+    kinds = {_bag_kind(v) for v in bag}
+    if len(kinds) > 1:
+        raise ValueError(f"{where} mixes {sorted(k.__name__ for k in kinds)}; use one type per column.")
+    kind = kinds.pop()
+    if kind is list:
+        items = [e for cell in bag for e in cell if not is_gap(e)]
+        return ArrayType(_nested_type(name, path, items) if items else StringType())
+    if kind is dict:
+        keys = list(dict.fromkeys(k for cell in bag for k in cell))
+        if not all(isinstance(k, str) for k in keys):
+            raise ValueError(f"{where} has non-str dict keys {keys}.")
+        fields = []
+        for key in keys:
+            present = [cell[key] for cell in bag if key in cell and not is_gap(cell[key])]
+            sub = _nested_type(name, f"{path}.{key}" if path else key, present) if present else StringType()
+            fields.append(StructField(key, sub, True))
+        return StructType(fields)
+    if kind not in _LEAF_KINDS:
+        raise ValueError(f"{where} has unsupported value type {kind.__name__}.")
+    if kind is datetime:
+        if any(v.tzinfo is not None for v in bag):
+            raise ValueError(f"{where} has aware datetimes inside a list or dict; use naive datetimes.")
+        return TimestampNTZType()
+    return _scalar_type(bag[0])
+
+
+def _cell(value: Any) -> Any:
+    """Row value for a cell: gaps, also nested ones, become None."""
+    if isinstance(value, (list, tuple, dict)):
+        return null_gaps(value)
+    return None if is_gap(value) else value
+
+
 def _column_field(name: str, values: Sequence[Any], infer: Callable[[Any], Any]) -> tuple[Any, str | None]:
     """Return the StructField and the zone (if aware) for a column."""
     zone = aware_zone(values, name)
@@ -63,6 +123,8 @@ def _column_field(name: str, values: Sequence[Any], infer: Callable[[Any], Any])
         return StructField(name, TimestampType(), True), zone
     if present and all(isinstance(v, datetime) for v in present):
         return StructField(name, TimestampNTZType(), True), None
+    if any(isinstance(v, (list, tuple, dict)) for v in present):
+        return StructField(name, _nested_type(name, "", present), True), None
     return StructField(name, infer(present[0] if present else ""), True), None
 
 
@@ -239,14 +301,7 @@ class SparkFramework(ComputeFramework):
 
     def _infer_spark_type(self, value: Any) -> Any:
         """Infer Spark data type from Python value."""
-        if isinstance(value, bool):
-            return BooleanType()
-        elif isinstance(value, int):
-            return IntegerType()
-        elif isinstance(value, float):
-            return DoubleType()
-        else:
-            return StringType()
+        return _scalar_type(value)
 
     def transform(
         self,
@@ -291,7 +346,7 @@ class SparkFramework(ComputeFramework):
                 num_rows = len(next(iter(data.values())))
                 rows = []
                 for i in range(num_rows):
-                    row = tuple(None if is_gap(data[col][i]) else data[col][i] for col in data.keys())
+                    row = tuple(_cell(data[col][i]) for col in data.keys())
                     rows.append(row)
                 return with_zone_metadata(spark.createDataFrame(rows, schema), zones)  # type: ignore[union-attr]
             else:
@@ -337,7 +392,7 @@ class SparkFramework(ComputeFramework):
             if zone:
                 zones[name] = zone
         new_data_df = spark.createDataFrame(
-            [(i + 1, *(None if is_gap(column[i]) else column[i] for column in values)) for i in range(len(values[0]))],
+            [(i + 1, *(_cell(column[i]) for column in values)) for i in range(len(values[0]))],
             StructType(fields),
         )
         return with_zone_metadata(existing_with_row_num.join(new_data_df, rn).orderBy(rn).drop(rn), zones)

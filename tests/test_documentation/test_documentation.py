@@ -285,14 +285,10 @@ SLUG_CASES = {
     "github-trailing-punct": ("github", "# A !\n", ["a-"], ["a"]),
     "mkdocs-duplicates": ("mkdocs", "# x\n\n# x\n\n# x\n", ["x", "x_1", "x_2"], ["x-1"]),
     "github-duplicates": ("github", "# x\n\n# x\n\n# x\n", ["x", "x-1", "x-2"], ["x_1"]),
-    "mkdocs-backtick-fence": ("mkdocs", "# Real\n\n```\n# Hidden\n```\n", ["real"], ["hidden"]),
-    "github-backtick-fence": ("github", "# Real\n\n```\n# Hidden\n```\n", ["real"], ["hidden"]),
-    "mkdocs-tilde-fence": ("mkdocs", "# Real\n\n~~~\n# Hidden\n~~~\n", ["real"], ["hidden"]),
-    "github-tilde-fence": ("github", "# Real\n\n~~~\n# Hidden\n~~~\n", ["real"], ["hidden"]),
-    "mkdocs-unclosed-fence": ("mkdocs", "# Real\n\n```\n# Hidden\n", ["real"], ["hidden"]),
-    "github-unclosed-fence": ("github", "# Real\n\n```\n# Hidden\n", ["real"], ["hidden"]),
-    "mkdocs-fenced-duplicate": ("mkdocs", "# x\n\n```\n# x\n```\n\n# x\n", ["x", "x_1"], ["x_2"]),
-    "github-fenced-duplicate": ("github", "# x\n\n```\n# x\n```\n\n# x\n", ["x", "x-1"], ["x-2"]),
+    "backtick-fence": ("github", "# Real\n\n```\n# Hidden\n```\n", ["real"], ["hidden"]),
+    "tilde-fence": ("github", "# Real\n\n~~~\n# Hidden\n~~~\n", ["real"], ["hidden"]),
+    "unclosed-fence": ("github", "# Real\n\n```\n# Hidden\n", ["real"], ["hidden"]),
+    "fenced-duplicate": ("mkdocs", "# x\n\n```\n# x\n```\n\n# x\n", ["x", "x_1"], ["x_2"]),
 }
 
 

@@ -326,7 +326,7 @@ The window is open only inside `calculate_feature` (and what it awaits) and insi
 validate hooks, in extenders (the load an `INPUT_DATA_LOAD` extender wraps still reads), between the two, and after the step. A mloda run started inside a step starts with the
 window closed, and its reads count on its own steps only. The stewards see the handle name in `explain()` and the plan
 lock, never a value; a refused read shows as the error of the step in any extender that wraps it.
-Extenders see which declared handles a step read in `HookContext.credentials_read` (see [Extender](../chapter1/extender.md)).
+Extenders see which declared handles a step read in `HookContext.credentials_read` (see [Extender Reference](extenders.md#fields)).
 
 Test a group directly with `credentials_scope`:
 

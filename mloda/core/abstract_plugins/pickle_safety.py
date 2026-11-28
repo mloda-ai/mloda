@@ -1,5 +1,5 @@
 """Trial-pickle-and-warn-once helpers for an Extender managing an injected sink that must
-survive MULTIPROCESSING worker dispatch. See docs/docs/chapter1/extender.md.
+survive MULTIPROCESSING worker dispatch. See docs/docs/in_depth/extenders.md.
 
 mloda/core/runtime/validate_multiprocessing_link.py has its own picklability check (used to
 raise at plan-time), using the same three-exception filter as here, kept as a separately

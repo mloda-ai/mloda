@@ -27,7 +27,7 @@ class InitDefaultsFramework(ComputeFramework):
 class _MaterializationCountingExtender(Extender):
     """Counts real unpickles of itself via __setstate__, which __init__ never triggers. Guards
     against re-counting on a further round trip of an already-materialized instance, the same
-    idempotent pattern a real extender uses for a lazily-built handle (see extender.md)."""
+    idempotent pattern a real extender uses for a lazily-built handle (see docs/docs/in_depth/extenders.md)."""
 
     materializations = 0
 

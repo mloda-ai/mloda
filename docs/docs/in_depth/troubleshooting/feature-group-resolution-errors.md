@@ -49,7 +49,7 @@ except FeatureResolutionError as err:
     # err.result carries the per-candidate elimination facts (an EvaluationResult)
 ```
 
-When an INPUT_DATA_MATCH extender refused the candidate source groups, `err.refusals` holds its exceptions, so an access refusal can be told apart from a missing plugin (see [Extender](../../chapter1/extender.md)).
+When an INPUT_DATA_MATCH extender refused the candidate source groups, `err.refusals` holds its exceptions, so an access refusal can be told apart from a missing plugin (see [Extender Reference](../extenders.md#input_data_match-gate)).
 
 This also covers refused dependencies of competing candidates: if every input chain fails, the error lists each chain and `err.refusals` holds the original refusal exceptions.
 

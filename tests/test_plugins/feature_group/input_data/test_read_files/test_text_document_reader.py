@@ -346,14 +346,17 @@ class TestTextCountRows:
 
         assert count == 1
 
-    @pytest.mark.parametrize("kind", ["context", "group"])
+    @pytest.mark.parametrize(
+        "options",
+        [Options(context={"text_lines": True}), Options(group={"text_lines": True})],
+        ids=["context", "group"],
+    )
     @pytest.mark.parametrize(("text", "expected"), LINE_COUNTS)
     def test_count_rows_with_text_lines_is_the_non_blank_line_count(
-        self, tmp_path: Path, text: str, expected: int, kind: str
+        self, tmp_path: Path, text: str, expected: int, options: Options
     ) -> None:
         path = _write(tmp_path, text)
         group = load_document_group("text_fg", "TextFG")
-        options = Options(**{kind: {"text_lines": True}})
 
         count = group.count_rows(SourceMatch(source=str(path), access=str(path)), PythonDictFramework, options=options)
 

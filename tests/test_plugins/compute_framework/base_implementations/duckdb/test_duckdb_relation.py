@@ -417,6 +417,9 @@ class TestDuckdbRelation(SqlRelationWindowSuite):
             pa.struct([("s", pa.struct([("", _NY_US)]))]),
             pa.list_(pa.struct([("", _NY_US)])),
             pa.struct([("a", _NY_US), ("a", _NY_US)]),
+            pa.struct([("a", _NY_US), ("a", pa.timestamp("us"))]),
+            pa.list_(pa.list_(_NY_US, 1)),
+            pa.map_(pa.string(), pa.list_(_NY_US, 1)),
         ],
         ids=[
             "fixed_list",
@@ -426,6 +429,9 @@ class TestDuckdbRelation(SqlRelationWindowSuite):
             "nested_empty_name",
             "list_of_struct_empty_name",
             "repeated_name",
+            "repeated_name_one_aware",
+            "list_of_fixed_list",
+            "map_of_fixed_list",
         ],
     )
     def test_from_arrow_rejects_zones_it_cannot_keep_naming_column(self, connection: Any, arrow_type: Any) -> None:
@@ -471,14 +477,12 @@ class TestDuckdbRelation(SqlRelationWindowSuite):
         rel = DuckdbRelation.from_arrow(connection, source)
 
         frame = rel.df()
-        frame_values = [None if pd.isna(v) else v for v in frame["ts"]]
+        frame_values = [_plain(v) for v in frame["ts"]]
         arrow_values = rel.to_arrow_table().column("ts").to_pylist()
 
         assert str(frame["ts"].dt.tz) == str(pd.DatetimeTZDtype(tz=zone).tz)
         assert frame_values == arrow_values
-        assert [None if v is None else v.utcoffset() for v in frame_values] == [
-            None if v is None else v.utcoffset() for v in arrow_values
-        ]
+        assert [_offsets(v) for v in frame_values] == [_offsets(v) for v in arrow_values]
 
     def test_to_arrow_table_zero_rows_keeps_zone(self, connection: Any) -> None:
         rel = DuckdbRelation.from_arrow(connection, _tz_table().slice(0, 0))
@@ -505,7 +509,8 @@ class TestDuckdbRelation(SqlRelationWindowSuite):
         a, b = datetime(2023, 3, 12, 6, 30), datetime(2023, 3, 13, 12, 0)
         flat = pa.array([None, [], [None], [a, None, b]], type=pa.list_(ts))
         deep = pa.array([None, [[]], [None, [a]], [[a, None], None]], type=pa.list_(pa.list_(ts)))
-        table = pa.table({"l": flat, "ll": deep})
+        zoned = pa.array([a, None, b, a], type=ts)
+        table = pa.table({"l": flat, "ll": deep, "f": zoned})
         if recorded:
             rel = DuckdbRelation.from_arrow(connection, table)
         else:
@@ -514,7 +519,7 @@ class TestDuckdbRelation(SqlRelationWindowSuite):
         frame = rel.df()
         arrow = rel.to_arrow_table()
 
-        for column in ("l", "ll"):
+        for column in ("l", "ll", "f"):
             got = [_plain(v) for v in frame[column]]
             want = arrow.column(column).to_pylist()
             assert got == want

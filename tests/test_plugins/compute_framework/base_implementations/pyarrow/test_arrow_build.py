@@ -6,10 +6,10 @@ builder must give the same instants and zone with the variable unset or set.
 
 import contextlib
 import itertools
-import time
 import sqlite3
+import time
 from collections.abc import Callable, Iterator
-from datetime import UTC, datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone, tzinfo
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -19,6 +19,7 @@ import pandas as pd
 import pyarrow as pa
 import pytest
 
+from mloda.core.abstract_plugins.components.contract.comparison_contract import TimeValueError
 from mloda.core.abstract_plugins.components.parallelization_modes import ParallelizationMode
 from mloda.provider import FeatureSet
 from mloda.user import DataType, Feature
@@ -502,6 +503,19 @@ class TestArrowBuildUnchanged:
         pytest.param([NOON_NY, pd.NaT, LATER_NY], "America/New_York", id="nat_gap"),
         pytest.param([pd.NaT, NOON_NY], "America/New_York", id="nat_first"),
         pytest.param([pd.NaT, pd.NaT], None, id="all_nat"),
+        pytest.param(
+            [_UTC_NOON, datetime(2023, 3, 11, 12, 0, tzinfo=ZoneInfo("Etc/UTC"))],
+            "UTC",
+            id="utc_and_etc_utc_are_one_zone",
+        ),
+        pytest.param(
+            [
+                datetime(2023, 3, 11, 12, 0, tzinfo=timezone(timedelta(hours=2))),
+                datetime(2023, 3, 11, 12, 0, tzinfo=ZoneInfo("Etc/GMT-2")),
+            ],
+            "+02:00",
+            id="offset_and_etc_gmt_are_one_zone",
+        ),
     ],
 )
 def test_aware_zone(values: list[Any], expected: str | None) -> None:
@@ -541,11 +555,6 @@ def test_is_gap(value: Any, expected: bool) -> None:
             ["+01:00", "+02:00"],
             id="cet_cest_fixed_offsets",
         ),
-        pytest.param(
-            [_UTC_NOON, datetime(2023, 3, 11, 12, 0, tzinfo=ZoneInfo("Etc/UTC"))],
-            ["UTC", "Etc/UTC"],
-            id="utc_and_etc_utc",
-        ),
         pytest.param([_UTC_NOON, _NAIVE], ["naive", "aware"], id="aware_then_naive"),
         pytest.param([_NAIVE, None, _UTC_NOON], ["naive", "aware"], id="naive_then_aware"),
         pytest.param([_NAIVE, pd.NaT, _UTC_NOON], ["naive", "aware"], id="naive_nat_aware"),
@@ -557,11 +566,11 @@ def test_is_gap(value: Any, expected: bool) -> None:
     ],
 )
 def test_aware_zone_rejects_mixed_zones(values: list[Any], zones: list[str]) -> None:
-    with pytest.raises(ValueError) as named:
+    with pytest.raises(TimeValueError) as named:
         _builders().aware_zone(values, "zoned_col")
     for text in ["zoned_col", *zones]:
         assert text in str(named.value)
-    with pytest.raises(ValueError) as unnamed:
+    with pytest.raises(TimeValueError) as unnamed:
         _builders().aware_zone(values)
     assert "zoned_col" not in str(unnamed.value)
     assert "column" not in str(unnamed.value)
@@ -578,6 +587,21 @@ def new_york_local(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     time.tzset()
 
 
+class _BerlinKeyPlus3(tzinfo):
+    """Claims the key Europe/Berlin but keeps a constant +03:00 offset."""
+
+    key = "Europe/Berlin"
+
+    def utcoffset(self, dt: datetime | None) -> timedelta:
+        return timedelta(hours=3)
+
+    def dst(self, dt: datetime | None) -> timedelta:
+        return timedelta(0)
+
+    def tzname(self, dt: datetime | None) -> str:
+        return "BERLIN"
+
+
 def _summer(tz: Any) -> list[Any]:
     return [datetime(2023, 7, 1, 12, 0, tzinfo=tz)]
 
@@ -587,7 +611,7 @@ def _summer(tz: Any) -> list[Any]:
     [
         "keyless",
         "custom",
-        "tzoffset_cet",
+        "key_with_wrong_offset",
         "tzstr_est5edt",
         pytest.param(
             "tzlocal", marks=pytest.mark.skipif(not hasattr(time, "tzset"), reason="time.tzset is POSIX only")
@@ -597,8 +621,8 @@ def _summer(tz: Any) -> list[Any]:
 def test_aware_zone_rejects_unnameable_zone(kind: str, request: pytest.FixtureRequest) -> None:
     from dateutil import tz
 
-    if kind == "tzoffset_cet":
-        values, texts = _summer(tz.tzoffset("CET", 3600)), ["CET"]
+    if kind == "key_with_wrong_offset":
+        values, texts = _summer(_BerlinKeyPlus3()), ["Europe/Berlin"]
     elif kind == "tzstr_est5edt":
         values, texts = _summer(tz.tzstr("EST5EDT")), ["EST"]
     elif kind == "tzlocal":
@@ -606,7 +630,7 @@ def test_aware_zone_rejects_unnameable_zone(kind: str, request: pytest.FixtureRe
         values, texts = _summer(tz.tzlocal()), []
     else:
         values, texts = bad_zone_values(kind)
-    with pytest.raises(ValueError) as named:
+    with pytest.raises(TimeValueError) as named:
         _builders().aware_zone(values, "zoned_col")
     for text in ["zoned_col", *texts]:
         assert text in str(named.value)
@@ -942,7 +966,7 @@ class TestEntryPointsRejectUnnameableZones:
         self, build: Callable[[dict[str, list[Any]]], Any], kind: str
     ) -> None:
         values, texts = bad_zone_values(kind)
-        with pytest.raises(ValueError) as error:
+        with pytest.raises(TimeValueError) as error:
             build({"zoned": values})
         for text in ["zoned", *texts]:
             assert text in str(error.value)
@@ -964,7 +988,7 @@ class TestEntryPointsRejectUnnameableZones:
             "struct_in_struct": [{"s": {"a": v0}}, {"s": {"a": v1}}],
         }
         values = shapes[shape]
-        with pytest.raises(ValueError) as error:
+        with pytest.raises(TimeValueError) as error:
             build({"zoned": values})
         message = str(error.value)
         want_field = "s.a" if shape == "struct_in_struct" else "a"

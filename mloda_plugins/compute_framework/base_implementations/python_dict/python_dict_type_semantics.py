@@ -35,7 +35,7 @@ def column_semantics(data: dict[str, list[Any]], column: str) -> ColumnSemantics
 
     if isinstance(value, datetime):
         is_temporal = True
-        tz = zone_name(value.tzinfo) if value.tzinfo is not None else None
+        tz = zone_name(value.tzinfo, f" in column {column!r}") if value.tzinfo is not None else None
     elif isinstance(value, date):
         is_temporal = True
 

@@ -26,7 +26,7 @@ def column_semantics(df: "pd.DataFrame", column: str) -> ColumnSemantics:
 
     is_temporal = is_datetime
     is_ordered = (is_numeric or is_temporal or is_timedelta) and not is_bool
-    tz = zone_name(dtype.tz) if isinstance(dtype, pd.DatetimeTZDtype) else None
+    tz = zone_name(dtype.tz, f" in column {column!r}") if isinstance(dtype, pd.DatetimeTZDtype) else None
 
     return ColumnSemantics(
         is_ordered=is_ordered,

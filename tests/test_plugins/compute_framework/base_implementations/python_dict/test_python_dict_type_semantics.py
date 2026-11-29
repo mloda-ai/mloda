@@ -5,20 +5,19 @@ the first non-null value.
 """
 
 from collections.abc import Callable
-from datetime import UTC, datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone, tzinfo
 from typing import Any
 from zoneinfo import ZoneInfo
 
 import pytest
 
-from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnSemantics
+from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnSemantics, TimeValueError
 from mloda_plugins.compute_framework.base_implementations.python_dict.python_dict_merge_engine import (
     PythonDictMergeEngine,
 )
 from mloda_plugins.compute_framework.base_implementations.python_dict.python_dict_type_semantics import (
     column_semantics,
 )
-
 
 SEMANTICS_ENTRY_POINTS = [
     pytest.param(PythonDictMergeEngine()._column_semantics, id="merge_engine"),
@@ -117,6 +116,17 @@ class TestPythonDictIso8601StringColumns:
         assert sem.is_tz_aware is True
 
 
+class _Unnameable(tzinfo):
+    def utcoffset(self, dt: datetime | None) -> timedelta | None:
+        return None
+
+    def dst(self, dt: datetime | None) -> timedelta | None:
+        return None
+
+    def tzname(self, dt: datetime | None) -> str | None:
+        return None
+
+
 class TestPythonDictZone:
     """tz is the zone of the first non-null aware value."""
 
@@ -135,3 +145,8 @@ class TestPythonDictZone:
 
     def test_naive_has_no_tz(self) -> None:
         assert column_semantics({"ts": [datetime(2021, 1, 1)]}, "ts").tz is None
+
+    def test_unnameable_tzinfo_raises_naming_column(self) -> None:
+        with pytest.raises(TimeValueError) as error:
+            column_semantics({"ts": [datetime(2021, 1, 1, tzinfo=_Unnameable())]}, "ts")
+        assert "ts" in str(error.value)

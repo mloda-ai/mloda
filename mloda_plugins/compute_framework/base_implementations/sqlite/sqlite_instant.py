@@ -2,8 +2,11 @@ from __future__ import annotations
 
 import sqlite3
 from functools import lru_cache
-from datetime import datetime, timedelta, UTC
+from datetime import date, datetime, timedelta, UTC
 from typing import Any
+
+from mloda.core.abstract_plugins.components.contract.comparison_contract import TimeValueError
+from mloda.core.abstract_plugins.components.contract.value_inspection import is_iso8601_string
 
 try:
     import pyarrow as pa
@@ -56,3 +59,13 @@ def register_instant_function(conn: sqlite3.Connection) -> None:
 def is_date_or_timestamp(data: Any, column: str) -> bool:
     arrow_type = data.types[data.columns.index(column)]
     return bool(pa.types.is_date(arrow_type) or pa.types.is_timestamp(arrow_type))
+
+
+def require_instant_bounds(column: str, bounds: tuple[Any, ...]) -> None:
+    """Raise TimeValueError unless every bound is a date, a datetime or ISO-8601 text."""
+    for bound in bounds:
+        if not isinstance(bound, (date, datetime)) and not is_iso8601_string(bound):
+            raise TimeValueError(
+                f"Column {column!r} is a date or timestamp column; "
+                f"the bound {bound!r} must be a date, a datetime or ISO-8601 text."
+            )

@@ -143,6 +143,7 @@ def test_import_provider_base_classes() -> None:
         LinkValidator,
         DataTypeValidator,
         DataTypeMismatchError,
+        TimeValueError,
         # Feature chaining
         FeatureChainParser,
         FeatureChainParserMixin,
@@ -184,6 +185,7 @@ def test_import_provider_base_classes() -> None:
     assert LinkValidator is not None
     assert DataTypeValidator is not None
     assert DataTypeMismatchError is not None
+    assert TimeValueError is not None
     # Feature chaining
     assert FeatureChainParser is not None
     assert FeatureChainParserMixin is not None

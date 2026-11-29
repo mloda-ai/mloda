@@ -11,12 +11,14 @@ The contract decides whether columns may be compared. What a zone means for a co
 timezone-aware column (which clock applies, daylight saving lengths, the zone of the result) is the
 [time zone computation rule](timezone-computation.md).
 
+Temporal rule violations (a column that must be temporal, mixed timezone awareness, an unnameable zone) raise `TimeValueError`, a `ValueError` subclass exported from `mloda.provider`.
+
 ## The pieces
 
 - `ComparisonContract` declares the semantics an operation requires: a set of
   `SemanticDimension` values (`ORDERED`, `TEMPORAL`).
 - `ColumnSemantics` is the framework-neutral view of one column: `is_ordered`, `is_temporal`,
-  `is_tz_aware`, `tz`. `tz` is the zone name; giving it makes the column aware,
+  `is_tz_aware`, `tz`. `tz` is the canonical zone name (`UTC`, `+HH:MM` or an IANA key, so `Etc/UTC` is `UTC` and `Etc/GMT-2` is `+02:00`); giving it makes the column aware,
   and `is_tz_aware=True` with `tz=None` means aware in an unknown zone. Each merge and filter engine
   (`BaseMergeEngine` / `BaseFilterEngine` subclass) derives it through the
   `_column_semantics(data, column)` hook from its framework's native schema; sqlite and python_dict

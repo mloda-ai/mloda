@@ -1,8 +1,11 @@
 """Cross-engine comparison contract (epic #518, Phase 0)."""
 
+import re
 from dataclasses import dataclass
-from datetime import UTC, tzinfo
+from datetime import datetime, timedelta, timezone, tzinfo
 from enum import Enum
+from functools import cache
+from zoneinfo import ZoneInfo, available_timezones
 
 
 class SemanticDimension(Enum):
@@ -29,25 +32,77 @@ class ColumnSemantics:
 
     def __post_init__(self) -> None:
         if self.tz is not None:
+            object.__setattr__(self, "tz", _text_zone_name(self.tz) or self.tz)
             object.__setattr__(self, "is_tz_aware", True)
 
 
-def zone_name(tz: tzinfo) -> str:
-    """Name of a tzinfo: IANA key, "UTC", a fixed offset as +HH:MM, else str(tz)."""
-    key = getattr(tz, "key", None) or getattr(tz, "zone", None)
-    if isinstance(key, str):
-        return key
-    if tz is UTC:
+_OFFSET_TEXT = re.compile(r"([+-])(\d{2}):?(\d{2})")
+
+
+class TimeValueError(ValueError):
+    """A temporal rule violation; the message names the column and what to change."""
+
+
+@cache
+def _known_zones() -> frozenset[str]:
+    return frozenset(available_timezones())
+
+
+def _offset_name(offset: timedelta) -> str | None:
+    """UTC for a zero offset, +HH:MM for whole minutes, None for a sub-minute offset."""
+    seconds = offset.days * 86400 + offset.seconds
+    if offset.microseconds or seconds % 60:
+        return None
+    if seconds == 0:
         return "UTC"
-    offset = tz.utcoffset(None)
-    if offset is not None:
-        total = int(offset.total_seconds())
-        if total == 0 and tz.tzname(None) == "UTC":
-            return "UTC"
-        sign = "+" if total >= 0 else "-"
-        hours, mins = divmod(abs(total) // 60, 60)
-        return f"{sign}{hours:02d}:{mins:02d}"
-    return str(tz)
+    hours, mins = divmod(abs(seconds) // 60, 60)
+    return f"{'+' if seconds > 0 else '-'}{hours:02d}:{mins:02d}"
+
+
+def _text_zone_name(text: str) -> str | None:
+    """Canonical name of zone text, None when the text is unknown."""
+    match = _OFFSET_TEXT.fullmatch(text)
+    if match:
+        sign, hours, mins = match.groups()
+        total = int(hours) * 60 + int(mins)
+        return _offset_name(timedelta(minutes=-total if sign == "-" else total))
+    if text not in _known_zones():
+        return None
+    offset = ZoneInfo(text).utcoffset(None)
+    return text if offset is None else _offset_name(offset)
+
+
+def unnameable_zone(tz: object, where: str, name: str | None = None) -> TimeValueError:
+    label = tz.tzname(datetime(2000, 1, 1)) if isinstance(tz, tzinfo) else None
+    extras = [text for text in (str(tz), label, name) if text and text != repr(tz)]
+    detail = f"{tz!r} ({', '.join(extras)})" if extras else f"{tz!r}"
+    return TimeValueError(
+        f"Cannot name the time zone {detail}{where}; use a ZoneInfo zone or a whole-minute fixed offset."
+    )
+
+
+def zone_name(tz: tzinfo | str, where: str = "") -> str:
+    """Canonical zone name: "UTC", a whole-minute fixed offset as +HH:MM, or an IANA key; else raises."""
+    name = None
+    if isinstance(tz, str):
+        name = _text_zone_name(tz)
+    elif isinstance(tz, timezone):
+        name = _offset_name(tz.utcoffset(None))
+    else:
+        fixed = getattr(tz, "_offset", None)
+        key = getattr(tz, "key", None) or getattr(tz, "zone", None)
+        filename = getattr(tz, "_filename", None)
+        if isinstance(fixed, timedelta):
+            name = _offset_name(fixed)
+        elif isinstance(key, str):
+            name = _text_zone_name(key)
+        elif isinstance(filename, str):
+            name = _text_zone_name(filename.rpartition("zoneinfo/")[2])
+        elif tz.utcoffset(None) == timedelta(0) and tz.tzname(None) == "UTC":
+            name = "UTC"
+    if name is None:
+        raise unnameable_zone(tz, where)
+    return name
 
 
 @dataclass(frozen=True)
@@ -62,7 +117,7 @@ class ComparisonContract:
         if SemanticDimension.ORDERED in self.required and not semantics.is_ordered:
             raise ValueError(f"Column '{column}' {label}must be ordered.")
         if SemanticDimension.TEMPORAL in self.required and not semantics.is_temporal:
-            raise ValueError(f"Column '{column}' {label}must be temporal.")
+            raise TimeValueError(f"Column '{column}' {label}must be temporal.")
 
     def require_compatible(
         self, left: ColumnSemantics, right: ColumnSemantics, left_column: str, right_column: str
@@ -71,4 +126,7 @@ class ComparisonContract:
             return
 
         if left.is_tz_aware != right.is_tz_aware:
-            raise ValueError(f"Columns '{left_column}' and '{right_column}' have incompatible timezone awareness.")
+            raise TimeValueError(
+                f"Columns '{left_column}' and '{right_column}' have incompatible timezone awareness; "
+                "make both naive or both aware."
+            )

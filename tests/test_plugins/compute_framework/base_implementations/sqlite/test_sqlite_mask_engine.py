@@ -6,9 +6,9 @@ import pyarrow as pa
 import pytest
 
 from mloda._testing.compute_framework.mask_suite import SqlMaskEngineSuite
-from mloda.provider import Cause
 from mloda._testing.framework_adapter import FrameworkAdapter, SqliteAdapter
-from mloda.provider import BaseMaskEngine
+from mloda.core.abstract_plugins.components.contract.comparison_contract import TimeValueError
+from mloda.provider import BaseMaskEngine, Cause
 from mloda_plugins.compute_framework.base_implementations.sql.sql_utils import quote_ident, quote_value
 from mloda_plugins.compute_framework.base_implementations.sqlite.sqlite_mask_engine import SqliteMaskEngine
 from mloda_plugins.compute_framework.base_implementations.sqlite.sqlite_relation import SqliteRelation
@@ -125,11 +125,13 @@ class TestSqliteTemporalMasks:
         mask = SqliteMaskEngine.is_in(rel, "t", values)
         assert sorted(rel.filter(mask).to_arrow_table().column("id").to_pylist()) == expected
 
-    def test_numeric_bound_on_timestamp_column_raises(self, connection: sqlite3.Connection) -> None:
+    @pytest.mark.parametrize("op", ["greater_equal", "is_in"])
+    def test_numeric_bound_on_timestamp_column_raises(self, connection: sqlite3.Connection, op: str) -> None:
         rel = _temporal(connection, _BERLIN)
-        mask = SqliteMaskEngine.greater_equal(rel, "t", 5)
-        with pytest.raises(sqlite3.OperationalError):
-            rel.filter(mask).to_arrow_table()
+        bound: Any = [5] if op == "is_in" else 5
+        with pytest.raises(TimeValueError) as error:
+            getattr(SqliteMaskEngine, op)(rel, "t", bound)  # raised when the mask is built
+        assert "'t'" in str(error.value)
 
     def test_rebuild_with_active_cursor_does_not_reregister(self, connection: sqlite3.Connection) -> None:
         rel = _temporal(connection, _BERLIN)

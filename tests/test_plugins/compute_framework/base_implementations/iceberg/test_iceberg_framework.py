@@ -312,6 +312,7 @@ class TestIcebergDataTypeValidatorSuite(DataTypeValidatorSuite):
         "timestamp_ns_tz_col": _NO_NS,
         "timestamp_us_dst_col": _UTC_ONLY,
         "timestamp_us_sub_hour_col": _UTC_ONLY,
+        "timestamp_us_whole_hour_col": _UTC_ONLY,
     }
     switched_off = {
         "test_timestamp_ms_column_strict_ms_passes": Cause.BACKEND,

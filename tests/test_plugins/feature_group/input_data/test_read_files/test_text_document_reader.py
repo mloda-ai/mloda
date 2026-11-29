@@ -325,11 +325,54 @@ class TestTextLinesOption:
 
 
 class TestTextCountRows:
-    @pytest.mark.parametrize("text", ["one line", "a\n\n  \nb\nc\n", "", "\n \n"])
-    def test_count_rows_is_the_base_one_without_reading_the_file(self, tmp_path: Path, text: str) -> None:
+    LINE_COUNTS = [("one line", 1), ("a\n\n  \nb\nc\n", 3), ("", 0), ("\n \n", 0)]
+
+    @pytest.mark.parametrize("text", [t for t, _ in LINE_COUNTS])
+    def test_count_rows_without_options_is_the_base_one(self, tmp_path: Path, text: str) -> None:
         path = _write(tmp_path, text)
         group = load_document_group("text_fg", "TextFG")
 
         count = group.count_rows(SourceMatch(source=str(path), access=str(path)), PythonDictFramework)
 
         assert count == 1
+
+    @pytest.mark.parametrize("text", [t for t, _ in LINE_COUNTS])
+    def test_count_rows_with_text_lines_false_is_one(self, tmp_path: Path, text: str) -> None:
+        path = _write(tmp_path, text)
+        group = load_document_group("text_fg", "TextFG")
+        options = Options(context={"text_lines": False})
+
+        count = group.count_rows(SourceMatch(source=str(path), access=str(path)), PythonDictFramework, options=options)
+
+        assert count == 1
+
+    @pytest.mark.parametrize("kind", ["context", "group"])
+    @pytest.mark.parametrize(("text", "expected"), LINE_COUNTS)
+    def test_count_rows_with_text_lines_is_the_non_blank_line_count(
+        self, tmp_path: Path, text: str, expected: int, kind: str
+    ) -> None:
+        path = _write(tmp_path, text)
+        group = load_document_group("text_fg", "TextFG")
+        options = Options(**{kind: {"text_lines": True}})
+
+        count = group.count_rows(SourceMatch(source=str(path), access=str(path)), PythonDictFramework, options=options)
+
+        assert count == expected
+
+    def test_session_count_rows_equals_the_rows_run_returns(self, tmp_path: Path) -> None:
+        path = _write(tmp_path, "alpha\n\n  \nbeta\ngamma")
+        group = load_document_group("text_fg", "TextFG")
+        feature = Feature("TextFG", Options(context={"text_lines": True}))
+        session = mloda.prepare(
+            [feature],
+            compute_frameworks=[PythonDictFramework],
+            plugin_collector=PluginCollector.enabled_feature_groups({group}),
+            data_access_collection=DataAccessCollection(files={"doc": str(path)}),
+        )
+        steps = [s for s in session.resolved_plan() if s.step_kind == "compute" and s.feature_group is group]
+        assert len(steps) == 1
+
+        counted = session.count_rows(steps[0])
+        columns = _columns(session.run())
+
+        assert counted == len(columns["TextFG"]) == 3

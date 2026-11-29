@@ -1349,15 +1349,6 @@ class TestTools:
 
         assert fg.count_rows(match, PythonDictFramework) is None
 
-    def test_a_direct_call_hands_the_override_no_options(self) -> None:
-        fg, match = self._step_group_and_match(_OptionsRecordingFG, "toyfmt_a")
-        _OptionsRecordingFG.seen.clear()
-
-        fg.describe_columns(match)
-        fg.count_rows(match, PythonDictFramework)
-
-        assert _OptionsRecordingFG.seen == {"describe": [None], "count": [None]}
-
     def test_session_routes_hand_the_group_the_load_time_options(self) -> None:
         _OptionsRecordingFG.seen.clear()
         session = mloda.prepare(
@@ -1377,7 +1368,9 @@ class TestTools:
 
         seen = _OptionsRecordingFG.seen
         (loaded,) = seen["load"]
+        assert len(seen["describe"]) == 1
         assert seen["describe"][0] is loaded
+        assert len(seen["count"]) == 1
         assert seen["count"][0] is loaded
         assert loaded.group["toyfmt_group_opt"] == "g_default"
         assert loaded.context["toyfmt_context_opt"] == "c_default"

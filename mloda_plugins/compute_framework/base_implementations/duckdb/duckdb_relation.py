@@ -92,6 +92,7 @@ def _zones_of(
 
 
 def _object_array(items: list[Any]) -> Any:
+    """1-D object array of ``items``; ``np.array`` would stack equal-length cells into a 2-D array."""
     import numpy as np
 
     out = np.empty(len(items), dtype=object)
@@ -100,18 +101,47 @@ def _object_array(items: list[Any]) -> Any:
     return out
 
 
-def _zoned_cells(cell: Any, zone: str) -> Any:
-    """Turn the datetime64 arrays of a list cell into Timestamps in ``zone``."""
+def _datetime_leaves(cell: Any, leaves: list[Any]) -> None:
     import numpy as np
-    import pandas as pd
+
+    if not isinstance(cell, np.ndarray):
+        return
+    if cell.dtype.kind == "M":
+        leaves.append(cell.filled(np.datetime64("NaT")) if isinstance(cell, np.ma.MaskedArray) else cell)
+        return
+    for c, m in zip(np.ma.getdata(cell), np.ma.getmaskarray(cell)):
+        if not m:
+            _datetime_leaves(c, leaves)
+
+
+def _rebuild_cell(cell: Any, converted: Any, offset: list[int]) -> Any:
+    import numpy as np
 
     if not isinstance(cell, np.ndarray):
         return cell
     if cell.dtype.kind == "M":
-        data = cell.filled(np.datetime64("NaT")) if isinstance(cell, np.ma.MaskedArray) else cell
-        return pd.DatetimeIndex(data).tz_localize("UTC").tz_convert(zone).to_numpy(dtype=object)
+        start = offset[0]
+        offset[0] += len(cell)
+        return converted[start : offset[0]]
     masks = np.ma.getmaskarray(cell)
-    return _object_array([None if m else _zoned_cells(c, zone) for c, m in zip(np.ma.getdata(cell), masks)])
+    return _object_array(
+        [None if m else _rebuild_cell(c, converted, offset) for c, m in zip(np.ma.getdata(cell), masks)]
+    )
+
+
+def _zoned_cells(cells: Any, zone: str) -> Any:
+    """Turn the datetime64 arrays of list cells into Timestamps in ``zone``, converting the column at once."""
+    import numpy as np
+    import pandas as pd
+
+    leaves: list[Any] = []
+    for cell in cells:
+        _datetime_leaves(cell, leaves)
+    converted = np.empty(0, dtype=object)
+    if leaves:
+        converted = pd.DatetimeIndex(np.concatenate(leaves)).tz_localize("UTC").tz_convert(zone).to_numpy(dtype=object)
+    offset = [0]
+    return _object_array([_rebuild_cell(cell, converted, offset) for cell in cells])
 
 
 class DuckdbRelation(SqlBaseRelation):
@@ -206,7 +236,7 @@ class DuckdbRelation(SqlBaseRelation):
         """Project columns using a raw SQL projection string.
 
         Bypasses identifier quoting; never pass user-controlled input. The zone follows the output
-        column name, so use ``with_time_zone`` after re-deriving a column.
+        column name and struct field path, so use ``with_time_zone`` after re-deriving a column.
         """
         new_rel = self._relation.project(expression)
         return self._derive(new_rel)
@@ -313,7 +343,7 @@ class DuckdbRelation(SqlBaseRelation):
             zones = self._time_zones.get(field.name)
             if zones:
                 # ``view`` relabels the zone in place; Arrow's cast aborts on maps whose key zone changes.
-                zoned = _with_zone(field.type, zones)
+                zoned = _with_zone(field.type, zones, aware_only=True)
                 relabeled = pa.chunked_array([chunk.view(zoned) for chunk in table.column(idx).chunks], type=zoned)
                 table = table.set_column(idx, field.name, relabeled)
         return table
@@ -337,7 +367,7 @@ class DuckdbRelation(SqlBaseRelation):
                 if zone is None:
                     session_zone = session_zone or self._session_zone()
                     zone = session_zone
-                cells = _object_array([_zoned_cells(cell, zone) for cell in col])
+                cells = _zoned_cells(col, zone)
                 frame.isetitem(i, pd.Series(cells, index=frame.index, dtype=object))
                 continue
             if zone is None:

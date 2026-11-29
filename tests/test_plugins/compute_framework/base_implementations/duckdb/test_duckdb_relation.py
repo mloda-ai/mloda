@@ -89,9 +89,11 @@ def _shaped_tz_table(shape: str, unit: str = "us", zone: str = "+05:00") -> pa.T
     if shape == "map":
         values = [[(first, second)], None, [(second, None)]]
         return pa.table({"id": ids, "ts": pa.array(values, type=pa.map_(ts, ny))})
-    values = [{"a": first, "m": [("k", second)]}, None, {"a": None, "m": None}]
-    mixed = pa.struct([("a", ts), ("m", pa.map_(pa.string(), ny))])
-    return pa.table({"id": ids, "ts": pa.array(values, type=mixed)})
+    if shape == "struct_map":
+        values = [{"a": first, "m": [("k", second)]}, None, {"a": None, "m": None}]
+        mixed = pa.struct([("a", ts), ("m", pa.map_(pa.string(), ny))])
+        return pa.table({"id": ids, "ts": pa.array(values, type=mixed)})
+    raise ValueError(f"unknown shape {shape!r}")
 
 
 _NY_US = pa.timestamp("us", tz="America/New_York")
@@ -619,37 +621,52 @@ class TestDuckdbRelation(SqlRelationWindowSuite):
 
         assert joined.time_zone("ts") == ("+05:00" if how == "right" else None)
 
-    @pytest.mark.parametrize("projection", ['"a", "b" AS "a"', '"b" AS "a", "a"'], ids=["ts_first", "ts_last"])
+    @pytest.mark.parametrize(
+        "projection",
+        ['"a", "b" AS "a"', '"b" AS "a", "a"', '"a", "n" AS "a"', '"n" AS "a", "a"'],
+        ids=["ts_first", "ts_last", "naive_last", "naive_first"],
+    )
     def test_duplicate_output_names_with_zoned_column_materialize(self, connection: Any, projection: str) -> None:
         table = pa.table(
             {
                 "a": pa.array(_naive_ts(1, 2), type=pa.timestamp("us", tz="+05:00")),
                 "b": pa.array([1, 2], type=pa.int64()),
+                "n": pa.array(_naive_ts(1, 2), type=pa.timestamp("us")),
             }
         )
         rel = DuckdbRelation.from_arrow(connection, table).project(projection)
+        dtypes = rel._relation.dtypes
 
         result = rel.to_arrow_table()
 
         assert result.num_columns == 2
-        for field in result.schema:
-            if pa.types.is_timestamp(field.type):
+        for field, dtype in zip(result.schema, dtypes):
+            if is_tz_aware_type(dtype):
                 assert field.type == pa.timestamp("us", tz="+05:00")
+            elif pa.types.is_timestamp(field.type):
+                assert field.type.tz is None
+            else:
+                assert pa.types.is_integer(field.type)
 
         frame = rel.df()
-        for i, dtype in enumerate(rel._relation.dtypes):
+        for i, (field, dtype) in enumerate(zip(result.schema, dtypes)):
             if is_tz_aware_type(dtype):
                 assert str(frame.iloc[:, i].dt.tz) == str(pd.DatetimeTZDtype(tz="+05:00").tz)
+            elif pa.types.is_timestamp(field.type):
+                assert frame.iloc[:, i].dt.tz is None
             else:
                 assert str(frame.iloc[:, i].dtype).startswith("int")
 
-    def test_append_columns_keeps_existing_zones(self, connection: Any) -> None:
-        rel = DuckdbRelation.from_arrow(connection, _tz_table())
+    @pytest.mark.parametrize("shape", ["flat", "struct"])
+    def test_append_columns_keeps_existing_zones(self, connection: Any, shape: str) -> None:
+        source = _shaped_tz_table(shape)
+        rel = DuckdbRelation.from_arrow(connection, source)
 
         result = rel.append_columns({"extra": [7, 8, 9]})
 
-        assert result.time_zone("ts") == "+05:00"
-        assert result.to_arrow_table().schema.field("ts").type == pa.timestamp("us", tz="+05:00")
+        expected = {p: t.tz for p, t in _leaves(source.schema.field("ts").type).items()}
+        actual = {p: t.tz for p, t in _leaves(result.to_arrow_table().schema.field("ts").type).items()}
+        assert actual == expected
 
     @pytest.mark.parametrize(
         "call",

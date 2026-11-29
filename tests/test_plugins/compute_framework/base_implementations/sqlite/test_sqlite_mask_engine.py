@@ -126,6 +126,28 @@ class TestSqliteTemporalMasks:
         with pytest.raises(sqlite3.OperationalError):
             rel.filter(mask).to_arrow_table()
 
+    def test_rebuild_with_active_cursor_does_not_reregister(self, connection: sqlite3.Connection) -> None:
+        rel = _temporal(connection, _BERLIN)
+        SqliteMaskEngine.equal(rel, "t", _utc(6, 1, 9))
+        cursor = connection.execute("VALUES (1), (2), (3)")
+        cursor.fetchone()
+        mask = SqliteMaskEngine.equal(rel, "t", _utc(6, 1, 9))
+        assert sorted(rel.filter(mask).to_arrow_table().column("id").to_pylist()) == [4]
+        assert cursor.fetchall() == [(2,), (3,)]
+
+    def test_old_sqlite_never_queries_function_list(
+        self, connection: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr("sqlite3.sqlite_version_info", (3, 29, 0))
+        monkeypatch.setattr("sqlite3.sqlite_version", "3.29.0")
+        rel = _temporal(connection, _BERLIN)
+        statements: list[str] = []
+        connection.set_trace_callback(statements.append)
+        SqliteMaskEngine.equal(rel, "t", _utc(6, 1, 9))
+        mask = SqliteMaskEngine.equal(rel, "t", _utc(6, 1, 9))
+        assert sorted(rel.filter(mask).to_arrow_table().column("id").to_pylist()) == [4]
+        assert not any("pragma_function_list" in s for s in statements)
+
     def test_no_data_keeps_plain_text_condition(self) -> None:
         bound = _utc(6, 1, 9)
         assert SqliteMaskEngine.greater_equal(None, "t", bound) == f"{quote_ident('t')} >= {quote_value(bound)}"

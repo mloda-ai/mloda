@@ -125,6 +125,11 @@ MODULE_EXTRA: dict[str, str] = {
 
 # Extras a module reaches only lazily, guarded or through an import edge, on top of its home extra.
 ALSO_NEEDS: dict[str, tuple[str, ...]] = {
+    f"{_BACKENDS}.duckdb.duckdb_framework": ("pandas",),
+    f"{_BACKENDS}.duckdb.duckdb_mask_engine": ("pandas",),
+    f"{_BACKENDS}.duckdb.duckdb_merge_engine": ("pandas",),
+    f"{_BACKENDS}.duckdb.duckdb_pyarrow_transformer": ("pandas",),
+    f"{_BACKENDS}.duckdb.duckdb_relation": ("pandas",),
     f"{_BACKENDS}.pandas.pandas_pyarrow_transformer": ("pyarrow",),
     f"{_BACKENDS}.polars.dataframe": ("pyarrow",),
     f"{_BACKENDS}.polars.lazy_dataframe": ("pyarrow",),
@@ -141,6 +146,7 @@ ALSO_NEEDS: dict[str, tuple[str, ...]] = {
     f"{_EXPERIMENTAL}.sklearn.scaling.pandas": ("pandas",),
     f"{_EXPERIMENTAL}.text_cleaning.pandas": ("text_cleaning",),
     f"{_EXPERIMENTAL}.time_window.pyarrow": ("pandas",),
+    f"{_INPUT_DATA}.db_sources.duckdb_fg": ("pandas",),
     f"{_INPUT_DATA}.stock_sources": ("yaml",),
 }
 

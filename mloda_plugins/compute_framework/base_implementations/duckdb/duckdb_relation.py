@@ -43,27 +43,105 @@ __all__ = [
 ]
 
 
-def _is_tz_leaf(logical_type: Any) -> bool:
-    """True if the DuckDB type is a tz timestamp, possibly inside lists."""
-    while getattr(logical_type, "id", None) == "list":
-        logical_type = logical_type.child
-    return is_tz_aware_type(logical_type)
+_Zones = Mapping[tuple[str, ...], str]
 
 
-def _has_fixed_list_zone(arrow_type: Any, in_fixed: bool = False) -> bool:
-    """True if a tz timestamp sits below a fixed-size list, at any depth within lists."""
+def _tz_paths(duckdb_type: Any, path: tuple[str, ...] = ()) -> set[tuple[str, ...]]:
+    """Field paths of the tz timestamps in a DuckDB type."""
+    kind = duckdb_type.id
+    if kind == "list":
+        return _tz_paths(duckdb_type.child, path)
+    if kind in ("struct", "map"):
+        return {p for name, child in duckdb_type.children for p in _tz_paths(child, (*path, name))}
+    return {path} if is_tz_aware_type(duckdb_type) else set()
+
+
+def _zones_of(
+    arrow_type: Any, column: str, path: tuple[str, ...] = (), in_fixed: bool = False
+) -> dict[tuple[str, ...], str]:
+    """Zone per field path of the aware timestamps; raises where DuckDB cannot keep the zone."""
+    if pa.types.is_timestamp(arrow_type):
+        if not arrow_type.tz:
+            return {}
+        if in_fixed:
+            raise ValueError(
+                f"Column {column!r} holds aware datetimes in a fixed-size list; DuckDB cannot keep the zone."
+            )
+        return {path: arrow_type.tz}
     if pa.types.is_fixed_size_list(arrow_type):
-        return _has_fixed_list_zone(arrow_type.value_type, True)
+        return _zones_of(arrow_type.value_type, column, path, True)
     if pa.types.is_list(arrow_type) or pa.types.is_large_list(arrow_type):
-        return _has_fixed_list_zone(arrow_type.value_type, in_fixed)
-    return in_fixed and pa.types.is_timestamp(arrow_type) and bool(arrow_type.tz)
+        return _zones_of(arrow_type.value_type, column, path, in_fixed)
+    if pa.types.is_map(arrow_type):
+        return {
+            **_zones_of(arrow_type.key_type, column, (*path, "key"), in_fixed),
+            **_zones_of(arrow_type.item_type, column, (*path, "value"), in_fixed),
+        }
+    zones: dict[tuple[str, ...], str] = {}
+    if pa.types.is_struct(arrow_type):
+        names = [f.name for f in arrow_type]
+        for field in arrow_type:
+            found = _zones_of(field.type, column, (*path, field.name), in_fixed)
+            if found and (not field.name or names.count(field.name) > 1):
+                raise ValueError(
+                    f"Column {column!r} holds aware datetimes in a struct field with an empty or repeated name "
+                    f"({field.name!r}); DuckDB cannot keep the zone."
+                )
+            zones.update(found)
+    return zones
 
 
-def _leaf_zone(arrow_type: Any) -> str | None:
-    """Zone of a tz timestamp or of the tz timestamp leaf of nested variable-size lists."""
-    while pa.types.is_list(arrow_type) or pa.types.is_large_list(arrow_type):
-        arrow_type = arrow_type.value_type
-    return arrow_type.tz if pa.types.is_timestamp(arrow_type) else None
+def _object_array(items: list[Any]) -> Any:
+    """1-D object array of ``items``; ``np.array`` would stack equal-length cells into a 2-D array."""
+    import numpy as np
+
+    out = np.empty(len(items), dtype=object)
+    for i, item in enumerate(items):
+        out[i] = item
+    return out
+
+
+def _datetime_leaves(cell: Any, leaves: list[Any]) -> None:
+    import numpy as np
+
+    if not isinstance(cell, np.ndarray):
+        return
+    if cell.dtype.kind == "M":
+        leaves.append(cell.filled(np.datetime64("NaT")) if isinstance(cell, np.ma.MaskedArray) else cell)
+        return
+    for c, m in zip(np.ma.getdata(cell), np.ma.getmaskarray(cell)):
+        if not m:
+            _datetime_leaves(c, leaves)
+
+
+def _rebuild_cell(cell: Any, converted: Any, offset: list[int]) -> Any:
+    import numpy as np
+
+    if not isinstance(cell, np.ndarray):
+        return cell
+    if cell.dtype.kind == "M":
+        start = offset[0]
+        offset[0] += len(cell)
+        return converted[start : offset[0]]
+    masks = np.ma.getmaskarray(cell)
+    return _object_array(
+        [None if m else _rebuild_cell(c, converted, offset) for c, m in zip(np.ma.getdata(cell), masks)]
+    )
+
+
+def _zoned_cells(cells: Any, zone: str) -> Any:
+    """Turn the datetime64 arrays of list cells into Timestamps in ``zone``, converting the column at once."""
+    import numpy as np
+    import pandas as pd
+
+    leaves: list[Any] = []
+    for cell in cells:
+        _datetime_leaves(cell, leaves)
+    converted = np.empty(0, dtype=object)
+    if leaves:
+        converted = pd.DatetimeIndex(np.concatenate(leaves)).tz_localize("UTC").tz_convert(zone).to_numpy(dtype=object)
+    offset = [0]
+    return _object_array([_rebuild_cell(cell, converted, offset) for cell in cells])
 
 
 class DuckdbRelation(SqlBaseRelation):
@@ -83,38 +161,45 @@ class DuckdbRelation(SqlBaseRelation):
         self,
         connection: duckdb.DuckDBPyConnection,
         relation: duckdb.DuckDBPyRelation,
-        time_zones: Mapping[str, str] | None = None,
+        time_zones: Mapping[str, str | _Zones] | None = None,
     ) -> None:
+        """``time_zones`` maps a column to one zone (a ``str``) or to a zone per field path."""
         self._connection = connection
         self._relation = relation
         self._alias: str | None = None
-        self._time_zones: dict[str, str] = {}
+        self._time_zones: dict[str, dict[tuple[str, ...], str]] = {}
         if time_zones:
-            tz_aware = {c for c, t in zip(relation.columns, relation.dtypes) if _is_tz_leaf(t)}
-            self._time_zones = {c: z for c, z in time_zones.items() if c in tz_aware}
+            present: dict[str, set[tuple[str, ...]]] = {}
+            for c, t in zip(relation.columns, relation.dtypes):
+                present.setdefault(c, set()).update(_tz_paths(t))
+            for column, value in time_zones.items():
+                zones = {(): value} if isinstance(value, str) else value
+                kept = {p: z for p, z in zones.items() if p in present.get(column, set())}
+                if kept:
+                    self._time_zones[column] = kept
 
     def _derive(
-        self, new_rel: duckdb.DuckDBPyRelation, time_zones: Mapping[str, str] | None = None
+        self, new_rel: duckdb.DuckDBPyRelation, time_zones: Mapping[str, str | _Zones] | None = None
     ) -> "DuckdbRelation":
         return DuckdbRelation(self._connection, new_rel, self._time_zones if time_zones is None else time_zones)
 
     @staticmethod
-    def _kept_zones(primary: "DuckdbRelation", secondary: "DuckdbRelation") -> dict[str, str]:
+    def _kept_zones(primary: "DuckdbRelation", secondary: "DuckdbRelation") -> dict[str, dict[tuple[str, ...], str]]:
         """Zones of both sides; a shared column takes its zone only from ``primary``."""
         extra = {c: z for c, z in secondary._time_zones.items() if c not in primary.columns}
         return {**extra, **primary._time_zones}
 
     def time_zone(self, column: str) -> str | None:
-        """Return the recorded source zone of a tz-aware column, else None."""
+        """Return the recorded zone of a tz-aware flat or list column, else None (struct and map columns)."""
         self._require_columns(column)
-        return self._time_zones.get(column)
+        return self._time_zones.get(column, {}).get(())
 
     def with_time_zone(self, column: str, zone: str) -> "DuckdbRelation":
-        """Return a relation whose tz-aware ``column`` carries ``zone``."""
+        """Return a relation whose tz-aware flat or list ``column`` carries ``zone``."""
         self._require_columns(column)
-        if not _is_tz_leaf(self._relation.dtypes[self._relation.columns.index(column)]):
+        if () not in _tz_paths(self._relation.dtypes[self._relation.columns.index(column)]):
             raise ValueError(f"Column {column!r} is not a time zone aware timestamp.")
-        return self._derive(self._relation, {**self._time_zones, column: zone})
+        return self._derive(self._relation, {**self._time_zones, column: {(): zone}})
 
     @property
     def connection(self) -> duckdb.DuckDBPyConnection:
@@ -151,7 +236,7 @@ class DuckdbRelation(SqlBaseRelation):
         """Project columns using a raw SQL projection string.
 
         Bypasses identifier quoting; never pass user-controlled input. The zone follows the output
-        column name, so use ``with_time_zone`` after re-deriving a column.
+        column name and struct field path, so use ``with_time_zone`` after re-deriving a column.
         """
         new_rel = self._relation.project(expression)
         return self._derive(new_rel)
@@ -255,25 +340,41 @@ class DuckdbRelation(SqlBaseRelation):
     def to_arrow_table(self) -> pa.Table:
         table = self._relation.arrow().read_all()
         for idx, field in enumerate(table.schema):
-            zone = self._time_zones.get(field.name)
-            if zone is not None:
-                table = table.set_column(idx, field.name, table.column(idx).cast(_with_zone(field.type, {(): zone})))
+            zones = self._time_zones.get(field.name)
+            if zones:
+                # ``view`` relabels the zone in place; Arrow's cast aborts on maps whose key zone changes.
+                zoned = _with_zone(field.type, zones, aware_only=True)
+                relabeled = pa.chunked_array([chunk.view(zoned) for chunk in table.column(idx).chunks], type=zoned)
+                table = table.set_column(idx, field.name, relabeled)
         return table
 
+    def _session_zone(self) -> str:
+        return str(self._connection.execute("SELECT current_setting('TimeZone')").fetchall()[0][0])
+
     def df(self) -> Any:
-        """Tz-aware columns come back aware: the recorded zone, else the session zone (DuckDB returns ns ones naive)."""
+        """Tz-aware flat and list columns come back aware: the recorded zone, else the session zone."""
+        import pandas as pd
+
         frame = self._relation.df()
         session_zone: str | None = None
         for i, (name, dtype) in enumerate(zip(self._relation.columns, self._relation.dtypes)):
-            if not is_tz_aware_type(dtype):
+            is_list = dtype.id == "list" and () in _tz_paths(dtype)
+            if not is_list and not is_tz_aware_type(dtype):
                 continue
             col = frame.iloc[:, i]
-            zone = self._time_zones.get(name)
+            zone = self._time_zones.get(name, {}).get(())
+            if is_list:
+                if zone is None:
+                    session_zone = session_zone or self._session_zone()
+                    zone = session_zone
+                cells = _zoned_cells(col, zone)
+                frame.isetitem(i, pd.Series(cells, index=frame.index, dtype=object))
+                continue
             if zone is None:
                 if col.dt.tz is not None:
                     continue
                 if session_zone is None:
-                    session_zone = self._connection.execute("SELECT current_setting('TimeZone')").fetchall()[0][0]
+                    session_zone = self._session_zone()
                 zone = session_zone
             if col.dt.tz is None:
                 col = col.dt.tz_localize("UTC")
@@ -318,14 +419,8 @@ class DuckdbRelation(SqlBaseRelation):
     @classmethod
     def from_arrow(cls, connection: duckdb.DuckDBPyConnection, arrow_table: pa.Table) -> "DuckdbRelation":
         ensure_distinct_identifiers(arrow_table.column_names, "from_arrow")
-        for f in arrow_table.schema:
-            if _has_fixed_list_zone(f.type):
-                raise ValueError(
-                    f"Column {f.name!r} is a fixed-size list of aware datetimes; DuckDB cannot keep its zone."
-                )
-        relation = connection.from_arrow(arrow_table)
-        zones = {f.name: z for f in arrow_table.schema if (z := _leaf_zone(f.type))}
-        return cls(connection, relation, zones)
+        zones = {f.name: z for f in arrow_table.schema if (z := _zones_of(f.type, f.name))}
+        return cls(connection, connection.from_arrow(arrow_table), zones)
 
     @classmethod
     def from_dict(cls, connection: duckdb.DuckDBPyConnection, data: dict[str, list[Any]]) -> "DuckdbRelation":

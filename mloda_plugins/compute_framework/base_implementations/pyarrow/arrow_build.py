@@ -148,15 +148,24 @@ def utc_copy(values: Any) -> Any:
     return values.astimezone(UTC) if isinstance(values, datetime) and values.tzinfo is not None else values
 
 
-def _with_zone(dtype: pa.DataType, zones: dict[tuple[str, ...], str], path: tuple[str, ...] = ()) -> pa.DataType:
+def _with_zone(
+    dtype: pa.DataType, zones: dict[tuple[str, ...], str], path: tuple[str, ...] = (), *, aware_only: bool = False
+) -> pa.DataType:
+    """Stamp ``zones`` on timestamp leaves; with ``aware_only`` naive leaves stay naive."""
     if pa.types.is_timestamp(dtype):
-        return pa.timestamp(dtype.unit, tz=zones[path]) if path in zones else dtype
+        return pa.timestamp(dtype.unit, tz=zones[path]) if path in zones and (dtype.tz or not aware_only) else dtype
     if pa.types.is_list(dtype):
-        return pa.list_(_with_zone(dtype.value_type, zones, path))
+        return pa.list_(_with_zone(dtype.value_type, zones, path, aware_only=aware_only))
     if pa.types.is_large_list(dtype):
-        return pa.large_list(_with_zone(dtype.value_type, zones, path))
+        return pa.large_list(_with_zone(dtype.value_type, zones, path, aware_only=aware_only))
     if pa.types.is_struct(dtype):
-        return pa.struct([pa.field(f.name, _with_zone(f.type, zones, (*path, f.name))) for f in dtype])
+        return pa.struct(
+            [pa.field(f.name, _with_zone(f.type, zones, (*path, f.name), aware_only=aware_only)) for f in dtype]
+        )
+    if pa.types.is_map(dtype):
+        key = _with_zone(dtype.key_type, zones, (*path, "key"), aware_only=aware_only)
+        item = _with_zone(dtype.item_type, zones, (*path, "value"), aware_only=aware_only)
+        return pa.map_(key, item, keys_sorted=dtype.keys_sorted)
     return dtype
 
 

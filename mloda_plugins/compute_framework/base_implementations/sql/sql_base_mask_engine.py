@@ -44,6 +44,11 @@ class SqlBaseMaskEngine(BaseMaskEngine):
             require_exact_columns(data.columns, [column])
 
     @classmethod
+    def _comparison_sql(cls, data: Any, column: str) -> tuple[str, str]:
+        """Return (column expression, value template with ``{}``) used by value comparisons."""
+        return quote_ident(column), "{}"
+
+    @classmethod
     def _null_or_nan_condition(cls, data: Any, column: str) -> str:
         return null_or_nan_condition(quote_ident(column), cls._nan_condition(data, column))
 
@@ -61,12 +66,14 @@ class SqlBaseMaskEngine(BaseMaskEngine):
         if is_null_or_nan(value):
             cls._check_nan_data(data, "equal")
             return cls._null_or_nan_condition(data, column)
-        return f"{quote_ident(column)} = {quote_value(value)}"
+        col, tmpl = cls._comparison_sql(data, column)
+        return f"{col} = {tmpl.format(quote_value(value))}"
 
     @classmethod
     def greater_equal(cls, data: Any, column: str, value: Any) -> str:
         cls._require_column(data, column)
-        cond = f"{quote_ident(column)} >= {quote_value(value)}"
+        col, tmpl = cls._comparison_sql(data, column)
+        cond = f"{col} >= {tmpl.format(quote_value(value))}"
         cls._check_nan_data(data, "greater_equal")
         nan_cond = cls._nan_condition(data, column)
         if nan_cond is not None:
@@ -76,17 +83,20 @@ class SqlBaseMaskEngine(BaseMaskEngine):
     @classmethod
     def less_equal(cls, data: Any, column: str, value: Any) -> str:
         cls._require_column(data, column)
-        return f"{quote_ident(column)} <= {quote_value(value)}"
+        col, tmpl = cls._comparison_sql(data, column)
+        return f"{col} <= {tmpl.format(quote_value(value))}"
 
     @classmethod
     def less_than(cls, data: Any, column: str, value: Any) -> str:
         cls._require_column(data, column)
-        return f"{quote_ident(column)} < {quote_value(value)}"
+        col, tmpl = cls._comparison_sql(data, column)
+        return f"{col} < {tmpl.format(quote_value(value))}"
 
     @classmethod
     def greater_than(cls, data: Any, column: str, value: Any) -> str:
         cls._require_column(data, column)
-        cond = f"{quote_ident(column)} > {quote_value(value)}"
+        col, tmpl = cls._comparison_sql(data, column)
+        cond = f"{col} > {tmpl.format(quote_value(value))}"
         cls._check_nan_data(data, "greater_than")
         nan_cond = cls._nan_condition(data, column)
         if nan_cond is not None:
@@ -106,8 +116,9 @@ class SqlBaseMaskEngine(BaseMaskEngine):
             return "1 = 0"
         parts = []
         if present:
-            quoted = ", ".join(quote_value(v) for v in present)
-            parts.append(f"{quote_ident(column)} IN ({quoted})")
+            col, tmpl = cls._comparison_sql(data, column)
+            quoted = ", ".join(tmpl.format(quote_value(v)) for v in present)
+            parts.append(f"{col} IN ({quoted})")
         if has_null_or_nan:
             cls._check_nan_data(data, "is_in")
             parts.append(cls._null_or_nan_condition(data, column))

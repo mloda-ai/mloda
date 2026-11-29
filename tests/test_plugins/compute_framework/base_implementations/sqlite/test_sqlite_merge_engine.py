@@ -10,6 +10,7 @@ from mloda._testing.framework_adapter import SqliteAdapter
 from mloda.user import JoinType
 from mloda.user import Index
 from mloda.core.abstract_plugins.components.link import AsOfJoinConfig
+from mloda_plugins.compute_framework.base_implementations.sql.sql_utils import quote_ident
 from mloda_plugins.compute_framework.base_implementations.sqlite import sqlite_instant
 from mloda_plugins.compute_framework.base_implementations.sqlite.sqlite_merge_engine import SqliteMergeEngine
 from mloda_plugins.compute_framework.base_implementations.sqlite.sqlite_relation import SqliteRelation
@@ -589,3 +590,124 @@ class TestSqliteTemporalEquiJoin:
         out = SqliteMergeEngine(connection).merge(left, right, link).to_arrow_table()
         assert out.num_rows == n
         assert calls == 2 * n, calls
+
+
+_ZONE_PLUS2 = pa.timestamp("us", tz="+02:00")
+_ZONE_UTC = pa.timestamp("us", tz="UTC")
+_ZONE_BERLIN = pa.timestamp("us", tz="Europe/Berlin")
+_NAIVE_S = datetime.datetime(2025, 6, 1, 8)
+_NAIVE_R = datetime.datetime(2025, 6, 3, 8)
+
+
+def _zone_rel(connection: sqlite3.Connection, typ: pa.DataType, values: list[Any]) -> SqliteRelation:
+    return SqliteRelation.from_arrow(connection, pa.table({"t": pa.array(values, typ)}))
+
+
+class TestSqliteCrossZoneUnion:
+    @pytest.mark.parametrize("method", ["merge_union", "merge_append"])
+    @pytest.mark.parametrize("plus2_first", [True, False], ids=["plus2_left", "utc_left"])
+    def test_cross_zone_result_takes_left_type_and_dedups_instants(
+        self, connection: sqlite3.Connection, method: str, plus2_first: bool
+    ) -> None:
+        only_plus2, only_utc = (
+            datetime.datetime(2025, 6, 2, 8, tzinfo=datetime.UTC),
+            datetime.datetime(2025, 6, 3, 8, tzinfo=datetime.UTC),
+        )
+        plus2 = _zone_rel(connection, _ZONE_PLUS2, [_S, only_plus2, None])
+        utc = _zone_rel(connection, _ZONE_UTC, [_S, only_utc, None])
+        left, right = (plus2, utc) if plus2_first else (utc, plus2)
+        expected_type = _ZONE_PLUS2 if plus2_first else _ZONE_UTC
+        index = Index(("t",))
+        result = getattr(SqliteMergeEngine(connection), method)(left, right, index, index)
+        assert dict(zip(result.columns, result.types, strict=True)) == {"t": expected_type}
+        arrow = result.to_arrow_table()
+        assert arrow.schema.field("t").type == expected_type
+        values = arrow.column("t").to_pylist()
+        if method == "merge_union":
+            assert sorted(v for v in values if v is not None) == [_S, only_plus2, only_utc]
+            assert values.count(None) == 1
+        else:
+            assert sorted(v for v in values if v is not None) == [_S, _S, only_plus2, only_utc]
+            assert values.count(None) == 2
+
+    @pytest.mark.parametrize("left_type", [_ZONE_PLUS2, _ZONE_BERLIN], ids=["plus2", "berlin"])
+    def test_cross_zone_stored_text_matches_from_arrow_of_left_type(
+        self, connection: sqlite3.Connection, left_type: pa.DataType
+    ) -> None:
+        winter, summer = datetime.datetime(2025, 1, 15, 12, tzinfo=datetime.UTC), _S
+        left = _zone_rel(connection, left_type, [winter])
+        right = _zone_rel(connection, _ZONE_UTC, [summer, winter])
+        reference = _zone_rel(connection, left_type, [winter, summer])
+        index = Index(("t",))
+        result = SqliteMergeEngine(connection).merge_union(left, right, index, index)
+        stored_sql = f"SELECT t FROM {quote_ident(result.table_name)}"  # nosec
+        expected_sql = f"SELECT t FROM {quote_ident(reference.table_name)}"  # nosec
+        stored = sorted(r[0] for r in connection.execute(stored_sql).fetchall())
+        expected = sorted(r[0] for r in connection.execute(expected_sql).fetchall())
+        assert stored == expected
+
+    @pytest.mark.parametrize("method", ["merge_union", "merge_append"])
+    def test_cross_zone_zero_rows_keep_left_type(self, connection: sqlite3.Connection, method: str) -> None:
+        left = _zone_rel(connection, _ZONE_PLUS2, [])
+        right = _zone_rel(connection, _ZONE_UTC, [])
+        index = Index(("t",))
+        result = getattr(SqliteMergeEngine(connection), method)(left, right, index, index)
+        arrow = result.to_arrow_table()
+        assert arrow.schema.field("t").type == _ZONE_PLUS2
+        assert arrow.num_rows == 0
+
+    @pytest.mark.parametrize(
+        ("left_type", "left_values", "right_type", "right_values", "expected_type", "rows"),
+        [
+            (pa.timestamp("us"), [_NAIVE_S], _ZONE_UTC, [_S, _R], pa.string(), None),
+            (_ZONE_UTC, [_S], pa.timestamp("us"), [_NAIVE_S, _NAIVE_R], pa.string(), None),
+            (_ZONE_UTC, [_S], _ZONE_UTC, [_S, _R], _ZONE_UTC, 2),
+        ],
+        ids=["naive_left", "naive_right", "same_zone"],
+    )
+    def test_no_rewrite_when_zones_do_not_differ(
+        self,
+        connection: sqlite3.Connection,
+        left_type: pa.DataType,
+        left_values: list[datetime.datetime],
+        right_type: pa.DataType,
+        right_values: list[datetime.datetime],
+        expected_type: pa.DataType,
+        rows: int | None,
+    ) -> None:
+        left = _zone_rel(connection, left_type, left_values)
+        right = _zone_rel(connection, right_type, right_values)
+        index = Index(("t",))
+        result = SqliteMergeEngine(connection).merge_union(left, right, index, index)
+        assert dict(zip(result.columns, result.types, strict=True)) == {"t": expected_type}
+        if rows is not None:
+            assert result.to_arrow_table().num_rows == rows
+
+    @pytest.mark.parametrize("method", ["merge_union", "merge_append"])
+    def test_cross_zone_with_different_units_stays_string_without_precision_loss(
+        self, connection: sqlite3.Connection, method: str
+    ) -> None:
+        fine = datetime.datetime(2025, 6, 1, 8, 0, 0, 123456, tzinfo=datetime.UTC)
+        left = _zone_rel(connection, pa.timestamp("s", tz="+02:00"), [_S])
+        right = _zone_rel(connection, _ZONE_UTC, [fine])
+        index = Index(("t",))
+        result = getattr(SqliteMergeEngine(connection), method)(left, right, index, index)
+        assert dict(zip(result.columns, result.types, strict=True)) == {"t": pa.string()}
+        values = result.to_arrow_table().column("t").to_pylist()
+        assert any(".123456" in v for v in values)
+
+    def test_one_sided_columns_are_null_on_the_other_side(self, connection: sqlite3.Connection) -> None:
+        only_utc = datetime.datetime(2025, 6, 3, 8, tzinfo=datetime.UTC)
+        left = SqliteRelation.from_arrow(
+            connection, pa.table({"t": pa.array([_S], _ZONE_PLUS2), "lonly": pa.array([1])})
+        )
+        right = SqliteRelation.from_arrow(
+            connection, pa.table({"t": pa.array([_S, only_utc], _ZONE_UTC), "ronly": pa.array([2, 3])})
+        )
+        index = Index(("t",))
+        result = SqliteMergeEngine(connection).merge_union(left, right, index, index)
+        by_name = dict(zip(result.columns, result.types, strict=True))
+        assert by_name["t"] == _ZONE_PLUS2
+        rows = result.to_arrow_table().to_pylist()
+        keyed = sorted(((r["t"], r["lonly"], r["ronly"]) for r in rows), key=lambda r: (r[0], r[1] or 0, r[2] or 0))
+        assert keyed == [(_S, None, 2), (_S, 1, None), (only_utc, None, 3)]

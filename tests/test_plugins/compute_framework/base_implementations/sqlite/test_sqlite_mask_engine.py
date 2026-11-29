@@ -1,12 +1,15 @@
 import datetime
+import sqlite3
 from typing import Any
 
+import pyarrow as pa
 import pytest
 
 from mloda._testing.compute_framework.mask_suite import SqlMaskEngineSuite
 from mloda._testing.framework_adapter import FrameworkAdapter, SqliteAdapter
-from mloda.provider import BaseMaskEngine, Cause
-from mloda_plugins.compute_framework.base_implementations.sql.sql_utils import quote_ident
+from mloda.provider import BaseMaskEngine
+from mloda_plugins.compute_framework.base_implementations.sql.sql_utils import quote_ident, quote_value
+from mloda_plugins.compute_framework.base_implementations.sqlite.sqlite_mask_engine import SqliteMaskEngine
 from mloda_plugins.compute_framework.base_implementations.sqlite.sqlite_relation import SqliteRelation
 
 
@@ -47,3 +50,89 @@ class TestSqliteSqlMaskEngine(SqlMaskEngineSuite):
             assert self.evaluate_mask(adapter, mask, rel) == [False, True, False]
         finally:
             adapter.drop(rel)
+
+def _utc(month: int, day: int, hour: int, minute: int = 0) -> datetime.datetime:
+    return datetime.datetime(2025, month, day, hour, minute, tzinfo=datetime.UTC)
+
+
+_BERLIN = (
+    pa.timestamp("us", tz="Europe/Berlin"),
+    [_utc(1, 15, 23, 30), _utc(6, 1, 8), _utc(6, 1, 9, 30), _utc(6, 1, 9), None],
+)
+_PLUS2 = (pa.timestamp("us", tz="+02:00"), [_utc(6, 1, 8), _utc(6, 1, 9), None])
+_DATES = (
+    pa.date32(),
+    [datetime.date(2025, 5, 31), datetime.date(2025, 6, 1), datetime.date(2025, 6, 2), datetime.date(2025, 6, 3)],
+)
+_NAIVE_8 = datetime.datetime(2025, 6, 1, 8)
+_NAIVE_9 = datetime.datetime(2025, 6, 1, 9)
+_DAY2 = datetime.datetime(2025, 6, 2)
+
+
+def _temporal(connection: sqlite3.Connection, kind: tuple[pa.DataType, list[Any]]) -> SqliteRelation:
+    typ, values = kind
+    arrow = pa.table({"id": list(range(1, len(values) + 1)), "t": pa.array(values, typ)})
+    return SqliteRelation.from_arrow(connection, arrow)
+
+
+class TestSqliteTemporalMasks:
+    @pytest.mark.parametrize(
+        ("kind", "op", "bound", "expected"),
+        [
+            (_BERLIN, "greater_equal", _utc(6, 1, 9), [3, 4]),
+            (_BERLIN, "greater_than", _utc(6, 1, 9), [3]),
+            (_BERLIN, "less_equal", _utc(6, 1, 9), [1, 2, 4]),
+            (_BERLIN, "less_than", _utc(6, 1, 9), [1, 2]),
+            (_BERLIN, "equal", _utc(6, 1, 9), [4]),
+            (_PLUS2, "greater_equal", _utc(6, 1, 9), [2]),
+            (_PLUS2, "equal", _NAIVE_8, [1]),
+            (_PLUS2, "greater_equal", _NAIVE_9, [2]),
+            (_DATES, "equal", _DAY2, [3]),
+            (_DATES, "greater_equal", _DAY2, [3, 4]),
+        ],
+        ids=[
+            "berlin_ge",
+            "berlin_gt",
+            "berlin_le",
+            "berlin_lt",
+            "berlin_eq",
+            "plus2_ge_utc",
+            "plus2_eq_naive",
+            "plus2_ge_naive",
+            "date_eq_datetime",
+            "date_ge_datetime",
+        ],
+    )
+    def test_comparison_selects_by_instant(
+        self,
+        connection: sqlite3.Connection,
+        kind: tuple[pa.DataType, list[Any]],
+        op: str,
+        bound: datetime.datetime,
+        expected: list[int],
+    ) -> None:
+        rel = _temporal(connection, kind)
+        mask = getattr(SqliteMaskEngine, op)(rel, "t", bound)
+        assert sorted(rel.filter(mask).to_arrow_table().column("id").to_pylist()) == expected
+
+    @pytest.mark.parametrize(
+        ("values", "expected"),
+        [([_utc(6, 1, 9), None], [4, 5]), ([_utc(6, 1, 9), _utc(1, 15, 23, 30)], [1, 4])],
+        ids=["with_null", "without_null"],
+    )
+    def test_is_in_selects_by_instant(
+        self, connection: sqlite3.Connection, values: list[datetime.datetime | None], expected: list[int]
+    ) -> None:
+        rel = _temporal(connection, _BERLIN)
+        mask = SqliteMaskEngine.is_in(rel, "t", values)
+        assert sorted(rel.filter(mask).to_arrow_table().column("id").to_pylist()) == expected
+
+    def test_numeric_bound_on_timestamp_column_raises(self, connection: sqlite3.Connection) -> None:
+        rel = _temporal(connection, _BERLIN)
+        mask = SqliteMaskEngine.greater_equal(rel, "t", 5)
+        with pytest.raises(sqlite3.OperationalError):
+            rel.filter(mask).to_arrow_table()
+
+    def test_no_data_keeps_plain_text_condition(self) -> None:
+        bound = _utc(6, 1, 9)
+        assert SqliteMaskEngine.greater_equal(None, "t", bound) == f"{quote_ident('t')} >= {quote_value(bound)}"

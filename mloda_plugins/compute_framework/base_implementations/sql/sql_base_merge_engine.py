@@ -54,20 +54,28 @@ class SqlBaseMergeEngine(BaseMergeEngine):
     def merge_append(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
         return self._merge_relations(left_data, right_data, union_all=True)
 
-    def _union_projections(self, left_data: Any, right_data: Any) -> tuple[str, str]:
+    def _union_projections(
+        self, left_data: Any, right_data: Any, right_exprs: dict[str, str] | None = None
+    ) -> tuple[str, str]:
         """Build (left_projection, right_projection) over the sorted union of both column sets,
-        NULL-filling columns missing from each side. All identifiers are quoted via quote_ident."""
+        NULL-filling columns missing from each side. All identifiers are quoted via quote_ident.
+        ``right_exprs`` maps a column to the SQL expression replacing its right-side reference."""
         left_cols = set(self.get_column_names(left_data))
         right_cols = set(self.get_column_names(right_data))
         all_cols = sorted(left_cols.union(right_cols))
         ensure_distinct_identifiers(all_cols, "union")
 
-        def build(cols_present: set[str]) -> str:
+        def build(cols_present: set[str], exprs: dict[str, str]) -> str:
             return ", ".join(
-                quote_ident(col) if col in cols_present else f"NULL AS {quote_ident(col)}" for col in all_cols
+                exprs[col]
+                if col in exprs
+                else quote_ident(col)
+                if col in cols_present
+                else f"NULL AS {quote_ident(col)}"
+                for col in all_cols
             )
 
-        return build(left_cols), build(right_cols)
+        return build(left_cols, {}), build(right_cols, right_exprs or {})
 
     def _check_asof_columns(
         self,

@@ -11,7 +11,7 @@ from mloda.core.abstract_plugins.components.mask.null_or_nan import split_null_o
 from mloda.core.filter.single_filter import SingleFilter
 from mloda.core.optional_dependency import require
 from mloda.provider import ComputeFramework, DBTable, FeatureSet, Implementation, ReadDBFG, SourceMatch
-from mloda.user import DataType
+from mloda.user import DataType, Options
 from mloda.user.pyarrow import arrow_array
 from mloda.user.python_dict import PythonDictFramework
 from mloda_plugins.compute_framework.base_implementations.sql.sql_utils import quote_ident
@@ -190,10 +190,10 @@ class SqliteFG(ReadDBFG):
         return pa.Table.from_arrays(arrays, names=column_names)
 
     @classmethod
-    def describe_columns(cls, match: SourceMatch) -> dict[str, DataType | None]:
+    def describe_columns(cls, match: SourceMatch, *, options: Options | None = None) -> dict[str, DataType | None]:
         """Column name to DataType by declared-type affinity; NUMERIC or undeclared maps to None."""
         if not isinstance(match.access, DBTable):
-            return super().describe_columns(match)
+            return super().describe_columns(match, options=options)
         access = match.access
         connection = cls.get_connection(access.credentials)
         try:

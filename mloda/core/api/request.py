@@ -937,8 +937,8 @@ class mlodaAPI:
         Opens the source outside a run (no input-data-load hooks).
         """
         with self._credential_redaction():
-            group, match, _ = source_of(self._execution_plan(), step)
-            return group.describe_columns(match)
+            group, match, _, options = source_of(self._execution_plan(), step)
+            return group.describe_columns(match, options=options)
 
     def count_rows(self, step: PlanStep) -> int | None:
         """Count the step's source rows from this session, so the PlanStep stays credential-free.
@@ -946,8 +946,8 @@ class mlodaAPI:
         Opens the source outside a run (no input-data-load hooks).
         """
         with self._credential_redaction():
-            group, match, compute_framework = source_of(self._execution_plan(), step)
-            return group.count_rows(match, compute_framework)
+            group, match, compute_framework, options = source_of(self._execution_plan(), step)
+            return group.count_rows(match, compute_framework, options=options)
 
     def _execution_plan(self) -> ExecutionPlan:
         if self.engine is None:

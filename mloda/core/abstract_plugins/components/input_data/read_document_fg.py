@@ -164,7 +164,7 @@ class ReadDocumentFG(_FileSourceFG):
         return out
 
     @classmethod
-    def describe_columns(cls, match: SourceMatch) -> dict[str, DataType | None]:
+    def describe_columns(cls, match: SourceMatch, *, options: Options | None = None) -> dict[str, DataType | None]:
         name = cls.get_class_name()
         return {
             name: DataType.STRING,
@@ -173,5 +173,7 @@ class ReadDocumentFG(_FileSourceFG):
         }
 
     @classmethod
-    def count_rows(cls, match: SourceMatch, compute_framework: type[ComputeFramework]) -> int | None:
+    def count_rows(
+        cls, match: SourceMatch, compute_framework: type[ComputeFramework], *, options: Options | None = None
+    ) -> int | None:
         return 1

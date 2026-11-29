@@ -419,16 +419,18 @@ class SourceFeatureGroup(FeatureGroup):
         )
 
     @classmethod
-    def describe_columns(cls, match: SourceMatch) -> dict[str, DataType | None]:
-        """Column name to None for each column the source lists; raises when it cannot enumerate."""
+    def describe_columns(cls, match: SourceMatch, *, options: Options | None = None) -> dict[str, DataType | None]:
+        """Column name to None per listed column; raises when it cannot enumerate. options: the step's, else None."""
         columns = cls.columns(match)
         if columns is None:
             raise NotImplementedError(f"{cls.__name__} cannot enumerate the columns of {match.source}.")
         return {column: None for column in columns}
 
     @classmethod
-    def count_rows(cls, match: SourceMatch, compute_framework: type[ComputeFramework]) -> int | None:
-        """Rows of the source without loading it; None when only a read can tell."""
+    def count_rows(
+        cls, match: SourceMatch, compute_framework: type[ComputeFramework], *, options: Options | None = None
+    ) -> int | None:
+        """Rows of the source without loading it; None when only a read can tell. options: the step's, else None."""
         return None
 
     @classmethod

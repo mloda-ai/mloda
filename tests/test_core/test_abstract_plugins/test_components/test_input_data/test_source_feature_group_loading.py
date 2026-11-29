@@ -8,7 +8,7 @@ import weakref
 from abc import abstractmethod
 from collections.abc import Iterator
 from pathlib import Path
-from typing import Any, Generic, NamedTuple, TypeVar
+from typing import Any, ClassVar, Generic, NamedTuple, TypeVar
 
 import pandas as pd
 import pytest
@@ -31,7 +31,7 @@ from mloda.core.abstract_plugins.function_extender import Extender, ExtenderHook
 from mloda.core.abstract_plugins.hook_context import HookContext
 from mloda.core.prepare.accessible_plugins import PreFilterPlugins
 from mloda.core.prepare.identify_feature_group import resolve_or_raise
-from mloda.provider import SourceFeatureGroup
+from mloda.provider import PropertySpec, SourceFeatureGroup
 from mloda.user import DataAccessCollection, Feature, ParallelizationMode, PluginCollector, PluginLoader, mloda
 from mloda_plugins.compute_framework.base_implementations.pyarrow.table import PyArrowTable
 from mloda_plugins.compute_framework.base_implementations.python_dict.python_dict_framework import PythonDictFramework
@@ -135,6 +135,30 @@ class _BlindDeclaredFG(ToyDeclaredFG):
     @classmethod
     def columns(cls, match: SourceMatch) -> None:
         return None
+
+
+class _OptionsRecordingFG(ToyBoundedNeutralDictFG):
+    PROPERTY_MAPPING: ClassVar[dict[str, PropertySpec]] = {
+        **ToyBoundedNeutralDictFG.PROPERTY_MAPPING,
+        "toyfmt_group_opt": PropertySpec("group default", default="g_default", context=False),
+        "toyfmt_context_opt": PropertySpec("context default", default="c_default", context=True),
+    }
+    seen: ClassVar[dict[str, list[Any]]] = {}
+
+    @classmethod
+    def describe_columns(cls, match: SourceMatch, *, options: Options | None = None) -> Any:
+        cls.seen.setdefault("describe", []).append(options)
+        return super().describe_columns(match)
+
+    @classmethod
+    def count_rows(cls, match: SourceMatch, compute_framework: Any, *, options: Options | None = None) -> Any:
+        cls.seen.setdefault("count", []).append(options)
+        return super().count_rows(match, compute_framework)
+
+    @classmethod
+    def load_neutral(cls, match: SourceMatch, features: Any) -> Any:
+        cls.seen.setdefault("load", []).append(features.options)
+        return super().load_neutral(match, features)
 
 
 class TestImplementation:
@@ -1324,6 +1348,32 @@ class TestTools:
         fg, match = self._step_group_and_match(ToySourceFG, "toyfmt_a")
 
         assert fg.count_rows(match, PythonDictFramework) is None
+
+    def test_session_routes_hand_the_group_the_load_time_options(self) -> None:
+        _OptionsRecordingFG.seen.clear()
+        session = mloda.prepare(
+            ["toyfmt_a"],
+            compute_frameworks=[PythonDictFramework],
+            plugin_collector=PluginCollector.enabled_feature_groups({_OptionsRecordingFG}),
+            data_access_collection=toy_dac(h1={"toyfmt_a": [1]}),
+        )
+        steps = [
+            s for s in session.resolved_plan() if s.step_kind == "compute" and s.feature_group is _OptionsRecordingFG
+        ]
+        assert len(steps) == 1
+
+        session.describe_columns(steps[0])
+        session.count_rows(steps[0])
+        session.run()
+
+        seen = _OptionsRecordingFG.seen
+        (loaded,) = seen["load"]
+        assert len(seen["describe"]) == 1
+        assert seen["describe"][0] is loaded
+        assert len(seen["count"]) == 1
+        assert seen["count"][0] is loaded
+        assert loaded.group["toyfmt_group_opt"] == "g_default"
+        assert loaded.context["toyfmt_context_opt"] == "c_default"
 
     def test_match_connection_defaults_to_none(self) -> None:
         assert SourceFeatureGroup.match_connection(_MATCH) is None

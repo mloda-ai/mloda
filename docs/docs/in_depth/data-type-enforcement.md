@@ -163,8 +163,10 @@ Naive Arrow `s` and `ns` timestamps resolve to TIMESTAMP_MICROS. Polars has no s
 | DuckDB | yes | yes | yes | yes | yes | yes |
 | Spark | yes | INT8 only (no unsigned) | yes | no (`TimestampType` and `TimestampNTZType` resolve to TIMESTAMP_MICROS) | no (strict mode cannot pass it on Spark data; lenient mode passes) | yes |
 | Iceberg | yes | no (no narrow or unsigned ints) | yes | no (only `TimestampType` exists) | yes | yes |
-| SQLite | no (INTEGER affinity) | yes (through Arrow type hints) | no (REAL affinity) | no (stored as TEXT) | yes (through Arrow type hints, for relations built from Arrow) | no (no list storage) |
+| SQLite | yes (through Arrow type hints) | yes (through Arrow type hints) | yes (through Arrow type hints) | yes (through Arrow type hints) | yes (through Arrow type hints) | no (no list storage) |
 | PythonDict | no (`type.__name__` is "int") | no | no (Python float is 64-bit) | no (`datetime.datetime` is microsecond) | yes (aware `datetime`) | yes |
+
+SQLite keeps these precisions through Arrow type hints. A relation opened on an existing table, built from Python values, or computed in raw SQL is typed from its values or column affinity instead ([details](compute-framework-integration.md#reading-column-types)).
 
 A custom ComputeFramework should map tz-aware timestamp columns to `TIMESTAMP_MICROS_TZ`.
 

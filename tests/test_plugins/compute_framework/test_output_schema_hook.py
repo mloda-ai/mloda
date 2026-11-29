@@ -837,12 +837,27 @@ class TestSqliteOutputSchemaStaysLazy:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         conn = sqlite3.connect(":memory:")
-        relation = SqliteRelation.from_arrow(conn, pa.table({"b": ["x"], "a": [1]}))
+        relation = SqliteRelation.from_arrow(
+            conn,
+            pa.table(
+                {
+                    "b": ["x"],
+                    "a": pa.array([1], pa.int32()),
+                    "f": pa.array([1.0], pa.float32()),
+                    "t": pa.array([0], pa.timestamp("ms")),
+                }
+            ),
+        )
         bare = SqliteRelation(conn, relation.table_name)
         assert bare.type_hints is None
         self._forbid_row_scan(monkeypatch)
         statements: list[str] = []
         conn.set_trace_callback(statements.append)
 
-        assert SqliteFramework()._output_schema(bare) == (("a", "int64"), ("b", "string"))
+        assert SqliteFramework()._output_schema(bare) == (
+            ("a", "int64"),
+            ("b", "string"),
+            ("f", "double"),
+            ("t", "string"),
+        )
         assert not [s for s in statements if s.startswith("SELECT *") and "LIMIT 0" not in s]

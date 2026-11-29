@@ -253,40 +253,12 @@ _NO_LIST_STORAGE = (Cause.BACKEND, "SQLite has no list storage")
 
 
 class TestSqliteDataTypeValidatorSuite(DataTypeValidatorSuite):
-    """SQLite uses type affinity: int widths, float widths and timestamps (TEXT) cannot be told apart from PRAGMA."""
-
     adapter_class = SqliteAdapter
     unsupported_cases = {
         "list_str_col": _NO_LIST_STORAGE,
         "list_struct_col": _NO_LIST_STORAGE,
         "list_fixed_col": _NO_LIST_STORAGE,
     }
-    switched_off = {
-        "test_int32_column_strict_int32_passes": Cause.BACKEND,
-        "test_int64_column_strict_int32_raises": Cause.BACKEND,
-        "test_float32_column_strict_float_passes": Cause.BACKEND,
-        "test_float64_column_strict_float_raises": Cause.BACKEND,
-        "test_timestamp_ms_column_strict_ms_passes": Cause.BACKEND,
-        "test_timestamp_us_column_strict_ms_raises": Cause.BACKEND,
-    }
-
-    @pytest.mark.skip(reason="SQLite collapses INTEGER affinity; the int32 column reports INT64, not INT32")
-    def test_int32_column_strict_int32_passes(self, adapter: FrameworkAdapter, framework_instance: Any) -> None: ...
-
-    @pytest.mark.skip(reason="SQLite collapses INTEGER affinity; INT32 vs INT64 cannot be distinguished from PRAGMA")
-    def test_int64_column_strict_int32_raises(self, adapter: FrameworkAdapter, framework_instance: Any) -> None: ...
-
-    @pytest.mark.skip(reason="SQLite collapses REAL affinity; the float32 column reports DOUBLE, not FLOAT")
-    def test_float32_column_strict_float_passes(self, adapter: FrameworkAdapter, framework_instance: Any) -> None: ...
-
-    @pytest.mark.skip(reason="SQLite collapses REAL affinity; FLOAT vs DOUBLE cannot be distinguished from PRAGMA")
-    def test_float64_column_strict_float_raises(self, adapter: FrameworkAdapter, framework_instance: Any) -> None: ...
-
-    @pytest.mark.skip(reason="SQLite stores timestamps as TEXT; TIMESTAMP_MILLIS cannot be expressed in PRAGMA")
-    def test_timestamp_ms_column_strict_ms_passes(self, adapter: FrameworkAdapter, framework_instance: Any) -> None: ...
-
-    @pytest.mark.skip(reason="SQLite stores timestamps as TEXT; TIMESTAMP precision cannot be distinguished")
-    def test_timestamp_us_column_strict_ms_raises(self, adapter: FrameworkAdapter, framework_instance: Any) -> None: ...
 
 
 class TestSqliteEmptyResultSuite(EmptyResultSuite):

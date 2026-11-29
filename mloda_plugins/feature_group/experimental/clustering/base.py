@@ -5,12 +5,11 @@ Base implementation for clustering feature groups.
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import Any, cast
+from typing import Any
 
 from mloda.provider import OperationFeatureGroup
 from mloda.user import Feature
 from mloda.provider import (
-    FeatureChainParser,
     FeatureChainParserMixin,
 )
 from mloda.provider import FeatureSet
@@ -149,47 +148,6 @@ class ClusteringFeatureGroup(FeatureChainParserMixin, OperationFeatureGroup):
             match_guard=_is_bool,
         ),
     }
-
-    @classmethod
-    def parse_clustering_prefix(cls, feature_name: str) -> tuple[str, str]:
-        """
-        Parse the clustering suffix into its components.
-
-        Args:
-            feature_name: The feature name to parse
-
-        Returns:
-            A tuple containing (algorithm, k_value)
-
-        Raises:
-            ValueError: If the suffix doesn't match the expected pattern
-        """
-        parsed = FeatureChainParser.parse_name(feature_name, cls._get_prefix_patterns())
-        if not parsed.matched:
-            raise ValueError(
-                f"Invalid clustering feature name format: {feature_name}. "
-                f"Expected format: {{in_features}}__cluster_{{algorithm}}_{{k_value}}"
-            )
-
-        captures = cast(dict[str, str], parsed.named_captures)
-        algorithm = captures[cls.ALGORITHM]
-        k_value = captures[cls.K_VALUE]
-
-        # Validate algorithm
-        if algorithm not in cls.CLUSTERING_ALGORITHMS:
-            raise ValueError(
-                f"Unsupported clustering algorithm: {algorithm}. "
-                f"Supported algorithms: {', '.join(cls.CLUSTERING_ALGORITHMS.keys())}"
-            )
-
-        # Validate k_value
-        if k_value != "auto" and not k_value.isdigit():
-            raise ValueError(f"Invalid k_value: {k_value}. Must be a positive integer or 'auto'.")
-
-        if k_value != "auto" and int(k_value) <= 0:
-            raise ValueError("k_value must be positive")
-
-        return algorithm, k_value
 
     @classmethod
     def _extract_clustering_params(cls, feature: Feature) -> tuple[str | None, int | str | None]:

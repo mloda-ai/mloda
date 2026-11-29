@@ -6,12 +6,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import tzinfo
-from typing import Any, Callable, cast
+from typing import Any, Callable
 
 from mloda.provider import OperationFeatureGroup, SubtypeDeclaration
 from mloda.user import Feature
 from mloda.provider import (
-    FeatureChainParser,
     FeatureChainParserMixin,
 )
 from mloda.user import FeatureName
@@ -202,50 +201,6 @@ class TimeWindowFeatureGroup(TimeReferenceMixin, FeatureChainParserMixin, Operat
             raise ValueError(f"Could not extract time window parameters from: {feature.name}")
 
         return window_function, window_size, time_unit, cls._extract_single_source_feature(feature)
-
-    @classmethod
-    def parse_time_window_prefix(cls, feature_name: str) -> tuple[str, int, str]:
-        """
-        Parse the time window suffix into its components.
-
-        Args:
-            feature_name: The feature name to parse
-
-        Returns:
-            A tuple containing (window_function, window_size, time_unit)
-
-        Raises:
-            ValueError: If the suffix doesn't match the expected pattern
-        """
-        parsed = FeatureChainParser.parse_name(feature_name, cls._get_prefix_patterns())
-        if not parsed.matched:
-            raise ValueError(
-                f"Invalid time window feature name format: {feature_name}. "
-                f"Expected format: {{in_features}}__{{window_function}}_{{window_size}}_{{time_unit}}_window"
-            )
-
-        captures = cast(dict[str, str], parsed.named_captures)
-        window_function = captures[cls.WINDOW_FUNCTION]
-        window_size_str = captures[cls.WINDOW_SIZE]
-        time_unit = captures[cls.TIME_UNIT]
-
-        # Validate window function
-        if window_function not in cls.WINDOW_FUNCTIONS:
-            raise ValueError(
-                f"Unsupported window function: {window_function}. "
-                f"Supported functions: {', '.join(cls.WINDOW_FUNCTIONS.keys())}"
-            )
-
-        # Validate time unit
-        if time_unit not in cls.TIME_UNITS:
-            raise ValueError(f"Unsupported time unit: {time_unit}. Supported units: {', '.join(cls.TIME_UNITS.keys())}")
-
-        # Convert window size to integer
-        if int(window_size_str) <= 0:
-            raise ValueError(f"Invalid window size: {window_size_str}. Must be a positive integer.")
-        window_size = int(window_size_str)
-
-        return window_function, window_size, time_unit
 
     @classmethod
     def _window_span(cls, window_size: int, time_unit: str, rule: TimeRule = DEFAULT_TIME_RULE) -> WindowSpan:

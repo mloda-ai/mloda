@@ -52,35 +52,6 @@ class TestTimeWindowFeatureGroup:
             == "temperature"
         )
 
-    def test_parse_time_window_prefix(self) -> None:
-        """Test parsing of time window prefix into components."""
-        window_function, window_size, time_unit = TimeWindowFeatureGroup.parse_time_window_prefix(
-            "temperature__avg_3_day_window"
-        )
-        assert window_function == "avg"
-        assert window_size == 3
-        assert time_unit == "day"
-
-        window_function, window_size, time_unit = TimeWindowFeatureGroup.parse_time_window_prefix(
-            "humidity__max_7_hour_window"
-        )
-        assert window_function == "max"
-        assert window_size == 7
-        assert time_unit == "hour"
-
-        # Test with invalid feature names
-        with pytest.raises(ValueError):
-            TimeWindowFeatureGroup.parse_time_window_prefix("invalid_feature_name")
-
-        with pytest.raises(ValueError):
-            TimeWindowFeatureGroup.parse_time_window_prefix("avg_day_window_temperature")
-
-        with pytest.raises(ValueError):
-            TimeWindowFeatureGroup.parse_time_window_prefix("avg_3_invalid_window_temperature")
-
-        with pytest.raises(ValueError):
-            TimeWindowFeatureGroup.parse_time_window_prefix("invalid_3_day_window_temperature")
-
     def test_match_feature_group_criteria(self) -> None:
         """Test match_feature_group_criteria method."""
         options = Options()
@@ -105,6 +76,7 @@ class TestTimeWindowFeatureGroup:
         assert not TimeWindowFeatureGroup.match_feature_group_criteria("invalid_feature_name", options)
         assert not TimeWindowFeatureGroup.match_feature_group_criteria("avg_day_window_temperature", options)
         assert not TimeWindowFeatureGroup.match_feature_group_criteria("avg_3_invalid_window_temperature", options)
+        assert not TimeWindowFeatureGroup.match_feature_group_criteria("invalid_3_day_window_temperature", options)
         # Missing "window" suffix
         assert not TimeWindowFeatureGroup.match_feature_group_criteria("temp__avg_3_day", options)
         # Unsupported window function
@@ -313,8 +285,9 @@ class TestTimeWindowFeatureGroup:
         """Test _extract_time_window_params with a string-parseable feature name."""
         assert TimeWindowFeatureGroup._extract_time_window_params(Feature(name)) == expected
 
-    def test_extract_time_window_params_chained_name(self) -> None:
-        feature = Feature("price__mean_imputed__sum_7_day_window")
+    @pytest.mark.parametrize("name", ["price__mean_imputed__sum_7_day_window", "a__b__c__sum_7_day_window"])
+    def test_extract_time_window_params_chained_name(self, name: str) -> None:
+        feature = Feature(name)
         assert TimeWindowFeatureGroup._extract_time_window_params(feature) == ("sum", 7, "day")
 
     def test_extract_time_window_params_config_fallback(self) -> None:
@@ -327,10 +300,6 @@ class TestTimeWindowFeatureGroup:
         result = TimeWindowFeatureGroup._extract_time_window_params(feature)
         assert result == ("sum", 5, "hour")
 
-    @pytest.mark.parametrize("name", ["x__mean_imputed__sum_7_day_window", "a__b__c__sum_7_day_window"])
-    def test_chained_source_name_parses_from_the_last_suffix(self, name: str) -> None:
-        assert TimeWindowFeatureGroup.parse_time_window_prefix(name) == ("sum", 7, "day")
-
     @pytest.mark.parametrize(
         "name",
         [
@@ -339,35 +308,25 @@ class TestTimeWindowFeatureGroup:
             "x__sum_7_da_y_window",
             "x__sum_0_day_window",
             "x__mean_imputed__sum_7_day_extra_window",
+            "__sum_7_day_window",
         ],
     )
-    def test_names_the_hand_parser_rejected_are_still_rejected(self, name: str) -> None:
-        with pytest.raises(ValueError):
-            TimeWindowFeatureGroup.parse_time_window_prefix(name)
-        assert not TimeWindowFeatureGroup.match_feature_group_criteria(name, Options())
-
-    def test_empty_source_raises(self) -> None:
-        name = "__sum_7_day_window"
-        with pytest.raises(ValueError):
-            TimeWindowFeatureGroup.parse_time_window_prefix(name)
+    def test_malformed_names_are_rejected(self, name: str) -> None:
         assert not TimeWindowFeatureGroup.match_feature_group_criteria(name, Options())
 
     @pytest.mark.parametrize(
         ("name", "expected"),
         [("x__sum_7_day_win", ("sum", 7, "day")), ("x__mean_imputed__max_3_hour_win", ("max", 3, "hour"))],
     )
-    def test_parse_time_window_prefix_follows_an_overridden_prefix_pattern(
-        self, name: str, expected: tuple[str, int, str]
-    ) -> None:
+    def test_overridden_prefix_pattern_drives_extraction(self, name: str, expected: tuple[str, int, str]) -> None:
         """Parts are read from PREFIX_PATTERN."""
 
         class WinPatternGroup(TimeWindowFeatureGroup):
             PREFIX_PATTERN = r".*__(?P<window_function>[\w]+)_(?P<window_size>\d+)_(?P<time_unit>[\w]+)_win$"
 
-        assert WinPatternGroup.parse_time_window_prefix(name) == expected
+        assert WinPatternGroup._extract_time_window_params(Feature(name)) == expected
         assert WinPatternGroup.match_feature_group_criteria(name, Options())
-        with pytest.raises(ValueError):
-            WinPatternGroup.parse_time_window_prefix("x__sum_7_day_window")
+        assert not WinPatternGroup.match_feature_group_criteria("x__sum_7_day_window", Options())
 
 
 WINDOW_UNIVERSE = frozenset(TimeWindowFeatureGroup.WINDOW_FUNCTIONS)

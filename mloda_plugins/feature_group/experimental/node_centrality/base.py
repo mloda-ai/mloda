@@ -5,7 +5,7 @@ Base implementation for node centrality feature groups.
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import Any, cast
+from typing import Any
 
 from mloda.provider import OperationFeatureGroup
 from mloda.user import Feature
@@ -178,38 +178,6 @@ class NodeCentralityFeatureGroup(FeatureChainParserMixin, OperationFeatureGroup)
         weight_column = options.get(self.WEIGHT_COLUMN)
         extra = [*self.EDGE_COLUMNS, *([weight_column] if weight_column else [])]
         return with_key_features(sources, extra)
-
-    @classmethod
-    def parse_centrality_prefix(cls, feature_name: str) -> str:
-        """
-        Parse the centrality suffix to extract the centrality type.
-
-        Args:
-            feature_name: The feature name to parse (format: {source}__{centrality_type}_centrality)
-
-        Returns:
-            The centrality type
-
-        Raises:
-            ValueError: If the suffix doesn't match the expected pattern
-        """
-        parsed = FeatureChainParser.parse_name(feature_name, cls._get_prefix_patterns())
-        if not parsed.matched:
-            raise ValueError(
-                f"Invalid centrality feature name format: {feature_name}. "
-                f"Expected format: {{source}}__{{centrality_type}}_centrality"
-            )
-
-        centrality_type = cast(dict[str, str], parsed.named_captures)[cls.CENTRALITY_TYPE]
-
-        # Validate centrality type
-        if centrality_type not in cls.CENTRALITY_TYPES:
-            raise ValueError(
-                f"Unsupported centrality type: {centrality_type}. "
-                f"Supported types: {', '.join(cls.CENTRALITY_TYPES.keys())}"
-            )
-
-        return centrality_type
 
     @classmethod
     def centrality(

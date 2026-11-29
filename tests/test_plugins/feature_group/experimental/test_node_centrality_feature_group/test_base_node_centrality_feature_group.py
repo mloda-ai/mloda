@@ -49,28 +49,6 @@ class TestNodeCentralityFeatureGroup:
         assert len(rejection_window) == 1
         assert "directed" in next(iter(rejection_window.values())).reason
 
-    def test_parse_centrality_prefix(self) -> None:
-        """Test the parse_centrality_prefix method."""
-        # Valid feature names
-        centrality_type = NodeCentralityFeatureGroup.parse_centrality_prefix("user__degree_centrality")
-        assert centrality_type == "degree"
-
-        centrality_type = NodeCentralityFeatureGroup.parse_centrality_prefix("product__betweenness_centrality")
-        assert centrality_type == "betweenness"
-
-        # Invalid feature names
-        with pytest.raises(ValueError):
-            NodeCentralityFeatureGroup.parse_centrality_prefix("centrality_degree__user")
-
-        with pytest.raises(ValueError):
-            NodeCentralityFeatureGroup.parse_centrality_prefix("invalid_centrality__product")
-
-        with pytest.raises(ValueError):
-            NodeCentralityFeatureGroup.parse_centrality_prefix("degree_invalid__website")
-
-        with pytest.raises(ValueError):
-            NodeCentralityFeatureGroup.parse_centrality_prefix("degree_centrality_website")
-
     @pytest.mark.parametrize(
         "name,centrality_type,source",
         [
@@ -79,6 +57,8 @@ class TestNodeCentralityFeatureGroup:
             ("website__closeness_centrality", "closeness", "website"),
             ("node__eigenvector_centrality", "eigenvector", "node"),
             ("page__pagerank_centrality", "pagerank", "page"),
+            ("x__mean_imputed__degree_centrality", "degree", "x__mean_imputed"),
+            ("a__b__c__degree_centrality", "degree", "a__b__c"),
         ],
     )
     def test_extract_centrality_and_source_feature_from_name(
@@ -104,38 +84,33 @@ class TestNodeCentralityFeatureGroup:
 
     @pytest.mark.parametrize(
         "name",
-        ["x__mean_imputed__degree_centrality", "a__b__c__degree_centrality"],
-    )
-    def test_chained_source_name_parses_from_the_last_suffix(self, name: str) -> None:
-        assert NodeCentralityFeatureGroup.parse_centrality_prefix(name) == "degree"
-
-    @pytest.mark.parametrize(
-        "name",
         [
             "a__foo_bar_centrality",
             "a__degree_extra_centrality",
             "a__degree_centrality_extra",
             "x__mean_imputed__foo_bar_centrality",
             "__degree_centrality",
+            "invalid_centrality__product",
+            "degree_invalid__website",
+            "degree_centrality_website",
         ],
     )
-    def test_parse_centrality_prefix_rejects_underscores_inside_the_type(self, name: str) -> None:
-        with pytest.raises(ValueError):
-            NodeCentralityFeatureGroup.parse_centrality_prefix(name)
+    def test_malformed_names_are_rejected(self, name: str) -> None:
+        assert not NodeCentralityFeatureGroup.match_feature_group_criteria(name, Options())
 
     @pytest.mark.parametrize(
         ("name", "expected"),
-        [("x__degree_centr", "degree"), ("x__mean_imputed__pagerank_centr", "pagerank")],
+        [("x__degree_centr", ("degree", "x")), ("x__mean_imputed__pagerank_centr", ("pagerank", "x__mean_imputed"))],
     )
-    def test_parse_centrality_prefix_follows_an_overridden_prefix_pattern(self, name: str, expected: str) -> None:
+    def test_overridden_prefix_pattern_drives_extraction(self, name: str, expected: tuple[str, str]) -> None:
         """Parts are read from PREFIX_PATTERN."""
 
         class CentrPatternGroup(NodeCentralityFeatureGroup):
             PREFIX_PATTERN = r".*__(?P<centrality_type>[\w]+)_centr$"
 
-        assert CentrPatternGroup.parse_centrality_prefix(name) == expected
-        with pytest.raises(ValueError):
-            CentrPatternGroup.parse_centrality_prefix("x__degree_centrality")
+        assert CentrPatternGroup.match_feature_group_criteria(name, Options())
+        assert CentrPatternGroup._extract_centrality_and_source_feature(Feature(name)) == expected
+        assert not CentrPatternGroup.match_feature_group_criteria("x__degree_centrality", Options())
 
     @pytest.mark.parametrize(
         ("context", "expected"),

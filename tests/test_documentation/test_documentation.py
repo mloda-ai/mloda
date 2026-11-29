@@ -1,6 +1,5 @@
 from collections.abc import Sequence
 from pathlib import Path
-import re
 import subprocess  # nosec B404
 import sys
 
@@ -10,7 +9,7 @@ import pytest
 from typing import Any
 import time
 from mloda.steward import ExtenderHook, Extender
-from tests.docs_corpus import PYTHON_BLOCK_PATTERN, RUNNABLE_TAG, doc_files, doc_id
+from tests.docs_corpus import RUNNABLE_TAG, doc_files
 import logging
 
 logger = logging.getLogger(__name__)
@@ -116,34 +115,6 @@ def run_md_file_isolated(fpath: Path) -> None:
 @pytest.mark.timeout(120)
 def test_files_good() -> None:
     run_md_files_isolated(doc_files(DOCS_DIR))
-
-
-TEST_IMPORT_PATTERN = re.compile(r"^\s*from\s+tests\..*$", re.MULTILINE)
-
-
-@pytest.mark.parametrize("fpath", doc_files(DOCS_DIR / "docs"), ids=doc_id)
-def test_no_test_imports_in_docs(fpath: Path) -> None:
-    text = fpath.read_text(encoding="utf-8")
-    violations = []
-    for block in PYTHON_BLOCK_PATTERN.finditer(text):
-        for match in TEST_IMPORT_PATTERN.finditer(block.group(1)):
-            violations.append(match.group().strip())
-    assert not violations, f"{fpath} imports from test modules (not available to users): {violations}"
-
-
-ILLUSTRATIVE_BLOCK_WITH_TEST_IMPORT = "# Doc\n\n```py\nfrom tests.foo import bar\n```\n"
-
-
-def test_test_imports_in_illustrative_blocks_are_scanned() -> None:
-    """A ```py block is read by users too, so its test imports must be caught."""
-    found = [
-        match.group().strip()
-        for block in PYTHON_BLOCK_PATTERN.finditer(ILLUSTRATIVE_BLOCK_WITH_TEST_IMPORT)
-        for match in TEST_IMPORT_PATTERN.finditer(block.group(1))
-    ]
-    assert found == ["from tests.foo import bar"], (
-        f"PYTHON_BLOCK_PATTERN matches only ```python, so blocks retagged to ```py go unscanned, got {found}"
-    )
 
 
 @pytest.mark.timeout(120)

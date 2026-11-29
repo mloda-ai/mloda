@@ -5,6 +5,7 @@ that columns from different compute engines can be safely compared or joined.
 """
 
 import dataclasses
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta, timezone, tzinfo
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -15,7 +16,13 @@ from mloda.core.abstract_plugins.components.contract.comparison_contract import 
     ColumnSemantics,
     ComparisonContract,
     SemanticDimension,
+    TimeValueError,
 )
+from tests.helpers.time_zones import keyless_ny
+
+
+def test_time_value_error_is_a_value_error() -> None:
+    assert issubclass(TimeValueError, ValueError)
 
 
 class TestEnums:
@@ -69,7 +76,7 @@ class TestValidateDimensions:
     def test_temporal_required_but_missing_raises(self) -> None:
         contract = ComparisonContract(required=frozenset({SemanticDimension.TEMPORAL}))
         semantics = ColumnSemantics(is_ordered=False, is_temporal=False)
-        with pytest.raises(ValueError) as exc_info:
+        with pytest.raises(TimeValueError) as exc_info:
             contract.validate(semantics, "ts")
         message = str(exc_info.value)
         assert "ts" in message
@@ -115,9 +122,10 @@ class TestRequireCompatibleTimezone:
         contract = ComparisonContract(required=frozenset({SemanticDimension.TEMPORAL}))
         left = ColumnSemantics(is_ordered=False, is_temporal=True, is_tz_aware=True)
         right = ColumnSemantics(is_ordered=False, is_temporal=True, is_tz_aware=False)
-        with pytest.raises(ValueError) as exc_info:
+        with pytest.raises(TimeValueError) as exc_info:
             contract.require_compatible(left, right, "left_ts", "right_ts")
         message = str(exc_info.value)
+        assert "both naive or both aware" in message
         assert "left_ts" in message
         assert "right_ts" in message
         assert "timezone" in message.lower() or "tz" in message.lower()
@@ -126,7 +134,7 @@ class TestRequireCompatibleTimezone:
         contract = ComparisonContract(required=frozenset({SemanticDimension.TEMPORAL}))
         left = ColumnSemantics(is_ordered=False, is_temporal=True, is_tz_aware=False)
         right = ColumnSemantics(is_ordered=False, is_temporal=True, is_tz_aware=True)
-        with pytest.raises(ValueError):
+        with pytest.raises(TimeValueError):
             contract.require_compatible(left, right, "left_ts", "right_ts")
 
     def test_both_aware_returns_none(self) -> None:
@@ -186,6 +194,65 @@ class TestColumnSemanticsZone:
         with pytest.raises(ValueError):
             contract.require_compatible(_temporal(tz="UTC"), _temporal(), "a", "b")
 
+    @pytest.mark.parametrize(
+        "given, expected",
+        [("Etc/GMT-2", "+02:00"), ("Etc/UTC", "UTC"), ("Mars/Base", "Mars/Base")],
+    )
+    def test_tz_text_is_canonicalized(self, given: str, expected: str) -> None:
+        assert _temporal(tz=given).tz == expected
+
+
+class _ZoneAttrTz(tzinfo):
+    """A pytz-like tzinfo exposing its zone name as ``zone``."""
+
+    def __init__(self, zone: str) -> None:
+        self.zone = zone
+
+    def utcoffset(self, dt: datetime | None) -> timedelta | None:
+        return None
+
+    def dst(self, dt: datetime | None) -> timedelta | None:
+        return None
+
+    def tzname(self, dt: datetime | None) -> str | None:
+        return None
+
+
+class _PytzFixedLike(tzinfo):
+    """A pytz._FixedOffset-like tzinfo: no zone key, offset in ``_utcoffset``."""
+
+    zone = None
+
+    def __init__(self) -> None:
+        self._utcoffset = timedelta(hours=5, minutes=30)
+
+    def utcoffset(self, dt: datetime | None) -> timedelta | None:
+        return self._utcoffset
+
+    def dst(self, dt: datetime | None) -> timedelta | None:
+        return timedelta(0)
+
+    def tzname(self, dt: datetime | None) -> str | None:
+        return None
+
+
+class _PytzLocalizedLike(tzinfo):
+    """A localized pytz DST zone: the ``zone`` key must win over the offset."""
+
+    zone = "America/New_York"
+
+    def __init__(self) -> None:
+        self._utcoffset = timedelta(hours=-5)
+
+    def utcoffset(self, dt: datetime | None) -> timedelta | None:
+        return self._utcoffset
+
+    def dst(self, dt: datetime | None) -> timedelta | None:
+        return timedelta(0)
+
+    def tzname(self, dt: datetime | None) -> str | None:
+        return None
+
 
 class _OddTz(tzinfo):
     def utcoffset(self, dt: datetime | None) -> timedelta | None:
@@ -201,6 +268,16 @@ class _OddTz(tzinfo):
         return "odd-zone"
 
 
+class _BareTz(tzinfo):
+    """A tzinfo that overrides neither tzname nor utcoffset."""
+
+
+def _dateutil_tzoffset(seconds: int) -> tzinfo:
+    tz = pytest.importorskip("dateutil.tz")
+    result: tzinfo = tz.tzoffset(None, seconds)
+    return result
+
+
 class TestZoneName:
     """zone_name spells a tzinfo as an IANA key, UTC, a fixed offset or its str."""
 
@@ -212,17 +289,73 @@ class TestZoneName:
             (UTC, "UTC"),
             (timezone(timedelta(hours=5, minutes=30)), "+05:30"),
             (timezone(timedelta(hours=-8)), "-08:00"),
-            (timezone(-timedelta(hours=5, minutes=30, seconds=30)), "-05:30"),
-            (_OddTz(), "odd-zone"),
+            (ZoneInfo("UTC"), "UTC"),
+            (ZoneInfo("Etc/UTC"), "UTC"),
+            (ZoneInfo("GMT"), "UTC"),
+            (timezone(timedelta(0), "GMT"), "UTC"),
+            (ZoneInfo("Etc/GMT-2"), "+02:00"),
+            (ZoneInfo("Etc/GMT+5"), "-05:00"),
+            ("Etc/GMT-2", "+02:00"),
+            ("+0530", "+05:30"),
+            ("-0530", "-05:30"),
+            ("+00:00", "UTC"),
+            ("Etc/UTC", "UTC"),
+            ("America/New_York", "America/New_York"),
+            (_ZoneAttrTz("Etc/GMT-2"), "+02:00"),
+            (_PytzFixedLike(), "+05:30"),
+            (_PytzLocalizedLike(), "America/New_York"),
         ],
     )
-    def test_zone_name(self, tz: tzinfo, expected: str) -> None:
+    def test_zone_name(self, tz: tzinfo | str, expected: str) -> None:
         from mloda.core.abstract_plugins.components.contract.comparison_contract import zone_name
 
         assert zone_name(tz) == expected
 
-    def test_dateutil_tzutc_is_utc(self) -> None:
+    @pytest.mark.parametrize(
+        "make, expected",
+        [
+            (lambda t: t.tzutc(), "UTC"),
+            (lambda t: t.gettz("America/New_York"), "America/New_York"),
+            (lambda t: t.gettz("Etc/GMT-2"), "+02:00"),
+            (lambda t: t.gettz("Etc/UTC"), "UTC"),
+            (lambda t: t.tzoffset(None, 7200), "+02:00"),
+            (lambda t: t.tzoffset("CET", 3600), "+01:00"),
+        ],
+        ids=["tzutc", "gettz_ny", "gettz_gmt_minus_2", "gettz_etc_utc", "tzoffset_7200", "tzoffset_cet"],
+    )
+    def test_dateutil_zones(self, make: Callable[[Any], tzinfo], expected: str) -> None:
         tz = pytest.importorskip("dateutil.tz")
         from mloda.core.abstract_plugins.components.contract.comparison_contract import zone_name
 
-        assert zone_name(tz.tzutc()) == "UTC"
+        assert zone_name(make(tz)) == expected
+
+    @pytest.mark.parametrize(
+        "make, name",
+        [
+            (lambda: timezone(-timedelta(hours=5, minutes=30, seconds=30)), "-05:30"),
+            (lambda: _OddTz(), "odd-zone"),
+            (lambda: _dateutil_tzoffset(3601), "tzoffset"),
+            (lambda: keyless_ny(), "ZoneInfo"),
+            (lambda: "Mars/Base", "Mars/Base"),
+            (lambda: _BareTz(), "_BareTz"),  # type: ignore[abstract]
+            (lambda: "+25:00", "+25:00"),
+            (lambda: "+05:75", "+05:75"),
+        ],
+        ids=[
+            "sub_minute",
+            "odd_tz",
+            "dateutil_sub_minute",
+            "keyless_zoneinfo",
+            "unknown_text",
+            "bare_tzinfo",
+            "offset_hours_out_of_range",
+            "offset_minutes_out_of_range",
+        ],
+    )
+    def test_unnameable_raises(self, make: Callable[[], tzinfo | str], name: str) -> None:
+        from mloda.core.abstract_plugins.components.contract.comparison_contract import TimeValueError, zone_name
+
+        with pytest.raises(TimeValueError) as exc_info:
+            zone_name(make(), " in column 'ts'")
+        assert name in str(exc_info.value)
+        assert " in column 'ts'" in str(exc_info.value)

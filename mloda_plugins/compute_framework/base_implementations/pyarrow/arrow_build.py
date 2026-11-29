@@ -7,10 +7,14 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta, timezone, tzinfo
-from functools import cache
 from typing import Any
-from zoneinfo import ZoneInfo, available_timezones
+from zoneinfo import ZoneInfo
 
+from mloda.core.abstract_plugins.components.contract.comparison_contract import (
+    TimeValueError,
+    unnameable_zone,
+    zone_name,
+)
 from mloda_plugins.compute_framework.base_implementations.python_dict.python_dict_utils import (
     _PLAIN_TYPES,
     is_nat,
@@ -25,50 +29,16 @@ except ImportError:
 
 
 def _zone_name(tz: tzinfo, values: list[datetime], where: str) -> str:
-    if pa is None:
-        return _zone_name_without_pyarrow(tz, values, where)
-    name = None
-    resolved = None
-    # pyarrow has no validating API, so its errors are translated into the rule's ValueError.
-    try:
-        name = pa.lib.tzinfo_to_string(tz)
-        resolved = pa.lib.string_to_tzinfo(name)
-    except (TypeError, NotImplementedError, KeyError, ValueError, AttributeError) as error:
-        raise ValueError(_unnameable(tz, name, where)) from error
+    name = zone_name(tz, where)
+    resolved = UTC if name == "UTC" else _fixed_zone(name) if name[0] in "+-" else ZoneInfo(name)
     if any(v.astimezone(resolved).utcoffset() != v.utcoffset() for v in values if v.tzinfo == tz):
-        raise ValueError(_unnameable(tz, name, where))
-    return str(name)
+        raise unnameable_zone(tz, where, name)
+    return name
 
 
-@cache
-def _known_zones() -> frozenset[str]:
-    return frozenset(available_timezones())
-
-
-def _zone_name_without_pyarrow(tz: tzinfo, values: list[datetime], where: str) -> str:
-    if tz is UTC:
-        return "UTC"
-    if isinstance(tz, ZoneInfo) and tz.key is not None:
-        return tz.key
-    if isinstance(tz, timezone):
-        offset = tz.utcoffset(None)
-        minutes, seconds = divmod(int(offset.total_seconds()), 60)
-        if seconds == 0 and not offset.microseconds:
-            hours, mins = divmod(abs(minutes), 60)
-            return f"{'-' if minutes < 0 else '+'}{hours:02d}:{mins:02d}"
-    elif tz.utcoffset(None) == timedelta(0) and tz.tzname(None) == "UTC":
-        return "UTC"
-    zone = getattr(tz, "zone", None)
-    if isinstance(zone, str) and zone in _known_zones():
-        resolved = ZoneInfo(zone)
-        if all(v.astimezone(resolved).utcoffset() == v.utcoffset() for v in values if v.tzinfo == tz):
-            return zone
-    raise ValueError(_unnameable(tz, None, where))
-
-
-def _unnameable(tz: tzinfo, name: str | None, where: str) -> str:
-    detail = f"{tz!r}" if name is None else f"{tz!r} (name {name!r})"
-    return f"Cannot name the time zone {detail}{where}; use a zone with a readable name."
+def _fixed_zone(name: str) -> tzinfo:
+    sign = -1 if name[0] == "-" else 1
+    return timezone(sign * timedelta(hours=int(name[1:3]), minutes=int(name[4:6])))
 
 
 def is_gap(v: Any) -> bool:
@@ -190,7 +160,7 @@ def _aware_values(values: Any, column: str | None = None, field: str | None = No
             subject = "Values mix" if column is None else f"Column {column!r} mixes"
         else:
             subject = f"Field {field!r} mixes" if column is None else f"Column {column!r} field {field!r} mixes"
-        raise ValueError(f"{subject} naive and aware datetimes; make them all naive or all aware.")
+        raise TimeValueError(f"{subject} naive and aware datetimes; make them all naive or all aware.")
     return present
 
 
@@ -208,7 +178,7 @@ def aware_zone(values: Any, column: str | None = None, field: str | None = None)
             zones.append(v.tzinfo)  # type: ignore[arg-type]
     names = sorted({_zone_name(tz, present, where) for tz in zones})
     if len(names) > 1:
-        raise ValueError(f"Mixed time zones {names}{where}; convert the values to one zone (astimezone).")
+        raise TimeValueError(f"Mixed time zones {names}{where}; convert the values to one zone (astimezone).")
     return names[0]
 
 

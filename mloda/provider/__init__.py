@@ -88,6 +88,7 @@ from mloda.core.abstract_plugins.components.validators.datatype_validator import
     DataTypeValidator,
     DataTypeMismatchError,
 )
+from mloda.core.abstract_plugins.components.contract.comparison_contract import TimeValueError
 
 # Option keys
 from mloda.core.abstract_plugins.components.default_options_key import DefaultOptionKeys
@@ -230,6 +231,7 @@ __all__ = [
     "LinkValidator",
     "DataTypeValidator",
     "DataTypeMismatchError",
+    "TimeValueError",
     # Option keys
     "DefaultOptionKeys",
     # Feature chaining

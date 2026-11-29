@@ -6,11 +6,10 @@ import pyarrow as pa
 import pytest
 
 from mloda._testing.compute_framework.filter_suite import FilterEngineSuite
-from mloda.provider import Cause
 from mloda._testing.framework_adapter import SqliteAdapter
-from mloda.user import Feature
-from mloda.user import SingleFilter
-from mloda.user import FilterType
+from mloda.core.abstract_plugins.components.contract.comparison_contract import TimeValueError
+from mloda.provider import Cause
+from mloda.user import Feature, FilterType, SingleFilter
 from mloda_plugins.compute_framework.base_implementations.sqlite.sqlite_filter_engine import SqliteFilterEngine
 from mloda_plugins.compute_framework.base_implementations.sqlite.sqlite_relation import SqliteRelation
 
@@ -213,6 +212,8 @@ class TestSqliteTemporalFilters:
         ("filter_type", "parameter", "expected"),
         [
             (FilterType.MIN, {"value": _utc(6, 1, 9)}, [3, 4]),
+            (FilterType.MIN, {"value": "2025-06-01T09:00:00+00:00"}, [3, 4]),
+            (FilterType.MIN, {"value": "20250601T090000+0000"}, [3, 4]),
             (FilterType.MAX, {"value": _utc(6, 1, 9)}, [1, 2, 4]),
             (FilterType.MAX, {"max": _utc(6, 1, 9), "max_exclusive": True}, [1, 2]),
             (FilterType.RANGE, {"min": _utc(6, 1, 8, 30), "max": _utc(6, 1, 9, 30), "max_exclusive": False}, [3, 4]),
@@ -220,7 +221,17 @@ class TestSqliteTemporalFilters:
             (FilterType.EQUAL, {"value": _utc(6, 1, 9)}, [4]),
             (FilterType.CATEGORICAL_INCLUSION, {"values": [_utc(6, 1, 9), _utc(1, 15, 23, 30)]}, [1, 4]),
         ],
-        ids=["min", "max_value", "max_exclusive", "range_inclusive", "range_exclusive", "equal", "categorical"],
+        ids=[
+            "min",
+            "min_iso_text",
+            "min_basic_form_text",
+            "max_value",
+            "max_exclusive",
+            "range_inclusive",
+            "range_exclusive",
+            "equal",
+            "categorical",
+        ],
     )
     def test_berlin_column_filters_by_instant(
         self, connection: sqlite3.Connection, filter_type: FilterType, parameter: dict[str, Any], expected: list[int]
@@ -274,12 +285,31 @@ class TestSqliteTemporalFilters:
         assert _ids(_apply(rel, f)) == [4]
         assert cursor.fetchall() == [(2,), (3,)]
 
-    def test_int_bound_on_timestamp_column_raises(self, connection: sqlite3.Connection) -> None:
-        rel = self._berlin(connection)
-        f = SingleFilter(Feature("t"), FilterType.MIN, {"value": 5})
-        # The instant SQL function rejects a non-ISO bound; SQLite surfaces that as OperationalError.
-        with pytest.raises(sqlite3.OperationalError):
-            SqliteFilterEngine.do_min_filter(rel, f).to_arrow_table()
+    @pytest.mark.parametrize("column", ["timestamp", "date"])
+    @pytest.mark.parametrize("bad", [5, "yesterday"], ids=["int", "non_iso_text"])
+    @pytest.mark.parametrize(
+        "filter_type",
+        [FilterType.MIN, FilterType.MAX, FilterType.RANGE, FilterType.EQUAL, FilterType.CATEGORICAL_INCLUSION],
+    )
+    def test_non_instant_bound_on_temporal_column_raises(
+        self, connection: sqlite3.Connection, filter_type: FilterType, bad: Any, column: str
+    ) -> None:
+        if column == "timestamp":
+            rel = self._berlin(connection)
+        else:
+            days = pa.array([datetime.date(2025, 6, 1), datetime.date(2025, 6, 2)], pa.date32())
+            rel = SqliteRelation.from_arrow(connection, pa.table({"id": [1, 2], "t": days}))
+        parameters: dict[FilterType, dict[str, Any]] = {
+            FilterType.MIN: {"value": bad},
+            FilterType.MAX: {"value": bad},
+            FilterType.RANGE: {"min": bad, "max": _utc(6, 1, 9)},
+            FilterType.EQUAL: {"value": bad},
+            FilterType.CATEGORICAL_INCLUSION: {"values": [_utc(6, 1, 9), bad]},
+        }
+        f = SingleFilter(Feature("t"), filter_type, parameters[filter_type])
+        with pytest.raises(TimeValueError) as error:
+            _apply(rel, f)  # raised when the filter is built, before any row is read
+        assert "'t'" in str(error.value)
 
 
 def _apply(rel: SqliteRelation, f: SingleFilter) -> SqliteRelation:

@@ -18,7 +18,7 @@ from mloda_plugins.compute_framework.base_implementations.python_dict.python_dic
 from mloda_plugins.compute_framework.base_implementations.python_dict.python_dict_type_semantics import (
     column_semantics,
 )
-
+from tests.helpers.time_zones import MyZone
 
 SEMANTICS_ENTRY_POINTS = [
     pytest.param(PythonDictMergeEngine()._column_semantics, id="merge_engine"),
@@ -135,3 +135,11 @@ class TestPythonDictZone:
 
     def test_naive_has_no_tz(self) -> None:
         assert column_semantics({"ts": [datetime(2021, 1, 1)]}, "ts").tz is None
+
+    @pytest.mark.parametrize("entry_point", SEMANTICS_ENTRY_POINTS)
+    def test_unnameable_tzinfo_is_aware_with_unknown_zone(
+        self, entry_point: Callable[[dict[str, list[Any]], str], ColumnSemantics]
+    ) -> None:
+        sem = entry_point({"ts": [datetime(2021, 1, 1, tzinfo=MyZone())]}, "ts")
+        assert sem.is_tz_aware is True
+        assert sem.tz is None

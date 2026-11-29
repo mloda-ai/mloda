@@ -44,7 +44,7 @@ class SqlBaseMaskEngine(BaseMaskEngine):
             require_exact_columns(data.columns, [column])
 
     @classmethod
-    def _comparison_sql(cls, data: Any, column: str) -> tuple[str, str]:
+    def _comparison_sql(cls, data: Any, column: str, *bounds: Any) -> tuple[str, str]:
         """Return (column expression, value template with ``{}``) used by value comparisons."""
         return quote_ident(column), "{}"
 
@@ -66,13 +66,13 @@ class SqlBaseMaskEngine(BaseMaskEngine):
         if is_null_or_nan(value):
             cls._check_nan_data(data, "equal")
             return cls._null_or_nan_condition(data, column)
-        col, tmpl = cls._comparison_sql(data, column)
+        col, tmpl = cls._comparison_sql(data, column, value)
         return f"{col} = {tmpl.format(quote_value(value))}"
 
     @classmethod
     def greater_equal(cls, data: Any, column: str, value: Any) -> str:
         cls._require_column(data, column)
-        col, tmpl = cls._comparison_sql(data, column)
+        col, tmpl = cls._comparison_sql(data, column, value)
         cond = f"{col} >= {tmpl.format(quote_value(value))}"
         cls._check_nan_data(data, "greater_equal")
         nan_cond = cls._nan_condition(data, column)
@@ -83,19 +83,19 @@ class SqlBaseMaskEngine(BaseMaskEngine):
     @classmethod
     def less_equal(cls, data: Any, column: str, value: Any) -> str:
         cls._require_column(data, column)
-        col, tmpl = cls._comparison_sql(data, column)
+        col, tmpl = cls._comparison_sql(data, column, value)
         return f"{col} <= {tmpl.format(quote_value(value))}"
 
     @classmethod
     def less_than(cls, data: Any, column: str, value: Any) -> str:
         cls._require_column(data, column)
-        col, tmpl = cls._comparison_sql(data, column)
+        col, tmpl = cls._comparison_sql(data, column, value)
         return f"{col} < {tmpl.format(quote_value(value))}"
 
     @classmethod
     def greater_than(cls, data: Any, column: str, value: Any) -> str:
         cls._require_column(data, column)
-        col, tmpl = cls._comparison_sql(data, column)
+        col, tmpl = cls._comparison_sql(data, column, value)
         cond = f"{col} > {tmpl.format(quote_value(value))}"
         cls._check_nan_data(data, "greater_than")
         nan_cond = cls._nan_condition(data, column)
@@ -116,7 +116,7 @@ class SqlBaseMaskEngine(BaseMaskEngine):
             return "1 = 0"
         parts = []
         if present:
-            col, tmpl = cls._comparison_sql(data, column)
+            col, tmpl = cls._comparison_sql(data, column, *present)
             quoted = ", ".join(tmpl.format(quote_value(v)) for v in present)
             parts.append(f"{col} IN ({quoted})")
         if has_null_or_nan:

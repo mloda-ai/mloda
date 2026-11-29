@@ -42,13 +42,13 @@ class TestReturnsNone:
 
 
 class TestNaiveDatetimeStrings:
-    """All-ISO naive datetime strings classify as temporal, ordered, tz-naive."""
+    """All-ISO naive datetime strings classify as temporal, not ordered, tz-naive."""
 
     def test_naive_datetime_semantics(self) -> None:
         sem = iso8601_string_semantics(["2024-01-01T00:00:00", "2024-06-01T12:30:00"])
         assert isinstance(sem, ColumnSemantics)
         assert sem.is_temporal is True
-        assert sem.is_ordered is True
+        assert sem.is_ordered is False
         assert sem.is_tz_aware is False
 
 

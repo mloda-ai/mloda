@@ -1,19 +1,53 @@
-"""Failing tests for the python_dict column-semantics introspector (epic #518, Phase 1).
+"""Tests for the python_dict column-semantics introspector.
 
-Defines the not-yet-implemented module-level function ``column_semantics(rows, column)``
-in ``mloda_plugins.compute_framework.base_implementations.python_dict.python_dict_type_semantics``.
-Because python_dict carries no schema, the function inspects the first non-null value.
-Expected to fail at import time (ModuleNotFoundError) until Green implements it.
+python_dict carries no schema: ordered is inferred from all values, temporal and timezone from
+the first non-null value.
 """
 
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta, timezone
 from typing import Any
 from zoneinfo import ZoneInfo
 
+import pytest
+
 from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnSemantics
+from mloda_plugins.compute_framework.base_implementations.python_dict.python_dict_merge_engine import (
+    PythonDictMergeEngine,
+)
 from mloda_plugins.compute_framework.base_implementations.python_dict.python_dict_type_semantics import (
     column_semantics,
 )
+
+
+SEMANTICS_ENTRY_POINTS = [
+    pytest.param(PythonDictMergeEngine()._column_semantics, id="merge_engine"),
+    pytest.param(column_semantics, id="column_semantics"),
+]
+
+ORDERED_TEMPORAL_CASES = [
+    pytest.param(["2024-01-01T00:00:00", "2024-06-01T12:30:00"], False, True, id="iso_text"),
+    pytest.param([1, "a"], False, False, id="int_then_str"),
+    pytest.param([datetime(2021, 1, 1), "a"], False, True, id="datetime_then_str"),
+    pytest.param(["2024-01-01T00:00:00", 1], False, False, id="iso_text_then_int"),
+    pytest.param([True, False], False, False, id="bool"),
+    pytest.param([timedelta(days=1)], True, False, id="timedelta"),
+    pytest.param([], True, False, id="empty"),
+    pytest.param([None, None], True, False, id="all_none"),
+]
+
+
+@pytest.mark.parametrize("entry_point", SEMANTICS_ENTRY_POINTS)
+@pytest.mark.parametrize("values,expected_is_ordered,expected_is_temporal", ORDERED_TEMPORAL_CASES)
+def test_ordered_and_temporal_matrix(
+    entry_point: Callable[[dict[str, list[Any]], str], ColumnSemantics],
+    values: list[Any],
+    expected_is_ordered: bool,
+    expected_is_temporal: bool,
+) -> None:
+    sem = entry_point({"c": values}, "c")
+    assert sem.is_ordered is expected_is_ordered
+    assert sem.is_temporal is expected_is_temporal
 
 
 class TestPythonDictColumnSemantics:
@@ -67,7 +101,7 @@ class TestPythonDictIso8601StringColumns:
         sem = column_semantics(data, "ts")
         assert isinstance(sem, ColumnSemantics)
         assert sem.is_temporal is True
-        assert sem.is_ordered is True
+        assert sem.is_ordered is False
         assert sem.is_tz_aware is False
 
     def test_offset_iso_datetime_strings_are_tz_aware(self) -> None:
@@ -80,36 +114,6 @@ class TestPythonDictIso8601StringColumns:
         data: dict[str, list[Any]] = {"ts": ["2024-01-01T00:00:00Z", "2024-06-01T12:30:00Z"]}
         sem = column_semantics(data, "ts")
         assert sem.is_temporal is True
-        assert sem.is_tz_aware is True
-
-    def test_plain_strings_stay_non_temporal(self) -> None:
-        data: dict[str, list[Any]] = {"s": ["a", "b"]}
-        sem = column_semantics(data, "s")
-        assert sem.is_temporal is False
-        assert sem.is_ordered is False
-        assert sem.is_tz_aware is False
-
-
-class TestPythonDictDatetimeObjectRegression:
-    """Real datetime objects must keep their existing schema-based classification."""
-
-    def test_naive_datetime_objects_unchanged(self) -> None:
-        data: dict[str, list[Any]] = {"ts": [datetime(2021, 1, 1), datetime(2021, 1, 2)]}
-        sem = column_semantics(data, "ts")
-        assert sem.is_temporal is True
-        assert sem.is_ordered is True
-        assert sem.is_tz_aware is False
-
-    def test_aware_datetime_objects_unchanged(self) -> None:
-        data: dict[str, list[Any]] = {
-            "ts": [
-                datetime(2021, 1, 1, tzinfo=UTC),
-                datetime(2021, 1, 2, tzinfo=UTC),
-            ]
-        }
-        sem = column_semantics(data, "ts")
-        assert sem.is_temporal is True
-        assert sem.is_ordered is True
         assert sem.is_tz_aware is True
 
 

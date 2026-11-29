@@ -4,6 +4,8 @@ Tests for PythonDictMergeEngine.merge_asof (point-in-time / as-of join).
 Consumes the shared AsofMergeEngineSuite. PythonDict's native format is a columnar dict.
 """
 
+from typing import Any
+
 import pytest
 
 from mloda._testing.compute_framework.merge_suite import AsofMergeEngineSuite
@@ -41,6 +43,43 @@ class TestPythonDictAsofMergeEngine(AsofMergeEngineSuite):
 
         assert len(result["rv"]) == 1
         assert result["rv"][0] == "A"
+
+    @pytest.mark.parametrize(
+        "left,right,expected",
+        [
+            pytest.param(
+                {"k": [], "t": [], "lv": []},
+                {"k": [1], "t": [5], "rv": ["A"]},
+                {"k": [], "t": [], "lv": [], "rv": []},
+                id="empty_left",
+            ),
+            pytest.param(
+                {"k": [1, 2], "t": [10, 11], "lv": [100, 200]},
+                {"k": [], "t": [], "rv": []},
+                {"k": [1, 2], "t": [10, 11], "lv": [100, 200], "rv": [None, None]},
+                id="empty_right",
+            ),
+            pytest.param(
+                {"k": [1, 2], "t": [None, None], "lv": [100, 200]},
+                {"k": [1], "t": [5], "rv": ["A"]},
+                {"k": [1, 2], "t": [None, None], "lv": [100, 200], "rv": [None, None]},
+                id="all_none_left_time",
+            ),
+            pytest.param(
+                {"k": [1, 2], "t": [10, 11], "lv": [100, 200]},
+                {"k": [1], "t": [None], "rv": ["A"]},
+                {"k": [1, 2], "t": [10, 11], "lv": [100, 200], "rv": [None, None]},
+                id="all_none_right_time",
+            ),
+        ],
+    )
+    def test_empty_and_all_none_inputs(
+        self, left: dict[str, list[Any]], right: dict[str, list[Any]], expected: dict[str, list[Any]]
+    ) -> None:
+        engine = PythonDictMergeEngine()
+        cfg = AsOfJoinConfig(left_time_column="t", right_time_column="t")
+        result = engine.merge_asof(left, right, Index(("k",)), Index(("k",)), cfg)
+        assert result == expected
 
     def test_mixed_time_column_raises_value_error(self) -> None:
         """A heterogeneous time column (int then str) is not orderable. The guard must scan all

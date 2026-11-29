@@ -48,7 +48,7 @@ def iso8601_string_semantics(values: Iterable[Any], sample_size: int = 100) -> C
     """Classify a column of ISO-8601 date/datetime strings from a bounded value sample.
 
     Returns temporal :class:`ColumnSemantics` when every sampled non-None value is a
-    parseable ISO-8601 date/datetime string, otherwise ``None``.
+    parseable ISO-8601 date/datetime string, otherwise ``None``. The result is temporal, never ordered.
     """
     parsed: list[date | datetime] = []
     for value in values:
@@ -75,7 +75,7 @@ def iso8601_string_semantics(values: Iterable[Any], sample_size: int = 100) -> C
 
     is_tz_aware = all(isinstance(p, datetime) and p.tzinfo is not None for p in parsed)
     return ColumnSemantics(
-        is_ordered=True,
+        is_ordered=False,
         is_temporal=True,
         is_tz_aware=is_tz_aware,
     )

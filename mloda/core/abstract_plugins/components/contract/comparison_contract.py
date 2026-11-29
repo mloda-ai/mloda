@@ -14,7 +14,13 @@ class SemanticDimension(Enum):
 
 @dataclass(frozen=True)
 class ColumnSemantics:
-    """Observed semantics of a single column."""
+    """Observed semantics of a single column.
+
+    ``is_ordered``: the column's type (for python_dict, the Python type of every non-null value) is a
+    quantity type such as a number, a date, a datetime or a duration; bool does not count. Text is
+    never ordered, also when every value parses as ISO-8601; such a column can still be
+    ``is_temporal``. It does not promise that the engine's as-of join accepts every ordered column.
+    """
 
     is_ordered: bool
     is_temporal: bool

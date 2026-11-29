@@ -1,7 +1,7 @@
 """Column-semantics introspector for python_dict data (epic #518, Phase 1).
 
-python_dict carries no schema, so semantics are inferred from the first non-null value.
-The native representation is columnar: a mapping of column name to a list of values.
+python_dict carries no schema: ordered is inferred from all values, temporal and timezone from
+the first non-null value. The native representation is columnar: column name to a list of values.
 """
 
 from datetime import date, datetime, timedelta
@@ -12,35 +12,32 @@ from mloda.core.abstract_plugins.components.contract.value_inspection import iso
 
 
 def column_semantics(data: dict[str, list[Any]], column: str) -> ColumnSemantics:
-    """Return the observed semantics of ``column`` inferred from the first non-null value."""
+    """Return the observed semantics of ``column``: ordered from all values, the rest from the first non-null."""
+    values = data.get(column, [])
     value = None
-    for candidate in data.get(column, []):
-        if candidate is not None:
+    is_ordered = True
+    for candidate in values:
+        if candidate is None:
+            continue
+        if value is None:
             value = candidate
+        if isinstance(candidate, bool) or not isinstance(candidate, (int, float, datetime, date, timedelta)):
+            is_ordered = False
             break
 
     if isinstance(value, str):
-        inspected = iso8601_string_semantics(data.get(column, []))
+        inspected = iso8601_string_semantics(values)
         if inspected is not None:
             return inspected
 
-    is_ordered = False
     is_temporal = False
     tz: str | None = None
 
-    if isinstance(value, bool):
-        pass
-    elif isinstance(value, (int, float)):
-        is_ordered = True
-    elif isinstance(value, datetime):
+    if isinstance(value, datetime):
         is_temporal = True
-        is_ordered = True
         tz = zone_name(value.tzinfo) if value.tzinfo is not None else None
     elif isinstance(value, date):
         is_temporal = True
-        is_ordered = True
-    elif isinstance(value, timedelta):
-        is_ordered = True
 
     return ColumnSemantics(
         is_ordered=is_ordered,

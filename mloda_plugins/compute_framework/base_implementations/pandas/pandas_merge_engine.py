@@ -9,10 +9,8 @@ from mloda_plugins.compute_framework.base_implementations.pandas import pandas_t
 
 try:
     import pandas as pd
-    import pandas.api.types as pdt
 except ImportError:
     pd = None
-    pdt = None
 
 
 class PandasMergeEngine(BaseMergeEngine):
@@ -76,13 +74,6 @@ class PandasMergeEngine(BaseMergeEngine):
 
     def _coerce_asof_time_column(self, data: Any, column: str) -> Any:
         return data.assign(**{column: pd.to_datetime(data[column], format="ISO8601")})
-
-    def _asof_time_column_is_ordered(self, data: Any, column: str) -> bool:
-        dtype = data[column].dtype
-        return bool(
-            (pdt.is_numeric_dtype(dtype) or pdt.is_datetime64_any_dtype(dtype) or pdt.is_timedelta64_dtype(dtype))
-            and not pdt.is_bool_dtype(dtype)
-        )
 
     def join_logic(
         self, join_type: str, left_data: Any, right_data: Any, left_index: Index, right_index: Index, jointype: JoinType

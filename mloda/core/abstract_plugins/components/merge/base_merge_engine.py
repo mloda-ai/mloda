@@ -109,6 +109,7 @@ class BaseMergeEngine(ABC):
         opts in promises to expose its framework-native ColumnSemantics; the base raises
         NotImplementedError so a forgotten override fails loudly. As-of engines override
         this unconditionally, so the as-of path always relies on it.
+        ``is_ordered`` follows the definition on ``ColumnSemantics``: quantity types only, never text.
         """
         raise NotImplementedError(
             f"{self.__class__.__name__} must implement _column_semantics(data, column) "
@@ -129,16 +130,6 @@ class BaseMergeEngine(ABC):
         raise ValueError(
             f"{self.__class__.__name__} does not support coerce_time_columns; "
             f"cannot coerce as-of time column '{column}'."
-        )
-
-    def _asof_time_column_is_ordered(self, data: Any, column: str) -> bool:
-        """Return True if `column` in `data` has an ordered (datetime/numeric/timedelta) dtype.
-
-        Overridden per engine with framework-native dtype detection. Default raises so an
-        asof-capable engine cannot silently skip the guard.
-        """
-        raise NotImplementedError(
-            f"{self.__class__.__name__} must implement _asof_time_column_is_ordered for as-of joins."
         )
 
     def _validate_equi_join_time_columns(

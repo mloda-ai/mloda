@@ -166,7 +166,7 @@ Naive Arrow `s` and `ns` timestamps resolve to TIMESTAMP_MICROS. Polars has no s
 | SQLite | yes (through Arrow type hints) | yes (through Arrow type hints) | yes (through Arrow type hints) | yes (through Arrow type hints) | yes (through Arrow type hints) | no (no list storage) |
 | PythonDict | no (`type.__name__` is "int") | no | no (Python float is 64-bit) | no (`datetime.datetime` is microsecond) | yes (aware `datetime`) | yes |
 
-SQLite type hints come from Arrow. A relation opened on an existing table, built from Python values, or computed in raw SQL takes its types from affinity and values instead ([details](compute-framework-integration.md#reading-column-types)).
+SQLite keeps these precisions through Arrow type hints. A relation opened on an existing table, built from Python values, or computed in raw SQL is typed from its values or column affinity instead ([details](compute-framework-integration.md#reading-column-types)).
 
 A custom ComputeFramework should map tz-aware timestamp columns to `TIMESTAMP_MICROS_TZ`.
 

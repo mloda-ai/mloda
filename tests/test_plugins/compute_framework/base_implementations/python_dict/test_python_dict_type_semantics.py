@@ -5,7 +5,7 @@ the first non-null value.
 """
 
 from collections.abc import Callable
-from datetime import UTC, datetime, timedelta, timezone, tzinfo
+from datetime import UTC, datetime, timedelta, timezone
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -18,6 +18,7 @@ from mloda_plugins.compute_framework.base_implementations.python_dict.python_dic
 from mloda_plugins.compute_framework.base_implementations.python_dict.python_dict_type_semantics import (
     column_semantics,
 )
+from tests.helpers.time_zones import MyZone
 
 SEMANTICS_ENTRY_POINTS = [
     pytest.param(PythonDictMergeEngine()._column_semantics, id="merge_engine"),
@@ -116,17 +117,6 @@ class TestPythonDictIso8601StringColumns:
         assert sem.is_tz_aware is True
 
 
-class _Unnameable(tzinfo):
-    def utcoffset(self, dt: datetime | None) -> timedelta | None:
-        return None
-
-    def dst(self, dt: datetime | None) -> timedelta | None:
-        return None
-
-    def tzname(self, dt: datetime | None) -> str | None:
-        return None
-
-
 class TestPythonDictZone:
     """tz is the zone of the first non-null aware value."""
 
@@ -146,7 +136,10 @@ class TestPythonDictZone:
     def test_naive_has_no_tz(self) -> None:
         assert column_semantics({"ts": [datetime(2021, 1, 1)]}, "ts").tz is None
 
-    def test_unnameable_tzinfo_raises_naming_column(self) -> None:
+    @pytest.mark.parametrize("entry_point", SEMANTICS_ENTRY_POINTS)
+    def test_unnameable_tzinfo_raises_naming_column(
+        self, entry_point: Callable[[dict[str, list[Any]], str], ColumnSemantics]
+    ) -> None:
         with pytest.raises(TimeValueError) as error:
-            column_semantics({"ts": [datetime(2021, 1, 1, tzinfo=_Unnameable())]}, "ts")
-        assert "ts" in str(error.value)
+            entry_point({"ts": [datetime(2021, 1, 1, tzinfo=MyZone())]}, "ts")
+        assert "in column 'ts'" in str(error.value)

@@ -287,7 +287,7 @@ class TestSqliteTemporalFilters:
     @pytest.mark.parametrize("bad", [5, "yesterday", "20250601"], ids=["int", "non_iso_text", "basic_form_text"])
     @pytest.mark.parametrize(
         "filter_type",
-        [FilterType.MIN, FilterType.RANGE, FilterType.EQUAL, FilterType.CATEGORICAL_INCLUSION],
+        [FilterType.MIN, FilterType.MAX, FilterType.RANGE, FilterType.EQUAL, FilterType.CATEGORICAL_INCLUSION],
     )
     def test_non_instant_bound_on_temporal_column_raises(
         self, connection: sqlite3.Connection, filter_type: FilterType, bad: Any, column: str
@@ -299,6 +299,7 @@ class TestSqliteTemporalFilters:
             rel = SqliteRelation.from_arrow(connection, pa.table({"id": [1, 2], "t": days}))
         parameters: dict[FilterType, dict[str, Any]] = {
             FilterType.MIN: {"value": bad},
+            FilterType.MAX: {"value": bad},
             FilterType.RANGE: {"min": bad, "max": _utc(6, 1, 9)},
             FilterType.EQUAL: {"value": bad},
             FilterType.CATEGORICAL_INCLUSION: {"values": [_utc(6, 1, 9), bad]},

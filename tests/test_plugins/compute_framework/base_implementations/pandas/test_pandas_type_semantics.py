@@ -4,13 +4,13 @@ Covers naive/aware datetime, numeric and string columns, ArrowDtype-backed colum
 and timezone reporting through ``ColumnSemantics``.
 """
 
-import pytest
+import logging
 from typing import Any
 
-from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnSemantics
-from mloda_plugins.compute_framework.base_implementations.pandas.pandas_type_semantics import column_semantics
+import pytest
 
-import logging
+from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnSemantics, TimeValueError
+from mloda_plugins.compute_framework.base_implementations.pandas.pandas_type_semantics import column_semantics
 
 logger = logging.getLogger(__name__)
 
@@ -105,6 +105,14 @@ class TestPandasColumnSemanticsZone:
         sem = column_semantics(df, "ts")
         assert sem.is_tz_aware is True
         assert sem.tz == expected
+
+    def test_unnameable_tz_raises_naming_column(self) -> None:
+        from tests.helpers.time_zones import MyZone
+
+        df = pd.DataFrame({"ts": pd.to_datetime(["2021-01-01 12:00:00"]).tz_localize("UTC").tz_convert(MyZone())})
+        with pytest.raises(TimeValueError) as error:
+            column_semantics(df, "ts")
+        assert "in column 'ts'" in str(error.value)
 
     def test_naive_column_has_no_tz(self) -> None:
         df = pd.DataFrame({"ts": pd.to_datetime(["2021-01-01 12:00:00"])})

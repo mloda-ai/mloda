@@ -232,6 +232,12 @@ class _OddTz(tzinfo):
         return "odd-zone"
 
 
+def _dateutil_tzoffset(seconds: int) -> tzinfo:
+    tz = pytest.importorskip("dateutil.tz")
+    result: tzinfo = tz.tzoffset(None, seconds)
+    return result
+
+
 class TestZoneName:
     """zone_name spells a tzinfo as an IANA key, UTC, a fixed offset or its str."""
 
@@ -251,6 +257,7 @@ class TestZoneName:
             (ZoneInfo("Etc/GMT+5"), "-05:00"),
             ("Etc/GMT-2", "+02:00"),
             ("+0530", "+05:30"),
+            ("-0530", "-05:30"),
             ("+00:00", "UTC"),
             ("Etc/UTC", "UTC"),
             ("America/New_York", "America/New_York"),
@@ -285,10 +292,11 @@ class TestZoneName:
         [
             (lambda: timezone(-timedelta(hours=5, minutes=30, seconds=30)), "-05:30"),
             (lambda: _OddTz(), "odd-zone"),
+            (lambda: _dateutil_tzoffset(3601), "tzoffset"),
             (lambda: keyless_ny(), "ZoneInfo"),
             (lambda: "Mars/Base", "Mars/Base"),
         ],
-        ids=["sub_minute", "odd_tz", "keyless_zoneinfo", "unknown_text"],
+        ids=["sub_minute", "dateutil_sub_minute", "odd_tz", "keyless_zoneinfo", "unknown_text"],
     )
     def test_unnameable_raises(self, make: Callable[[], tzinfo | str], name: str) -> None:
         from mloda.core.abstract_plugins.components.contract.comparison_contract import TimeValueError, zone_name

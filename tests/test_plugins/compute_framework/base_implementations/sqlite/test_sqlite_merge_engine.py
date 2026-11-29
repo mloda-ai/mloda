@@ -595,6 +595,8 @@ class TestSqliteTemporalEquiJoin:
 _ZONE_PLUS2 = pa.timestamp("us", tz="+02:00")
 _ZONE_UTC = pa.timestamp("us", tz="UTC")
 _ZONE_BERLIN = pa.timestamp("us", tz="Europe/Berlin")
+_NAIVE_S = datetime.datetime(2025, 6, 1, 8)
+_NAIVE_R = datetime.datetime(2025, 6, 3, 8)
 
 
 def _zone_rel(connection: sqlite3.Connection, typ: pa.DataType, values: list[Any]) -> SqliteRelation:
@@ -655,11 +657,11 @@ class TestSqliteCrossZoneUnion:
         assert arrow.num_rows == 0
 
     @pytest.mark.parametrize(
-        ("left_type", "right_type", "expected_type", "rows"),
+        ("left_type", "left_values", "right_type", "right_values", "expected_type", "rows"),
         [
-            (pa.timestamp("us"), _ZONE_UTC, pa.string(), None),
-            (_ZONE_UTC, pa.timestamp("us"), pa.string(), None),
-            (_ZONE_UTC, _ZONE_UTC, _ZONE_UTC, 2),
+            (pa.timestamp("us"), [_NAIVE_S], _ZONE_UTC, [_S, _R], pa.string(), None),
+            (_ZONE_UTC, [_S], pa.timestamp("us"), [_NAIVE_S, _NAIVE_R], pa.string(), None),
+            (_ZONE_UTC, [_S], _ZONE_UTC, [_S, _R], _ZONE_UTC, 2),
         ],
         ids=["naive_left", "naive_right", "same_zone"],
     )
@@ -667,20 +669,32 @@ class TestSqliteCrossZoneUnion:
         self,
         connection: sqlite3.Connection,
         left_type: pa.DataType,
+        left_values: list[datetime.datetime],
         right_type: pa.DataType,
+        right_values: list[datetime.datetime],
         expected_type: pa.DataType,
         rows: int | None,
     ) -> None:
-        other = datetime.datetime(2025, 6, 2, 8, tzinfo=datetime.UTC)
-        naive = {None: _S.replace(tzinfo=None)}
-        left = _zone_rel(connection, left_type, [naive.get(getattr(left_type, "tz", None), _S)])
-        right_first = naive.get(getattr(right_type, "tz", None), _S)
-        right = _zone_rel(connection, right_type, [right_first, other.replace(tzinfo=right_first.tzinfo)])
+        left = _zone_rel(connection, left_type, left_values)
+        right = _zone_rel(connection, right_type, right_values)
         index = Index(("t",))
         result = SqliteMergeEngine(connection).merge_union(left, right, index, index)
         assert dict(zip(result.columns, result.types, strict=True)) == {"t": expected_type}
         if rows is not None:
             assert result.to_arrow_table().num_rows == rows
+
+    @pytest.mark.parametrize("method", ["merge_union", "merge_append"])
+    def test_cross_zone_with_different_units_stays_string_without_precision_loss(
+        self, connection: sqlite3.Connection, method: str
+    ) -> None:
+        fine = datetime.datetime(2025, 6, 1, 8, 0, 0, 123456, tzinfo=datetime.UTC)
+        left = _zone_rel(connection, pa.timestamp("s", tz="+02:00"), [_S])
+        right = _zone_rel(connection, _ZONE_UTC, [fine])
+        index = Index(("t",))
+        result = getattr(SqliteMergeEngine(connection), method)(left, right, index, index)
+        assert dict(zip(result.columns, result.types, strict=True)) == {"t": pa.string()}
+        values = result.to_arrow_table().column("t").to_pylist()
+        assert any(".123456" in v for v in values)
 
     def test_one_sided_columns_are_null_on_the_other_side(self, connection: sqlite3.Connection) -> None:
         only_utc = datetime.datetime(2025, 6, 3, 8, tzinfo=datetime.UTC)

@@ -71,7 +71,7 @@ Other cross-backend caveats:
     by-keys/time columns, `pandas` keeps both with `_x`/`_y` suffixes, whereas `pyarrow` and the
     SQL/`polars`/`python_dict` backends keep the left column and drop the right one. Rename
     conflicting columns upstream if you need both.
--   **`sqlite` date/timestamp columns** match by instant (UTC offsets and DST respected). A numeric
+-   **`sqlite` date/timestamp columns** (time column and `by` keys) match by instant (UTC offsets and DST respected). A numeric
     `tolerance` on them raises; pass a `timedelta`. Naive timestamps and dates are read as UTC (a date is
     midnight); string columns coerced with `coerce_time_columns` keep a numeric tolerance in days.
 -   **Time-column dtype.** As-of time columns must be ordered (datetime, numeric, or timedelta). A

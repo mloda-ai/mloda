@@ -88,6 +88,7 @@ class SqliteMergeEngine(SqlBaseMergeEngine):
             and left.tz is not None
             and right.tz is not None
             and left.tz != right.tz
+            and left.unit == right.unit
         )
 
     @staticmethod

@@ -81,6 +81,8 @@ def _spark_type(dtype: Any) -> Any:
         return pa.string()
     if hasattr(pa, "binary_view") and dtype == pa.binary_view():
         return pa.binary()
+    if pa.types.is_duration(dtype) and dtype.unit != "us":
+        return pa.duration("us")
     if pa.types.is_map(dtype):
         key, item = _spark_type(dtype.key_type), _spark_type(dtype.item_type)
         if key is dtype.key_type and item is dtype.item_type:
@@ -104,18 +106,40 @@ def _spark_type(dtype: Any) -> Any:
     return dtype
 
 
+def _has_wide_decimal(dtype: Any) -> bool:
+    """True if a decimal with precision above 38 sits at any depth of dtype."""
+    if pa.types.is_decimal(dtype):
+        return bool(dtype.precision > 38)
+    if pa.types.is_list(dtype) or pa.types.is_large_list(dtype) or pa.types.is_fixed_size_list(dtype):
+        return _has_wide_decimal(dtype.value_type)
+    if pa.types.is_struct(dtype):
+        return any(_has_wide_decimal(f.type) for f in dtype)
+    if pa.types.is_map(dtype):
+        return _has_wide_decimal(dtype.key_type) or _has_wide_decimal(dtype.item_type)
+    return False
+
+
 def spark_table(table: Any) -> Any:
     """Reject nested zones and cast types Spark cannot take at any depth; needs no JVM."""
-    import pyarrow.compute as pc
-
     reject_nested_zones(table.schema)
-    for index, field in enumerate(table.schema):
-        if pa.types.is_uint64(field.type) and (pc.max(table.column(index)).as_py() or 0) > 2**63 - 1:
-            raise ValueError(f"Column {field.name!r} has ints beyond int64; use float or str.")
+    for field in table.schema:
+        if _has_wide_decimal(field.type):
+            raise ValueError(f"Column {field.name!r} has a decimal with precision beyond 38; use float or str.")
     target = pa.schema([f.with_type(_spark_type(f.type)) for f in table.schema], metadata=table.schema.metadata)
     if target.equals(table.schema, check_metadata=True):
         return table
-    return table.cast(target)
+    columns = []
+    for index, field in enumerate(target):
+        column = table.column(index)
+        if not field.type.equals(column.type):
+            try:
+                column = column.cast(field.type)
+            except pa.ArrowInvalid as error:
+                raise ValueError(
+                    f"Column {field.name!r} cannot be cast to {field.type} for Spark: {error}; use float or str."
+                ) from error
+        columns.append(column)
+    return pa.Table.from_arrays(columns, schema=target)
 
 
 def _arrays_without_void(dtype: Any, under_array: bool = False) -> Any:
@@ -141,9 +165,18 @@ def _arrays_without_void(dtype: Any, under_array: bool = False) -> Any:
 
 def spark_schema(schema: Any) -> Any:
     """Spark schema of an Arrow schema; void inside arrays becomes string."""
-    from pyspark.sql.pandas.types import from_arrow_schema
+    from pyspark.errors import PySparkTypeError
+    from pyspark.sql.pandas.types import from_arrow_type
+    from pyspark.sql.types import StructField, StructType
 
-    return _arrays_without_void(from_arrow_schema(schema, prefer_timestamp_ntz=True))
+    fields = []
+    for f in schema:
+        try:
+            spark_type = from_arrow_type(f.type, prefer_timestamp_ntz=True)
+        except PySparkTypeError as error:
+            raise ValueError(f"Column {f.name!r}: Spark cannot take Arrow type {f.type}") from error
+        fields.append(StructField(f.name, spark_type, nullable=f.nullable))
+    return _arrays_without_void(StructType(fields))
 
 
 class SparkPyArrowTransformer(BaseTransformer):

@@ -347,13 +347,30 @@ class TestArrowBuild:
             pytest.param([1, "x"], (pa.ArrowInvalid, pa.ArrowTypeError), id="int_and_str"),
             pytest.param([{1: "a"}], pa.ArrowTypeError, id="non_str_dict_key"),
             pytest.param([2**63], OverflowError, id="int_past_int64"),
+            pytest.param(np.array([1, "x"], dtype=object), pa.ArrowInvalid, id="np_object_array"),
+            pytest.param(pd.Series([1, "x"]), pa.ArrowInvalid, id="pandas_series"),
         ],
     )
-    def test_table_names_the_column_of_a_failed_build(self, values: list[Any], cause: tuple[type, ...]) -> None:
+    def test_table_names_the_column_of_a_failed_build(self, values: Any, cause: tuple[type, ...]) -> None:
         with pytest.raises(ValueError) as err:
             _builders().arrow_table({"n": values})
         assert "Column 'n': " in str(err.value)
         assert isinstance(err.value.__cause__, cause)
+
+    @pytest.mark.parametrize(
+        "columns",
+        [
+            pytest.param({"a": [1, 2, 3], "b": [1, 2]}, id="lists"),
+            pytest.param({"a": [1, 2, 3], "b": np.array([1, 2])}, id="numpy_column"),
+        ],
+    )
+    def test_table_names_the_ragged_column_and_both_lengths(self, columns: dict[str, Any]) -> None:
+        with pytest.raises(ValueError) as err:
+            _builders().arrow_table(columns)
+        message = str(err.value)
+        assert "'b'" in message
+        assert "3" in message
+        assert "2" in message
 
     def test_table_leaves_zone_errors_unprefixed(self) -> None:
         with pytest.raises(ValueError) as err:
@@ -366,6 +383,18 @@ class TestArrowBuild:
         column = pa.array([1, 2], type=pa.int8())
         table = _builders().arrow_table({"a": column})
         assert table.schema.field("a").type == pa.int8()
+
+    def test_table_builds_non_list_columns_like_pa_table(self) -> None:
+        table = _builders().arrow_table(
+            {
+                "np": np.array([1, 2]),
+                "pd": pd.Series([1.0, np.nan]),
+                "chunked": pa.chunked_array([[1], [2]]),
+            }
+        )
+        assert table.schema.field("np").type == pa.int64()
+        assert table.column("pd").null_count == 1
+        assert table.column("chunked").num_chunks == 2
 
 
 class TestArrowBuildUnchanged:

@@ -22,7 +22,7 @@ ensure proper resource management across all test methods.
 """
 
 import pytest
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -378,6 +378,7 @@ class TestSparkPyArrowTransformer:
                 "i64": pa.array([2**40, None], pa.int64()),
                 "dec": pa.array([Decimal("1.25"), None], pa.decimal128(10, 2)),
                 "u32": pa.array([2**32 - 1, None], pa.uint32()),
+                "dur": pa.array([timedelta(seconds=90), None], pa.duration("s")),
             }
         )
         frame = SparkPyArrowTransformer.transform_other_fw_to_fw(source, framework_connection_object=spark_session)
@@ -392,6 +393,7 @@ class TestSparkPyArrowTransformer:
             "i64": "bigint",
             "dec": "decimal(10,2)",
             "u32": "bigint",
+            "dur": "interval day to second",
         }
         row = frame.collect()[0].asDict(recursive=True)
         assert row["naive"] == wall
@@ -399,6 +401,7 @@ class TestSparkPyArrowTransformer:
         assert row["map"] == {"k": 1}
         assert row["dec"] == Decimal("1.25")
         assert (row["i32"], row["i64"], row["u32"]) == (1, 2**40, 2**32 - 1)
+        assert row["dur"] == timedelta(seconds=90)
 
     def test_with_time_zones_records_zones_in_field_metadata(self, spark_session: Any) -> None:
         from mloda_plugins.compute_framework.base_implementations.spark import spark_type_semantics as sem
@@ -441,9 +444,16 @@ _AWARE = datetime(2023, 3, 12, 6, 30, tzinfo=ZoneInfo("America/New_York"))
         pytest.param([[_AWARE]], ["nested"], id="aware_in_list"),
         pytest.param([{"a": _AWARE}], ["nested"], id="aware_in_struct_cell"),
         pytest.param([np.uint64(2**63)], ["int64"], id="numpy_uint_past_int64"),
+        pytest.param([[np.uint64(2**63)]], ["int64"], id="nested_uint_past_int64"),
+        pytest.param([{"a": np.uint64(2**63)}], ["int64"], id="struct_uint_past_int64"),
+        pytest.param([np.timedelta64(1001, "ns")], ["duration"], id="duration_sub_microsecond"),
+        pytest.param(pa.array([Decimal("1.25")], pa.decimal256(40, 2)), ["decimal"], id="decimal256_past_38"),
+        pytest.param(
+            pa.array([[Decimal("1.25")]], pa.list_(pa.decimal256(40, 2))), ["decimal"], id="list_decimal256_past_38"
+        ),
     ],
 )
-def test_spark_table_rejects_columns_naming_column_jvm_free(values: list[Any], words: list[str]) -> None:
+def test_spark_table_rejects_columns_naming_column_jvm_free(values: Any, words: list[str]) -> None:
     from mloda_plugins.compute_framework.base_implementations.pyarrow.arrow_build import arrow_table
     from mloda_plugins.compute_framework.base_implementations.spark.spark_pyarrow_transformer import spark_table
 
@@ -481,6 +491,25 @@ def test_spark_schema_maps_arrow_map_types_jvm_free() -> None:
     assert schema["top"].dataType.simpleString() == "map<string,void>"
 
 
+@pytest.mark.parametrize(
+    "arrow_type",
+    [
+        pytest.param(pa.time32("s"), id="time32"),
+        pytest.param(pa.list_(pa.time32("s")), id="list_time32"),
+        pytest.param(pa.list_view(pa.int64()), id="list_view"),
+        pytest.param(pa.large_list_view(pa.int64()), id="large_list_view"),
+        pytest.param(pa.uuid(), id="extension"),
+        pytest.param(pa.month_day_nano_interval(), id="month_day_nano_interval"),
+    ],
+)
+def test_spark_schema_rejects_types_spark_cannot_take_naming_column_jvm_free(arrow_type: pa.DataType) -> None:
+    pytest.importorskip("pyspark.sql.types")
+    from mloda_plugins.compute_framework.base_implementations.spark.spark_pyarrow_transformer import spark_schema
+
+    with pytest.raises(ValueError, match="'n'"):
+        spark_schema(pa.schema([("ok", pa.int64()), ("n", arrow_type)]))
+
+
 @pytest.mark.parametrize("rows", [1, 0], ids=["rows", "zero_rows"])
 def test_transform_other_fw_to_fw_rejects_nested_zones_jvm_free(rows: int) -> None:
     values = [[datetime(2021, 1, 1, 1, 30)]][:rows]
@@ -507,6 +536,10 @@ def test_transform_other_fw_to_fw_rejects_nested_zones_jvm_free(rows: int) -> No
         "map_uint8",
         "list_date64",
         "binary_view",
+        "duration_s",
+        "duration_ns_whole_us",
+        "list_duration_ms",
+        "duration_ns_all_null",
     ],
 )
 def test_spark_table_casts_types_spark_cannot_take_jvm_free(kind: str) -> None:
@@ -533,6 +566,13 @@ def test_spark_table_casts_types_spark_cannot_take_jvm_free(kind: str) -> None:
         ),
         "list_date64": (pa.array([[date(2023, 3, 12)], None], pa.list_(pa.date64())), pa.list_(pa.date32())),
     }
+    cases["duration_s"] = (pa.array([1, None], pa.duration("s")), pa.duration("us"))
+    cases["duration_ns_whole_us"] = (pa.array([2000, None], pa.duration("ns")), pa.duration("us"))
+    cases["list_duration_ms"] = (
+        pa.array([[1, None], None], pa.list_(pa.duration("ms"))),
+        pa.list_(pa.duration("us")),
+    )
+    cases["duration_ns_all_null"] = (pa.array([None, None], pa.duration("ns")), pa.duration("us"))
     if kind == "string_view":
         if not hasattr(pa, "string_view"):
             pytest.skip("pyarrow has no string_view")
@@ -545,3 +585,16 @@ def test_spark_table_casts_types_spark_cannot_take_jvm_free(kind: str) -> None:
     result = spark_table(pa.table({"n": source}))
     assert result.schema.field("n").type == expected
     assert result.column("n").to_pylist() == source.to_pylist()
+
+
+def test_spark_table_cast_keeps_field_and_schema_metadata_jvm_free() -> None:
+    from mloda_plugins.compute_framework.base_implementations.spark.spark_pyarrow_transformer import spark_table
+
+    field = pa.field("n", pa.uint32(), nullable=False, metadata={b"k": b"v"})
+    table = pa.table({"n": pa.array([1, 2], pa.uint32())}).cast(pa.schema([field], metadata={b"s": b"t"}))
+    result = spark_table(table)
+    out = result.schema.field("n")
+    assert out.type == pa.int64()
+    assert out.nullable is False
+    assert out.metadata == {b"k": b"v"}
+    assert result.schema.metadata == {b"s": b"t"}

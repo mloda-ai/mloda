@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnSemantics, TimeValueError
+from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnSemantics
 from mloda_plugins.compute_framework.base_implementations.python_dict.python_dict_merge_engine import (
     PythonDictMergeEngine,
 )
@@ -137,9 +137,9 @@ class TestPythonDictZone:
         assert column_semantics({"ts": [datetime(2021, 1, 1)]}, "ts").tz is None
 
     @pytest.mark.parametrize("entry_point", SEMANTICS_ENTRY_POINTS)
-    def test_unnameable_tzinfo_raises_naming_column(
+    def test_unnameable_tzinfo_is_aware_with_unknown_zone(
         self, entry_point: Callable[[dict[str, list[Any]], str], ColumnSemantics]
     ) -> None:
-        with pytest.raises(TimeValueError) as error:
-            entry_point({"ts": [datetime(2021, 1, 1, tzinfo=MyZone())]}, "ts")
-        assert "in column 'ts'" in str(error.value)
+        sem = entry_point({"ts": [datetime(2021, 1, 1, tzinfo=MyZone())]}, "ts")
+        assert sem.is_tz_aware is True
+        assert sem.tz is None

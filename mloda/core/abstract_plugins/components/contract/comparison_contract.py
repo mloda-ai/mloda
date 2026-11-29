@@ -64,6 +64,8 @@ def _text_zone_name(text: str) -> str | None:
     match = _OFFSET_TEXT.fullmatch(text)
     if match:
         sign, hours, mins = match.groups()
+        if int(hours) > 23 or int(mins) > 59:
+            return None
         total = int(hours) * 60 + int(mins)
         return _offset_name(timedelta(minutes=-total if sign == "-" else total))
     if text not in _known_zones():
@@ -72,8 +74,13 @@ def _text_zone_name(text: str) -> str | None:
     return text if offset is None else _offset_name(offset)
 
 
+def _overrides(tz: tzinfo, method: str) -> bool:
+    return getattr(type(tz), method) is not getattr(tzinfo, method)
+
+
 def unnameable_zone(tz: object, where: str, name: str | None = None) -> TimeValueError:
-    label = tz.tzname(datetime(2000, 1, 1)) if isinstance(tz, tzinfo) else None
+    """TimeValueError for a zone without a canonical name; ``name`` is the rejected candidate, if any."""
+    label = tz.tzname(datetime(2000, 1, 1)) if isinstance(tz, tzinfo) and _overrides(tz, "tzname") else None
     extras = [text for text in (str(tz), label, name) if text and text != repr(tz)]
     detail = f"{tz!r} ({', '.join(extras)})" if extras else f"{tz!r}"
     return TimeValueError(
@@ -81,25 +88,30 @@ def unnameable_zone(tz: object, where: str, name: str | None = None) -> TimeValu
     )
 
 
+def zone_name_or_none(tz: tzinfo | str) -> str | None:
+    """Canonical zone name, or None when the zone cannot be named."""
+    if isinstance(tz, str):
+        return _text_zone_name(tz)
+    if isinstance(tz, timezone):
+        return _offset_name(tz.utcoffset(None))
+    fixed = getattr(tz, "_offset", None)
+    key = getattr(tz, "key", None) or getattr(tz, "zone", None)
+    filename = getattr(tz, "_filename", None)
+    if isinstance(fixed, timedelta) and _overrides(tz, "utcoffset") and tz.utcoffset(None) == fixed:
+        return _offset_name(fixed)
+    if isinstance(key, str):
+        return _text_zone_name(key)
+    if isinstance(filename, str):
+        return _text_zone_name(filename.rpartition("zoneinfo/")[2])
+    if _overrides(tz, "utcoffset") and _overrides(tz, "tzname"):
+        if tz.utcoffset(None) == timedelta(0) and tz.tzname(None) == "UTC":
+            return "UTC"
+    return None
+
+
 def zone_name(tz: tzinfo | str, where: str = "") -> str:
     """Canonical zone name: "UTC", a whole-minute fixed offset as +HH:MM, or an IANA key; else raises."""
-    name = None
-    if isinstance(tz, str):
-        name = _text_zone_name(tz)
-    elif isinstance(tz, timezone):
-        name = _offset_name(tz.utcoffset(None))
-    else:
-        fixed = getattr(tz, "_offset", None)
-        key = getattr(tz, "key", None) or getattr(tz, "zone", None)
-        filename = getattr(tz, "_filename", None)
-        if isinstance(fixed, timedelta):
-            name = _offset_name(fixed)
-        elif isinstance(key, str):
-            name = _text_zone_name(key)
-        elif isinstance(filename, str):
-            name = _text_zone_name(filename.rpartition("zoneinfo/")[2])
-        elif tz.utcoffset(None) == timedelta(0) and tz.tzname(None) == "UTC":
-            name = "UTC"
+    name = zone_name_or_none(tz)
     if name is None:
         raise unnameable_zone(tz, where)
     return name

@@ -213,6 +213,7 @@ class TestSqliteTemporalFilters:
         [
             (FilterType.MIN, {"value": _utc(6, 1, 9)}, [3, 4]),
             (FilterType.MIN, {"value": "2025-06-01T09:00:00+00:00"}, [3, 4]),
+            (FilterType.MIN, {"value": "20250601T090000+0000"}, [3, 4]),
             (FilterType.MAX, {"value": _utc(6, 1, 9)}, [1, 2, 4]),
             (FilterType.MAX, {"max": _utc(6, 1, 9), "max_exclusive": True}, [1, 2]),
             (FilterType.RANGE, {"min": _utc(6, 1, 8, 30), "max": _utc(6, 1, 9, 30), "max_exclusive": False}, [3, 4]),
@@ -223,6 +224,7 @@ class TestSqliteTemporalFilters:
         ids=[
             "min",
             "min_iso_text",
+            "min_basic_form_text",
             "max_value",
             "max_exclusive",
             "range_inclusive",
@@ -284,7 +286,7 @@ class TestSqliteTemporalFilters:
         assert cursor.fetchall() == [(2,), (3,)]
 
     @pytest.mark.parametrize("column", ["timestamp", "date"])
-    @pytest.mark.parametrize("bad", [5, "yesterday", "20250601"], ids=["int", "non_iso_text", "basic_form_text"])
+    @pytest.mark.parametrize("bad", [5, "yesterday"], ids=["int", "non_iso_text"])
     @pytest.mark.parametrize(
         "filter_type",
         [FilterType.MIN, FilterType.MAX, FilterType.RANGE, FilterType.EQUAL, FilterType.CATEGORICAL_INCLUSION],

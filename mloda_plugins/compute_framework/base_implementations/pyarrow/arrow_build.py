@@ -30,7 +30,7 @@ except ImportError:
 
 def _zone_name(tz: tzinfo, values: list[datetime], where: str) -> str:
     name = zone_name(tz, where)
-    resolved = UTC if name == "UTC" else ZoneInfo(name) if "/" in name else _fixed_zone(name)
+    resolved = UTC if name == "UTC" else _fixed_zone(name) if name[0] in "+-" else ZoneInfo(name)
     if any(v.astimezone(resolved).utcoffset() != v.utcoffset() for v in values if v.tzinfo == tz):
         raise unnameable_zone(tz, where, name)
     return name

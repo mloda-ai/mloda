@@ -18,6 +18,7 @@ import numpy as np
 import pandas as pd
 import pyarrow as pa
 import pytest
+from dateutil import tz as dateutil_tz
 
 from mloda.core.abstract_plugins.components.contract.comparison_contract import TimeValueError
 from mloda.core.abstract_plugins.components.parallelization_modes import ParallelizationMode
@@ -515,6 +516,13 @@ class TestArrowBuildUnchanged:
             ],
             "+02:00",
             id="offset_and_etc_gmt_are_one_zone",
+        ),
+        pytest.param([datetime(2023, 3, 11, 12, 0, tzinfo=ZoneInfo("CET"))], "CET", id="zoneinfo_cet"),
+        pytest.param([datetime(2023, 3, 11, 12, 0, tzinfo=ZoneInfo("EST5EDT"))], "EST5EDT", id="zoneinfo_est5edt"),
+        pytest.param(
+            [datetime(2023, 3, 11, 12, 0, tzinfo=dateutil_tz.tzoffset("CET", 3600))],
+            "+01:00",
+            id="dateutil_tzoffset_named_cet",
         ),
     ],
 )

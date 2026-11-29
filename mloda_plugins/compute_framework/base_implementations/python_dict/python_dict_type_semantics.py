@@ -7,7 +7,7 @@ the first non-null value. The native representation is columnar: column name to 
 from datetime import date, datetime, timedelta
 from typing import Any
 
-from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnSemantics, zone_name
+from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnSemantics, zone_name_or_none
 from mloda.core.abstract_plugins.components.contract.value_inspection import iso8601_string_semantics
 
 
@@ -32,15 +32,18 @@ def column_semantics(data: dict[str, list[Any]], column: str) -> ColumnSemantics
 
     is_temporal = False
     tz: str | None = None
+    aware = False
 
     if isinstance(value, datetime):
         is_temporal = True
-        tz = zone_name(value.tzinfo, f" in column {column!r}") if value.tzinfo is not None else None
+        aware = value.tzinfo is not None
+        tz = zone_name_or_none(value.tzinfo) if value.tzinfo is not None else None
     elif isinstance(value, date):
         is_temporal = True
 
     return ColumnSemantics(
         is_ordered=is_ordered,
         is_temporal=is_temporal,
+        is_tz_aware=aware,
         tz=tz,
     )

@@ -1,3 +1,6 @@
+from datetime import date, datetime
+from decimal import Decimal
+
 from decimal import Decimal
 
 import pytest
@@ -64,7 +67,14 @@ class TestQuoteValue:
             quote_value(Decimal("Infinity"))
 
     def test_string(self) -> None:
-        assert quote_value("hello") == "'hello'"
+     assert quote_value("hello") == "'hello'"
+
+    def test_date(self) -> None:
+    assert quote_value(date(2025, 6, 2)) == "'2025-06-02'"
+
+    def test_datetime(self) -> None:
+    assert quote_value(datetime(2025, 6, 2, 14, 30, 0)) == "'2025-06-02T14:30:00'"
+
 
     def test_string_with_single_quote(self) -> None:
         assert quote_value("it's") == "'it''s'"

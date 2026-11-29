@@ -92,6 +92,10 @@ class TestSparkFrameworkAvailability:
         """Test that is_available() returns False when pyspark import fails."""
         assert_unavailable_when_import_blocked(SparkFramework, ["pyspark.sql"])
 
+    def test_is_available_when_pyarrow_not_installed(self) -> None:
+        """Data only enters the framework through Arrow, so a missing pyarrow makes it unavailable."""
+        assert_unavailable_when_import_blocked(SparkFramework, ["pyarrow"])
+
 
 class TestSparkInstallation:
     @pytest.mark.skipif(
@@ -274,6 +278,12 @@ class TestSparkFrameworkComputeFramework:
             "null_lists": ([[None, None], [None], []], "array<string>"),
             "gap_structs": ([[{"a": None}], [{"a": None}], []], "array<struct<a:string>>"),
             "empty_dicts": ([{}, {}, {}], "struct<>"),
+            "np_bools": ([np.bool_(True), np.bool_(False), None], "boolean"),
+            "none": ([None, None, None], "void"),
+            "gap_key": (
+                [{"a": 1, "b": None}, {"a": 2, "b": None}, {"a": 3, "b": None}],
+                "struct<a:bigint,b:void>",
+            ),
         }
         expected: dict[str, list[Any]] = {
             "ints": [[1, 2], [], [3]],
@@ -292,6 +302,9 @@ class TestSparkFrameworkComputeFramework:
             "null_lists": [[None, None], [None], []],
             "gap_structs": [[{"a": None}], [{"a": None}], []],
             "empty_dicts": [{}, {}, {}],
+            "np_bools": [True, False, None],
+            "none": [None, None, None],
+            "gap_key": [{"a": 1, "b": None}, {"a": 2, "b": None}, {"a": 3, "b": None}],
         }
         data = {name: cells for name, (cells, _) in columns.items()}
         with SparkAdapter() as adapter:
@@ -490,6 +503,7 @@ class TestSparkFrameworkComputeFramework:
             framework.set_framework_connection_object(adapter.connection)
             base = adapter.from_arrow(pa.table({"id": pa.array([], pa.int64())}))
             frame = framework._append_columns(base, {"extra": []})
+            assert frame is not None
             assert frame.count() == 0
             assert frame.columns == ["id", "extra"]
 
@@ -913,24 +927,6 @@ def test_dict_column_spark_types_jvm_free(values: list[Any], expected: str, zone
     table = spark_table(arrow_table({"n": values}))
     assert spark_schema(table.schema)["n"].dataType.simpleString() == expected
     assert getattr(table.schema.field("n").type, "tz", None) == zone
-
-
-def test_spark_schema_maps_arrow_map_types_jvm_free() -> None:
-    _spark_types()
-    import pyarrow as pa
-
-    from mloda_plugins.compute_framework.base_implementations.spark.spark_pyarrow_transformer import spark_schema
-
-    schema = spark_schema(
-        pa.schema(
-            [
-                ("m", pa.list_(pa.map_(pa.string(), pa.null()))),
-                ("top", pa.map_(pa.string(), pa.null())),
-            ]
-        )
-    )
-    assert schema["m"].dataType.simpleString() == "array<map<string,string>>"
-    assert schema["top"].dataType.simpleString() == "map<string,void>"
 
 
 def test_transform_dict_names_the_mixed_column_without_a_session_jvm_free() -> None:

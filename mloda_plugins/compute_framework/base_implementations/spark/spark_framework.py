@@ -85,8 +85,9 @@ class SparkFramework(ComputeFramework):
 
     @staticmethod
     def is_available() -> bool:
-        """Check if PySpark is installed and available."""
+        """pyspark and pyarrow (dict builds and the transformer need it) must both be installed."""
         try:
+            import pyarrow  # noqa: F401
             from pyspark.sql import SparkSession  # noqa: F401
 
             return True

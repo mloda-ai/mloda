@@ -65,16 +65,13 @@ def reject_nested_zones(schema: Any) -> None:
             raise ValueError(nested_zone_message(field.name))
 
 
-def _spark_cast_type(field: Any) -> Any:
-    """The Arrow type Spark takes in place of the field's type, None if it takes the type as is."""
-    dtype = field.type
+def _spark_type(dtype: Any) -> Any:
+    """The Arrow type Spark takes in place of dtype at any depth; dtype itself if nothing changes."""
     if pa.types.is_uint8(dtype):
         return pa.int16()
     if pa.types.is_uint16(dtype):
         return pa.int32()
-    if pa.types.is_uint32(dtype):
-        return pa.int64()
-    if pa.types.is_uint64(dtype):
+    if pa.types.is_uint32(dtype) or pa.types.is_uint64(dtype):
         return pa.int64()
     if pa.types.is_float16(dtype):
         return pa.float32()
@@ -82,23 +79,43 @@ def _spark_cast_type(field: Any) -> Any:
         return pa.date32()
     if hasattr(pa, "string_view") and dtype == pa.string_view():
         return pa.string()
-    return None
+    if hasattr(pa, "binary_view") and dtype == pa.binary_view():
+        return pa.binary()
+    if pa.types.is_map(dtype):
+        key, item = _spark_type(dtype.key_type), _spark_type(dtype.item_type)
+        if key is dtype.key_type and item is dtype.item_type:
+            return dtype
+        return pa.map_(key, pa.field(dtype.item_field.name, item, dtype.item_field.nullable), dtype.keys_sorted)
+    if pa.types.is_list(dtype) or pa.types.is_large_list(dtype) or pa.types.is_fixed_size_list(dtype):
+        value = _spark_type(dtype.value_type)
+        if value is dtype.value_type:
+            return dtype
+        field = dtype.value_field.with_type(value)
+        if pa.types.is_list(dtype):
+            return pa.list_(field)
+        if pa.types.is_large_list(dtype):
+            return pa.large_list(field)
+        return pa.list_(field, dtype.list_size)
+    if pa.types.is_struct(dtype):
+        fields = [f.with_type(_spark_type(f.type)) for f in dtype]
+        if all(new.type is old.type for new, old in zip(fields, dtype)):
+            return dtype
+        return pa.struct(fields)
+    return dtype
 
 
 def spark_table(table: Any) -> Any:
-    """Reject nested zones and cast top-level types Spark cannot take; needs no JVM."""
+    """Reject nested zones and cast types Spark cannot take at any depth; needs no JVM."""
     import pyarrow.compute as pc
 
     reject_nested_zones(table.schema)
     for index, field in enumerate(table.schema):
-        target = _spark_cast_type(field)
-        if target is None:
-            continue
-        column = table.column(index)
-        if pa.types.is_uint64(field.type) and (pc.max(column).as_py() or 0) > 2**63 - 1:
+        if pa.types.is_uint64(field.type) and (pc.max(table.column(index)).as_py() or 0) > 2**63 - 1:
             raise ValueError(f"Column {field.name!r} has ints beyond int64; use float or str.")
-        table = table.set_column(index, field.name, column.cast(target))
-    return table
+    target = pa.schema([f.with_type(_spark_type(f.type)) for f in table.schema], metadata=table.schema.metadata)
+    if target.equals(table.schema, check_metadata=True):
+        return table
+    return table.cast(target)
 
 
 def _arrays_without_void(dtype: Any, under_array: bool = False) -> Any:
@@ -123,7 +140,7 @@ def _arrays_without_void(dtype: Any, under_array: bool = False) -> Any:
 
 
 def spark_schema(schema: Any) -> Any:
-    """Spark schema of an Arrow schema; void inside arrays becomes string, as Arrow casts of list<null> corrupt data."""
+    """Spark schema of an Arrow schema; void inside arrays becomes string."""
     from pyspark.sql.pandas.types import from_arrow_schema
 
     return _arrays_without_void(from_arrow_schema(schema, prefer_timestamp_ntz=True))

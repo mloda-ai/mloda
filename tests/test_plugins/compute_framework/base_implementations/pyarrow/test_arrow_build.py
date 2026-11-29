@@ -352,10 +352,12 @@ class TestArrowBuild:
         assert "Column 'n': " in str(err.value)
         assert isinstance(err.value.__cause__, cause)
 
-    def test_table_does_not_prefix_a_zone_error_twice(self) -> None:
+    def test_table_leaves_zone_errors_unprefixed(self) -> None:
         with pytest.raises(ValueError) as err:
             _builders().arrow_table({"n": [datetime(2023, 3, 12, 6, 30), NOON_NY]})
         assert str(err.value).count("Column 'n': ") == 0
+        assert "naive" in str(err.value)
+        assert "aware" in str(err.value)
 
     def test_table_passes_arrow_columns_through(self) -> None:
         column = pa.array([1, 2], type=pa.int8())

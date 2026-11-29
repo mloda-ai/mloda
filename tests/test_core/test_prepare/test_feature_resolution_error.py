@@ -1,13 +1,8 @@
-"""Failing tests for the typed resolution exception ``FeatureResolutionError`` (issue #809).
+"""Tests for the typed resolution exception ``FeatureResolutionError``.
 
-The raising seam in ``IdentifyFeatureGroupClass.__init__`` raises a bare ``ValueError`` when a feature
-cannot be resolved. This suite pins its replacement: ``FeatureResolutionError(ValueError)``, defined in
-``mloda.core.prepare.identify_feature_group`` beside the evaluation seam. It carries ``feature_name: str``
-and ``result: EvaluationResult``, keeps the rendered message text unchanged (the message still comes from
-``render_resolution_failure``), and is re-exported from ``mloda.user`` and ``mloda.steward``.
-
-All fixture names carry an ``_809`` suffix: test feature groups become global subclasses and the suite
-runs in parallel, so a shared name would leak into another module's candidate universe.
+Covers the fields it carries (feature name, ``EvaluationResult``, refusals, resolving path),
+the unchanged rendered message, end-to-end propagation from ``run_all``, pickle/deepcopy
+transport (which drops refusals), and its re-exports from ``mloda.user`` and ``mloda.steward``.
 """
 
 import copy

@@ -1,16 +1,8 @@
-"""Failing tests for the ISO-8601 value-inspection helper (epic #518, follow-up).
+"""Tests for ISO-8601 value inspection in the contract module.
 
-Defines the not-yet-implemented ``iso8601_string_semantics`` helper in
-``mloda.core.abstract_plugins.components.contract.value_inspection``. On
-dynamically typed backends (e.g. sqlite storing datetimes as ISO TEXT), a
-column may look like plain strings under schema-only introspection. This
-helper inspects a bounded sample of the actual values and, when they are all
-parseable ISO-8601 date/datetime strings, returns temporal semantics with the
-correct timezone awareness. Otherwise it returns ``None`` so the caller keeps
-its existing schema-based semantics.
-
-Expected to fail at import time (ModuleNotFoundError) until Green creates the
-module.
+``iso8601_string_semantics`` classifies a bounded sample of strings as temporal
+``ColumnSemantics`` with the right timezone awareness (or ``None`` for empty,
+non-ISO or mixed samples); ``is_iso8601_string`` probes a single value.
 """
 
 from typing import Any

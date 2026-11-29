@@ -1,9 +1,7 @@
-"""Failing tests for the pandas column-semantics introspector (epic #518, Phase 1).
+"""Tests for the pandas ``column_semantics`` introspector.
 
-These tests define the behaviour of the not-yet-implemented module-level function
-``column_semantics(df, column)`` living in
-``mloda_plugins.compute_framework.base_implementations.pandas.pandas_type_semantics``.
-They are expected to fail at import time (ModuleNotFoundError) until Green implements it.
+Covers naive/aware datetime, numeric and string columns, ArrowDtype-backed columns,
+and timezone reporting through ``ColumnSemantics``.
 """
 
 import pytest
@@ -67,12 +65,7 @@ class TestPandasColumnSemantics:
 
 @pytest.mark.skipif(pd is None or pa is None, reason="Pandas or PyArrow is not installed. Skipping this test.")
 class TestPandasArrowDtypeColumnSemantics:
-    """ArrowDtype-backed columns must be introspected via the pyarrow type (Fix 2).
-
-    The pandas reader currently relies on ``isinstance(dtype, pd.DatetimeTZDtype)``,
-    which is False for ``pd.ArrowDtype``. So a tz-aware Arrow timestamp is wrongly
-    reported as naive. These tests pin the correct expectations.
-    """
+    """ArrowDtype columns are introspected via their pyarrow type."""
 
     def test_arrow_timestamp_aware(self) -> None:
         df = pd.DataFrame({"ts": pd.array([0, 1], dtype=pd.ArrowDtype(pa.timestamp("us", tz="UTC")))})

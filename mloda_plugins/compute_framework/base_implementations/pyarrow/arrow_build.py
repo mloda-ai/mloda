@@ -157,6 +157,10 @@ def _with_zone(dtype: pa.DataType, zones: dict[tuple[str, ...], str], path: tupl
         return pa.large_list(_with_zone(dtype.value_type, zones, path))
     if pa.types.is_struct(dtype):
         return pa.struct([pa.field(f.name, _with_zone(f.type, zones, (*path, f.name))) for f in dtype])
+    if pa.types.is_map(dtype):
+        key = _with_zone(dtype.key_type, zones, (*path, "key"))
+        item = _with_zone(dtype.item_type, zones, (*path, "value"))
+        return pa.map_(key, item, keys_sorted=dtype.keys_sorted)
     return dtype
 
 

@@ -785,8 +785,6 @@ class TestEntryPointsKeepNonUtcInstants:
         table = _arrow_of(build({"t": values}))
         got = table.column("t").to_pylist()
         assert _utc_nested(got) == _utc_nested(want)
-        if "duckdb" in build.__name__:
-            return
         field_type = table.schema.field("t").type
         while not pa.types.is_struct(field_type):
             field_type = field_type.value_type

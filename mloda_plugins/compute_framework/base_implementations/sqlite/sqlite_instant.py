@@ -42,6 +42,12 @@ def _in_zone(value: str | None, zone: str) -> str | None:
 
 
 def register_instant_function(conn: sqlite3.Connection) -> None:
+    """Re-registering fails while a statement is active, and ``pragma_function_list`` needs SQLite 3.30."""
+    if (
+        sqlite3.sqlite_version_info >= (3, 30, 0)
+        and conn.execute("SELECT 1 FROM pragma_function_list WHERE name = ?", (INSTANT_FN,)).fetchone() is not None
+    ):
+        return
     conn.create_function(INSTANT_FN, 1, _instant_us, deterministic=True)
     conn.create_function(IN_ZONE_FN, 2, _in_zone, deterministic=True)
 

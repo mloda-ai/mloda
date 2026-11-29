@@ -265,6 +265,15 @@ class TestSqliteTemporalFilters:
         cat = SingleFilter(Feature("t"), FilterType.CATEGORICAL_INCLUSION, {"values": [_utc(6, 1, 9), None]})
         assert _ids(_apply(rel, cat)) == [1, 2]
 
+    def test_rebuild_with_active_cursor_does_not_reregister(self, connection: sqlite3.Connection) -> None:
+        rel = self._berlin(connection)
+        f = SingleFilter(Feature("t"), FilterType.EQUAL, {"value": _utc(6, 1, 9)})
+        _apply(rel, f)
+        cursor = connection.execute("VALUES (1), (2), (3)")
+        cursor.fetchone()
+        assert _ids(_apply(rel, f)) == [4]
+        assert cursor.fetchall() == [(2,), (3,)]
+
     def test_int_bound_on_timestamp_column_raises(self, connection: sqlite3.Connection) -> None:
         rel = self._berlin(connection)
         f = SingleFilter(Feature("t"), FilterType.MIN, {"value": 5})

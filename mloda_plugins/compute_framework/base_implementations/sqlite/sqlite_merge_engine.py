@@ -234,9 +234,6 @@ class SqliteMergeEngine(SqlBaseMergeEngine):
             f"LEFT JOIN {right_src} AS R ON {on_clause}"
             f") WHERE {rn} = 1"
         )
-        left_types = dict(zip(left_data.columns, left_data._affinity_types()))
-        right_types = dict(zip(right_data.columns, right_data._affinity_types()))
-        fallback = [left_types[c] for c in left_cols] + [right_types[c] for c in right_extra]
         types = SqliteRelation._types_for_join_projection(
             left_cols,
             left_data._types_for_current_columns(),
@@ -244,6 +241,11 @@ class SqliteMergeEngine(SqlBaseMergeEngine):
             right_data._types_for_current_columns(),
             set(left_cols) & set(right_cols),
         )
+        fallback = None
+        if types is None:
+            left_types = dict(zip(left_data.columns, left_data._affinity_types()))
+            right_types = dict(zip(right_data.columns, right_data._affinity_types()))
+            fallback = [left_types[c] for c in left_cols] + [right_types[c] for c in right_extra]
         return self._execute_sql(sql, types=types, fallback_types=fallback)
 
     def validate_asof_time_columns(
@@ -295,7 +297,10 @@ class SqliteMergeEngine(SqlBaseMergeEngine):
             f"julianday({quote_ident(c)}) AS {quote_ident(c)}" if c == column else quote_ident(c) for c in data.columns
         )
         types = [pa.float64() if c == column else t for c, t in zip(data.columns, data.types)]
-        return self._execute_sql(f"SELECT {projection} FROM {table_ref}", types=types)  # nosec
+        sql = f"SELECT {projection} FROM {table_ref}"  # nosec
+        if data.type_hints is not None:
+            return self._execute_sql(sql, types=types)
+        return self._execute_sql(sql, fallback_types=types)
 
     def _execute_sql(
         self,

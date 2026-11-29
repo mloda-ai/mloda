@@ -59,8 +59,7 @@ def quote_value(value: Any) -> str:
             raise ValueError(f"Cannot convert non-finite Decimal to SQL: {value!r}")
         return format(value, "f")
     if isinstance(value, date):
-        # ISO 8601 literal for date and datetime; engines auto-cast it against a
-        # temporal column; isoformat() emits no quotes.
+        # ISO 8601 literal, auto-cast against a temporal column; isoformat() emits no quotes to escape.
         return f"'{value.isoformat()}'"
     if isinstance(value, str):
         escaped = value.replace("'", "''")

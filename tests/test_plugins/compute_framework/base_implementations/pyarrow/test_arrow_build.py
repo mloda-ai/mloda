@@ -338,6 +338,27 @@ class TestArrowBuild:
         assert _utc(table.column("t").to_pylist()) == _utc([NOON_NY, LATER_NY])
         assert table.column("n").to_pylist() == [1, 2]
 
+    @pytest.mark.parametrize(
+        ("values", "cause"),
+        [
+            pytest.param([1, "x"], (pa.ArrowInvalid, pa.ArrowTypeError), id="int_and_str"),
+            pytest.param([{1: "a"}], pa.ArrowTypeError, id="non_str_dict_key"),
+            pytest.param([2**63], OverflowError, id="int_past_int64"),
+        ],
+    )
+    def test_table_names_the_column_of_a_failed_build(self, values: list[Any], cause: tuple[type, ...]) -> None:
+        with pytest.raises(ValueError) as err:
+            _builders().arrow_table({"n": values})
+        assert "Column 'n': " in str(err.value)
+        assert isinstance(err.value.__cause__, cause)
+
+    def test_table_leaves_zone_errors_unprefixed(self) -> None:
+        with pytest.raises(ValueError) as err:
+            _builders().arrow_table({"n": [datetime(2023, 3, 12, 6, 30), NOON_NY]})
+        assert str(err.value).count("Column 'n': ") == 0
+        assert "naive" in str(err.value)
+        assert "aware" in str(err.value)
+
     def test_table_passes_arrow_columns_through(self) -> None:
         column = pa.array([1, 2], type=pa.int8())
         table = _builders().arrow_table({"a": column})

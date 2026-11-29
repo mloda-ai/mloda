@@ -65,6 +65,87 @@ def reject_nested_zones(schema: Any) -> None:
             raise ValueError(nested_zone_message(field.name))
 
 
+def _spark_type(dtype: Any) -> Any:
+    """The Arrow type Spark takes in place of dtype at any depth; dtype itself if nothing changes."""
+    if pa.types.is_uint8(dtype):
+        return pa.int16()
+    if pa.types.is_uint16(dtype):
+        return pa.int32()
+    if pa.types.is_uint32(dtype) or pa.types.is_uint64(dtype):
+        return pa.int64()
+    if pa.types.is_float16(dtype):
+        return pa.float32()
+    if pa.types.is_date64(dtype):
+        return pa.date32()
+    if hasattr(pa, "string_view") and dtype == pa.string_view():
+        return pa.string()
+    if hasattr(pa, "binary_view") and dtype == pa.binary_view():
+        return pa.binary()
+    if pa.types.is_map(dtype):
+        key, item = _spark_type(dtype.key_type), _spark_type(dtype.item_type)
+        if key is dtype.key_type and item is dtype.item_type:
+            return dtype
+        return pa.map_(key, pa.field(dtype.item_field.name, item, dtype.item_field.nullable), dtype.keys_sorted)
+    if pa.types.is_list(dtype) or pa.types.is_large_list(dtype) or pa.types.is_fixed_size_list(dtype):
+        value = _spark_type(dtype.value_type)
+        if value is dtype.value_type:
+            return dtype
+        field = dtype.value_field.with_type(value)
+        if pa.types.is_list(dtype):
+            return pa.list_(field)
+        if pa.types.is_large_list(dtype):
+            return pa.large_list(field)
+        return pa.list_(field, dtype.list_size)
+    if pa.types.is_struct(dtype):
+        fields = [f.with_type(_spark_type(f.type)) for f in dtype]
+        if all(new.type is old.type for new, old in zip(fields, dtype)):
+            return dtype
+        return pa.struct(fields)
+    return dtype
+
+
+def spark_table(table: Any) -> Any:
+    """Reject nested zones and cast types Spark cannot take at any depth; needs no JVM."""
+    import pyarrow.compute as pc
+
+    reject_nested_zones(table.schema)
+    for index, field in enumerate(table.schema):
+        if pa.types.is_uint64(field.type) and (pc.max(table.column(index)).as_py() or 0) > 2**63 - 1:
+            raise ValueError(f"Column {field.name!r} has ints beyond int64; use float or str.")
+    target = pa.schema([f.with_type(_spark_type(f.type)) for f in table.schema], metadata=table.schema.metadata)
+    if target.equals(table.schema, check_metadata=True):
+        return table
+    return table.cast(target)
+
+
+def _arrays_without_void(dtype: Any, under_array: bool = False) -> Any:
+    """The Spark type with NullType inside arrays replaced by string."""
+    from pyspark.sql.types import ArrayType, MapType, NullType, StringType, StructField, StructType
+
+    if isinstance(dtype, NullType):
+        return StringType() if under_array else dtype
+    if isinstance(dtype, ArrayType):
+        return ArrayType(_arrays_without_void(dtype.elementType, True), dtype.containsNull)
+    if isinstance(dtype, StructType):
+        return StructType(
+            [StructField(f.name, _arrays_without_void(f.dataType, under_array), f.nullable, f.metadata) for f in dtype]
+        )
+    if isinstance(dtype, MapType):
+        return MapType(
+            _arrays_without_void(dtype.keyType, under_array),
+            _arrays_without_void(dtype.valueType, under_array),
+            dtype.valueContainsNull,
+        )
+    return dtype
+
+
+def spark_schema(schema: Any) -> Any:
+    """Spark schema of an Arrow schema; void inside arrays becomes string."""
+    from pyspark.sql.pandas.types import from_arrow_schema
+
+    return _arrays_without_void(from_arrow_schema(schema, prefer_timestamp_ntz=True))
+
+
 class SparkPyArrowTransformer(BaseTransformer):
     """
     Transformer for converting between Spark DataFrame and PyArrow Table.
@@ -113,45 +194,18 @@ class SparkPyArrowTransformer(BaseTransformer):
 
     @classmethod
     def transform_other_fw_to_fw(cls, data: Any, framework_connection_object: Any | None = None) -> Any:
-        """
-        Transform a PyArrow Table to a Spark DataFrame.
-
-        This method uses SparkSession's createDataFrame method with direct
-        PyArrow Table support for efficient conversion.
-        """
-        reject_nested_zones(data.schema)
+        """Transform a PyArrow Table to a Spark DataFrame, using a schema derived from the Arrow schema."""
+        table = spark_table(data)
         if DataFrame is None or SparkSession is None:
             raise ImportError("PySpark is not installed. To be able to use this framework, please install pyspark.")
 
-        # Get SparkSession from framework connection object or active session
         if framework_connection_object is not None:
             if not isinstance(framework_connection_object, SparkSession):
                 raise ValueError(f"Expected a SparkSession object, got {type(framework_connection_object)}")
             spark = framework_connection_object
         else:
-            # Try to get active SparkSession
             spark = SparkSession.getActiveSession()
             if spark is None:
                 raise ValueError("No active SparkSession found and no framework connection object provided.")
 
-        # Create Spark DataFrame directly from PyArrow Table
-        # Convert PyArrow Table to list of dictionaries
-        pydict = data.to_pydict()
-
-        # Convert columnar format to row format
-        num_rows = data.num_rows
-        if num_rows == 0:
-            # Handle empty table
-            from pyspark.sql.pandas.types import from_arrow_schema
-
-            return with_time_zones(spark.createDataFrame([], schema=from_arrow_schema(data.schema)), data.schema)
-
-        # Convert from columnar to row-based format
-        rows = []
-        for i in range(num_rows):
-            row = {}
-            for column_name in data.column_names:
-                row[column_name] = pydict[column_name][i]
-            rows.append(row)
-
-        return with_time_zones(spark.createDataFrame(rows), data.schema)
+        return with_time_zones(spark.createDataFrame(table, schema=spark_schema(table.schema)), table.schema)

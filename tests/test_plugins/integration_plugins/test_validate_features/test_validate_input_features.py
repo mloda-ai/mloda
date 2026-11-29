@@ -1,9 +1,13 @@
 import logging
 import time
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
+import pandas as pd
+import pyarrow as pa
 import pytest
 from pandera import Check, Column
+from pandera import pandas as pandas_api
 
 from mloda.provider import FeatureGroup
 from mloda.user import Feature
@@ -25,6 +29,15 @@ from tests.helpers.lost_input_feature_groups import (
 from tests.test_plugins.integration_plugins.test_validate_features.example_validator import ExamplePanderaValidator
 
 logger = logging.getLogger(__name__)
+
+
+def test_pandera_validation_leaves_non_utc_instants_of_plain_pa_array_intact() -> None:
+    """A real pandera validation must not make pa.array store wall time as UTC."""
+    pandas_api.DataFrameSchema({"a": Column(int)}).validate(pd.DataFrame({"a": [1]}))
+
+    d = datetime(2025, 6, 1, 10, 0, tzinfo=timezone(timedelta(hours=2)))
+    stored = pa.array([d], pa.timestamp("us", tz="+02:00")).cast(pa.int64()).to_pylist()
+    assert stored == [int(d.timestamp() * 1_000_000)]
 
 
 class BaseValidateInputFeaturesBase(DataCreatorFeatureGroup):

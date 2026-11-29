@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime
 from typing import Any
 
 import pytest
@@ -433,6 +434,27 @@ class SqlRelationWindowSuite(RelationSuite, suite_base=True):
         """order_by must be keyword-only to match the sibling window() API."""
         with pytest.raises(TypeError):
             sample_relation.with_row_number("rn", (), ("age",))
+
+    @pytest.mark.parametrize("mode", ["order", "row_number", "window_desc"])
+    def test_order_follows_instant_on_dst_fall_back_column(
+        self, adapter: FrameworkAdapter, connection: Any, relation_class: Any, mode: str
+    ) -> None:
+        """Across the Berlin DST fall-back, text order differs from instant order."""
+        pa = require("pyarrow", "building Arrow tables")
+        utc = datetime.UTC
+        instants = [datetime.datetime(2025, 10, 26, h, m, tzinfo=utc) for h, m in ((0, 30), (1, 10), (1, 30))]
+        table = pa.table(
+            {"id": pa.array([1, 2, 3], pa.int64()), "t": pa.array(instants, pa.timestamp("us", tz="Europe/Berlin"))}
+        )
+        rel = relation_class.from_arrow(connection, table)
+        if mode == "order":
+            assert self.column_values(adapter, rel.order("t"), "id") == [1, 2, 3]
+        elif mode == "row_number":
+            numbered = rel.with_row_number("rn", order_by=("t",)).order("id")
+            assert self.column_values(adapter, numbered, "rn") == [1, 2, 3]
+        else:
+            windowed = rel.window("ROW_NUMBER()", "rn", order_by=(OrderBy("t", descending=True),)).order("id")
+            assert self.column_values(adapter, windowed, "rn") == [3, 2, 1]
 
     def test_with_row_number_raises_when_alias_already_exists(self, sample_relation: Any) -> None:
         """with_row_number must reject an alias colliding with an existing column."""

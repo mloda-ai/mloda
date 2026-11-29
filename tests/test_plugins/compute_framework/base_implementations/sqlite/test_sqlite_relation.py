@@ -16,7 +16,13 @@ from mloda.user import DataType, Index
 from tests.helpers.time_zones import bad_zone_values
 from mloda_plugins.compute_framework.base_implementations.sqlite.sqlite_merge_engine import SqliteMergeEngine
 from mloda_plugins.compute_framework.base_implementations.sql.sql_utils import quote_ident
-from mloda_plugins.compute_framework.base_implementations.sql.sql_window import OrderBy
+from mloda_plugins.compute_framework.base_implementations.sql.sql_window import (
+    CurrentRow,
+    OrderBy,
+    Preceding,
+    Unbounded,
+    WindowFrame,
+)
 from mloda_plugins.compute_framework.base_implementations.sqlite.sqlite_affinity import sqlite_affinity_class
 from mloda_plugins.compute_framework.base_implementations.sqlite.sqlite_relation import (
     _PROBE_ROWS,
@@ -373,7 +379,10 @@ class TestSqliteRelation(SqlRelationWindowSuite):
         assert dict(zip(built.columns, built.types, strict=True))[column] == expected
 
     def test_chained_projections_and_windows_do_not_scan_while_building(self, connection: sqlite3.Connection) -> None:
-        source = SqliteRelation.from_arrow(connection, pa.table({"value": pa.array([], pa.int64())}))
+        source = SqliteRelation.from_arrow(
+            connection,
+            pa.table({"value": pa.array([], pa.int64()), "ts": pa.array([], pa.timestamp("us", tz="Europe/Berlin"))}),
+        )
         statements: list[str] = []
         connection.set_trace_callback(statements.append)
 
@@ -382,6 +391,8 @@ class TestSqliteRelation(SqlRelationWindowSuite):
             .select(_raw_sql="*, doubled * 2 AS quad")
             .with_row_number("rn", order_by=[OrderBy("value")])
             .order("value")
+            .order("ts")
+            .window("ROW_NUMBER()", "by_ts", order_by=[OrderBy("ts")])
         )
 
         assert not [s for s in statements if s.startswith("SELECT *") and "LIMIT 0" not in s]
@@ -408,6 +419,91 @@ class TestSqliteRelation(SqlRelationWindowSuite):
         connection.execute(f"INSERT INTO {quote_ident(rel.table_name)} VALUES ('not a date')")  # nosec
         with pytest.raises(ValueError, match="when_ts"):
             rel.to_arrow_table()
+
+    def test_order_by_invalid_timestamp_text_raises_operational_error(self, connection: sqlite3.Connection) -> None:
+        rel = SqliteRelation.from_arrow(connection, pa.table({"when_ts": pa.array([], pa.timestamp("us"))}))
+        connection.execute(f"INSERT INTO {quote_ident(rel.table_name)} VALUES ('not a date')")  # nosec
+        ordered = rel.order("when_ts")
+        with pytest.raises(sqlite3.OperationalError):
+            ordered.to_arrow_table()
+
+    def test_partition_and_rank_group_equal_instants_with_different_offsets(
+        self, connection: sqlite3.Connection
+    ) -> None:
+        rel = self._berlin_rows(
+            connection,
+            [(1, "2025-10-26T02:30:00+02:00"), (2, "2025-10-26T01:30:00+01:00"), (3, "2025-10-26T02:10:00+01:00")],
+        )
+        result = (
+            rel.window("COUNT(*)", "n", partition_by=("t",))
+            .window("RANK()", "rk", order_by=("t",))
+            .order("id")
+            .to_arrow_table()
+        )
+        assert result.column("n").to_pylist() == [2, 2, 1]
+        assert result.column("rk").to_pylist() == [1, 1, 3]
+
+    @pytest.mark.parametrize(
+        "order_by, expected",
+        [
+            (OrderBy("t", descending=True, nulls="last"), [3, 2, 1, 4]),
+            (OrderBy("t", nulls="first"), [2, 3, 4, 1]),
+        ],
+    )
+    def test_window_null_placement_with_instant_key(
+        self, connection: sqlite3.Connection, order_by: OrderBy, expected: list[int]
+    ) -> None:
+        rel = self._berlin_rows(
+            connection,
+            [
+                (1, "2025-10-26T02:30:00+02:00"),
+                (2, "2025-10-26T02:10:00+01:00"),
+                (3, "2025-10-26T02:30:00+01:00"),
+                (4, None),
+            ],
+        )
+        result = rel.window("ROW_NUMBER()", "rn", order_by=(order_by,)).order("id").to_arrow_table()
+        assert result.column("rn").to_pylist() == expected
+
+    @pytest.mark.parametrize(
+        "arrow_type, value",
+        [
+            (pa.timestamp("us", tz="Europe/Berlin"), datetime.datetime(2025, 10, 26, tzinfo=datetime.UTC)),
+            (pa.date32(), datetime.date(2025, 10, 26)),
+        ],
+        ids=["timestamp", "date32"],
+    )
+    @pytest.mark.parametrize(
+        "frame, rejected",
+        [
+            (WindowFrame("range", Preceding(1), CurrentRow()), True),
+            (WindowFrame("range", Unbounded(), CurrentRow()), False),
+            (WindowFrame("rows", Preceding(1), CurrentRow()), False),
+        ],
+        ids=["range_offset", "range_unbounded", "rows_offset"],
+    )
+    def test_window_frame_offset_on_temporal_key(
+        self,
+        connection: sqlite3.Connection,
+        arrow_type: pa.DataType,
+        value: Any,
+        frame: WindowFrame,
+        rejected: bool,
+    ) -> None:
+        rel = SqliteRelation.from_arrow(connection, pa.table({"when_ts": pa.array([value] * 3, arrow_type)}))
+        if rejected:
+            with pytest.raises(ValueError, match="when_ts"):
+                rel.window("COUNT(*)", "n", order_by=("when_ts",), frame=frame)
+        else:
+            result = rel.window("COUNT(*)", "n", order_by=("when_ts",), frame=frame).to_arrow_table()
+            assert sorted(result.column("n").to_pylist()) == sorted({"range": [3, 3, 3], "rows": [1, 2, 2]}[frame.kind])
+
+    @staticmethod
+    def _berlin_rows(connection: sqlite3.Connection, rows: list[tuple[int, str | None]]) -> SqliteRelation:
+        table = pa.table({"id": pa.array([], pa.int64()), "t": pa.array([], pa.timestamp("us", tz="Europe/Berlin"))})
+        rel = SqliteRelation.from_arrow(connection, table)
+        connection.executemany(f"INSERT INTO {quote_ident(rel.table_name)} VALUES (?, ?)", rows)  # nosec
+        return rel
 
     def test_utf8_bytes_in_text_column_decode(self, connection: sqlite3.Connection) -> None:
         rel = SqliteRelation.from_arrow(connection, pa.table({"txt": pa.array(["x"], pa.string())}))

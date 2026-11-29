@@ -36,7 +36,7 @@ class SqlBaseRelation(ABC):
     - ``_project_raw``: materialize ``SELECT {projection} FROM <self>`` as a new
       relation of the same type (the projection is a trusted SQL fragment).
     - ``_select_ordered``: ``SELECT <columns> FROM <self> ORDER BY <order_column>`` by column name.
-    Subclasses MAY override the version-guard hooks (no-ops by default).
+    Subclasses MAY override the version-guard hooks (no-ops by default) and ``_sort_key``.
     """
 
     _PSEUDO_COLUMNS: ClassVar[frozenset[str]] = frozenset()
@@ -66,6 +66,10 @@ class SqlBaseRelation(ABC):
         """Return a helper-column name free of every current column and ``also_taken`` (ASCII case-insensitive)."""
         return pick_helper_column_name(taken=set(self.columns) | set(also_taken))
 
+    def _sort_key(self, column: str) -> str:
+        """Hook: SQL rendering a column as its partition/sort key. Quoted name by default."""
+        return quote_ident(column)
+
     def _assert_window_supported(self) -> None:
         """Hook: raise if the backend cannot run window functions. No-op by default."""
 
@@ -91,7 +95,7 @@ class SqlBaseRelation(ABC):
         self._require_columns(*partition_by, *(o if isinstance(o, str) else o.column for o in order_by))
         self._assert_window_supported()
         self._assert_nulls_supported(order_by)
-        over_sql = render_over_clause(partition_by, order_by, None)
+        over_sql = render_over_clause(partition_by, order_by, None, self._sort_key)
         return self._window_in_input_order(
             "ROW_NUMBER()", alias, over_sql, (*partition_by, *self._order_names(order_by))
         )
@@ -121,7 +125,7 @@ class SqlBaseRelation(ABC):
         self._assert_window_supported()
         self._assert_nulls_supported(order_by)
         validate_window(order_by, frame)
-        over_sql = render_over_clause(partition_by, order_by, frame)
+        over_sql = render_over_clause(partition_by, order_by, frame, self._sort_key)
         return self._window_in_input_order(func, alias, over_sql, (*partition_by, *self._order_names(order_by)))
 
     @staticmethod

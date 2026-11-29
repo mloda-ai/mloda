@@ -103,7 +103,7 @@ jobs:
         # Same tox pin as release.yaml; see the note there before bumping.
         uv tool install tox==4.64.1 --with tox-uv==1.36.0 --with uv==0.13.8
     - name: Run lint
-      run: tox -e lint
+      run: tox -e lint -x testenv:lint.base_python=python${{ matrix.python-version }}
       timeout-minutes: 6
 
   notebooks:

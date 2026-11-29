@@ -60,7 +60,7 @@ Support per backend (`yes`: works; `raises`: `ValueError`):
 | python_dict | yes | yes | yes |
 | pyarrow | raises | raises | raises |
 | duckdb | raises | raises | yes |
-| sqlite | raises | raises | yes |
+| sqlite | raises | date/timestamp columns only | yes |
 | spark | raises | raises | yes |
 
 `tolerance` accepts `float | int | timedelta`; where `timedelta` raises, give a numeric tolerance (e.g. epoch seconds matching the time column). `pyarrow` (Acero `Table.join_asof`) and the SQL/Spark backends express only a directional match. `pyarrow` also needs an integer tolerance (`5.0` is accepted, `5.5` is not). These errors come from the merge engine at run time, not at `Link.asof(...)` construction.
@@ -71,6 +71,9 @@ Other cross-backend caveats:
     by-keys/time columns, `pandas` keeps both with `_x`/`_y` suffixes, whereas `pyarrow` and the
     SQL/`polars`/`python_dict` backends keep the left column and drop the right one. Rename
     conflicting columns upstream if you need both.
+-   **`sqlite` date/timestamp columns** match by instant (UTC offsets and DST respected). A numeric
+    `tolerance` on them raises; pass a `timedelta`. Naive timestamps and dates are read as UTC (a date is
+    midnight); string columns coerced with `coerce_time_columns` keep a numeric tolerance in days.
 -   **Time-column dtype.** As-of time columns must be ordered (datetime, numeric, or timedelta). A
     non-ordered column (e.g. ISO-date strings / object dtype) raises a clear `ValueError` naming the
     column; cast it to a real datetime or numeric before joining. This is enforced uniformly across

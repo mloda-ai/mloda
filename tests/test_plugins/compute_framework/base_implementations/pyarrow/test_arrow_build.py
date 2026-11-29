@@ -550,6 +550,8 @@ def test_aware_zone_rejects_mixed_zones(values: list[Any], zones: list[str]) -> 
 
 @pytest.fixture
 def new_york_local(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    if not hasattr(time, "tzset"):
+        pytest.skip("Setting the local timezone requires time.tzset")
     monkeypatch.setenv("TZ", "America/New_York")
     time.tzset()
     yield

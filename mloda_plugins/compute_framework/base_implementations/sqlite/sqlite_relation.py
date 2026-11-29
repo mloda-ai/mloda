@@ -73,29 +73,11 @@ def _is_datetime64(value: Any) -> bool:
     return type(value).__name__ == "datetime64"
 
 
-def _datetime64_iso(value: Any) -> str:
-    """ISO text for a NumPy datetime64, at microsecond precision like a datetime cell."""
-    return value.astype("datetime64[us]").item().isoformat()
-
-
-def _has_sub_microsecond_digits(value: Any) -> bool:
-    if isinstance(value, datetime.datetime):
-        return bool(getattr(value, "nanosecond", 0))
-    if _is_datetime64(value) and not is_gap(value):
-        try:
-            return bool(value.astype("datetime64[us]").astype(value.dtype) != value)
-        except (AttributeError, TypeError, ValueError):
-            return False
-    return False
-
-
 def _bind_value(v: Any) -> Any:
-    """None for a gap; datetime and NumPy datetime64 values bind as ISO text, as the sqlite adapter writes."""
+    """None for a gap; datetime subclasses (pd.Timestamp) bind as the isoformat text the sqlite adapter writes."""
     if is_gap(v):
         return None
-    if isinstance(v, datetime.datetime):
-        return datetime.datetime.isoformat(v)
-    return _datetime64_iso(v) if _is_datetime64(v) else v
+    return datetime.datetime.isoformat(v) if isinstance(v, datetime.datetime) else v
 
 
 def _sub_microsecond_error(column: str) -> ValueError:
@@ -117,10 +99,27 @@ def _assert_arrow_microsecond_precision(arrow_table: pa.Table) -> None:
 
 
 def _assert_dict_microsecond_precision(data: dict[str, list[Any]]) -> None:
-    """Reject datetime/datetime64 values with digits below the microsecond."""
+    """Reject datetime values with a non-zero nanosecond attribute (pd.Timestamp)."""
     for column, values in data.items():
-        if any(_has_sub_microsecond_digits(v) and not is_gap(v) for v in values):
+        if any(isinstance(v, datetime.datetime) and getattr(v, "nanosecond", 0) and not is_gap(v) for v in values):
             raise _sub_microsecond_error(column)
+
+
+def _datetime64_cells_as_datetimes(column: str, values: list[Any]) -> list[Any]:
+    """Convert NumPy datetime64 cells to datetimes; reject sub-microsecond or out-of-range cells."""
+    result: list[Any] = []
+    for value in values:
+        if not _is_datetime64(value) or is_gap(value):
+            result.append(value)
+            continue
+        year = int(value.astype("datetime64[Y]").astype("int64")) + 1970
+        if not 1 <= year <= 9999:
+            raise ValueError(f"Column {column!r} has a datetime64 value outside the supported datetime range")
+        us = value.astype("datetime64[us]")
+        if us.astype(value.dtype) != value:
+            raise _sub_microsecond_error(column)
+        result.append(us.item())
+    return result
 
 
 def _assert_nulls_supported(order_by: Sequence[str | OrderBy]) -> None:
@@ -156,8 +155,8 @@ def _infer_arrow_type_from_values(values: list[Any], column: str | None = None) 
         return pa.string()
     if all(isinstance(value, bool) for value in non_null_values):
         return pa.bool_()
-    if all(isinstance(value, datetime.datetime) or _is_datetime64(value) for value in non_null_values):
-        zone = aware_zone([value for value in non_null_values if isinstance(value, datetime.datetime)], column)
+    if all(isinstance(value, datetime.datetime) for value in non_null_values):
+        zone = aware_zone(non_null_values, column)
         return pa.timestamp("us") if zone is None else pa.timestamp("us", tz=zone)
     if all(isinstance(value, datetime.date) and not isinstance(value, datetime.datetime) for value in non_null_values):
         return pa.date32()
@@ -835,6 +834,7 @@ class SqliteRelation(SqlBaseRelation):
             raise ValueError("Cannot create relation from empty dictionary")
         ensure_distinct_identifiers(cols, "from_dict")
         _assert_dict_microsecond_precision(data)
+        data = {c: _datetime64_cells_as_datetimes(c, data[c]) for c in cols}
 
         types = [_infer_arrow_type_from_values(data[column], column) for column in cols]
         sqlite_types = {column: _infer_sqlite_type_from_values(data[column]) for column in cols}

@@ -213,7 +213,7 @@ def arrow_array(values: Any, type: pa.DataType | None = None, column: str | None
 
 
 def arrow_table(data: Mapping[str, Any]) -> pa.Table:
-    """Build a table, converting list columns through ``arrow_array``; build errors name the column."""
+    """Build a table, converting list columns through ``arrow_array``; build and ragged errors name the column."""
     columns = {}
     for name, col in data.items():
         try:

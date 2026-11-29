@@ -120,7 +120,7 @@ def _has_wide_decimal(dtype: Any) -> bool:
 
 
 def spark_table(table: Any) -> Any:
-    """Reject nested zones and cast types Spark cannot take at any depth; needs no JVM."""
+    """Reject nested zones and wide decimals, cast types Spark cannot take, name failed casts; needs no JVM."""
     reject_nested_zones(table.schema)
     for field in table.schema:
         if _has_wide_decimal(field.type):
@@ -136,7 +136,7 @@ def spark_table(table: Any) -> Any:
                 column = column.cast(field.type)
             except pa.ArrowInvalid as error:
                 raise ValueError(
-                    f"Column {field.name!r} cannot be cast to {field.type} for Spark: {error}; use float or str."
+                    f"Column {field.name!r} cannot be cast to {field.type} for Spark: {error}; store as float or str."
                 ) from error
         columns.append(column)
     return pa.Table.from_arrays(columns, schema=target)
@@ -164,7 +164,7 @@ def _arrays_without_void(dtype: Any, under_array: bool = False) -> Any:
 
 
 def spark_schema(schema: Any) -> Any:
-    """Spark schema of an Arrow schema; void inside arrays becomes string."""
+    """Spark schema of an Arrow schema; void inside arrays becomes string, unsupported types name the column."""
     from pyspark.errors import PySparkTypeError
     from pyspark.sql.pandas.types import from_arrow_type
     from pyspark.sql.types import StructField, StructType

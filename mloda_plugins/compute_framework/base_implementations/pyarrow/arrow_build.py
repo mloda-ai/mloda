@@ -243,7 +243,14 @@ def arrow_array(values: Any, type: pa.DataType | None = None, column: str | None
 
 
 def arrow_table(data: Mapping[str, Any]) -> pa.Table:
-    """Build a table, converting list columns through ``arrow_array``."""
-    return pa.table(
-        {name: arrow_array(col, column=name) if isinstance(col, (list, tuple)) else col for name, col in data.items()}
-    )
+    """Build a table, converting list columns through ``arrow_array``; build errors name the column."""
+    columns = {}
+    for name, col in data.items():
+        if not isinstance(col, (list, tuple)):
+            columns[name] = col
+            continue
+        try:
+            columns[name] = arrow_array(col, column=name)
+        except (pa.ArrowInvalid, pa.ArrowTypeError, OverflowError) as error:
+            raise ValueError(f"Column {name!r}: {error}") from error
+    return pa.table(columns)

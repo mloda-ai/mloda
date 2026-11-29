@@ -258,18 +258,25 @@ class TestSparkFrameworkComputeFramework:
         import pyarrow as pa
 
         columns: dict[str, tuple[list[Any], str]] = {
-            "ints": ([[1, 2], [], [3]], "array<int>"),
+            "ints": ([[1, 2], [], [3]], "array<bigint>"),
             "tuples": ([(1.5, 2.5), (3.5,), None], "array<double>"),
             "wall": ([[_DT], [_DT, _DT], [_DT]], "array<timestamp_ntz>"),
-            "nat": ([[pd.NaT, 1], [2], [3]], "array<int>"),
-            "nested": ([[[1], [2, 3]], [[4]], []], "array<array<int>>"),
-            "cells": ([{"a": 1, "b": "x"}, {"a": 2}, {"a": pd.NaT, "b": "y"}], "struct<a:int,b:string>"),
-            "dicts": ([[{"a": 1}, {"a": 2, "b": 1.5}], [], None], "array<struct<a:int,b:double>>"),
+            "nat": ([[pd.NaT, 1], [2], [3]], "array<bigint>"),
+            "nested": ([[[1], [2, 3]], [[4]], []], "array<array<bigint>>"),
+            "cells": ([{"a": 1, "b": "x"}, {"a": 2}, {"a": pd.NaT, "b": "y"}], "struct<a:bigint,b:string>"),
+            "dicts": ([[{"a": 1}, {"a": 2, "b": 1.5}], [], None], "array<struct<a:bigint,b:double>>"),
             "empty": ([[], [], []], "array<string>"),
             "wide": ([2**40, 1, None], "bigint"),
             "big": ([[2**40], [-(2**40)], [1]], "array<bigint>"),
-            "np_ints": ([np.int64(1), np.int32(2), None], "int"),
+            "np_ints": ([np.int64(1), np.int32(2), None], "bigint"),
             "np_wide": ([np.int64(2**40), np.int32(1), None], "bigint"),
+            "np_floats": ([np.float64(1.5), np.float64(2.5), None], "double"),
+            "np_bools": ([np.bool_(True), np.bool_(False), None], "boolean"),
+            "widen": ([1, 2.5, None], "double"),
+            "null_lists": ([[None, None], [None], []], "array<string>"),
+            "gap_structs": ([[{"a": None}], [{"a": None}], []], "array<struct<a:string>>"),
+            "empty_dicts": ([{}, {}, {}], "struct<>"),
+            "none": ([None, None, None], "void"),
         }
         expected: dict[str, list[Any]] = {
             "ints": [[1, 2], [], [3]],
@@ -284,6 +291,13 @@ class TestSparkFrameworkComputeFramework:
             "big": [[2**40], [-(2**40)], [1]],
             "np_ints": [1, 2, None],
             "np_wide": [2**40, 1, None],
+            "np_floats": [1.5, 2.5, None],
+            "np_bools": [True, False, None],
+            "widen": [1.0, 2.5, None],
+            "null_lists": [[None, None], [None], []],
+            "gap_structs": [[{"a": None}], [{"a": None}], []],
+            "empty_dicts": [{}, {}, {}],
+            "none": [None, None, None],
         }
         data = {name: cells for name, (cells, _) in columns.items()}
         with SparkAdapter() as adapter:
@@ -464,6 +478,16 @@ class TestSparkFrameworkComputeFramework:
         assert result is not None
         assert result.count() == 0
 
+    def test_transform_zero_row_multi_column_dict_keeps_names_and_void_types(self, spark_session: Any) -> None:
+        spark_framework = SparkFramework(mode=ParallelizationMode.SYNC, children_if_root=frozenset())
+        spark_framework.set_framework_connection_object(spark_session)
+
+        result = spark_framework.transform({"a": [], "b": []}, ["a", "b"])
+
+        assert result.columns == ["a", "b"]
+        assert result.count() == 0
+        assert [f.dataType.simpleString() for f in result.schema.fields] == ["void", "void"]
+
     def test_add_column_preserves_existing_user_row_num_column(self, spark_session: Any) -> None:
         """add_column must not clobber a pre-existing user column literally named ``__row_num``.
 
@@ -528,17 +552,6 @@ class TestSparkFrameworkComputeFramework:
         result = spark_framework.transform([10, 20, 30], [feature])
 
         assert {r["other"]: r[feature] for r in result.collect()} == {"a": 10, "b": 20, "c": 30}
-
-    def test_infer_spark_type(self, spark_session: Any) -> None:
-        """Test Spark type inference."""
-        from pyspark.sql.types import BooleanType, IntegerType, DoubleType, StringType
-
-        spark_framework = SparkFramework(mode=ParallelizationMode.SYNC, children_if_root=frozenset())
-
-        assert isinstance(spark_framework._infer_spark_type(True), BooleanType)
-        assert isinstance(spark_framework._infer_spark_type(42), IntegerType)
-        assert isinstance(spark_framework._infer_spark_type(3.14), DoubleType)
-        assert isinstance(spark_framework._infer_spark_type("test"), StringType)
 
 
 class TestSparkDtypeExtractionSuite(DtypeExtractionSuite):
@@ -848,109 +861,81 @@ def test_exact_column_data_type_jvm_free() -> None:
 
 
 _DT = datetime(2023, 3, 12, 6, 30)
-_COLUMN_FIELD_TYPES = [
-    pytest.param([None, 1, 2], "int", None, id="int_leading_none"),
+_AWARE = _NY_START.astimezone(_NY)
+_SPARK_TYPES = [
+    pytest.param([None, 1, 2], "bigint", None, id="int_leading_none"),
     pytest.param([None, _DT] * 2, "timestamp_ntz", None, id="naive_leading_none"),
-    pytest.param(
-        [_NY_START.astimezone(_NY), pd.NaT, _NY_START.astimezone(_NY) + timedelta(hours=1)],
-        "timestamp",
-        "America/New_York",
-        id="aware_ny_nat_gap",
-    ),
-    pytest.param([[1, 2], [3]], "array<int>", None, id="list_ints"),
+    pytest.param([_AWARE, pd.NaT, _AWARE + timedelta(hours=1)], "timestamp", "America/New_York", id="aware_ny_nat_gap"),
+    pytest.param([[1, 2], [3]], "array<bigint>", None, id="list_ints"),
     pytest.param([[], None, [1.5, 2.5]], "array<double>", None, id="list_floats_leading_empty_and_none"),
     pytest.param([["a"], ["b", "c"]], "array<string>", None, id="list_strings"),
     pytest.param([[True, False]], "array<boolean>", None, id="list_bools"),
     pytest.param([[_DT, _DT]], "array<timestamp_ntz>", None, id="list_naive_datetimes"),
-    pytest.param([(1, 2), (3,)], "array<int>", None, id="tuple_cells"),
-    pytest.param([[pd.NaT, 1]], "array<int>", None, id="list_nat_element_skipped"),
+    pytest.param([(1, 2), (3,)], "array<bigint>", None, id="tuple_cells"),
+    pytest.param([[pd.NaT, 1]], "array<bigint>", None, id="list_nat_element_skipped"),
     pytest.param([[], []], "array<string>", None, id="all_empty_lists"),
-    pytest.param([[[1], [2, 3]], [[4]]], "array<array<int>>", None, id="list_of_lists"),
-    pytest.param([{"a": 1, "b": None}, {"a": 2, "b": pd.NaT}], "struct<a:int,b:string>", None, id="dict_all_gap_key"),
-    pytest.param([{"a": 1}, {"b": "x"}], "struct<a:int,b:string>", None, id="dict_disjoint_keys"),
-    pytest.param([[{"a": 1}, {"a": 2, "b": 1.5}]], "array<struct<a:int,b:double>>", None, id="list_of_dicts"),
+    pytest.param([[[1], [2, 3]], [[4]]], "array<array<bigint>>", None, id="list_of_lists"),
+    pytest.param([{"a": 1, "b": None}, {"a": 2, "b": pd.NaT}], "struct<a:bigint,b:void>", None, id="dict_all_gap_key"),
+    pytest.param([{"a": 1}, {"b": "x"}], "struct<a:bigint,b:string>", None, id="dict_disjoint_keys"),
+    pytest.param([[{"a": 1}, {"a": 2, "b": 1.5}]], "array<struct<a:bigint,b:double>>", None, id="list_of_dicts"),
     pytest.param([{}, {}], "struct<>", None, id="empty_dicts"),
-    pytest.param([-(2**31), 2**31 - 1], "int", None, id="int32_bounds_stay_int"),
-    pytest.param([None, 1, 2**31], "bigint", None, id="int_past_int32_is_long"),
-    pytest.param([-(2**31) - 1], "bigint", None, id="int_below_int32_is_long"),
     pytest.param([2**63 - 1, -(2**63)], "bigint", None, id="int64_bounds_are_long"),
-    pytest.param([[1], [2**40]], "array<bigint>", None, id="list_int_past_int32"),
-    pytest.param([{"a": 1}, {"a": -(2**40)}], "struct<a:bigint>", None, id="struct_int_past_int32"),
-    pytest.param([None, np.int64(1), np.int32(-2), np.uint32(5)], "int", None, id="numpy_ints_stay_int"),
-    pytest.param([None, np.int64(2**40)], "bigint", None, id="numpy_int_past_int32_is_long"),
-    pytest.param([1, np.int64(2**40)], "bigint", None, id="python_int_then_numpy_past_int32"),
+    pytest.param([None, np.int64(1), np.int32(-2), np.uint32(5)], "bigint", None, id="numpy_ints_are_bigint"),
+    pytest.param([np.float64(1.5), None], "double", None, id="numpy_float64"),
+    pytest.param([np.float32(1.5), None], "float", None, id="numpy_float32"),
+    pytest.param([np.bool_(True), None], "boolean", None, id="numpy_bool"),
+    pytest.param([1, 2.5], "double", None, id="int_and_float_widen"),
+    pytest.param([[1, 2.5]], "array<double>", None, id="list_int_and_float_widen"),
+    pytest.param([[Decimal("1.5")]], "array<decimal(2,1)>", None, id="nested_decimal"),
+    pytest.param([[date(2023, 3, 12)]], "array<date>", None, id="nested_date"),
+    pytest.param([[np.float64(1.5)]], "array<double>", None, id="nested_numpy_float64"),
+    pytest.param([[np.int64(1)]], "array<bigint>", None, id="nested_numpy_int64"),
+    pytest.param([{"a": np.int64(1)}], "struct<a:bigint>", None, id="struct_numpy_int64"),
+    pytest.param([None, None], "void", None, id="all_none"),
+    pytest.param([[None, None]], "array<string>", None, id="list_of_none"),
+    pytest.param([[{"a": None}], []], "array<struct<a:string>>", None, id="list_of_structs_all_gap_key"),
+    pytest.param([np.uint8(1)], "smallint", None, id="numpy_uint8"),
+    pytest.param([np.uint32(5)], "bigint", None, id="numpy_uint32"),
 ]
 
 
-@pytest.mark.parametrize(("values", "expected", "zone"), _COLUMN_FIELD_TYPES)
-def test_column_field_types_jvm_free(values: list[Any], expected: str, zone: str | None) -> None:
+@pytest.mark.parametrize(("values", "expected", "zone"), _SPARK_TYPES)
+def test_dict_column_spark_types_jvm_free(values: list[Any], expected: str, zone: str | None) -> None:
     _spark_types()
-    from mloda_plugins.compute_framework.base_implementations.spark.spark_framework import _column_field
+    from mloda_plugins.compute_framework.base_implementations.pyarrow.arrow_build import arrow_table
+    from mloda_plugins.compute_framework.base_implementations.spark.spark_pyarrow_transformer import (
+        spark_schema,
+        spark_table,
+    )
 
-    framework = SparkFramework(mode=ParallelizationMode.SYNC, children_if_root=frozenset())
-    field, got_zone = _column_field("n", values, framework._infer_spark_type)
-    assert field.dataType.simpleString() == expected
-    assert got_zone == zone
+    table = spark_table(arrow_table({"n": values}))
+    assert spark_schema(table.schema)["n"].dataType.simpleString() == expected
+    assert getattr(table.schema.field("n").type, "tz", None) == zone
 
 
 @pytest.mark.parametrize(
     ("values", "words"),
     [
-        pytest.param(
-            [datetime(2023, 3, 12, 6, 30), _NY_START.astimezone(_NY)], ["naive", "aware"], id="naive_and_aware"
-        ),
-        pytest.param([_NY_START.astimezone(_NY), _NY_START.astimezone(_PLUS_0530)], [], id="mixed_zones"),
-        pytest.param([[1], 2], ["mixes"], id="list_then_scalar"),
-        pytest.param([1, [2]], ["mixes"], id="scalar_then_list"),
-        pytest.param([{"a": 1}, [1]], ["mixes"], id="dict_and_list"),
-        pytest.param([[1, 2.5]], ["mixes"], id="int_and_float"),
-        pytest.param([[1, True]], ["mixes"], id="int_and_bool"),
-        pytest.param([[1, "a"]], ["mixes"], id="int_and_str"),
-        pytest.param([[Decimal("1.5")]], ["unsupported", "Decimal"], id="decimal_leaf"),
-        pytest.param([[date(2023, 3, 12)]], ["unsupported", "date"], id="date_leaf"),
-        pytest.param([[np.float64(1.5)]], ["unsupported", "float64"], id="numpy_float_leaf"),
-        pytest.param([[np.int64(1)]], ["unsupported", "int64"], id="numpy_int_leaf"),
-        pytest.param([{"a": np.int64(1)}], ["unsupported", "int64"], id="numpy_int_struct_leaf"),
-        pytest.param([{1: "a"}], ["non-str"], id="non_str_dict_key"),
-        pytest.param([{"a": 1}, {"a": "x"}], ["mixes", "field 'a'"], id="mixed_kinds_in_struct_key"),
-        pytest.param([[_NY_START.astimezone(_NY)]], ["nested"], id="aware_in_list"),
-        pytest.param([None, (_NY_START.astimezone(_NY),)], ["nested"], id="aware_in_tuple_leading_none"),
-        pytest.param([pd.NaT, [[_NY_START.astimezone(_NY)]]], ["nested"], id="aware_in_list_of_lists_leading_nat"),
-        pytest.param([[None, _NY_START.astimezone(_NY)]], ["nested"], id="aware_after_none_in_list"),
-        pytest.param([[pd.NaT, _NY_START.astimezone(_NY)]], ["nested"], id="aware_after_nat_in_list"),
-        pytest.param([[(_NY_START.astimezone(_NY),)]], ["nested"], id="tuple_in_list"),
-        pytest.param([{"a": _NY_START.astimezone(_NY)}], ["nested"], id="aware_in_struct_cell"),
-        pytest.param([[{"a": _NY_START.astimezone(_NY)}]], ["nested"], id="aware_in_list_of_struct_cells"),
-        pytest.param([2**63], ["int64"], id="int_past_int64"),
-        pytest.param([-(2**63) - 1], ["int64"], id="int_below_int64"),
+        pytest.param([[_AWARE]], ["nested"], id="aware_in_list"),
+        pytest.param([None, (_AWARE,)], ["nested"], id="aware_in_tuple_leading_none"),
+        pytest.param([pd.NaT, [[_AWARE]]], ["nested"], id="aware_in_list_of_lists_leading_nat"),
+        pytest.param([{"a": _AWARE}], ["nested"], id="aware_in_struct_cell"),
+        pytest.param([[{"a": _AWARE}]], ["nested"], id="aware_in_list_of_struct_cells"),
         pytest.param([np.uint64(2**63)], ["int64"], id="numpy_uint_past_int64"),
-        pytest.param([{"a": [2**63]}], ["field 'a'", "int64"], id="nested_int_past_int64"),
     ],
 )
-def test_column_field_rejects_mixed_columns_naming_column_jvm_free(values: list[Any], words: list[str]) -> None:
-    from mloda_plugins.compute_framework.base_implementations.spark.spark_framework import _column_field
+def test_spark_table_rejects_columns_naming_column_jvm_free(values: list[Any], words: list[str]) -> None:
+    from mloda_plugins.compute_framework.base_implementations.pyarrow.arrow_build import arrow_table
+    from mloda_plugins.compute_framework.base_implementations.spark.spark_pyarrow_transformer import spark_table
 
-    framework = SparkFramework(mode=ParallelizationMode.SYNC, children_if_root=frozenset())
     with pytest.raises(ValueError) as error:
-        _column_field("n", values, framework._infer_spark_type)
+        spark_table(arrow_table({"n": values}))
     for text in ["'n'", *words]:
         assert text in str(error.value)
 
 
-@pytest.mark.parametrize(
-    ("value", "expected"),
-    [
-        pytest.param(np.int64(3), 3, id="np_int64"),
-        pytest.param(np.uint8(3), 3, id="np_uint8"),
-        pytest.param(2**40, 2**40, id="python_int"),
-        pytest.param(True, True, id="bool_stays_bool"),
-        pytest.param(np.bool_(True), np.bool_(True), id="np_bool_stays_np_bool"),
-        pytest.param(None, None, id="none"),
-    ],
-)
-def test_cell_hands_numpy_ints_to_spark_as_python_ints_jvm_free(value: Any, expected: Any) -> None:
-    from mloda_plugins.compute_framework.base_implementations.spark.spark_framework import _cell
-
-    result = _cell(value)
-    assert result == expected
-    assert type(result) is type(expected)
+def test_transform_dict_names_the_mixed_column_without_a_session_jvm_free() -> None:
+    _spark_types()
+    framework = SparkFramework(mode=ParallelizationMode.SYNC, children_if_root=frozenset())
+    with pytest.raises(ValueError, match="'n'"):
+        framework.transform({"n": [1, "x"]}, ["n"])

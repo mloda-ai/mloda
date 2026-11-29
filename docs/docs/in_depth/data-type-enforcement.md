@@ -186,7 +186,7 @@ A custom ComputeFramework should map tz-aware timestamp columns to `TIMESTAMP_MI
 | DuckDB | `DECIMAL` | exact (a `Decimal` value renders as an exact decimal literal) | exact |
 | SQLite | no decimal storage type: inserting `Decimal` values fails | a `Decimal` filter or mask value renders as a numeric literal, which SQLite compares as REAL against a TEXT column | fails |
 | PythonDict | `DECIMAL` | exact | precision inferred from the values (a dict carries no schema) |
-| Spark | `DECIMAL` | mask `is_in` exact; filter and merge not checked | not checked (no schema is passed on the way in) |
+| Spark | `DECIMAL` | mask `is_in` exact; filter and merge not checked | Arrow decimal precision and scale are kept (a schema is passed on the way in) |
 | Iceberg | `DECIMAL` | decimal filters are not pushed into the scan; they run exactly in the PyArrow pass, for both an Iceberg `Table` and a `pa.Table` result; no mask or merge | pass-through |
 
 ## Execution Plan Grouping

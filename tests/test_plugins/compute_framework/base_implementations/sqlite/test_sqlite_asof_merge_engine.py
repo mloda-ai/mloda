@@ -24,6 +24,12 @@ _TS_UTC = pa.timestamp("us", tz="UTC")
 _TS_PLUS2 = pa.timestamp("us", tz="+02:00")
 
 
+def _asof_times(time_kind: str, n: int, later: bool) -> pa.Array:
+    if time_kind == "numeric":
+        return pa.array([10 if later else 5] * n)
+    return pa.array([datetime(2025, 6, 1, 10 if later else 9)] * n, pa.timestamp("us"))
+
+
 def _frame(adapter: FrameworkAdapter, rows: list[dict[str, Any]]) -> Any:
     return adapter.from_arrow(pa.Table.from_pylist(rows))
 
@@ -207,6 +213,59 @@ class TestSqliteAsofMergeEngine(AsofMergeEngineSuite):
         result = adapter.rows(merge_engine.merge_asof(left, right, Index(("k",)), Index(("k",)), forward))
         assert [r["rv"] for r in result] == ["cet"]
 
+    @pytest.mark.parametrize("time_kind", ["numeric", "timestamp"])
+    @pytest.mark.parametrize("zones", ["plus2_utc", "berlin_utc"])
+    def test_temporal_by_key_pairs_equal_instants_across_zones(
+        self, zones: str, time_kind: str, adapter: FrameworkAdapter, merge_engine: Any
+    ) -> None:
+        left_zone = {"plus2_utc": "+02:00", "berlin_utc": "Europe/Berlin"}[zones]
+        winter, summer = datetime(2025, 1, 15, 12, tzinfo=UTC), datetime(2025, 7, 15, 12, tzinfo=UTC)
+        other = datetime(2025, 1, 16, 12, tzinfo=UTC)
+        left_t, right_t = _asof_times(time_kind, 3, later=True), _asof_times(time_kind, 2, later=False)
+        left = adapter.from_arrow(
+            pa.table(
+                {
+                    "k": pa.array([winter, summer, other], pa.timestamp("us", tz=left_zone)),
+                    "t": left_t,
+                    "lv": [1, 2, 3],
+                }
+            )
+        )
+        right = adapter.from_arrow(pa.table({"k": pa.array([winter, summer], _TS_UTC), "t": right_t, "rv": ["w", "s"]}))
+        cfg = AsOfJoinConfig(left_time_column="t", right_time_column="t", direction="backward")
+        result = adapter.rows(merge_engine.merge_asof(left, right, Index(("k",)), Index(("k",)), cfg))
+        assert {r["lv"]: r["rv"] for r in result} == {1: "w", 2: "s", 3: None}
+
+    @pytest.mark.parametrize("time_kind", ["numeric", "timestamp"])
+    def test_multi_by_matches_only_when_int_and_timestamp_key_agree(
+        self, time_kind: str, adapter: FrameworkAdapter, merge_engine: Any
+    ) -> None:
+        a, b = datetime(2025, 6, 1, 8, tzinfo=UTC), datetime(2025, 6, 1, 9, tzinfo=UTC)
+        left = adapter.from_arrow(
+            pa.table(
+                {
+                    "i": [1, 1, 2],
+                    "k": pa.array([a, b, a], _TS_PLUS2),
+                    "t": _asof_times(time_kind, 3, later=True),
+                    "lv": [1, 2, 3],
+                }
+            )
+        )
+        right = adapter.from_arrow(
+            pa.table(
+                {
+                    "i": [1, 2],
+                    "k": pa.array([a, b], _TS_UTC),
+                    "t": _asof_times(time_kind, 2, later=False),
+                    "rv": [7, 8],
+                }
+            )
+        )
+        cfg = AsOfJoinConfig(left_time_column="t", right_time_column="t", direction="backward")
+        index = Index(("i", "k"))
+        result = adapter.rows(merge_engine.merge_asof(left, right, index, index, cfg))
+        assert {r["lv"]: _norm(r["rv"]) for r in result} == {1: 7, 2: None, 3: None}
+
     @pytest.mark.parametrize("kind", ["timestamp", "date"])
     def test_numeric_tolerance_on_temporal_columns_raises(
         self, kind: str, adapter: FrameworkAdapter, merge_engine: Any
@@ -238,8 +297,17 @@ class TestSqliteAsofMergeEngine(AsofMergeEngineSuite):
         result = adapter.rows(merge_engine.merge_asof(left, right, Index(("k",)), Index(("k",)), cfg))
         assert [_norm(r["rv"]) for r in result] == [7 if matches else None]
 
+    @pytest.mark.parametrize(
+        ("by_kind", "time_kind"),
+        [("int", "timestamp"), ("timestamp", "numeric"), ("timestamp", "timestamp")],
+    )
     def test_instant_function_runs_once_per_input_row(
-        self, monkeypatch: pytest.MonkeyPatch, adapter: FrameworkAdapter, merge_engine: Any
+        self,
+        by_kind: str,
+        time_kind: str,
+        monkeypatch: pytest.MonkeyPatch,
+        adapter: FrameworkAdapter,
+        merge_engine: Any,
     ) -> None:
         calls = 0
         original = sqlite_instant._instant_us
@@ -252,27 +320,20 @@ class TestSqliteAsofMergeEngine(AsofMergeEngineSuite):
         monkeypatch.setattr(sqlite_instant, "_instant_us", counting)
         n = 50
         start = datetime(2025, 6, 1)
-        left = adapter.from_arrow(
-            pa.table(
-                {
-                    "k": [1] * n,
-                    "t": pa.array([start + timedelta(minutes=i) for i in range(n)], pa.timestamp("us")),
-                    "lv": list(range(n)),
-                }
-            )
-        )
-        right = adapter.from_arrow(
-            pa.table(
-                {
-                    "k": [1] * n,
-                    "t": pa.array([start + timedelta(seconds=30 + 60 * i) for i in range(n)], pa.timestamp("us")),
-                    "rv": list(range(n)),
-                }
-            )
-        )
+        by_instants = [start.replace(tzinfo=UTC)] * n
+        left_by = pa.array([1] * n) if by_kind == "int" else pa.array(by_instants, _TS_PLUS2)
+        right_by = pa.array([1] * n) if by_kind == "int" else pa.array(by_instants, _TS_UTC)
+        if time_kind == "timestamp":
+            left_t = pa.array([start + timedelta(minutes=i) for i in range(n)], pa.timestamp("us"))
+            right_t = pa.array([start + timedelta(seconds=30 + 60 * i) for i in range(n)], pa.timestamp("us"))
+        else:
+            left_t, right_t = pa.array(list(range(0, 2 * n, 2))), pa.array(list(range(1, 2 * n, 2)))
+        left = adapter.from_arrow(pa.table({"k": left_by, "t": left_t, "lv": list(range(n))}))
+        right = adapter.from_arrow(pa.table({"k": right_by, "t": right_t, "rv": list(range(n))}))
         cfg = AsOfJoinConfig(left_time_column="t", right_time_column="t", direction="backward")
         adapter.rows(merge_engine.merge_asof(left, right, Index(("k",)), Index(("k",)), cfg))
-        assert calls <= 2 * (n + n), calls
+        instant_columns = (by_kind == "timestamp") + (time_kind == "timestamp")
+        assert calls <= 2 * instant_columns * (n + n), calls
 
     @pytest.mark.parametrize(("tolerance_days", "matches"), [(2, True), (1, False)])
     def test_timedelta_tolerance_on_dates(

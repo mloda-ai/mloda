@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import sqlite3
+from functools import lru_cache
 from datetime import datetime, timedelta, UTC
 from typing import Any
 
@@ -12,6 +13,7 @@ except ImportError:
 
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 INSTANT_FN = "_mloda_instant_us"
+IN_ZONE_FN = "_mloda_in_zone"
 
 
 def _instant_us(value: str | None) -> int | None:
@@ -24,8 +26,24 @@ def _instant_us(value: str | None) -> int | None:
     return (parsed - _EPOCH) // timedelta(microseconds=1)
 
 
+@lru_cache(maxsize=None)
+def _zone_tzinfo(zone: str) -> Any:
+    return pa.scalar(0, pa.timestamp("us", tz=zone)).as_py().tzinfo
+
+
+def _in_zone(value: str | None, zone: str) -> str | None:
+    """ISO text of the instant in ``zone``, as ``from_arrow`` writes it (naive read as UTC)."""
+    if value is None:
+        return None
+    parsed = datetime.fromisoformat(value)
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=UTC)
+    return parsed.astimezone(_zone_tzinfo(zone)).isoformat()
+
+
 def register_instant_function(conn: sqlite3.Connection) -> None:
     conn.create_function(INSTANT_FN, 1, _instant_us, deterministic=True)
+    conn.create_function(IN_ZONE_FN, 2, _in_zone, deterministic=True)
 
 
 def is_date_or_timestamp(data: Any, column: str) -> bool:

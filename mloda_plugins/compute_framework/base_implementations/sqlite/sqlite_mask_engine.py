@@ -1,5 +1,11 @@
 from typing import Any
 
+from mloda_plugins.compute_framework.base_implementations.sql.sql_utils import quote_ident
+from mloda_plugins.compute_framework.base_implementations.sqlite.sqlite_instant import (
+    INSTANT_FN,
+    is_date_or_timestamp,
+    register_instant_function,
+)
 from mloda_plugins.compute_framework.base_implementations.sqlite.sqlite_relation import SqliteRelation
 from mloda_plugins.compute_framework.base_implementations.sql.sql_base_mask_engine import (
     SqlBaseMaskEngine,
@@ -10,3 +16,10 @@ class SqliteMaskEngine(SqlBaseMaskEngine):
     @classmethod
     def supported_data_type(cls) -> type[Any]:
         return SqliteRelation
+
+    @classmethod
+    def _comparison_sql(cls, data: Any, column: str) -> tuple[str, str]:
+        if data is not None and is_date_or_timestamp(data, column):
+            register_instant_function(data.connection)
+            return f"{INSTANT_FN}({quote_ident(column)})", f"{INSTANT_FN}({{}})"
+        return super()._comparison_sql(data, column)

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 
@@ -21,6 +21,7 @@ if TYPE_CHECKING:
     import pyarrow as pa
 
 __all__ = [
+    "DATE_DATA",
     "DECIMAL_DATA",
     "EXPECTED_IDS_MAX",
     "EXPECTED_IDS_MIN",
@@ -75,6 +76,13 @@ TIME_DATA = TypedTestData(
     }
 )
 
+DATE_DATA = TypedTestData(
+    {
+        "id": (DataType.INT64, [1, 2, 3, 4, 5, 6]),
+        "d": (DataType.DATE, [date(2023, 1, day) for day in range(1, 7)]),
+    }
+)
+
 RANGE_MIN = datetime(2023, 1, 2, tzinfo=UTC)
 RANGE_MAX = datetime(2023, 1, 5, tzinfo=UTC)
 EXPECTED_IDS_RANGE_EXCLUSIVE: list[int] = [2, 3, 4]
@@ -110,6 +118,10 @@ class FilterEngineSuite(ComputeFrameworkSuite, suite_base=True):
     @pytest.fixture
     def time_data(self, adapter: FrameworkAdapter) -> Any:
         return self.frame(adapter, "time", TIME_DATA)
+
+    @pytest.fixture
+    def date_data(self, adapter: FrameworkAdapter) -> Any:
+        return self.frame(adapter, "date", DATE_DATA)
 
     def arrow_types(self, name: str) -> Mapping[str, pa.DataType] | None:
         if name == "decimal":
@@ -577,3 +589,19 @@ class FilterEngineSuite(ComputeFrameworkSuite, suite_base=True):
 
         ids = sorted(self.column_values(adapter, result, "id"))
         assert ids == EXPECTED_IDS_MAX
+
+    def test_do_min_filter_date_bound(self, filter_engine: Any, adapter: FrameworkAdapter, date_data: Any) -> None:
+        """Min filter with a date bound against a date column."""
+        single_filter = SingleFilter(Feature("d"), FilterType.MIN, {"value": date(2023, 1, 4)})
+
+        result = filter_engine.do_min_filter(self.per_filter_frame(adapter, date_data), single_filter)
+
+        assert sorted(self.column_values(adapter, result, "id")) == [4, 5, 6]
+
+    def test_do_equal_filter_date_bound(self, filter_engine: Any, adapter: FrameworkAdapter, date_data: Any) -> None:
+        """Equal filter with a date value against a date column."""
+        single_filter = SingleFilter(Feature("d"), FilterType.EQUAL, {"value": date(2023, 1, 3)})
+
+        result = filter_engine.do_equal_filter(self.per_filter_frame(adapter, date_data), single_filter)
+
+        assert self.column_values(adapter, result, "id") == [3]

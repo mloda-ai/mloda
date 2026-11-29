@@ -1,3 +1,4 @@
+from datetime import date
 from decimal import Decimal
 
 import pytest
@@ -62,6 +63,9 @@ class TestQuoteValue:
     def test_decimal_infinity_raises(self) -> None:
         with pytest.raises(ValueError):
             quote_value(Decimal("Infinity"))
+
+    def test_date(self) -> None:
+        assert quote_value(date(2023, 1, 4)) == "'2023-01-04'"
 
     def test_string(self) -> None:
         assert quote_value("hello") == "'hello'"

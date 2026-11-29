@@ -897,6 +897,9 @@ def _explain_toy_group(group: type[FeatureGroup]) -> PlanStep:
     return compute[0]
 
 
+_NAN_IS_NULL_REASON = "holds NaN as null: a float column that holds both reads them as one"
+
+
 class TestPlanStepImplementation:
     """A compute step records the Implementation that serves it, its versions and the parents it replaced."""
 
@@ -943,6 +946,7 @@ class TestPlanStepImplementation:
                 [
                     ("feature_group", None, "group returns floats"),
                     ("implementation", "PandasDataFrame", "skips NaN in sum"),
+                    ("compute_framework", "PandasDataFrame", _NAN_IS_NULL_REASON),
                 ],
             ),
             ("PyArrowTable", [("feature_group", None, "group returns floats")]),
@@ -964,7 +968,45 @@ class TestPlanStepImplementation:
         assert step.contract_version == 3
         found = sorted((r.source.value if r.source else None, r.framework, r.reason) for r in step.divergences)
         assert found == sorted(expected)
-        assert all(r.kind.value in ("type", "value") and r.cause.value == "backend" for r in step.divergences)
+        assert all(r.kind.value in ("type", "value", "gap") and r.cause.value == "backend" for r in step.divergences)
+        assert step.allowed_variants == ()
+        assert step.compute_framework_name == framework_name
+
+    def test_a_pandas_source_step_feeding_an_operation_step_carries_the_framework_record(self) -> None:
+        steps = self._explain_chain([PandasDataFrame, PyArrowTable])
+
+        computes = [s for s in steps if s.step_kind == "compute"]
+        assert {s.feature_group_name for s in computes} == {"OpToyChainSourceFG", "OpToyChainFG"}
+        source = next(s for s in computes if s.feature_group_name == "OpToyChainSourceFG")
+        assert source.compute_framework_name == "PandasDataFrame"
+        assert [(r.source.value if r.source else None, r.framework, r.name) for r in source.divergences] == [
+            ("compute_framework", "PandasDataFrame", "nan_is_null")
+        ]
+
+    @staticmethod
+    def _explain_chain(frameworks: list[type[ComputeFramework]]) -> list[PlanStep]:
+        toy = importlib.import_module(
+            "tests.test_core.test_abstract_plugins.test_components.test_input_data.toy_operation_group"
+        )
+        return list(
+            mloda.explain(
+                [Feature(toy.OPTOY_CHAIN_SRC + toy.OPTOY_CHAIN_SUFFIX)],
+                compute_frameworks=frameworks,
+                plugin_collector=PluginCollector.enabled_feature_groups({toy.OpToyChainSourceFG, toy.OpToyChainFG}),
+            )
+        )
+
+    def test_the_framework_record_does_not_change_the_routing(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        def routing() -> list[tuple[str | None, str | None]]:
+            steps = self._explain_chain([PandasDataFrame, PyArrowTable])
+            return [(s.compute_framework_name, s.compute_framework_reason) for s in steps if s.step_kind == "compute"]
+
+        with_record = routing()
+        monkeypatch.setattr(PandasDataFrame, "nan_is_null", classmethod(lambda cls: False))
+        without_record = routing()
+
+        assert with_record == without_record
+        assert with_record
 
     def test_a_plain_group_step_has_no_records_and_no_contract_version(self) -> None:
         step = _explain_toy_group(ToyWorkerFG)

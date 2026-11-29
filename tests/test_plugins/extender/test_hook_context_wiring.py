@@ -1184,7 +1184,16 @@ class TestImplementationIdentityOnCalculateFeature:
         assert validate_output.captured.implementation_version == extender.captured.implementation_version
         group_only = [("feature_group", None, "group returns floats")]
         expected = group_only + (
-            [("implementation", "PandasDataFrame", "skips NaN in sum")] if framework_name == "PandasDataFrame" else []
+            [
+                ("implementation", "PandasDataFrame", "skips NaN in sum"),
+                (
+                    "compute_framework",
+                    "PandasDataFrame",
+                    "holds NaN as null: a float column that holds both reads them as one",
+                ),
+            ]
+            if framework_name == "PandasDataFrame"
+            else []
         )
         for captured in (extender.captured, validate_output.captured):
             assert captured.contract_version == 3

@@ -156,7 +156,7 @@ def test_written_text_is_canonical_json_and_passes_check(tmp_path: Path) -> None
     text = lock.read_text(encoding="utf-8")
     content = json.loads(text)
     assert text == json.dumps(content, sort_keys=True, indent=2) + "\n"
-    assert content["format"] == PLAN_LOCK_FORMAT == 9
+    assert content["format"] == PLAN_LOCK_FORMAT == 10
     assert set(content) == {"format", "requested_features", "compute", "joins", "transforms"}
     assert content["requested_features"] == ["lock_io_value"]
     assert set(content["compute"][0]) == {
@@ -575,7 +575,7 @@ def test_a_lock_written_in_the_previous_format_with_a_reader_entry_fails_check(t
     write_plan_lock(plan, lock)
     content = json.loads(lock.read_text(encoding="utf-8"))
     content["format"] = PLAN_LOCK_FORMAT - 1
-    assert content["format"] == 8
+    assert content["format"] == 9
     for record in content["compute"]:
         record["reader"] = None
     lock.write_text(json.dumps(content, sort_keys=True, indent=2) + "\n", encoding="utf-8")
@@ -727,8 +727,22 @@ def test_plan_content_hash_ignores_the_allowed_variants() -> None:
     assert plan_content_hash(_with(0, allowed_variants=("skip_nan",))) == plan_content_hash(_content_plan())
 
 
-def test_plan_content_hash_ignores_the_divergence_records() -> None:
-    assert plan_content_hash(_with(0, divergences=(_RECORD,))) == plan_content_hash(_content_plan())
+def _framework_record() -> Any:
+    return stamped(
+        Divergence(kind=DivergenceKind.GAP, cause=Cause.BACKEND, name="nan_is_null", reason="holds NaN as null"),
+        DivergenceSource.COMPUTE_FRAMEWORK,
+        "PandasDataFrame",
+    )
+
+
+@pytest.mark.parametrize(
+    "make_record", [lambda: _RECORD, _framework_record], ids=["implementation_record", "compute_framework_record"]
+)
+def test_plan_content_hash_ignores_the_divergence_records(make_record: Callable[[], Any]) -> None:
+    changed = _with(0, divergences=(make_record(),))
+
+    assert plan_content_hash(changed) == plan_content_hash(_content_plan())
+    assert plan_structure_hash(changed) != plan_structure_hash(_content_plan())
 
 
 def test_plan_content_hash_ignores_run_ids_and_reason_text() -> None:
@@ -875,10 +889,10 @@ _NO_HANDLE_LOCK = (
     '      "feature_names": [\n        "lock_io_value"\n      ],\n      "implementation": null,\n'
     '      "implementation_hash": null,\n      "implementation_specialized_from": [],\n'
     '      "input_feature_edges": {},\n      "leaves_connection": null,\n      "result_framework": null,\n'
-    '      "specialized_from": []\n    }\n  ],\n  "format": 9,\n  "joins": [],\n'
+    '      "specialized_from": []\n    }\n  ],\n  "format": 10,\n  "joins": [],\n'
     '  "requested_features": [\n    "lock_io_value"\n  ],\n  "transforms": []\n}\n'
 )
-_NO_HANDLE_STRUCTURE_HASH = "ffbb67cbe2aebeefb07d86f4d4df3a3484333d04ef916d4c6682bcc18a283648"
+_NO_HANDLE_STRUCTURE_HASH = "bb0bc05f6104047bd206c1903ebfd259b50efcea8dead5278a42fcc13d7a0945"
 _HANDLES = ("vault-a", "vault-b")
 
 
@@ -929,7 +943,7 @@ def test_the_handle_key_is_written_only_in_the_compute_record() -> None:
     assert content["compute"][0]["credential_handles"] == list(_HANDLES)
     assert all("credential_handles" not in r for r in content["joins"] + content["transforms"])
     assert "credentials_read" not in _lock_text([_compute_step(credential_handles=_HANDLES)])
-    assert content["format"] == PLAN_LOCK_FORMAT == 9
+    assert content["format"] == PLAN_LOCK_FORMAT == 10
 
 
 def test_plan_content_hash_ignores_the_declared_handles() -> None:
@@ -1209,7 +1223,7 @@ def test_a_pre_field_lock_of_a_pyarrow_to_pandas_plan_fails_with_a_diff_naming_o
     check_plan_lock(plan, lock)
 
 
-_RECORD_KEYS = {"source", "framework", "kind", "cause", "subtypes", "outputs", "reason", "variant", "docs"}
+_RECORD_KEYS = {"source", "framework", "kind", "cause", "subtypes", "outputs", "reason", "variant", "docs", "name"}
 
 
 def test_a_compute_record_omits_the_new_keys_when_empty_or_none() -> None:
@@ -1253,7 +1267,9 @@ def test_a_compute_record_writes_the_contract_version_and_sorted_divergences() -
         "reason": "floats",
         "variant": None,
         "docs": None,
+        "name": None,
     }
+    assert record["divergences"][-1]["name"] is None
     assert all("contract_version" not in r and "divergences" not in r for r in content["joins"] + content["transforms"])
 
 
@@ -1272,7 +1288,11 @@ def test_an_operation_group_step_round_trips_its_contract_version_and_divergence
 
     record = json.loads(lock.read_text(encoding="utf-8"))["compute"][0]
     assert record["contract_version"] == 3
-    assert sorted(r["reason"] for r in record["divergences"]) == ["group returns floats", "skips NaN in sum"]
+    reasons = [r["reason"] for r in record["divergences"]]
+    assert sorted(reasons[:2]) == ["group returns floats", "skips NaN in sum"]
+    (framework_record,) = [r for r in record["divergences"] if r["source"] == "compute_framework"]
+    assert (framework_record["framework"], framework_record["name"]) == ("PandasDataFrame", "nan_is_null")
+    assert record["divergences"][-1] is framework_record
     check_plan_lock(steps, lock)
 
 

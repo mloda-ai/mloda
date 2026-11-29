@@ -9,6 +9,7 @@ from mloda._testing.result import CheckResult
 from mloda._testing.suite import assert_passed
 from mloda.core.abstract_plugins.components.mask.base_mask_engine import BaseMaskEngine
 from mloda.core.abstract_plugins.components.merge.base_merge_engine import BaseMergeEngine
+from mloda.core.abstract_plugins.components.divergence import framework_divergence_problems
 from mloda.core.abstract_plugins.components.utils import is_nominal_subclass, safe_field_with_error
 from mloda.core.abstract_plugins.compute_framework import ComputeFramework
 from mloda.core.filter.filter_engine import BaseFilterEngine
@@ -108,6 +109,13 @@ def _accessor_failures(cls: type[ComputeFramework]) -> list[str]:
     return failures
 
 
+def _divergence_record_failures(cls: type[ComputeFramework]) -> list[str]:
+    records, error = safe_field_with_error(lambda: cls.divergence_records(), None)
+    if error is not None:
+        return [f"divergence_records: raised {error}"]
+    return [f"divergence_records: {p}" for p in framework_divergence_problems(cls.get_class_name(), records)]
+
+
 def _is_available(cls: type[ComputeFramework]) -> tuple[bool, str | None]:
     value, error = safe_field_with_error(lambda: cls.is_available(), None)
     if error is not None:
@@ -146,8 +154,9 @@ def serves_connection(cls: type[ComputeFramework]) -> bool:
 
 
 def check_compute_framework_shape(cls: type[ComputeFramework]) -> CheckResult:
-    """Check construction (including uuid=), is_available and, if available, the accessors."""
+    """Check construction (including uuid=), divergence records, is_available and, if available, the accessors."""
     failures = _construct_failures(cls)
+    failures.extend(_divergence_record_failures(cls))
     available, failure = _is_available(cls)
     if failure is not None:
         failures.append(failure)

@@ -3933,7 +3933,7 @@ Available join types:
                     )
                 elif is_nominal_subclass(feature_group, OperationFeatureGroup):
                     feature_set.implementation = feature_group.select_implementation(cf, self.implementations)
-                feature_set.divergences = step_divergences(feature_group, feature_set.implementation, feature_set)
+                feature_set.divergences = step_divergences(feature_group, feature_set.implementation, feature_set, cf)
                 feature_set.allowed_variants = step_allowed_variants(feature_set)
 
                 feature_group_step = FeatureGroupStep(

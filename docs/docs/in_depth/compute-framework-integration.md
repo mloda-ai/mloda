@@ -345,7 +345,7 @@ Framework authors: `select_native_data_by_column_names` returns the selection in
 
 ### NaN as null
 
-A framework that holds NaN as null overrides the classmethod `nan_is_null()` to return `True` (default `False`). The plan then marks steps that move data onto it ([details](divergence-records.md#frameworks-that-hold-nan-as-null)).
+A framework that holds NaN as null overrides the classmethod `nan_is_null()` to return `True` (default `False`). The plan then marks steps that move data onto it, and every compute step the framework serves also carries a `gap` divergence record named `nan_is_null` ([details](divergence-records.md#frameworks-that-hold-nan-as-null)).
 
 ### Reading column types
 
@@ -400,7 +400,7 @@ rolling = relation.window(
 
 ## Testing
 
-Use `assert_compute_framework_shape` (or `check_compute_framework_shape`) from `mloda.testing.compute_framework_shape` to verify a framework. The constructor must work with no arguments and accept a `uuid=` keyword, keeping it as `.uuid`. Accessors are skipped when `is_available()` is False, `applicable_aspects` lists which of filter, mask and merge it serves, and dtype is not covered.
+Use `assert_compute_framework_shape` (or `check_compute_framework_shape`) from `mloda.testing.compute_framework_shape` to verify a framework. The constructor must work with no arguments and accept a `uuid=` keyword, keeping it as `.uuid`, and the framework's `divergence_records()` are checked too. Accessors are skipped when `is_available()` is False, `applicable_aspects` lists which of filter, mask and merge it serves, and dtype is not covered.
 
 ### Pipeline result policies
 

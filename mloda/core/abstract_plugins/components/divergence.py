@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import re
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from enum import Enum
@@ -38,6 +39,7 @@ class DivergenceKind(Enum):
 class DivergenceSource(Enum):
     FEATURE_GROUP = "feature_group"
     IMPLEMENTATION = "implementation"
+    COMPUTE_FRAMEWORK = "compute_framework"
 
 
 def _single_line_problem(label: str, text: str) -> str | None:
@@ -72,6 +74,9 @@ def _value_problems(record: Divergence) -> list[str]:
         problems.append("kind VARIANT needs a non-empty variant")
     if record.kind is not DivergenceKind.VARIANT and variant is not None:
         problems.append("variant is only allowed for kind VARIANT")
+    name = record.name
+    if isinstance(name, str) and (not re.fullmatch(r"[a-z][a-z0-9_]*", name) or len(name) > MAX_REASON_LENGTH):
+        problems.append(f"name must be lower snake case and at most {MAX_REASON_LENGTH} characters")
     if record.subtypes and record.outputs:
         problems.append("declare subtypes or outputs, not both")
     if ANY_OUTPUT_PART in record.outputs:
@@ -111,6 +116,7 @@ class Divergence:
     reason: str = ""
     variant: str | None = None
     docs: str | None = None
+    name: str | None = None
     source: DivergenceSource | None = field(init=False, default=None)
     framework: str | None = field(init=False, default=None)
 
@@ -121,7 +127,12 @@ class Divergence:
             raise TypeError(f"cause must be a Cause, got {self.cause!r}")
         object.__setattr__(self, "subtypes", checked_names("subtypes", self.subtypes))
         object.__setattr__(self, "outputs", checked_names("outputs", self.outputs))
-        for label, value in (("reason", self.reason), ("variant", self.variant), ("docs", self.docs)):
+        for label, value in (
+            ("reason", self.reason),
+            ("variant", self.variant),
+            ("docs", self.docs),
+            ("name", self.name),
+        ):
             if value is not None and not isinstance(value, str):
                 raise TypeError(f"{label} must be a string, got {value!r}")
         problems = _value_problems(self)
@@ -160,6 +171,33 @@ def structure_problems(owner: str, records: object) -> list[str]:
     return [
         f"{owner} divergences entry must be a Divergence, got {r!r}" for r in records if not isinstance(r, Divergence)
     ]
+
+
+def framework_divergence_problems(framework: str, records: object) -> list[str]:
+    """Problems with a compute framework's records, each naming the framework; never raises."""
+    problems = structure_problems(framework, records)
+    if not isinstance(records, tuple):
+        return problems
+    for record in records:
+        if not isinstance(record, Divergence):
+            continue
+        if record.source is not DivergenceSource.COMPUTE_FRAMEWORK:
+            problems.append(f"{framework} divergence record must have source compute_framework")
+        if record.framework != framework:
+            problems.append(f"{framework} divergence record is stamped with another framework")
+        if record.cause is not Cause.BACKEND:
+            problems.append(f"{framework} divergence record must have cause BACKEND")
+        if record.kind is not DivergenceKind.GAP:
+            problems.append(f"{framework} divergence record must be kind GAP")
+        if record.subtypes:
+            problems.append(f"{framework} divergence record must not name subtypes")
+        if record.outputs:
+            problems.append(f"{framework} divergence record must not name outputs")
+        if record.variant is not None:
+            problems.append(f"{framework} divergence record must not name a variant")
+        if record.name is None:
+            problems.append(f"{framework} divergence record needs a name")
+    return problems
 
 
 def needs_universe(records: object) -> bool:
@@ -226,6 +264,7 @@ def divergence_order(r: Divergence) -> tuple[Any, ...]:
         r.reason,
         r.variant or "",
         r.docs or "",
+        r.name or "",
     )
 
 
@@ -242,6 +281,7 @@ def divergence_dicts(records: Iterable[Divergence]) -> list[dict[str, Any]]:
             "reason": r.reason,
             "variant": r.variant,
             "docs": r.docs,
+            "name": r.name,
         }
         for r in sorted(records, key=divergence_order)
     ]

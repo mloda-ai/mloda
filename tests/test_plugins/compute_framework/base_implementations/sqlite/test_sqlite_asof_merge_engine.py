@@ -16,7 +16,7 @@ from mloda._testing.compute_framework.merge_suite import AsofMergeEngineSuite, _
 from mloda._testing.framework_adapter import FrameworkAdapter, SqliteAdapter
 from mloda.user import Index
 from mloda.core.abstract_plugins.components.link import AsOfJoinConfig
-from mloda_plugins.compute_framework.base_implementations.sqlite import sqlite_merge_engine
+from mloda_plugins.compute_framework.base_implementations.sqlite import sqlite_instant
 
 
 _TS_UTC = pa.timestamp("us", tz="UTC")
@@ -241,14 +241,14 @@ class TestSqliteAsofMergeEngine(AsofMergeEngineSuite):
         self, monkeypatch: pytest.MonkeyPatch, adapter: FrameworkAdapter, merge_engine: Any
     ) -> None:
         calls = 0
-        original = sqlite_merge_engine._instant_us
+        original = sqlite_instant._instant_us
 
         def counting(value: str | None) -> int | None:
             nonlocal calls
             calls += 1
             return original(value)
 
-        monkeypatch.setattr(sqlite_merge_engine, "_instant_us", counting)
+        monkeypatch.setattr(sqlite_instant, "_instant_us", counting)
         n = 50
         start = datetime(2025, 6, 1)
         left = adapter.from_arrow(

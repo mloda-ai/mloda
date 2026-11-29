@@ -81,6 +81,7 @@ MODULE_EXTRA: dict[str, str] = {
     f"{_BACKENDS}.sql.sql_utils": "pyarrow",
     f"{_BACKENDS}.sql.sql_window": "pyarrow",
     f"{_BACKENDS}.sqlite.sqlite_filter_engine": "sqlite",
+    f"{_BACKENDS}.sqlite.sqlite_instant": "sqlite",
     f"{_BACKENDS}.sqlite.sqlite_framework": "sqlite",
     f"{_BACKENDS}.sqlite.sqlite_mask_engine": "sqlite",
     f"{_BACKENDS}.sqlite.sqlite_merge_engine": "sqlite",

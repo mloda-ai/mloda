@@ -1,5 +1,6 @@
 import datetime
 import sqlite3
+from typing import Any
 
 import pyarrow as pa
 import pytest
@@ -9,6 +10,7 @@ from mloda._testing.framework_adapter import SqliteAdapter
 from mloda.user import JoinType
 from mloda.user import Index
 from mloda.core.abstract_plugins.components.link import AsOfJoinConfig
+from mloda_plugins.compute_framework.base_implementations.sqlite import sqlite_instant
 from mloda_plugins.compute_framework.base_implementations.sqlite.sqlite_merge_engine import SqliteMergeEngine
 from mloda_plugins.compute_framework.base_implementations.sqlite.sqlite_relation import SqliteRelation
 
@@ -476,3 +478,98 @@ class TestSqliteUnionResultTypes:
             (1, 1),
             (2, 5),
         ]
+
+
+_S = datetime.datetime(2025, 6, 1, 8, 0, tzinfo=datetime.UTC)
+_L = datetime.datetime(2025, 6, 2, 8, 0, tzinfo=datetime.UTC)
+_R = datetime.datetime(2025, 6, 3, 8, 0, tzinfo=datetime.UTC)
+_JOIN_EXPECTED = {
+    JoinType.INNER: [(1, 9)],
+    JoinType.LEFT: [(1, 9), (2, None)],
+    JoinType.RIGHT: [(1, 9), (None, 8)],
+    JoinType.OUTER: [(1, 9), (2, None), (None, 8)],
+}
+
+
+def _pairs(table: pa.Table) -> list[tuple[int | None, int | None]]:
+    rows = table.to_pylist()
+    return sorted(((r["lv"], r["rv"]) for r in rows), key=lambda p: (p[0] is None, p[0] or 0, p[1] or 0))
+
+
+class TestSqliteTemporalEquiJoin:
+    @staticmethod
+    def _rel(
+        connection: sqlite3.Connection, keys: list[Any], typ: pa.DataType, payload: str, vals: list[int]
+    ) -> SqliteRelation:
+        return SqliteRelation.from_arrow(connection, pa.table({"t": pa.array(keys, typ), payload: vals}))
+
+    @pytest.mark.parametrize("join_type", [JoinType.INNER, JoinType.LEFT, JoinType.RIGHT, JoinType.OUTER])
+    @pytest.mark.parametrize("kind", ["cross_zone_timestamp", "date"])
+    def test_equi_join_on_temporal_key(self, connection: sqlite3.Connection, join_type: JoinType, kind: str) -> None:
+        if kind == "date":
+            ltyp = rtyp = pa.date32()
+            lkeys: list[Any] = [datetime.date(2025, 6, 1), datetime.date(2025, 6, 2)]
+            rkeys: list[Any] = [datetime.date(2025, 6, 1), datetime.date(2025, 6, 3)]
+        else:
+            ltyp, rtyp = pa.timestamp("us", tz="+02:00"), pa.timestamp("us", tz="UTC")
+            lkeys, rkeys = [_S, _L], [_S, _R]
+        left = self._rel(connection, lkeys, ltyp, "lv", [1, 2])
+        right = self._rel(connection, rkeys, rtyp, "rv", [9, 8])
+        link = make_merge_link(join_type, Index(("t",)), Index(("t",)))
+        out = SqliteMergeEngine(connection).merge(left, right, link).to_arrow_table()
+        assert sorted(out.column_names) == ["lv", "rv", "t"]
+        assert _pairs(out) == _JOIN_EXPECTED[join_type]
+
+    def test_dst_berlin_key_matches_utc_key(self, connection: sqlite3.Connection) -> None:
+        winter = datetime.datetime(2025, 1, 15, 12, 0, tzinfo=datetime.UTC)
+        summer = datetime.datetime(2025, 7, 15, 12, 0, tzinfo=datetime.UTC)
+        left = self._rel(connection, [winter, summer], pa.timestamp("us", tz="Europe/Berlin"), "lv", [1, 2])
+        right = self._rel(connection, [winter, summer], pa.timestamp("us", tz="UTC"), "rv", [10, 20])
+        link = make_merge_link(JoinType.INNER, Index(("t",)), Index(("t",)))
+        out = SqliteMergeEngine(connection).merge(left, right, link).to_arrow_table()
+        assert sorted((r["lv"], r["rv"]) for r in out.to_pylist()) == [(1, 10), (2, 20)]
+
+    def test_multi_index_matches_only_when_both_agree(self, connection: sqlite3.Connection) -> None:
+        left = SqliteRelation.from_arrow(
+            connection,
+            pa.table({"k": [1, 1, 2], "t": pa.array([_S, _L, _S], pa.timestamp("us", tz="+02:00")), "lv": [1, 2, 3]}),
+        )
+        right = SqliteRelation.from_arrow(
+            connection,
+            pa.table({"k": [1, 2, 2], "t": pa.array([_S, _L, _S], pa.timestamp("us", tz="UTC")), "rv": [7, 8, 9]}),
+        )
+        link = make_merge_link(JoinType.INNER, Index(("k", "t")), Index(("k", "t")))
+        out = SqliteMergeEngine(connection).merge(left, right, link).to_arrow_table()
+        assert sorted((r["lv"], r["rv"]) for r in out.to_pylist()) == [(1, 7), (3, 9)]
+
+    def test_null_temporal_key_never_matches(self, connection: sqlite3.Connection) -> None:
+        left = self._rel(connection, [None, _S], pa.timestamp("us", tz="+02:00"), "lv", [1, 2])
+        right = self._rel(connection, [None, _S], pa.timestamp("us", tz="UTC"), "rv", [8, 9])
+        engine = SqliteMergeEngine(connection)
+        inner = engine.merge(left, right, make_merge_link(JoinType.INNER, Index(("t",)), Index(("t",))))
+        assert _pairs(inner.to_arrow_table()) == [(2, 9)]
+        outer = engine.merge(left, right, make_merge_link(JoinType.OUTER, Index(("t",)), Index(("t",))))
+        assert _pairs(outer.to_arrow_table()) == [(1, None), (2, 9), (None, 8)]
+
+    @pytest.mark.parametrize("join_type", [JoinType.INNER, JoinType.OUTER])
+    def test_instant_function_runs_exactly_twice_per_row(
+        self, monkeypatch: pytest.MonkeyPatch, connection: sqlite3.Connection, join_type: JoinType
+    ) -> None:
+        calls = 0
+        original = sqlite_instant._instant_us
+
+        def counting(value: str | None) -> int | None:
+            nonlocal calls
+            calls += 1
+            result: int | None = original(value)
+            return result
+
+        monkeypatch.setattr(sqlite_instant, "_instant_us", counting)
+        n = 50
+        keys = [_S + datetime.timedelta(minutes=i) for i in range(n)]
+        left = self._rel(connection, keys, pa.timestamp("us", tz="+02:00"), "lv", list(range(n)))
+        right = self._rel(connection, keys, pa.timestamp("us", tz="UTC"), "rv", list(range(n)))
+        link = make_merge_link(join_type, Index(("t",)), Index(("t",)))
+        out = SqliteMergeEngine(connection).merge(left, right, link).to_arrow_table()
+        assert out.num_rows == n
+        assert calls == 2 * n, calls

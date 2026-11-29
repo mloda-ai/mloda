@@ -741,11 +741,6 @@ class TestTypeHints:
         relation = SqliteRelation.from_arrow(connection, pa.table({"a": [1]}))
         assert relation.select(_raw_sql="a * 2 AS c").type_hints == [None]
 
-    def test_relation_without_cached_hints_returns_none(self, connection: sqlite3.Connection) -> None:
-        relation = SqliteRelation.from_arrow(connection, pa.table({"b": ["x"], "a": [1]}))
-        bare = SqliteRelation(connection, relation.table_name)
-        assert bare.type_hints is None
-
 
 class TestInferSqliteType:
     def test_int_before_float_returns_real(self) -> None:

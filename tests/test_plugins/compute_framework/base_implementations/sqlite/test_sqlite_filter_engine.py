@@ -268,6 +268,7 @@ class TestSqliteTemporalFilters:
     def test_int_bound_on_timestamp_column_raises(self, connection: sqlite3.Connection) -> None:
         rel = self._berlin(connection)
         f = SingleFilter(Feature("t"), FilterType.MIN, {"value": 5})
+        # The instant SQL function rejects a non-ISO bound; SQLite surfaces that as OperationalError.
         with pytest.raises(sqlite3.OperationalError):
             SqliteFilterEngine.do_min_filter(rel, f).to_arrow_table()
 

@@ -27,7 +27,7 @@ class SqliteFilterEngine(SqlBaseFilterEngine):
 
     @classmethod
     def _comparison_operands(cls, data: Any, column: str) -> tuple[str, str]:
-        if not is_date_or_timestamp(data, column):
+        if column not in data.columns or not is_date_or_timestamp(data, column):
             return super()._comparison_operands(data, column)
         register_instant_function(data.connection)
         return f"{INSTANT_FN}({quote_ident(column)})", f"{INSTANT_FN}(?)"

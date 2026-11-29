@@ -37,7 +37,10 @@ def test_omitting_split_keys_keeps_plain_context_as_metadata() -> None:
 
 @pytest.mark.parametrize("keys", [set(), frozenset(), [], ()])
 def test_empty_split_key_containers_are_valid(keys: Any) -> None:
-    assert _feature(keys=keys).options.split_context_keys == frozenset()
+    feature = _feature(keys=keys)
+
+    assert feature.options.split_context_keys == frozenset()
+    assert feature.split_context_keys == frozenset()
 
 
 @pytest.mark.parametrize("keys", [{"top_k"}, frozenset({"top_k"}), ["top_k", "top_k"], ("top_k",)])
@@ -46,6 +49,8 @@ def test_split_key_containers_normalize_without_forging_provenance(keys: Any) ->
 
     assert feature.options.split_context_keys == frozenset({"top_k"})
     assert isinstance(feature.options.split_context_keys, frozenset)
+    assert feature.split_context_keys == frozenset({"top_k"})
+    assert isinstance(feature.split_context_keys, frozenset)
     assert feature.options.inherited_context_keys == frozenset()
     assert feature.options.twin_split_keys == frozenset()
 
@@ -102,6 +107,8 @@ def test_marking_additional_keys_preserves_existing_explicit_and_inherited_keys(
     assert second.options.twin_split_keys == frozenset()
     assert first.options.split_context_keys == frozenset({"top_k", "tenant"})
     assert source.split_context_keys == frozenset({"tenant"})
+    assert second.split_context_keys == frozenset({"limit"})
+    assert first.split_context_keys == frozenset({"top_k"})
 
 
 @pytest.mark.parametrize(
@@ -137,14 +144,22 @@ def test_split_markers_survive_options_and_feature_lifecycle(operation: str) -> 
         result = SplitContextDefaults.options_with_defaults(source)
         assert result.context["padding"] == "filled"
     elif operation == "pickle":
-        result = pickle.loads(pickle.dumps(feature)).options  # nosec B301
+        copied = pickle.loads(pickle.dumps(feature))  # nosec B301
+        assert copied.split_context_keys == frozenset({"top_k"})
+        result = copied.options
     elif operation == "feature-copy":
-        result = copy.copy(feature).options
+        copied = copy.copy(feature)
+        assert copied.split_context_keys == frozenset({"top_k"})
+        result = copied.options
     elif operation == "feature-deepcopy":
-        result = copy.deepcopy(feature).options
+        copied = copy.deepcopy(feature)
+        assert copied.split_context_keys == frozenset({"top_k"})
+        result = copied.options
     else:
         feature.freeze()
-        result = feature.copy_for_plan().options
+        copied = feature.copy_for_plan()
+        assert copied.split_context_keys == frozenset({"top_k"})
+        result = copied.options
 
     assert result.split_context_keys == frozenset({"top_k"})
     assert result.inherited_context_keys == frozenset()

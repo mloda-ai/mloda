@@ -2,7 +2,7 @@
 
 Covers the fields it carries (feature name, ``EvaluationResult``, refusals, resolving path),
 the unchanged rendered message, end-to-end propagation from ``run_all``, pickle/deepcopy
-transport, and its re-exports from ``mloda.user`` and ``mloda.steward``.
+transport (which drops refusals), and its re-exports from ``mloda.user`` and ``mloda.steward``.
 """
 
 import copy

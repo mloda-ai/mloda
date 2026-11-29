@@ -1,9 +1,9 @@
 """Tests that experimental ``input_features`` leave children at the default
 ``forward_group`` None sentinel so the engine forwards options by default.
 
-Covers forecasting, geo-distance, sklearn encoding/pipeline, time-window and source
-input plugins, preserved explicit user directives, an end-to-end part request, and
-the standard config-path count error wording.
+Stamping ``forward_group=True`` on children would erase the difference between unspecified and
+an explicit directive. Covers the experimental input plugins, explicit user directives, an
+end-to-end part request, config-path count errors, and the time_rule option staying off children.
 """
 
 from __future__ import annotations
@@ -164,7 +164,7 @@ class _CategoryCreator(ATestDataCreator):
 
 
 class TestSklearnEncodingPartRequestEndToEnd:
-    """Converted from the string-parsed `~1` unit test: a part request reaches input_features by its base name."""
+    """A part request reaches input_features by its base name."""
 
     def test_string_parsed_multi_column_child_has_forward_group_none(self, monkeypatch: pytest.MonkeyPatch) -> None:
         pytest.importorskip("sklearn")

@@ -2,7 +2,7 @@
 
 Covers the ``PARTIAL_RECORDS_CAP`` constant, the capped tail-only ``partial_records`` tuple,
 pickle round-trips, records attached by the raising ``prepare`` path, ``SetupConfigurationError``,
-diagnose's failure projection, and the removed planning hacks.
+diagnose's failure projection, and the absence of ``_defer_planning``, ``auto_plan`` and ``Engine.plan``.
 """
 
 import inspect
@@ -29,6 +29,7 @@ from mloda_plugins.compute_framework.base_implementations.pandas.dataframe impor
 # Test feature groups and fixtures
 # ---------------------------------------------------------------------------
 
+# Names are module-unique: test feature groups are global subclasses, so shared names leak across modules.
 SOURCE_FEATURE_836PR = "partial_records_sales_836pr"
 UNKNOWN_FEATURE_836PR = "partial_records_unknown_836pr"
 CONSUMER_FEATURE_836PR = "PartialRecordsConsumer_836pr"

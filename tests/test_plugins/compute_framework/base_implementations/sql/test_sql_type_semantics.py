@@ -1,7 +1,7 @@
 """Tests for the SQL-family ``column_semantics_from_arrow`` helper.
 
-Covers timestamp/int/string Arrow types, optional value samples for ISO-TEXT datetime
-detection (including large_string), and timezone reporting for duckdb and sqlite.
+Covers timestamp/int/string Arrow types, the zone read off an Arrow timestamp type, and
+ISO-TEXT value samples on string-like types (large_string).
 """
 
 import pytest

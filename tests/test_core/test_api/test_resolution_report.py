@@ -42,6 +42,7 @@ from mloda_plugins.compute_framework.base_implementations.pandas.dataframe impor
 # ---------------------------------------------------------------------------
 
 
+# Names are module-unique: test feature groups are global subclasses, so shared names leak across modules.
 class ResReportSource_811(DataCreatorFeatureGroup):
     """Pandas root source providing the feature the consumer chains off."""
 
@@ -352,7 +353,7 @@ class TestFailureReachabilityAtEngineLevel:
             features = Features([GOOD_FEATURE_811, BAD_FEATURE_811])
             engine = Engine(features, {ResReportFw_811}, None)
 
-            # The bare call must keep working: setup_features_recursion's new requested parameter defaults True.
+            # The bare call must keep working: setup_features_recursion's requested parameter defaults True.
             with pytest.raises(FeatureResolutionError):
                 engine.setup_features_recursion(features)
 

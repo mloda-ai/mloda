@@ -41,6 +41,7 @@ from tests.mixins.reader_feature_groups.lazy_source_group import load_group
 # Test feature groups and fixtures
 # ---------------------------------------------------------------------------
 
+# Names are module-unique: test feature groups are global subclasses, so shared names leak across modules.
 SOURCE_FEATURE_812 = "diagnose_sales_812"
 UNKNOWN_FEATURE_812 = "diagnose_unknown_812"
 BOGUS_ORDERING = "bogus"

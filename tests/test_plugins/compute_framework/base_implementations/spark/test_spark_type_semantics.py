@@ -1,7 +1,7 @@
 """Tests for the spark ``column_semantics`` introspector.
 
-Covers timestamp/numeric/string columns (with tz awareness deferred for timestamps),
-plus timezone read from Spark metadata via ``TIME_ZONE_METADATA_KEY``.
+Covers timestamp/numeric/string columns. A TimestampType column is aware only when its
+field metadata records a zone under ``TIME_ZONE_METADATA_KEY``; TimestampNTZType stays naive.
 """
 
 import pytest
@@ -61,8 +61,7 @@ class TestSparkColumnSemantics:
         assert sem.is_tz_aware is False
 
     def test_ts_aware(self, sdf: Any) -> None:
-        # Fix 4: spark tz-awareness is deferred (set to False) for TimestampType too,
-        # to avoid false positives on naive filter bounds. is_temporal stays True.
+        # Without zone metadata a TimestampType column is reported naive; is_temporal stays True.
         sem = column_semantics(sdf, "ts_aware")
         assert sem.is_ordered is True
         assert sem.is_temporal is True

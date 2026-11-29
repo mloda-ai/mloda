@@ -1,8 +1,9 @@
 """Tests for exception type and cause preservation across ``mloda`` execution paths.
 
-Covers SYNC/THREADING/MULTIPROCESSING runs, the ``MlodaRunError`` fallback, non-picklable
-and unpicklable worker errors, and masking of registered secrets in raised errors, logs,
-extender hooks, native exception fields and credential grants.
+Covers SYNC/THREADING/MULTIPROCESSING type and cause preservation, the ``MlodaRunError``
+fallback, picklable and non-picklable worker errors, and masking of registered secrets and
+row values in errors, logs and extender hooks. Also the ``read_credential`` grant window:
+scope, refusals, savers, and nested and repeated runs.
 """
 
 from __future__ import annotations
@@ -337,10 +338,7 @@ def test_sync_preserves_import_error_type(caplog: pytest.LogCaptureFixture) -> N
 
 
 def test_threading_preserves_import_error_type(flight_server: Any) -> None:
-    """THREADING ``run_all`` must surface the original ``ImportError`` type.
-
-    FAILS today: the worker error is re-wrapped as a bare ``Exception``.
-    """
+    """THREADING ``run_all`` must surface the original ``ImportError`` type."""
     with pytest.raises(ImportError, match="bm25s"):
         mloda.run_all(
             [Feature(name="exc_import_error_col")],
@@ -352,16 +350,12 @@ def test_threading_preserves_import_error_type(flight_server: Any) -> None:
 
 
 # --------------------------------------------------------------------------- #
-# 3. Custom ValueError subclass -> the core "except ImportError works" repro
+# 3. Custom ValueError subclass survives ``except ValueError``
 # --------------------------------------------------------------------------- #
 
 
 def test_sync_preserves_valueerror_subclass() -> None:
-    """A ``ValueError`` subclass must survive so ``except ValueError`` also catches it.
-
-    FAILS today: a bare ``Exception`` is raised, which is not a ``MyDomainError``
-    nor a ``ValueError``.
-    """
+    """A ``ValueError`` subclass must survive so ``except ValueError`` also catches it."""
     with pytest.raises(MyDomainError) as excinfo:
         mloda.run_all(
             [Feature(name="exc_domain_error_col")],
@@ -380,11 +374,7 @@ def test_sync_preserves_valueerror_subclass() -> None:
 
 
 def test_sync_preserves_cause_chain() -> None:
-    """The surfaced exception must keep its ``__cause__`` (a ``KeyError`` here).
-
-    FAILS today: the original exception object (with its ``__cause__``) is
-    discarded; a bare ``Exception`` built from a traceback string is raised.
-    """
+    """The surfaced exception must keep its ``__cause__`` (a ``KeyError`` here)."""
     with pytest.raises(ValueError) as excinfo:
         mloda.run_all(
             [Feature(name="exc_cause_chain_col")],
@@ -397,15 +387,12 @@ def test_sync_preserves_cause_chain() -> None:
 
 
 # --------------------------------------------------------------------------- #
-# 5. MlodaRunError exists and is the typed fallback
+# 5. MlodaRunError is the typed fallback
 # --------------------------------------------------------------------------- #
 
 
 def test_mloda_run_error_exists_and_is_exception_subclass() -> None:
-    """``MlodaRunError`` must exist and be an ``Exception`` subclass.
-
-    FAILS today with ImportError: the class does not exist yet.
-    """
+    """``MlodaRunError`` is an ``Exception`` subclass."""
     from mloda.core.abstract_plugins.components.error_utils import MlodaRunError
 
     assert issubclass(MlodaRunError, Exception)
@@ -418,9 +405,6 @@ def test_check_for_error_raises_mloda_run_error_when_no_exception_captured() -> 
     (``take_error_exception()`` returns ``None`` -- e.g. the internal critical
     ``error_out`` path), the loop must raise ``MlodaRunError`` rather than a bare
     ``Exception``.
-
-    FAILS today with ImportError: ``MlodaRunError`` does not exist. Once it does,
-    this pins that the fallback branch raises the typed error.
     """
     from unittest.mock import MagicMock, Mock
 
@@ -442,13 +426,12 @@ def test_check_for_error_raises_mloda_run_error_when_no_exception_captured() -> 
 
 
 # --------------------------------------------------------------------------- #
-# 6. MULTIPROCESSING: picklable vs non-picklable worker exceptions (issue #563
-#    regression guard). In MULTIPROCESSING mode ``cfw_register`` is a
-#    ``multiprocessing.managers`` proxy, so ``set_error(exception=e)`` PICKLES
-#    the exception. A picklable exception type must survive (already works). A
-#    NON-picklable exception must NOT hang the orchestrator loop: the worker's
-#    except block must still send STOP so ``run_all`` raises promptly instead of
-#    freezing.
+# 6. MULTIPROCESSING: picklable vs non-picklable worker exceptions. In
+#    MULTIPROCESSING mode ``cfw_register`` is a ``multiprocessing.managers``
+#    proxy, so ``set_error(exception=e)`` PICKLES the exception. A picklable
+#    exception type survives. A NON-picklable exception must NOT hang the
+#    orchestrator loop: the worker sends STOP from its ``finally`` and the ``except``
+#    falls back to ``set_error(msg, exc_info)``, so ``run_all`` raises promptly.
 # --------------------------------------------------------------------------- #
 
 
@@ -482,10 +465,8 @@ _ENABLED_UNPICKLABLE = PluginCollector.enabled_feature_groups({UnpicklableErrorF
 def test_multiprocessing_preserves_picklable_exception_type(flight_server: Any) -> None:
     """MULTIPROCESSING ``run_all`` must surface the original ``ImportError`` type.
 
-    Regression guard: a PICKLABLE worker exception round-trips through the
-    ``multiprocessing.managers`` proxy in ``set_error(exception=e)`` and is
-    re-raised with its original type. This already passes today; it pins that
-    the forthcoming pickle-failure guard does not degrade the happy path.
+    A PICKLABLE worker exception round-trips through the ``multiprocessing.managers``
+    proxy in ``set_error(exception=e)`` and is re-raised with its original type.
     """
     with pytest.raises(ImportError, match="bm25s"):
         mloda.run_all(
@@ -519,17 +500,10 @@ def test_multiprocessing_preserves_missing_input_feature_error(flight_server: An
 def test_multiprocessing_unpicklable_exception_does_not_hang(flight_server: Any) -> None:
     """A NON-picklable worker exception must not hang the orchestrator loop.
 
-    FAILS today: in MULTIPROCESSING mode ``cfw_register`` is a manager proxy, so
-    ``set_error(exception=e)`` tries to PICKLE the ``UnpicklableError`` instance
-    (it holds a ``threading.Lock``). Pickling raises inside the worker's except
-    block BEFORE STOP is sent, so the orchestrator loop never terminates and the
-    run HANGS. The ``@pytest.mark.timeout(15)`` turns that hang into a red
-    ``Failed`` state instead of freezing the suite.
-
-    The requirement: ``run_all`` must RAISE (any Exception) PROMPTLY. Once the
-    production guard degrades ``set_error(exception=e)`` to ``set_error(msg,
-    exc_info)`` on pickle failure, this surfaces as ``MlodaRunError`` and the
-    test passes without timing out.
+    In MULTIPROCESSING mode ``cfw_register`` is a manager proxy, so
+    ``set_error(exception=e)`` PICKLES the ``UnpicklableError`` instance (it holds a
+    ``threading.Lock``). ``run_all`` must RAISE (any Exception) PROMPTLY rather than
+    hang; ``@pytest.mark.timeout(15)`` turns a hang into a failure.
     """
     with pytest.raises(Exception):
         mloda.run_all(

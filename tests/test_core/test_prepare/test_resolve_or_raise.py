@@ -34,7 +34,7 @@ from tests.helpers.plugin_stubs import make_fg
 from tests.test_core.test_prepare.identify_seam import evaluate_or_raise
 
 
-# Unique names so nothing collides with the parallel suite (board issue os-016).
+# Unique names so nothing collides with the parallel suite.
 RESOLVE_MATCH_FEATURE_016 = "resolve_or_raise_016_single_match"
 RESOLVE_NO_MATCH_FEATURE_016 = "resolve_or_raise_016_no_match_at_all"
 RESOLVE_MULTIPLE_FEATURE_016 = "resolve_or_raise_016_multiple_match"
@@ -437,7 +437,7 @@ class TestComputeFrameworkPinErrorEscapesBothHelpers:
 
 
 class TestSeamParity:
-    """resolve_or_raise and the blessed os-014 seam raise equivalent errors for the same failing feature."""
+    """resolve_or_raise and the test seam raise equivalent errors for the same failing feature."""
 
     @pytest.mark.parametrize(("failure_kind", "feature_name"), FAILURE_CASES)
     def test_helper_and_seam_errors_are_equivalent(self, failure_kind: str, feature_name: str) -> None:
@@ -538,10 +538,9 @@ class TestResolveFeatureCallSiteParity:
 class TestResolveFeatureDegradesARaisingHelper:
     """resolve_feature guards evaluation AND rendering, so a raising helper becomes an error result.
 
-    The one intentional behaviour delta of the convergence: the never-raise guard now wraps the whole
-    evaluate-plus-render pair, so a renderer that blows up can no longer escape the debug API. The
-    degraded result is fail-closed exactly like the pre-existing raising-evaluate path: no candidates, and
-    the scope callout appended by resolve_feature because no rendered message carried one.
+    The never-raise guard wraps the whole evaluate-plus-render pair, so a renderer that raises cannot
+    escape the debug API. The degraded result is fail-closed like the raising-evaluate path: no candidates,
+    and the scope callout appended by resolve_feature because no rendered message carried one.
     """
 
     def test_a_raising_helper_becomes_the_error_instead_of_escaping(self, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -65,12 +65,7 @@ class TestPandasColumnSemantics:
 
 @pytest.mark.skipif(pd is None or pa is None, reason="Pandas or PyArrow is not installed. Skipping this test.")
 class TestPandasArrowDtypeColumnSemantics:
-    """ArrowDtype-backed columns must be introspected via the pyarrow type (Fix 2).
-
-    The pandas reader currently relies on ``isinstance(dtype, pd.DatetimeTZDtype)``,
-    which is False for ``pd.ArrowDtype``. So a tz-aware Arrow timestamp is wrongly
-    reported as naive. These tests pin the correct expectations.
-    """
+    """ArrowDtype columns are introspected via their pyarrow type."""
 
     def test_arrow_timestamp_aware(self) -> None:
         df = pd.DataFrame({"ts": pd.array([0, 1], dtype=pd.ArrowDtype(pa.timestamp("us", tz="UTC")))})

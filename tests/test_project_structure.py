@@ -365,10 +365,14 @@ class TestToxConfig:
         ], f"bandit must run all rules outside tests and skip only B105/B106 in tests: {bandit}"
         overridden = [
             key
-            for key in ("extras", "deps", "skip_install", "runner", "package", "basepython")
+            for key in ("extras", "deps", "skip_install", "runner", "package")
             if parser.has_option("testenv:lint", key)
         ]
         assert not overridden, f"[testenv:lint] must inherit the full [testenv] install, overrides: {overridden}"
+        pin = re.fullmatch(r"python(3\.\d+)", parser.get("testenv:lint", "basepython", fallback=""))
+        assert pin, "[testenv:lint] must pin `basepython = python3.X` so it builds when tox runs on another Python"
+        requires = _load_project()["requires-python"]
+        assert SpecifierSet(requires).contains(pin.group(1)), f"lint basepython {pin.group(1)} violates {requires}"
 
     def test_windows_lint_matches_linux_ci(self) -> None:
         """Windows tox lint must type-check as linux and not rewrite ATTRIBUTION.md."""
@@ -525,11 +529,15 @@ class TestToxConfig:
         jobs = self._workflow_jobs("ci.yaml")
         assert "lint" in jobs, "ci.yaml needs a lint job"
         tox_lint = re.compile(r"tox\s+-e\s+lint\b")
-        assert any(tox_lint.search(str(s.get("run", ""))) for s in jobs["lint"].get("steps", [])), (
-            "lint job needs a step running `tox -e lint`"
-        )
         versions = {str(v) for v in jobs["lint"].get("strategy", {}).get("matrix", {}).get("python-version", [])}
         assert versions == {"3.11", "3.14"}, f"lint job must matrix python-version over 3.11 and 3.14: {versions}"
+        override = "-x testenv:lint.base_python=python${{ matrix.python-version }}"
+        assert any(
+            tox_lint.search(str(s.get("run", ""))) and override in str(s.get("run", ""))
+            for s in jobs["lint"].get("steps", [])
+        ), f"lint step must override the base Python with the matrix version: `tox -e lint {override}`"
+        pin = self._tox_parser().get("testenv:lint", "basepython", fallback="").removeprefix("python")
+        assert pin in versions, f"[testenv:lint] basepython {pin!r} must be one of the lint matrix versions {versions}"
         assert not any(tox_lint.search(str(s.get("run", ""))) for s in jobs["build"].get("steps", [])), (
             "build job must not run `tox -e lint`"
         )

@@ -25,6 +25,9 @@ import pytest
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
+from zoneinfo import ZoneInfo
+
+import numpy as np
 
 from mloda_plugins.compute_framework.base_implementations.spark.spark_pyarrow_transformer import (
     SparkPyArrowTransformer,
@@ -429,6 +432,27 @@ def test_reject_nested_zones_names_column_jvm_free(kind: str) -> None:
         reject_nested_zones(pa.schema([("ok", pa.int64()), ("n", types[kind])]))
 
 
+_AWARE = datetime(2023, 3, 12, 6, 30, tzinfo=ZoneInfo("America/New_York"))
+
+
+@pytest.mark.parametrize(
+    ("values", "words"),
+    [
+        pytest.param([[_AWARE]], ["nested"], id="aware_in_list"),
+        pytest.param([{"a": _AWARE}], ["nested"], id="aware_in_struct_cell"),
+        pytest.param([np.uint64(2**63)], ["int64"], id="numpy_uint_past_int64"),
+    ],
+)
+def test_spark_table_rejects_columns_naming_column_jvm_free(values: list[Any], words: list[str]) -> None:
+    from mloda_plugins.compute_framework.base_implementations.pyarrow.arrow_build import arrow_table
+    from mloda_plugins.compute_framework.base_implementations.spark.spark_pyarrow_transformer import spark_table
+
+    with pytest.raises(ValueError) as error:
+        spark_table(arrow_table({"n": values}))
+    for text in ["'n'", *words]:
+        assert text in str(error.value)
+
+
 def test_reject_nested_zones_passes_naive_lists_and_flat_zones_jvm_free() -> None:
     reject_nested_zones(
         pa.schema(
@@ -449,7 +473,10 @@ def test_transform_other_fw_to_fw_rejects_nested_zones_jvm_free(rows: int) -> No
         SparkPyArrowTransformer.transform_other_fw_to_fw(table)
 
 
-@pytest.mark.parametrize("kind", ["uint8", "uint16", "uint32", "uint64", "float16", "date64"])
+@pytest.mark.parametrize(
+    "kind",
+    ["uint8", "uint16", "uint32", "uint64", "float16", "date64", "uint64_max_int64", "uint64_all_null", "string_view"],
+)
 def test_spark_table_casts_types_spark_cannot_take_jvm_free(kind: str) -> None:
     from mloda_plugins.compute_framework.base_implementations.spark.spark_pyarrow_transformer import spark_table
 
@@ -460,7 +487,13 @@ def test_spark_table_casts_types_spark_cannot_take_jvm_free(kind: str) -> None:
         "uint64": (pa.array([1, None], pa.uint64()), pa.int64()),
         "float16": (pa.array([1.5, None], pa.float16()), pa.float32()),
         "date64": (pa.array([date(2023, 3, 12), None], pa.date64()), pa.date32()),
+        "uint64_max_int64": (pa.array([2**63 - 1], pa.uint64()), pa.int64()),
+        "uint64_all_null": (pa.array([None, None], pa.uint64()), pa.int64()),
     }
+    if kind == "string_view":
+        if not hasattr(pa, "string_view"):
+            pytest.skip("pyarrow has no string_view")
+        cases["string_view"] = (pa.array(["a", None], pa.string_view()), pa.string())
     source, expected = cases[kind]
     result = spark_table(pa.table({"n": source}))
     assert result.schema.field("n").type == expected

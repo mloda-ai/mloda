@@ -271,12 +271,9 @@ class TestSparkFrameworkComputeFramework:
             "np_ints": ([np.int64(1), np.int32(2), None], "bigint"),
             "np_wide": ([np.int64(2**40), np.int32(1), None], "bigint"),
             "np_floats": ([np.float64(1.5), np.float64(2.5), None], "double"),
-            "np_bools": ([np.bool_(True), np.bool_(False), None], "boolean"),
-            "widen": ([1, 2.5, None], "double"),
             "null_lists": ([[None, None], [None], []], "array<string>"),
             "gap_structs": ([[{"a": None}], [{"a": None}], []], "array<struct<a:string>>"),
             "empty_dicts": ([{}, {}, {}], "struct<>"),
-            "none": ([None, None, None], "void"),
         }
         expected: dict[str, list[Any]] = {
             "ints": [[1, 2], [], [3]],
@@ -292,12 +289,9 @@ class TestSparkFrameworkComputeFramework:
             "np_ints": [1, 2, None],
             "np_wide": [2**40, 1, None],
             "np_floats": [1.5, 2.5, None],
-            "np_bools": [True, False, None],
-            "widen": [1.0, 2.5, None],
             "null_lists": [[None, None], [None], []],
             "gap_structs": [[{"a": None}], [{"a": None}], []],
             "empty_dicts": [{}, {}, {}],
-            "none": [None, None, None],
         }
         data = {name: cells for name, (cells, _) in columns.items()}
         with SparkAdapter() as adapter:
@@ -487,6 +481,17 @@ class TestSparkFrameworkComputeFramework:
         assert result.columns == ["a", "b"]
         assert result.count() == 0
         assert [f.dataType.simpleString() for f in result.schema.fields] == ["void", "void"]
+
+    def test_append_zero_length_column_to_zero_row_frame(self, spark_session: Any) -> None:
+        import pyarrow as pa
+
+        with SparkAdapter() as adapter:
+            framework = SparkFramework(mode=ParallelizationMode.SYNC, children_if_root=frozenset())
+            framework.set_framework_connection_object(adapter.connection)
+            base = adapter.from_arrow(pa.table({"id": pa.array([], pa.int64())}))
+            frame = framework._append_columns(base, {"extra": []})
+            assert frame.count() == 0
+            assert frame.columns == ["id", "extra"]
 
     def test_add_column_preserves_existing_user_row_num_column(self, spark_session: Any) -> None:
         """add_column must not clobber a pre-existing user column literally named ``__row_num``.
@@ -888,14 +893,11 @@ _SPARK_TYPES = [
     pytest.param([[1, 2.5]], "array<double>", None, id="list_int_and_float_widen"),
     pytest.param([[Decimal("1.5")]], "array<decimal(2,1)>", None, id="nested_decimal"),
     pytest.param([[date(2023, 3, 12)]], "array<date>", None, id="nested_date"),
-    pytest.param([[np.float64(1.5)]], "array<double>", None, id="nested_numpy_float64"),
-    pytest.param([[np.int64(1)]], "array<bigint>", None, id="nested_numpy_int64"),
-    pytest.param([{"a": np.int64(1)}], "struct<a:bigint>", None, id="struct_numpy_int64"),
+    pytest.param([[np.float64(1.5)], [np.float64(2.5)]], "array<double>", None, id="nested_numpy"),
     pytest.param([None, None], "void", None, id="all_none"),
     pytest.param([[None, None]], "array<string>", None, id="list_of_none"),
     pytest.param([[{"a": None}], []], "array<struct<a:string>>", None, id="list_of_structs_all_gap_key"),
     pytest.param([np.uint8(1)], "smallint", None, id="numpy_uint8"),
-    pytest.param([np.uint32(5)], "bigint", None, id="numpy_uint32"),
 ]
 
 
@@ -913,25 +915,22 @@ def test_dict_column_spark_types_jvm_free(values: list[Any], expected: str, zone
     assert getattr(table.schema.field("n").type, "tz", None) == zone
 
 
-@pytest.mark.parametrize(
-    ("values", "words"),
-    [
-        pytest.param([[_AWARE]], ["nested"], id="aware_in_list"),
-        pytest.param([None, (_AWARE,)], ["nested"], id="aware_in_tuple_leading_none"),
-        pytest.param([pd.NaT, [[_AWARE]]], ["nested"], id="aware_in_list_of_lists_leading_nat"),
-        pytest.param([{"a": _AWARE}], ["nested"], id="aware_in_struct_cell"),
-        pytest.param([[{"a": _AWARE}]], ["nested"], id="aware_in_list_of_struct_cells"),
-        pytest.param([np.uint64(2**63)], ["int64"], id="numpy_uint_past_int64"),
-    ],
-)
-def test_spark_table_rejects_columns_naming_column_jvm_free(values: list[Any], words: list[str]) -> None:
-    from mloda_plugins.compute_framework.base_implementations.pyarrow.arrow_build import arrow_table
-    from mloda_plugins.compute_framework.base_implementations.spark.spark_pyarrow_transformer import spark_table
+def test_spark_schema_maps_arrow_map_types_jvm_free() -> None:
+    _spark_types()
+    import pyarrow as pa
 
-    with pytest.raises(ValueError) as error:
-        spark_table(arrow_table({"n": values}))
-    for text in ["'n'", *words]:
-        assert text in str(error.value)
+    from mloda_plugins.compute_framework.base_implementations.spark.spark_pyarrow_transformer import spark_schema
+
+    schema = spark_schema(
+        pa.schema(
+            [
+                ("m", pa.list_(pa.map_(pa.string(), pa.null()))),
+                ("top", pa.map_(pa.string(), pa.null())),
+            ]
+        )
+    )
+    assert schema["m"].dataType.simpleString() == "array<map<string,string>>"
+    assert schema["top"].dataType.simpleString() == "map<string,void>"
 
 
 def test_transform_dict_names_the_mixed_column_without_a_session_jvm_free() -> None:

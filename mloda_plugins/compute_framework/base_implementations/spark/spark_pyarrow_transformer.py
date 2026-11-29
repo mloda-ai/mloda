@@ -102,6 +102,7 @@ def spark_table(table: Any) -> Any:
 
 
 def _arrays_without_void(dtype: Any, under_array: bool = False) -> Any:
+    """The Spark type with NullType inside arrays replaced by string."""
     from pyspark.sql.types import ArrayType, MapType, NullType, StringType, StructField, StructType
 
     if isinstance(dtype, NullType):
@@ -176,12 +177,7 @@ class SparkPyArrowTransformer(BaseTransformer):
 
     @classmethod
     def transform_other_fw_to_fw(cls, data: Any, framework_connection_object: Any | None = None) -> Any:
-        """
-        Transform a PyArrow Table to a Spark DataFrame.
-
-        This method uses SparkSession's createDataFrame method with direct
-        PyArrow Table support for efficient conversion.
-        """
+        """Transform a PyArrow Table to a Spark DataFrame, using a schema derived from the Arrow schema."""
         table = spark_table(data)
         if DataFrame is None or SparkSession is None:
             raise ImportError("PySpark is not installed. To be able to use this framework, please install pyspark.")

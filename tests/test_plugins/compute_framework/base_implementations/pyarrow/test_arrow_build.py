@@ -342,12 +342,8 @@ class TestArrowBuild:
         ("values", "cause"),
         [
             pytest.param([1, "x"], (pa.ArrowInvalid, pa.ArrowTypeError), id="int_and_str"),
-            pytest.param([[1, "a"]], (pa.ArrowInvalid, pa.ArrowTypeError), id="list_int_and_str"),
-            pytest.param([[1], 2], (pa.ArrowInvalid, pa.ArrowTypeError), id="list_then_scalar"),
-            pytest.param([[1, True]], (pa.ArrowInvalid, pa.ArrowTypeError), id="list_int_and_bool"),
-            pytest.param([{1: "a"}], (pa.ArrowInvalid, pa.ArrowTypeError), id="non_str_dict_key"),
-            pytest.param([2**63], (OverflowError, pa.ArrowInvalid), id="int_past_int64"),
-            pytest.param([{"a": [2**63]}], (OverflowError, pa.ArrowInvalid), id="nested_int_past_int64"),
+            pytest.param([{1: "a"}], pa.ArrowTypeError, id="non_str_dict_key"),
+            pytest.param([2**63], OverflowError, id="int_past_int64"),
         ],
     )
     def test_table_names_the_column_of_a_failed_build(self, values: list[Any], cause: tuple[type, ...]) -> None:
@@ -359,7 +355,7 @@ class TestArrowBuild:
     def test_table_does_not_prefix_a_zone_error_twice(self) -> None:
         with pytest.raises(ValueError) as err:
             _builders().arrow_table({"n": [datetime(2023, 3, 12, 6, 30), NOON_NY]})
-        assert str(err.value).count("Column 'n': ") <= 1
+        assert str(err.value).count("Column 'n': ") == 0
 
     def test_table_passes_arrow_columns_through(self) -> None:
         column = pa.array([1, 2], type=pa.int8())

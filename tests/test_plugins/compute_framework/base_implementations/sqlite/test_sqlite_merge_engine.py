@@ -520,6 +520,22 @@ class TestSqliteTemporalEquiJoin:
         assert sorted(out.column_names) == ["lv", "rv", "t"]
         assert _pairs(out) == _JOIN_EXPECTED[join_type]
 
+    @pytest.mark.parametrize(
+        ("join_type", "empty_side"), [(JoinType.LEFT, "right"), (JoinType.RIGHT, "left")], ids=["left", "right"]
+    )
+    def test_empty_side_keeps_other_rows_without_helper_column(
+        self, connection: sqlite3.Connection, join_type: JoinType, empty_side: str
+    ) -> None:
+        ltyp, rtyp = pa.timestamp("us", tz="+02:00"), pa.timestamp("us", tz="UTC")
+        full_left = empty_side == "right"
+        left = self._rel(connection, [_S, _L] if full_left else [], ltyp, "lv", [1, 2] if full_left else [])
+        right = self._rel(connection, [] if full_left else [_S, _R], rtyp, "rv", [] if full_left else [9, 8])
+        link = make_merge_link(join_type, Index(("t",)), Index(("t",)))
+        out = SqliteMergeEngine(connection).merge(left, right, link).to_arrow_table()
+        assert sorted(out.column_names) == ["lv", "rv", "t"]
+        expected = [(1, None), (2, None)] if full_left else [(None, 8), (None, 9)]
+        assert sorted(_pairs(out), key=lambda p: (p[0] or 0, p[1] or 0)) == expected
+
     def test_dst_berlin_key_matches_utc_key(self, connection: sqlite3.Connection) -> None:
         winter = datetime.datetime(2025, 1, 15, 12, 0, tzinfo=datetime.UTC)
         summer = datetime.datetime(2025, 7, 15, 12, 0, tzinfo=datetime.UTC)

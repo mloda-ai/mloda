@@ -126,7 +126,7 @@ def _cell(value: Any) -> Any:
         return null_gaps(value)
     if is_gap(value):
         return None
-    return int(value) if _is_int(value) and type(value) is not int else value
+    return int(value) if type(value) is not int and _is_int(value) else value
 
 
 def _has_aware_in_list(value: Any) -> bool:

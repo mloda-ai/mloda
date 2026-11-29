@@ -75,6 +75,7 @@ rename, and the mixin `_build_effective_options` pass-through.
 | A plain group's rejection reasons reach the failure report | `tests/test_core/test_prepare/test_first_pass_rejection_recording.py` |
 | Container invariance, no stringification, str-as-scalar, dict-as-composite, empty containers | `tests/.../feature_chainer/test_property_mapping_sequence_unpacking.py` |
 | `scalar=True` refuses containers at match time, in `run(parameters=...)` and in `validate_property_values` | `test_property_mapping_sequence_unpacking.py`, `tests/test_core/test_api/test_prepare_run.py`, `tests/.../test_components/test_validate_property_values.py` |
+| `validate_property_values` runs `match_guard` on present values and skips absent keys with `present_only` | `tests/.../test_components/test_validate_property_values.py` |
 | Present option values validated on the string-named path too | `tests/.../feature_chainer/test_name_path_validates_option_values.py` |
 | Required presence on the string-named path: the mandatory non-match, the retired env var stays ignored, and the `deferred_binding` / `in_features` exemptions | `tests/.../feature_chainer/test_name_path_required_presence.py` |
 | A declared option or `in_features` that contradicts an owned name aborts the match, and the env var downgrades it | `tests/test_core/test_abstract_plugins/test_components/test_forwarded_name_mismatch.py` |

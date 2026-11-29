@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import types
+from collections.abc import Callable
 from typing import Any
 
 import pytest
@@ -45,14 +46,21 @@ def _reject_all(_: Any) -> bool:
     return False
 
 
+def _accept_all(_: Any) -> bool:
+    return True
+
+
 def _raise_with_value(value: Any) -> bool:
     raise ValueError(f"bad {value}")
 
 
 class TestWorld:
-    def test_closed_world_rejects_undeclared_key(self) -> None:
+    @pytest.mark.parametrize("present_only", [False, True])
+    def test_closed_world_rejects_undeclared_key(self, present_only: bool) -> None:
         with pytest.raises(PropertyValidationError) as exc:
-            validate_property_values({"a": 1, "zzz": 2}, {"a": PropertySpec("a")}, closed_world=True)
+            validate_property_values(
+                {"a": 1, "zzz": 2}, {"a": PropertySpec("a")}, closed_world=True, present_only=present_only
+            )
         assert exc.value.key == "zzz"
 
     def test_open_world_ignores_undeclared_key(self) -> None:
@@ -77,7 +85,7 @@ class TestAllowedValues:
 
 class TestElementValidator:
     def test_accepts(self) -> None:
-        validate_property_values({"k": 1}, _strict(element_validator=lambda v: True), closed_world=True)
+        validate_property_values({"k": 1}, _strict(element_validator=_accept_all), closed_world=True)
 
     def test_rejects(self) -> None:
         with pytest.raises(PropertyValidationError):
@@ -188,14 +196,15 @@ class TestScalarValues:
         with pytest.raises(PropertyValidationError, match="scalar"):
             validate_property_values({"k": []}, mapping, closed_world=True)
 
-    def test_allowed_explicit_none_still_needs_to_pass_value_validation(self) -> None:
+    @pytest.mark.parametrize("present_only", [False, True])
+    def test_allowed_explicit_none_still_needs_to_pass_value_validation(self, present_only: bool) -> None:
         mapping = _strict(scalar=True, allow_explicit_none=True, allowed_values=("abc",))
         with pytest.raises(PropertyValidationError, match="not accepted"):
-            validate_property_values({"k": None}, mapping, closed_world=True)
+            validate_property_values({"k": None}, mapping, closed_world=True, present_only=present_only)
 
 
 class TestNonStrict:
-    def test_never_validates_value(self) -> None:
+    def test_value_space_is_not_enforced(self) -> None:
         mapping = {"k": PropertySpec("k", allowed_values=("a",), default=None)}
         validate_property_values({"k": "zzz"}, mapping, closed_world=True)
 
@@ -263,6 +272,118 @@ class TestRequiredWhenPresentKey:
         assert calls == []
 
 
+class TestMatchGuard:
+    @pytest.mark.parametrize("guard", [_reject_all, _raise_with_value], ids=["rejects", "raises"])
+    @pytest.mark.parametrize("strict", [True, False], ids=["strict", "non_strict"])
+    def test_rejecting_guard_names_expected(self, strict: bool, guard: Callable[[Any], Any]) -> None:
+        extra: dict[str, Any] = {"element_validator": _accept_all} if strict else {}
+        spec = PropertySpec(
+            "k", strict_validation=strict, default=None, match_guard=guard, expected="a positive int", **extra
+        )
+        with pytest.raises(PropertyValidationError) as exc:
+            validate_property_values({"k": 1}, {"k": spec}, closed_world=True)
+        assert exc.value.key == "k"
+        assert exc.value.reason == "must be a positive int"
+
+    @pytest.mark.parametrize("present_only", [False, True])
+    @pytest.mark.parametrize("strict", [True, False], ids=["strict", "non_strict"])
+    def test_rejecting_guard_without_expected_names_match_guard(self, strict: bool, present_only: bool) -> None:
+        if strict:
+            spec = PropertySpec(
+                "k", strict_validation=True, default=None, element_validator=_accept_all, match_guard=_reject_all
+            )
+        else:
+            spec = PropertySpec("k", default=None, match_guard=_reject_all)
+        with pytest.raises(PropertyValidationError) as exc:
+            validate_property_values({"k": 1}, {"k": spec}, closed_world=True, present_only=present_only)
+        assert exc.value.key == "k"
+        assert "match_guard" in exc.value.reason
+
+    @pytest.mark.parametrize("value", [["a", "b"], []], ids=["list", "empty_list"])
+    def test_accepting_guard_receives_raw_whole_value(self, value: Any) -> None:
+        seen: list[Any] = []
+
+        def guard(received: Any) -> bool:
+            seen.append(received)
+            return True
+
+        mapping = _strict(element_validator=_accept_all, match_guard=guard)
+        validate_property_values({"k": value}, mapping, closed_world=True)
+        assert len(seen) == 1
+        assert seen[0] is value
+
+    @pytest.mark.parametrize("values", [{}, {"k": None}], ids=["absent", "none"])
+    def test_guard_not_called_for_absent_key(self, values: dict[str, Any]) -> None:
+        seen: list[Any] = []
+
+        def guard(received: Any) -> bool:
+            seen.append(received)
+            return False
+
+        mapping = {"k": PropertySpec("k", default=None, match_guard=guard)}
+        validate_property_values(values, mapping, closed_world=True)
+        assert seen == []
+
+    def test_guard_receives_explicit_none_when_allowed(self) -> None:
+        seen: list[Any] = []
+
+        def guard(received: Any) -> bool:
+            seen.append(received)
+            return True
+
+        mapping = {"k": PropertySpec("k", allow_explicit_none=True, match_guard=guard)}
+        validate_property_values({"k": None}, mapping, closed_world=True)
+        assert seen == [None]
+
+    @pytest.mark.parametrize(
+        ("spec_kwargs", "value"),
+        [
+            ({"scalar": True, "element_validator": _accept_all}, ["a"]),
+            ({"allowed_values": ("a",)}, "zzz"),
+            ({"element_validator": _reject_all}, "a"),
+        ],
+        ids=["scalar_refusal", "non_member", "validator_reject"],
+    )
+    def test_guard_not_called_after_earlier_rejection(self, spec_kwargs: dict[str, Any], value: Any) -> None:
+        seen: list[Any] = []
+
+        def guard(received: Any) -> bool:
+            seen.append(received)
+            return True
+
+        mapping = _strict(match_guard=guard, **spec_kwargs)
+        with pytest.raises(PropertyValidationError):
+            validate_property_values({"k": value}, mapping, closed_world=True)
+        assert seen == []
+
+
+class TestPresentOnly:
+    def test_absent_required_key_passes(self) -> None:
+        validate_property_values({}, {"k": PropertySpec("k")}, closed_world=True, present_only=True)
+
+    def test_required_when_not_called_for_absent_key(self) -> None:
+        calls: list[Any] = []
+
+        def predicate(options: Any) -> bool:
+            calls.append(options)
+            return True
+
+        mapping = {"k": PropertySpec("k", default=None, required_when=predicate)}
+        validate_property_values({}, mapping, closed_world=True, present_only=True)
+        assert calls == []
+
+    def test_none_without_allow_explicit_none_counts_as_absent(self) -> None:
+        seen: list[Any] = []
+
+        def guard(received: Any) -> bool:
+            seen.append(received)
+            return False
+
+        mapping = {"k": PropertySpec("k", default=NO_DEFAULT, match_guard=guard)}
+        validate_property_values({"k": None}, mapping, closed_world=True, present_only=True)
+        assert seen == []
+
+
 class TestKeyTypes:
     def test_non_str_undeclared_key_rejected_with_str_key(self) -> None:
         with pytest.raises(PropertyValidationError) as exc:
@@ -295,8 +416,10 @@ class TestSecretHygiene:
             {"allowed_values": ("public",)},
             {"element_validator": _reject_all},
             {"element_validator": _raise_with_value},
+            {"element_validator": _accept_all, "match_guard": _reject_all},
+            {"element_validator": _accept_all, "match_guard": _raise_with_value},
         ],
-        ids=["non_member", "validator_reject", "validator_raises"],
+        ids=["non_member", "validator_reject", "validator_raises", "guard_reject", "guard_raises"],
     )
     def test_value_never_leaks(self, spec_kwargs: dict[str, Any], caplog: pytest.LogCaptureFixture) -> None:
         with caplog.at_level(logging.DEBUG):
@@ -334,12 +457,15 @@ class TestSecretHygiene:
         assert exc.value.__context__ is None
         assert SECRET not in caplog.text
 
-    def test_marked_abort_from_element_validator_propagates(self) -> None:
-        def validator(_: Any) -> bool:
+    @pytest.mark.parametrize("source", ["element_validator", "match_guard"])
+    def test_marked_abort_propagates(self, source: str) -> None:
+        def aborting(_: Any) -> bool:
             raise escalate_match_abort(ValueError("marked"))
 
+        spec_kwargs: dict[str, Any] = {"element_validator": _accept_all}
+        spec_kwargs[source] = aborting
         with pytest.raises(ValueError, match="marked") as exc:
-            validate_property_values({"k": "a"}, _strict(element_validator=validator), closed_world=True)
+            validate_property_values({"k": "a"}, _strict(**spec_kwargs), closed_world=True)
         assert not isinstance(exc.value, PropertyValidationError)
 
     def test_marked_abort_from_required_when_propagates(self) -> None:

@@ -339,3 +339,61 @@ class TestSqliteAsofMergeEngine(AsofMergeEngineSuite):
         rows = sorted(result, key=lambda r: (r["id"], r["ts"]))
         assert [r[helper] for r in rows] == hv
         assert [_norm(r["rv"]) for r in rows] == [100, 200, None]
+
+    @pytest.mark.parametrize("kind", ["naive", "plus2", "date"])
+    def test_temporal_result_keeps_arrow_types_and_chains(
+        self, kind: str, adapter: FrameworkAdapter, merge_engine: Any
+    ) -> None:
+        """The as-of result keeps arrow types (zone, date, int32) so a second as-of join runs on it."""
+        t_type: pa.DataType
+        rt_type: pa.DataType
+        if kind == "date":
+            t_type, rt_type = pa.date32(), pa.timestamp("us")
+            base: Any = date(2025, 6, 10)
+            gap1, gap2 = timedelta(days=2), timedelta(days=1)
+            rt_value: Any = datetime(2025, 1, 2, 3, 4, 5)
+        else:
+            t_type = pa.timestamp("us") if kind == "naive" else _TS_PLUS2
+            rt_type = _TS_UTC
+            tzinfo = None if kind == "naive" else UTC
+            base = datetime(2025, 6, 1, 8, 0, 0, tzinfo=tzinfo)
+            gap1, gap2 = timedelta(hours=1), timedelta(minutes=30)
+            rt_value = datetime(2025, 1, 2, 3, 4, 5, tzinfo=UTC)
+
+        left = adapter.from_arrow(
+            pa.table(
+                {
+                    "k": ["a", "b"],
+                    "t": pa.array([base, base], t_type),
+                    "n": pa.array([1, 2], pa.int32()),
+                }
+            )
+        )
+        right = adapter.from_arrow(
+            pa.table(
+                {
+                    "k": ["a"],
+                    "t": pa.array([base - gap1], t_type),
+                    "rt": pa.array([rt_value], rt_type),
+                    "rv": [7],
+                }
+            )
+        )
+        third = adapter.from_arrow(pa.table({"k": ["a"], "t": pa.array([base - gap2], t_type), "tv": [99]}))
+        cfg = AsOfJoinConfig(left_time_column="t", right_time_column="t", direction="backward")
+        by = Index(("k",))
+
+        result = merge_engine.merge_asof(left, right, by, by, cfg)
+        table = adapter.to_table(result)
+        assert table.schema.field("t").type == t_type
+        assert table.schema.field("n").type == pa.int32()
+        assert table.schema.field("rt").type == rt_type
+        rows = sorted(table.to_pylist(), key=lambda r: r["k"])
+        assert [r["rv"] for r in rows] == [7, None]
+        assert [r["n"] for r in rows] == [1, 2]
+        assert [r["rt"] for r in rows] == [rt_value, None]
+
+        chained_table = adapter.to_table(merge_engine.merge_asof(result, third, by, by, cfg))
+        assert chained_table.schema.field("t").type == t_type
+        chained = sorted(chained_table.to_pylist(), key=lambda r: r["k"])
+        assert [r["tv"] for r in chained] == [99, None]

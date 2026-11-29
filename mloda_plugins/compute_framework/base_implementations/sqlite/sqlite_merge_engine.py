@@ -237,7 +237,14 @@ class SqliteMergeEngine(SqlBaseMergeEngine):
         left_types = dict(zip(left_data.columns, left_data._affinity_types()))
         right_types = dict(zip(right_data.columns, right_data._affinity_types()))
         fallback = [left_types[c] for c in left_cols] + [right_types[c] for c in right_extra]
-        return self._execute_sql(sql, fallback_types=fallback)
+        types = SqliteRelation._types_for_join_projection(
+            left_cols,
+            left_data._types_for_current_columns(),
+            right_cols,
+            right_data._types_for_current_columns(),
+            set(left_cols) & set(right_cols),
+        )
+        return self._execute_sql(sql, types=types, fallback_types=fallback)
 
     def validate_asof_time_columns(
         self, left_data: Any, right_data: Any, asof_config: AsOfJoinConfig

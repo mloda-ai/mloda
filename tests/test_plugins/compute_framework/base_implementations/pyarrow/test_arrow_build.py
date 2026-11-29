@@ -8,6 +8,7 @@ import contextlib
 import itertools
 import sqlite3
 import time
+import zoneinfo
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta, timezone, tzinfo
 from pathlib import Path
@@ -517,8 +518,6 @@ class TestArrowBuildUnchanged:
             "+02:00",
             id="offset_and_etc_gmt_are_one_zone",
         ),
-        pytest.param([datetime(2023, 3, 11, 12, 0, tzinfo=ZoneInfo("CET"))], "CET", id="zoneinfo_cet"),
-        pytest.param([datetime(2023, 3, 11, 12, 0, tzinfo=ZoneInfo("EST5EDT"))], "EST5EDT", id="zoneinfo_est5edt"),
         pytest.param(
             [datetime(2023, 3, 11, 12, 0, tzinfo=dateutil_tz.tzoffset("CET", 3600))],
             "+01:00",
@@ -528,6 +527,12 @@ class TestArrowBuildUnchanged:
 )
 def test_aware_zone(values: list[Any], expected: str | None) -> None:
     assert _builders().aware_zone(values) == expected
+
+
+def test_aware_zone_names_slash_less_dst_keys() -> None:
+    """Legacy keys are only checked where tzdata ships them."""
+    for key in [k for k in ("CET", "EST5EDT") if k in zoneinfo.available_timezones()]:
+        assert _builders().aware_zone([datetime(2025, 6, 1, 12, tzinfo=ZoneInfo(key)), None]) == key
 
 
 @pytest.mark.parametrize(

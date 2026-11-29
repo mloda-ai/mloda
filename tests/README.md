@@ -22,9 +22,12 @@ tests/
 ├── test_docs_fences.py             # Fenced code blocks in docs are well-formed
 ├── test_docs_links.py              # Internal links and anchors in docs resolve
 ├── test_docs_near_miss_labels.py   # Rendered near-miss labels in docs match the code
+├── test_docs_stale_typing.py       # Docs and marimo examples use modern type hints
 ├── test_docs_taught_values.py      # Values taught in docs match the code
 ├── test_docs_test_imports.py       # Code blocks in docs do not import from tests/
+├── test_feature_collection_feature_group_duplicate.py  # Duplicate feature names in one Features collection are rejected
 ├── test_gc_freeze_contract.py      # GC freeze contract around plugin loading
+├── test_leave_parent_working_directory.py  # Spawned children on Windows leave the parent working directory
 ├── test_mkdocs_config.py           # docs/mkdocs.yml nav and plugins stay consistent
 ├── test_mloda_imports.py           # Public import surface of the package
 ├── test_packaging_metadata_guard.py  # Packaging metadata stays consistent

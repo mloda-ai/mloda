@@ -3,17 +3,23 @@ from __future__ import annotations
 
 import sqlite3
 from collections.abc import Sequence
-from datetime import datetime, timedelta, UTC
+from datetime import timedelta
 from typing import Any
 
 from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnSemantics
 from mloda.core.abstract_plugins.components.index.index import Index
 from mloda.core.abstract_plugins.components.link import AsOfJoinConfig
+from mloda.user import JoinType
 from mloda_plugins.compute_framework.base_implementations.sql import sql_type_semantics
 from mloda_plugins.compute_framework.base_implementations.sql.sql_base_merge_engine import SqlBaseMergeEngine
 from mloda_plugins.compute_framework.base_implementations.sql.sql_utils import (
     pick_helper_column_name,
     quote_ident,
+)
+from mloda_plugins.compute_framework.base_implementations.sqlite.sqlite_instant import (
+    INSTANT_FN,
+    is_date_or_timestamp,
+    register_instant_function,
 )
 from mloda_plugins.compute_framework.base_implementations.sqlite.sqlite_relation import (
     SqliteRelation,
@@ -26,19 +32,6 @@ try:
     import pyarrow as pa
 except ImportError:
     pa = None  # type: ignore[assignment, unused-ignore]
-
-
-_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
-
-
-def _instant_us(value: str | None) -> int | None:
-    """Integer microseconds since the epoch of an ISO-8601 date/datetime text (naive read as UTC)."""
-    if value is None:
-        return None
-    parsed = datetime.fromisoformat(value)
-    if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=UTC)
-    return (parsed - _EPOCH) // timedelta(microseconds=1)
 
 
 class SqliteMergeEngine(SqlBaseMergeEngine):
@@ -83,6 +76,60 @@ class SqliteMergeEngine(SqlBaseMergeEngine):
             return _compatible_arrow_type(left, right)
         return pa.string()
 
+    def join_logic(
+        self,
+        join_type: JoinType,
+        left_data: Any,
+        right_data: Any,
+        left_index: Index,
+        right_index: Index,
+    ) -> Any:
+        left_keys = list(left_index.index)
+        right_keys = list(right_index.index)
+        temporal = [
+            i
+            for i, (lk, rk) in enumerate(zip(left_keys, right_keys))
+            if lk in left_data.columns
+            and rk in right_data.columns
+            and is_date_or_timestamp(left_data, lk)
+            and is_date_or_timestamp(right_data, rk)
+        ]
+        if not temporal or self.framework_connection is None:
+            return super().join_logic(join_type, left_data, right_data, left_index, right_index)
+
+        conn: sqlite3.Connection = self.framework_connection
+        register_instant_function(conn)
+        taken = {*left_data.columns, *right_data.columns}
+        left_helpers: list[str] = []
+        right_helpers: list[str] = []
+        for _ in temporal:
+            for helpers in (left_helpers, right_helpers):
+                name = pick_helper_column_name({*taken, *left_helpers, *right_helpers})
+                helpers.append(name)
+
+        def materialize(data: Any, keys: list[str], helpers: list[str]) -> Any:
+            extra = ", ".join(
+                f"{INSTANT_FN}({quote_ident(keys[i])}) AS {quote_ident(h)}" for i, h in zip(temporal, helpers)
+            )
+            new_name = _next_table_name()
+            conn.execute(
+                f"CREATE TEMP TABLE {quote_ident(new_name)} AS "  # nosec
+                f"SELECT *, {extra} FROM {quote_ident(data.table_name)}"
+            )
+            hints = data.type_hints
+            types = None if hints is None else [*hints, *(pa.int64() for _ in helpers)]
+            fallback = [*data._affinity_types(), *(pa.int64() for _ in helpers)]
+            return SqliteRelation(conn, new_name, _is_view=False, _types=types, _fallback_types=fallback)
+
+        left_mat = materialize(left_data, left_keys, left_helpers)
+        right_mat = materialize(right_data, right_keys, right_helpers)
+        for i, lh, rh in zip(temporal, left_helpers, right_helpers):
+            left_keys[i] = lh
+            right_keys[i] = rh
+        result = super().join_logic(join_type, left_mat, right_mat, Index(tuple(left_keys)), Index(tuple(right_keys)))
+        hidden = {*left_helpers, *right_helpers}
+        return result.select(*[c for c in result.columns if c not in hidden])
+
     def merge_asof(
         self,
         left_data: Any,
@@ -116,8 +163,8 @@ class SqliteMergeEngine(SqlBaseMergeEngine):
         lt = quote_ident(asof_config.left_time_column)
         rt = quote_ident(asof_config.right_time_column)
 
-        left_temporal = self._is_date_or_timestamp(left_data, asof_config.left_time_column)
-        right_temporal = self._is_date_or_timestamp(right_data, asof_config.right_time_column)
+        left_temporal = is_date_or_timestamp(left_data, asof_config.left_time_column)
+        right_temporal = is_date_or_timestamp(right_data, asof_config.right_time_column)
         if left_temporal != right_temporal:
             raise ValueError(
                 f"As-of time columns '{asof_config.left_time_column}' and '{asof_config.right_time_column}' mix a "
@@ -140,11 +187,11 @@ class SqliteMergeEngine(SqlBaseMergeEngine):
         left_src = f"SELECT *, ROW_NUMBER() OVER () AS {lid}"
         right_src = right_ref
         if temporal:
-            self.framework_connection.create_function("_mloda_instant_us", 1, _instant_us, deterministic=True)
-            left_src += f", _mloda_instant_us({lt}) AS {quote_ident(lkey_name)}"
+            register_instant_function(self.framework_connection)
+            left_src += f", {INSTANT_FN}({lt}) AS {quote_ident(lkey_name)}"
             # The window column keeps SQLite from flattening the subquery, so the key is computed once per row.
             right_src = (
-                f"(SELECT *, _mloda_instant_us({rt}) AS {quote_ident(rkey_name)}, "  # nosec
+                f"(SELECT *, {INSTANT_FN}({rt}) AS {quote_ident(rkey_name)}, "  # nosec
                 f"ROW_NUMBER() OVER () AS {quote_ident(rid_name)} FROM {right_ref})"
             )
 
@@ -191,11 +238,6 @@ class SqliteMergeEngine(SqlBaseMergeEngine):
         right_types = dict(zip(right_data.columns, right_data._affinity_types()))
         fallback = [left_types[c] for c in left_cols] + [right_types[c] for c in right_extra]
         return self._execute_sql(sql, fallback_types=fallback)
-
-    @staticmethod
-    def _is_date_or_timestamp(data: Any, column: str) -> bool:
-        arrow_type = data.types[data.columns.index(column)]
-        return bool(pa.types.is_date(arrow_type) or pa.types.is_timestamp(arrow_type))
 
     def validate_asof_time_columns(
         self, left_data: Any, right_data: Any, asof_config: AsOfJoinConfig

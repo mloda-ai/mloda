@@ -38,6 +38,11 @@ class SqlBaseFilterEngine(BaseFilterEngine):
         return null_or_nan_condition(quote_ident(column), cls._nan_condition(data, column))
 
     @classmethod
+    def _comparison_operands(cls, data: Any, column: str) -> tuple[str, str]:
+        """SQL expressions for the column and for a bound parameter, compared by range/equality/IN."""
+        return quote_ident(column), "?"
+
+    @classmethod
     def _apply_filter(cls, data: Any, condition: str, params: tuple[Any, ...] = ()) -> Any:
         return data.filter(condition, params)
 
@@ -53,12 +58,9 @@ class SqlBaseFilterEngine(BaseFilterEngine):
         if min_parameter is None or max_parameter is None:
             raise ValueError(f"Filter parameter {filter_feature.parameter} not supported")
 
-        filter_feature_name = filter_feature.name
-
-        if max_operator is True:
-            condition = f"{quote_ident(filter_feature_name)} >= ? AND {quote_ident(filter_feature_name)} < ?"
-        else:
-            condition = f"{quote_ident(filter_feature_name)} >= ? AND {quote_ident(filter_feature_name)} <= ?"
+        col, param = cls._comparison_operands(data, filter_feature.name)
+        max_op = "<" if max_operator is True else "<="
+        condition = f"{col} >= {param} AND {col} {max_op} {param}"
 
         return cls._apply_filter(data, condition, (min_parameter, max_parameter))
 
@@ -70,7 +72,8 @@ class SqlBaseFilterEngine(BaseFilterEngine):
         if value is None:
             raise ValueError(f"Filter parameter 'value' not found in {filter_feature.parameter}")
 
-        condition = f"{quote_ident(column_name)} >= ?"
+        col, param = cls._comparison_operands(data, column_name)
+        condition = f"{col} >= {param}"
         nan_cond = cls._nan_condition(data, column_name)
         if nan_cond is not None:
             condition = f"(({condition}) AND NOT {nan_cond})"
@@ -78,12 +81,14 @@ class SqlBaseFilterEngine(BaseFilterEngine):
 
     @classmethod
     def _apply_max_exclusive_filter(cls, data: Any, column_name: str, threshold: Any) -> Any:
-        condition = f"{quote_ident(column_name)} < ?"
+        col, param = cls._comparison_operands(data, column_name)
+        condition = f"{col} < {param}"
         return cls._apply_filter(data, condition, (threshold,))
 
     @classmethod
     def _apply_max_inclusive_filter(cls, data: Any, column_name: str, threshold: Any) -> Any:
-        condition = f"{quote_ident(column_name)} <= ?"
+        col, param = cls._comparison_operands(data, column_name)
+        condition = f"{col} <= {param}"
         return cls._apply_filter(data, condition, (threshold,))
 
     @classmethod
@@ -94,7 +99,8 @@ class SqlBaseFilterEngine(BaseFilterEngine):
         if value is None:
             raise ValueError(f"Filter parameter 'value' not found in {filter_feature.parameter}")
 
-        condition = f"{quote_ident(column_name)} = ?"
+        col, param = cls._comparison_operands(data, column_name)
+        condition = f"{col} = {param}"
         return cls._apply_filter(data, condition, (value,))
 
     @classmethod
@@ -121,8 +127,9 @@ class SqlBaseFilterEngine(BaseFilterEngine):
         conditions: list[str] = []
         params: list[Any] = []
         if present:
-            placeholders = ", ".join("?" for _ in present)
-            conditions.append(f"{quote_ident(column_name)} IN ({placeholders})")
+            col, param = cls._comparison_operands(data, column_name)
+            placeholders = ", ".join(param for _ in present)
+            conditions.append(f"{col} IN ({placeholders})")
             params.extend(present)
         if has_null_or_nan:
             conditions.append(cls._null_or_nan_condition(data, column_name))

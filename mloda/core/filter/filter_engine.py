@@ -55,7 +55,7 @@ class BaseFilterEngine(ABC):
         if filter_feature.filter_type is None:
             raise ValueError(f"Filter type evaluates to None {filter_feature.filter_feature.name}.")
 
-        if filter_feature.filter_type in ("range", "min", "max"):
+        if filter_feature.filter_type in ("range", "min", "max", "equal", "categorical_inclusion"):
             cls._validate_temporal_filter_bounds(data, filter_feature)
 
         if filter_feature.filter_type == "range":
@@ -158,7 +158,7 @@ class BaseFilterEngine(ABC):
 
     @classmethod
     def _validate_temporal_filter_bounds(cls, data: Any, filter_feature: SingleFilter) -> None:
-        """Guard that native datetime range/min/max bounds match the column's tz-awareness.
+        """Guard that native datetime filter bounds match the column's tz-awareness.
 
         The guard is opt-in (Option B, epic #518): it is skipped entirely unless the
         engine sets ``provides_column_semantics = True``, so a time-agnostic filter engine
@@ -173,7 +173,7 @@ class BaseFilterEngine(ABC):
             return
 
         param = filter_feature.parameter
-        candidates = [param.value, param.min_value, param.max_value]
+        candidates = [param.value, param.min_value, param.max_value, *(param.values or [])]
         datetime_bounds = [b for b in candidates if isinstance(b, datetime)]
         if not datetime_bounds:
             return

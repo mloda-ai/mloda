@@ -250,8 +250,7 @@ class Feature:
         # forward_group, forward_group_exclude and inherit_context_keys are merge directives
         # for input features with forward-by-default semantics (None/True inherit all consumer
         # group options, False isolates, an allowlist restricts, exclude subtracts),
-        # excluded from equality and hash like link/index. split_context_keys is too; it holds
-        # only the keys passed here (options.split_context_keys also has inherited and twin keys).
+        # excluded from equality and hash like link/index.
         # Only the literal False triggers the contradiction guard with a non-empty
         # forward_group_exclude; an EMPTY allowlist frozenset combined with an exclude stays
         # legal because allowlists may be computed dynamically.
@@ -267,6 +266,7 @@ class Feature:
         )
         validate_forwarding_directives(self.forward_group, self.forward_group_exclude)
         self.inherit_context_keys = self._normalize_allowlist(inherit_context_keys, "inherit_context_keys")
+        # Excluded from eq/hash; only the keys passed here (options.split_context_keys adds inherited and twin keys).
         self.split_context_keys: frozenset[str] = self._normalize_allowlist(split_context_keys, "split_context_keys")
         OptionsValidator.validate_propagate_keys_in_context(
             self.split_context_keys, self.options.context, "split_context_keys"

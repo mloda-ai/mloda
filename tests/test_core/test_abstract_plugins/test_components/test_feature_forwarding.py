@@ -33,6 +33,9 @@ Contract under test:
   ``forward_group_exclude`` raises ``ValueError`` (contradictory directive)
 * all three attributes are EXCLUDED from ``__eq__`` and ``__hash__``,
   exactly like the existing ``link`` and ``index`` attributes
+* ``feature.split_context_keys`` defaults to ``frozenset()`` like
+  ``inherit_context_keys``; the rest of its contract lives in
+  ``test_feature_split_context_keys.py``
 
 The file also pins the consumer attribution metadata that supports the
 dual-consumption warning: ``feature.consumer_attributions`` is a list of

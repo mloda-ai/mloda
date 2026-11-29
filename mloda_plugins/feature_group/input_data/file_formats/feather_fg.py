@@ -3,6 +3,7 @@
 from collections.abc import Collection
 from typing import Any
 
+from mloda.core.abstract_plugins.components.options import Options
 from mloda.core.optional_dependency import require
 from mloda.provider import ComputeFramework, FeatureSet, Implementation, ReadFileFG, SourceMatch
 from mloda.user import DataType
@@ -28,7 +29,7 @@ class FeatherFG(ReadFileFG):
         return list(cls.describe_columns(SourceMatch(source=path, access=path)))
 
     @classmethod
-    def describe_columns(cls, match: SourceMatch) -> dict[str, DataType | None]:
+    def describe_columns(cls, match: SourceMatch, *, options: Options | None = None) -> dict[str, DataType | None]:
         pyarrow_ipc = require("pyarrow.ipc", "reading Feather files")
         with pyarrow_ipc.open_file(match.access) as reader:
             return {field.name: DataType.from_arrow_type_safe(field.type) for field in reader.schema}
@@ -38,7 +39,9 @@ class FeatherFG(ReadFileFG):
         return _read(cls, match, features)
 
     @classmethod
-    def count_rows(cls, match: SourceMatch, compute_framework: type[ComputeFramework]) -> int | None:
+    def count_rows(
+        cls, match: SourceMatch, compute_framework: type[ComputeFramework], *, options: Options | None = None
+    ) -> int | None:
         if cls.overrides_load_neutral(FeatherFG):
             return None
         pyarrow_dataset = require("pyarrow.dataset", "counting Feather rows")

@@ -3,6 +3,7 @@
 from collections.abc import Collection
 from typing import Any
 
+from mloda.core.abstract_plugins.components.options import Options
 from mloda.core.optional_dependency import require
 from mloda.provider import ComputeFramework, FeatureSet, Implementation, ReadFileFG, SourceMatch
 from mloda.user import DataType
@@ -28,7 +29,7 @@ class OrcFG(ReadFileFG):
         return list(cls.describe_columns(SourceMatch(source=path, access=path)))
 
     @classmethod
-    def describe_columns(cls, match: SourceMatch) -> dict[str, DataType | None]:
+    def describe_columns(cls, match: SourceMatch, *, options: Options | None = None) -> dict[str, DataType | None]:
         pyarrow_orc = require("pyarrow.orc", "reading ORC files")
         return {
             field.name: DataType.from_arrow_type_safe(field.type) for field in pyarrow_orc.ORCFile(match.access).schema
@@ -39,7 +40,9 @@ class OrcFG(ReadFileFG):
         return _read(cls, match, features)
 
     @classmethod
-    def count_rows(cls, match: SourceMatch, compute_framework: type[ComputeFramework]) -> int | None:
+    def count_rows(
+        cls, match: SourceMatch, compute_framework: type[ComputeFramework], *, options: Options | None = None
+    ) -> int | None:
         if cls.overrides_load_neutral(OrcFG):
             return None
         pyarrow_orc = require("pyarrow.orc", "reading ORC files")

@@ -7,6 +7,7 @@ from collections.abc import Collection, Hashable, Mapping
 from pathlib import Path
 from typing import Any, ClassVar, cast
 
+from mloda.core.abstract_plugins.components.options import Options
 from mloda.core.abstract_plugins.components.mask.null_or_nan import split_null_or_nan
 from mloda.core.filter.single_filter import SingleFilter
 from mloda.core.optional_dependency import require
@@ -190,10 +191,10 @@ class SqliteFG(ReadDBFG):
         return pa.Table.from_arrays(arrays, names=column_names)
 
     @classmethod
-    def describe_columns(cls, match: SourceMatch) -> dict[str, DataType | None]:
+    def describe_columns(cls, match: SourceMatch, *, options: Options | None = None) -> dict[str, DataType | None]:
         """Column name to DataType by declared-type affinity; NUMERIC or undeclared maps to None."""
         if not isinstance(match.access, DBTable):
-            return super().describe_columns(match)
+            return super().describe_columns(match, options=options)
         access = match.access
         connection = cls.get_connection(access.credentials)
         try:

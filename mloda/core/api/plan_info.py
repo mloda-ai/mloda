@@ -533,8 +533,8 @@ def build_plan_steps(
 
 def source_of(
     execution_plan: Iterable[TransformFrameworkStep | JoinStep | FeatureGroupStep], step: PlanStep
-) -> tuple[type[SourceFeatureGroup], SourceMatch, type["ComputeFramework"]]:
-    """The (source group, source match, compute framework) of a compute step of this plan; ValueError when it has none."""
+) -> tuple[type[SourceFeatureGroup], SourceMatch, type["ComputeFramework"], Options | None]:
+    """The (source group, match, compute framework, step options) of a compute step; ValueError when it has none."""
     name = step.feature_group_name or "unknown"
     if step.step_uuid is None:
         raise ValueError(f"Step of feature group {name} is not a compute step, so it has no source.")
@@ -545,7 +545,7 @@ def source_of(
     if pair is None:
         raise ValueError(f"Step of feature group {name} has no data source.")
     group, match = pair
-    return group, match, found.compute_framework
+    return group, match, found.compute_framework, found.features.options
 
 
 def _replaced_implementations(

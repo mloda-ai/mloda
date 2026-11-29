@@ -412,6 +412,27 @@ class ReadDocumentFGTestMixin(SourceFeatureGroupTestMixin, suite_base=True):
         result = self._run(self._declared(), self.own_dac())
         assert result == [self._record(self.own_path)]
 
+    def test_doc_session_route_equals_the_group_call(self) -> None:
+        name = self._declared()[0]
+        session = mloda.prepare(
+            [self._feature(name)],
+            compute_frameworks=[self.load_framework],
+            plugin_collector=PluginCollector.enabled_feature_groups({self.feature_group_class}),
+            data_access_collection=self.own_dac(),
+        )
+        steps = [
+            s
+            for s in session.resolved_plan()
+            if s.step_kind == "compute" and s.feature_group is self.feature_group_class
+        ]
+        assert len(steps) == 1
+        step = steps[0]
+        assert step.compute_framework is not None
+        match = self._matched_source(name, self.own_dac())
+
+        assert session.describe_columns(step) == self.feature_group_class.describe_columns(match)
+        assert session.count_rows(step) == self.feature_group_class.count_rows(match, step.compute_framework)
+
     def test_doc_every_requested_subset_returns_exactly_those_columns(self) -> None:
         full = self._record(self.own_path)
         declared = self._declared()

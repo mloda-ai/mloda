@@ -114,8 +114,6 @@ def _nested_type(name: str, path: str, bag: list[Any], infer: Callable[[Any], An
     if kind not in _LEAF_KINDS:
         raise ValueError(f"{where} has unsupported value type {kind.__name__}.")
     if kind is datetime:
-        if any(v.tzinfo is not None for v in bag):
-            raise ValueError(f"{where} has aware datetimes inside a list or dict; use naive datetimes.")
         return TimestampNTZType()
     return _leaf_type(where, bag, infer)
 

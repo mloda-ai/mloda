@@ -1,10 +1,11 @@
 # Comparison Contract
 
-Operations that assume ordered or temporal semantics (as-of joins, equi-joins, range/min/max
-filters, time-window and forecasting reference columns) validate the columns they touch at the
-backend boundary through a shared **comparison contract**. This turns a class of silent-wrongness
-bugs (for example joining or comparing a timezone-aware column against a timezone-naive one) into a
-clear error instead of a cryptic backend failure or a quietly incorrect result.
+Operations that assume ordered or temporal semantics (as-of joins, equi-joins, range, min, max, equal and
+categorical-inclusion filters, time-window and forecasting reference columns) validate the columns
+they touch at the backend boundary through a shared **comparison contract**. This turns a class of
+silent-wrongness bugs (for example joining or comparing a timezone-aware column against a
+timezone-naive one) into a clear error instead of a cryptic backend failure or a quietly incorrect
+result.
 
 The contract decides whether columns may be compared. What a zone means for a computation on a
 timezone-aware column (which clock applies, daylight saving lengths, the zone of the result) is the
@@ -36,7 +37,7 @@ timezone-aware column (which clock applies, daylight saving lengths, the zone of
 |-----------|-------|
 | As-of joins | time columns must be ordered (opt-in `coerce_time_columns` otherwise); the two time columns must be timezone-compatible |
 | Equi-joins (inner/left/right/outer) | when **both** join keys are temporal, they must be timezone-compatible; string / numeric / id keys are never affected |
-| Range / min / max filters | when a bound is a native `datetime`, its timezone-awareness must match the filtered column |
+| Range / min / max / equal / categorical-inclusion filters | when a bound (or any categorical value) is a native `datetime`, its timezone-awareness must match the filtered column |
 | Time-window / forecasting | the reference time column must be temporal and ordered |
 
 The timezone check only fires when both sides are genuinely temporal, so ordinary non-temporal

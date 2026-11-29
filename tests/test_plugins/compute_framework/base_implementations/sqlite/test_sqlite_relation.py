@@ -427,6 +427,13 @@ class TestSqliteRelation(SqlRelationWindowSuite):
         with pytest.raises(sqlite3.OperationalError):
             ordered.to_arrow_table()
 
+    @staticmethod
+    def _berlin_rows(connection: sqlite3.Connection, rows: list[tuple[int, str | None]]) -> SqliteRelation:
+        table = pa.table({"id": pa.array([], pa.int64()), "t": pa.array([], pa.timestamp("us", tz="Europe/Berlin"))})
+        rel = SqliteRelation.from_arrow(connection, table)
+        connection.executemany(f"INSERT INTO {quote_ident(rel.table_name)} VALUES (?, ?)", rows)  # nosec
+        return rel
+
     def test_partition_and_rank_group_equal_instants_with_different_offsets(
         self, connection: sqlite3.Connection
     ) -> None:
@@ -444,41 +451,22 @@ class TestSqliteRelation(SqlRelationWindowSuite):
         assert result.column("rk").to_pylist() == [1, 1, 3]
 
     @pytest.mark.parametrize(
-        "order_by, expected",
+        "arrow_type, values",
         [
-            (OrderBy("t", descending=True, nulls="last"), [3, 2, 1, 4]),
-            (OrderBy("t", nulls="first"), [2, 3, 4, 1]),
-        ],
-    )
-    def test_window_null_placement_with_instant_key(
-        self, connection: sqlite3.Connection, order_by: OrderBy, expected: list[int]
-    ) -> None:
-        rel = self._berlin_rows(
-            connection,
-            [
-                (1, "2025-10-26T02:30:00+02:00"),
-                (2, "2025-10-26T02:10:00+01:00"),
-                (3, "2025-10-26T02:30:00+01:00"),
-                (4, None),
-            ],
-        )
-        result = rel.window("ROW_NUMBER()", "rn", order_by=(order_by,)).order("id").to_arrow_table()
-        assert result.column("rn").to_pylist() == expected
-
-    @pytest.mark.parametrize(
-        "arrow_type, value",
-        [
-            (pa.timestamp("us", tz="Europe/Berlin"), datetime.datetime(2025, 10, 26, tzinfo=datetime.UTC)),
-            (pa.date32(), datetime.date(2025, 10, 26)),
+            (
+                pa.timestamp("us", tz="Europe/Berlin"),
+                [datetime.datetime(2025, 10, d, tzinfo=datetime.UTC) for d in (24, 25, 26)],
+            ),
+            (pa.date32(), [datetime.date(2025, 10, d) for d in (24, 25, 26)]),
         ],
         ids=["timestamp", "date32"],
     )
     @pytest.mark.parametrize(
-        "frame, rejected",
+        "frame, expected",
         [
-            (WindowFrame("range", Preceding(1), CurrentRow()), True),
-            (WindowFrame("range", Unbounded(), CurrentRow()), False),
-            (WindowFrame("rows", Preceding(1), CurrentRow()), False),
+            (WindowFrame("range", Preceding(1), CurrentRow()), {"timestamp": None, "date32": [1, 2, 2]}),
+            (WindowFrame("range", Unbounded(), CurrentRow()), {"timestamp": [1, 2, 3], "date32": [1, 2, 3]}),
+            (WindowFrame("rows", Preceding(1), CurrentRow()), {"timestamp": [1, 2, 2], "date32": [1, 2, 2]}),
         ],
         ids=["range_offset", "range_unbounded", "rows_offset"],
     )
@@ -486,24 +474,28 @@ class TestSqliteRelation(SqlRelationWindowSuite):
         self,
         connection: sqlite3.Connection,
         arrow_type: pa.DataType,
-        value: Any,
+        values: list[Any],
         frame: WindowFrame,
-        rejected: bool,
+        expected: dict[str, list[int] | None],
     ) -> None:
-        rel = SqliteRelation.from_arrow(connection, pa.table({"when_ts": pa.array([value] * 3, arrow_type)}))
-        if rejected:
+        table = pa.table({"id": pa.array([1, 2, 3], pa.int64()), "when_ts": pa.array(values, arrow_type)})
+        rel = SqliteRelation.from_arrow(connection, table)
+        want = expected["timestamp" if pa.types.is_timestamp(arrow_type) else "date32"]
+        if want is None:
             with pytest.raises(ValueError, match="when_ts"):
                 rel.window("COUNT(*)", "n", order_by=("when_ts",), frame=frame)
         else:
-            result = rel.window("COUNT(*)", "n", order_by=("when_ts",), frame=frame).to_arrow_table()
-            assert sorted(result.column("n").to_pylist()) == sorted({"range": [3, 3, 3], "rows": [1, 2, 2]}[frame.kind])
+            result = rel.window("COUNT(*)", "n", order_by=("when_ts",), frame=frame).order("id").to_arrow_table()
+            assert result.column("n").to_pylist() == want
 
-    @staticmethod
-    def _berlin_rows(connection: sqlite3.Connection, rows: list[tuple[int, str | None]]) -> SqliteRelation:
-        table = pa.table({"id": pa.array([], pa.int64()), "t": pa.array([], pa.timestamp("us", tz="Europe/Berlin"))})
+    def test_window_alias_collision_reported_before_range_offset_rejection(
+        self, connection: sqlite3.Connection
+    ) -> None:
+        table = pa.table({"when_ts": pa.array([datetime.datetime(2025, 10, 26)], pa.timestamp("us"))})
         rel = SqliteRelation.from_arrow(connection, table)
-        connection.executemany(f"INSERT INTO {quote_ident(rel.table_name)} VALUES (?, ?)", rows)  # nosec
-        return rel
+        frame = WindowFrame("range", Preceding(1), CurrentRow())
+        with pytest.raises(ValueError, match="already exists"):
+            rel.window("COUNT(*)", "when_ts", order_by=("when_ts",), frame=frame)
 
     def test_utf8_bytes_in_text_column_decode(self, connection: sqlite3.Connection) -> None:
         rel = SqliteRelation.from_arrow(connection, pa.table({"txt": pa.array(["x"], pa.string())}))

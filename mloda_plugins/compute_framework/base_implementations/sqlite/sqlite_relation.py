@@ -525,56 +525,35 @@ class SqliteRelation(SqlBaseRelation):
             _fallback_types=self._unhinted_types(),
         )
 
-    def _is_temporal(self, column: str) -> bool:
-        """True for a column whose propagated hint is a date or timestamp; never scans rows."""
+    def _temporal_hint(self, column: str) -> pa.DataType | None:
+        """The propagated date or timestamp hint of a column, else None; never scans rows."""
         hints = self._type_hints_for_current_columns()
         if hints is None or column not in self.columns:
-            return False
+            return None
         hint = hints[self.columns.index(column)]
-        return hint is not None and bool(pa.types.is_date(hint) or pa.types.is_timestamp(hint))
+        return hint if hint is not None and (pa.types.is_date(hint) or pa.types.is_timestamp(hint)) else None
 
     def _sort_key(self, column: str) -> str:
-        if self._is_temporal(column):
-            return f"{INSTANT_FN}({quote_ident(column)})"
-        return quote_ident(column)
+        hint = self._temporal_hint(column)
+        if hint is None:
+            return quote_ident(column)
+        register_instant_function(self._connection)
+        instant = f"{INSTANT_FN}({quote_ident(column)})"
+        return f"({instant} / 86400000000)" if pa.types.is_date(hint) else instant
 
-    def _register_instant_for(self, names: Sequence[str]) -> None:
-        if any(self._is_temporal(name) for name in names):
-            register_instant_function(self._connection)
-
-    def with_row_number(
-        self,
-        alias: str,
-        *,
-        partition_by: Sequence[str] = (),
-        order_by: Sequence[str | OrderBy] = (),
-    ) -> "SqliteRelation":
-        self._register_instant_for([*partition_by, *self._order_names(order_by)])
-        return super().with_row_number(alias, partition_by=partition_by, order_by=order_by)
-
-    def window(
-        self,
-        func: str,
-        alias: str,
-        *,
-        partition_by: Sequence[str] = (),
-        order_by: Sequence[str | OrderBy] = (),
-        frame: WindowFrame | None = None,
-    ) -> "SqliteRelation":
-        order_names = self._order_names(order_by)
-        if frame is not None and frame.kind == "range" and has_offset_bound(frame):
-            for name in order_names:
-                if self._is_temporal(name):
-                    raise ValueError(
-                        f"RANGE frame with numeric offset bounds is not supported on date/timestamp column {name!r}"
-                    )
-        self._register_instant_for([*partition_by, *order_names])
-        return super().window(func, alias, partition_by=partition_by, order_by=order_by, frame=frame)
+    def _assert_frame_supported(self, order_by: Sequence[str | OrderBy], frame: WindowFrame | None) -> None:
+        if frame is None or frame.kind != "range" or not has_offset_bound(frame):
+            return
+        for name in self._order_names(order_by):
+            hint = self._temporal_hint(name)
+            if hint is not None and pa.types.is_timestamp(hint):
+                raise ValueError(
+                    f"RANGE frame with numeric offset bounds is not supported on timestamp column {name!r}"
+                )
 
     def order(self, *columns: str) -> "SqliteRelation":
         """Return a new relation sorted by the given columns."""
         self._require_columns(*columns)
-        self._register_instant_for(columns)
         new_name = _next_table_name()
         order_clause = ", ".join(self._sort_key(c) for c in columns)
         sql = (

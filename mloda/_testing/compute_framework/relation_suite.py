@@ -435,16 +435,22 @@ class SqlRelationWindowSuite(RelationSuite, suite_base=True):
         with pytest.raises(TypeError):
             sample_relation.with_row_number("rn", (), ("age",))
 
-    @pytest.mark.parametrize("mode", ["order", "row_number", "window_desc"])
+    @pytest.mark.parametrize("mode", ["order", "row_number", "window_desc", "null_last_desc", "null_first_asc"])
     def test_order_follows_instant_on_dst_fall_back_column(
         self, adapter: FrameworkAdapter, connection: Any, relation_class: Any, mode: str
     ) -> None:
         """Across the Berlin DST fall-back, text order differs from instant order."""
         pa = require("pyarrow", "building Arrow tables")
         utc = datetime.UTC
-        instants = [datetime.datetime(2025, 10, 26, h, m, tzinfo=utc) for h, m in ((0, 30), (1, 10), (1, 30))]
+        instants: list[datetime.datetime | None] = [
+            datetime.datetime(2025, 10, 26, h, m, tzinfo=utc) for h, m in ((0, 30), (1, 10), (1, 30))
+        ]
+        ids = [1, 2, 3]
+        if mode.startswith("null_"):
+            instants.append(None)
+            ids.append(4)
         table = pa.table(
-            {"id": pa.array([1, 2, 3], pa.int64()), "t": pa.array(instants, pa.timestamp("us", tz="Europe/Berlin"))}
+            {"id": pa.array(ids, pa.int64()), "t": pa.array(instants, pa.timestamp("us", tz="Europe/Berlin"))}
         )
         rel = relation_class.from_arrow(connection, table)
         if mode == "order":
@@ -452,9 +458,16 @@ class SqlRelationWindowSuite(RelationSuite, suite_base=True):
         elif mode == "row_number":
             numbered = rel.with_row_number("rn", order_by=("t",)).order("id")
             assert self.column_values(adapter, numbered, "rn") == [1, 2, 3]
-        else:
+        elif mode == "window_desc":
             windowed = rel.window("ROW_NUMBER()", "rn", order_by=(OrderBy("t", descending=True),)).order("id")
             assert self.column_values(adapter, windowed, "rn") == [3, 2, 1]
+        else:
+            order_by = (
+                OrderBy("t", descending=True, nulls="last") if mode == "null_last_desc" else OrderBy("t", nulls="first")
+            )
+            expected = [3, 2, 1, 4] if mode == "null_last_desc" else [2, 3, 4, 1]
+            windowed = rel.window("ROW_NUMBER()", "rn", order_by=(order_by,)).order("id")
+            assert self.column_values(adapter, windowed, "rn") == expected
 
     def test_with_row_number_raises_when_alias_already_exists(self, sample_relation: Any) -> None:
         """with_row_number must reject an alias colliding with an existing column."""

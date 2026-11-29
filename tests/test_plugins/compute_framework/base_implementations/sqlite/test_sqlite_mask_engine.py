@@ -60,6 +60,7 @@ _DATES = (
 _NAIVE_8 = datetime.datetime(2025, 6, 1, 8)
 _NAIVE_9 = datetime.datetime(2025, 6, 1, 9)
 _DAY2 = datetime.datetime(2025, 6, 2)
+_DATE2 = datetime.date(2025, 6, 2)
 
 
 def _temporal(connection: sqlite3.Connection, kind: tuple[pa.DataType, list[Any]]) -> SqliteRelation:
@@ -82,8 +83,8 @@ class TestSqliteTemporalMasks:
             (_PLUS2, "greater_equal", _NAIVE_9, [2]),
             (_DATES, "equal", _DAY2, [3]),
             (_DATES, "greater_equal", _DAY2, [3, 4]),
-            (_DATES, "equal", datetime.date(2025, 6, 2), [3]),
-            (_DATES, "greater_equal", datetime.date(2025, 6, 2), [3, 4]),
+            (_DATES, "equal", _DATE2, [3]),
+            (_DATES, "greater_equal", _DATE2, [3, 4]),
         ],
         ids=[
             "berlin_ge",

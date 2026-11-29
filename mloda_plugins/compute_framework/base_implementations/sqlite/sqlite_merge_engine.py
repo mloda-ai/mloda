@@ -15,8 +15,10 @@ from mloda_plugins.compute_framework.base_implementations.sql.sql_base_merge_eng
 from mloda_plugins.compute_framework.base_implementations.sql.sql_utils import (
     pick_helper_column_name,
     quote_ident,
+    quote_value,
 )
 from mloda_plugins.compute_framework.base_implementations.sqlite.sqlite_instant import (
+    IN_ZONE_FN,
     INSTANT_FN,
     is_date_or_timestamp,
     register_instant_function,
@@ -40,7 +42,18 @@ class SqliteMergeEngine(SqlBaseMergeEngine):
     def _merge_relations(self, left_data: Any, right_data: Any, union_all: bool) -> Any:
         if self.framework_connection is None:
             raise ValueError("Framework connection is not set. Please set the framework connection before merging.")
-        left_proj, right_proj = self._union_projections(left_data, right_data)
+        left_hints, right_hints = left_data.type_hints, right_data.type_hints
+        hinted = not (left_hints is None or right_hints is None or None in left_hints or None in right_hints)
+        right_exprs: dict[str, str] = {}
+        if hinted:
+            left_types = dict(zip(left_data.columns, left_hints, strict=True))
+            for c, rv in zip(right_data.columns, right_hints, strict=True):
+                lv = left_types.get(c)
+                if lv is not None and self._is_zone_mismatch(lv, rv):
+                    right_exprs[c] = f"{IN_ZONE_FN}({quote_ident(c)}, {quote_value(lv.tz)}) AS {quote_ident(c)}"
+        if right_exprs:
+            register_instant_function(self.framework_connection)
+        left_proj, right_proj = self._union_projections(left_data, right_data, right_exprs)
         union_keyword = "UNION ALL" if union_all else "UNION"
         left_ref = quote_ident(left_data.table_name)
         right_ref = quote_ident(right_data.table_name)
@@ -61,16 +74,30 @@ class SqliteMergeEngine(SqlBaseMergeEngine):
             ]
 
         fallback = merged(left_data._affinity_types(), right_data._affinity_types())
-        left_hints, right_hints = left_data.type_hints, right_data.type_hints
-        if left_hints is None or right_hints is None or None in left_hints or None in right_hints:
+        if not hinted:
             return self._execute_sql(sql, fallback_types=fallback)
         return self._execute_sql(sql, types=merged(left_hints, right_hints, True), fallback_types=fallback)
 
     @staticmethod
+    def _is_zone_mismatch(left: pa.DataType | None, right: pa.DataType | None) -> bool:
+        return bool(
+            left is not None
+            and right is not None
+            and pa.types.is_timestamp(left)
+            and pa.types.is_timestamp(right)
+            and left.tz is not None
+            and right.tz is not None
+            and left.tz != right.tz
+        )
+
+    @staticmethod
     def _union_column_type(left: pa.DataType | None, right: pa.DataType | None) -> pa.DataType | None:
-        """Equal types keep the type, an int/float mix widens, any other mix is string (side-order independent)."""
+        """Equal types keep the type, an int/float mix widens, two tz-aware timestamps of different zones keep
+        the left type (side-order dependent), any other mix is string."""
         if left is None or right is None or left == right:
             return _compatible_arrow_type(left, right)
+        if SqliteMergeEngine._is_zone_mismatch(left, right):
+            return left
         numeric = (pa.types.is_integer, pa.types.is_floating)
         if any(f(left) for f in numeric) and any(f(right) for f in numeric):
             return _compatible_arrow_type(left, right)
@@ -171,6 +198,11 @@ class SqliteMergeEngine(SqlBaseMergeEngine):
                 "date/timestamp column with a non-date/timestamp column; cast them to the same kind before joining."
             )
         temporal = left_temporal
+        by_temporal = [
+            i
+            for i, (lb, rb) in enumerate(zip(left_by, right_by))
+            if is_date_or_timestamp(left_data, lb) and is_date_or_timestamp(right_data, rb)
+        ]
 
         taken = {*left_cols, *right_cols}
         lid_name = pick_helper_column_name(taken)
@@ -180,22 +212,40 @@ class SqliteMergeEngine(SqlBaseMergeEngine):
         lkey_name = pick_helper_column_name({*taken, lid_name, rn_name})
         rkey_name = pick_helper_column_name({*taken, lid_name, rn_name, lkey_name})
         rid_name = pick_helper_column_name({*taken, lid_name, rn_name, lkey_name, rkey_name})
+        used = {*taken, lid_name, rn_name, lkey_name, rkey_name, rid_name}
+        lby_names: dict[int, str] = {}
+        rby_names: dict[int, str] = {}
+        for i in by_temporal:
+            for names in (lby_names, rby_names):
+                names[i] = pick_helper_column_name(used)
+                used.add(names[i])
 
         # Exact integer microseconds; julianday/unixepoch are only millisecond-grained.
         lkey = f"L.{quote_ident(lkey_name)}" if temporal else f"L.{lt}"
         rkey = f"R.{quote_ident(rkey_name)}" if temporal else f"R.{rt}"
         left_src = f"SELECT *, ROW_NUMBER() OVER () AS {lid}"
         right_src = right_ref
-        if temporal:
+        if temporal or by_temporal:
             register_instant_function(self.framework_connection)
-            left_src += f", {INSTANT_FN}({lt}) AS {quote_ident(lkey_name)}"
-            # The window column keeps SQLite from flattening the subquery, so the key is computed once per row.
+            right_extra_sql = ""
+            if temporal:
+                left_src += f", {INSTANT_FN}({lt}) AS {quote_ident(lkey_name)}"
+                right_extra_sql += f"{INSTANT_FN}({rt}) AS {quote_ident(rkey_name)}, "
+            for i in by_temporal:
+                left_src += f", {INSTANT_FN}({quote_ident(left_by[i])}) AS {quote_ident(lby_names[i])}"
+                right_extra_sql += f"{INSTANT_FN}({quote_ident(right_by[i])}) AS {quote_ident(rby_names[i])}, "
+            # The window column keeps SQLite from flattening the subquery, so each key is computed once per row.
             right_src = (
-                f"(SELECT *, {INSTANT_FN}({rt}) AS {quote_ident(rkey_name)}, "  # nosec
+                f"(SELECT *, {right_extra_sql}"  # nosec
                 f"ROW_NUMBER() OVER () AS {quote_ident(rid_name)} FROM {right_ref})"
             )
 
-        on_conds = [f"L.{quote_ident(left)} = R.{quote_ident(right)}" for left, right in zip(left_by, right_by)]
+        on_conds = [
+            f"L.{quote_ident(lby_names[i])} = R.{quote_ident(rby_names[i])}"
+            if i in lby_names
+            else f"L.{quote_ident(left)} = R.{quote_ident(right)}"
+            for i, (left, right) in enumerate(zip(left_by, right_by))
+        ]
         on_conds.append(f"{rkey} {op} {lkey}")
         if asof_config.tolerance is not None:
             if temporal:

@@ -893,8 +893,15 @@ def test_column_field_types_jvm_free(values: list[Any], expected: str, zone: str
         pytest.param([[date(2023, 3, 12)]], ["unsupported", "date"], id="date_leaf"),
         pytest.param([[np.float64(1.5)]], ["unsupported", "float64"], id="numpy_float_leaf"),
         pytest.param([{1: "a"}], ["non-str"], id="non_str_dict_key"),
-        pytest.param([[_NY_START.astimezone(_NY)]], ["aware"], id="aware_in_list"),
         pytest.param([{"a": 1}, {"a": "x"}], ["mixes", "field 'a'"], id="mixed_kinds_in_struct_key"),
+        pytest.param([[_NY_START.astimezone(_NY)]], ["nested"], id="aware_in_list"),
+        pytest.param([None, (_NY_START.astimezone(_NY),)], ["nested"], id="aware_in_tuple_leading_none"),
+        pytest.param([pd.NaT, [[_NY_START.astimezone(_NY)]]], ["nested"], id="aware_in_list_of_lists_leading_nat"),
+        pytest.param([[None, _NY_START.astimezone(_NY)]], ["nested"], id="aware_after_none_in_list"),
+        pytest.param([[pd.NaT, _NY_START.astimezone(_NY)]], ["nested"], id="aware_after_nat_in_list"),
+        pytest.param([[(_NY_START.astimezone(_NY),)]], ["nested"], id="tuple_in_list"),
+        pytest.param([{"a": _NY_START.astimezone(_NY)}], [], id="aware_in_struct_cell"),
+        pytest.param([[{"a": _NY_START.astimezone(_NY)}]], [], id="aware_in_list_of_struct_cells"),
     ],
 )
 def test_column_field_rejects_mixed_columns_naming_column_jvm_free(values: list[Any], words: list[str]) -> None:

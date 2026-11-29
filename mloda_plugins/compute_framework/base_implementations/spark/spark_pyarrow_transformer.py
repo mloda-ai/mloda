@@ -38,6 +38,33 @@ def with_time_zones(sdf: Any, schema: Any) -> Any:
     return with_zone_metadata(sdf, zones)
 
 
+def nested_zone_message(column: str) -> str:
+    return (
+        f"Column {column!r} holds aware datetimes in nested lists or structs; "
+        "Spark keeps the zone of top-level timestamp columns only."
+    )
+
+
+def _has_nested_zone(dtype: Any) -> bool:
+    """True if a tz timestamp sits below the given type (list, struct or map children, any depth)."""
+    if pa.types.is_list(dtype) or pa.types.is_large_list(dtype) or pa.types.is_fixed_size_list(dtype):
+        children = [dtype.value_type]
+    elif pa.types.is_struct(dtype):
+        children = [f.type for f in dtype]
+    elif pa.types.is_map(dtype):
+        children = [dtype.key_type, dtype.item_type]
+    else:
+        return False
+    return any((pa.types.is_timestamp(c) and bool(c.tz)) or _has_nested_zone(c) for c in children)
+
+
+def reject_nested_zones(schema: Any) -> None:
+    """Raise if a tz timestamp is not a top-level field; Spark keeps zones of top-level columns only."""
+    for field in schema:
+        if _has_nested_zone(field.type):
+            raise ValueError(nested_zone_message(field.name))
+
+
 class SparkPyArrowTransformer(BaseTransformer):
     """
     Transformer for converting between Spark DataFrame and PyArrow Table.
@@ -92,6 +119,7 @@ class SparkPyArrowTransformer(BaseTransformer):
         This method uses SparkSession's createDataFrame method with direct
         PyArrow Table support for efficient conversion.
         """
+        reject_nested_zones(data.schema)
         if DataFrame is None or SparkSession is None:
             raise ImportError("PySpark is not installed. To be able to use this framework, please install pyspark.")
 

@@ -220,12 +220,14 @@ def arrow_table(data: Mapping[str, Any]) -> pa.Table:
             columns[name] = (
                 arrow_array(col, column=name) if isinstance(col, (list, tuple)) else pa.table({name: col}).column(0)
             )
-        except (pa.ArrowInvalid, pa.ArrowTypeError, OverflowError) as error:
+        except (pa.ArrowInvalid, pa.ArrowTypeError, pa.ArrowNotImplementedError, OverflowError) as error:
             raise ValueError(f"Column {name!r}: {error}") from error
     lengths = {name: len(col) for name, col in columns.items()}
     if lengths:
         first, first_length = next(iter(lengths.items()))
-        ragged = [f"{name!r} has {n} rows" for name, n in lengths.items() if n != first_length]
+        ragged = [f"{name!r} has length {n}" for name, n in lengths.items() if n != first_length]
         if ragged:
-            raise ValueError(f"Columns differ in length: {first!r} has {first_length} rows, " + ", ".join(ragged) + ".")
+            raise ValueError(
+                f"Columns differ in length: {first!r} has length {first_length}, " + ", ".join(ragged) + "."
+            )
     return pa.table(columns)

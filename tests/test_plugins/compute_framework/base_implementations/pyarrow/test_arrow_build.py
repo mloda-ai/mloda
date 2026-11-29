@@ -349,6 +349,7 @@ class TestArrowBuild:
             pytest.param([2**63], OverflowError, id="int_past_int64"),
             pytest.param(np.array([1, "x"], dtype=object), pa.ArrowInvalid, id="np_object_array"),
             pytest.param(pd.Series([1, "x"]), pa.ArrowInvalid, id="pandas_series"),
+            pytest.param(np.array([1 + 2j]), pa.ArrowNotImplementedError, id="complex_ndarray"),
         ],
     )
     def test_table_names_the_column_of_a_failed_build(self, values: Any, cause: tuple[type, ...]) -> None:
@@ -362,17 +363,17 @@ class TestArrowBuild:
         [
             pytest.param(
                 {"a": [1, 2, 3], "b": [1, 2]},
-                "Columns differ in length: 'a' has 3 rows, 'b' has 2 rows.",
+                "Columns differ in length: 'a' has length 3, 'b' has length 2.",
                 id="lists",
             ),
             pytest.param(
                 {"a": [1, 2, 3], "b": np.array([1, 2])},
-                "Columns differ in length: 'a' has 3 rows, 'b' has 2 rows.",
+                "Columns differ in length: 'a' has length 3, 'b' has length 2.",
                 id="numpy_column",
             ),
             pytest.param(
                 {"a": [1, 2], "b": [1, 2, 3]},
-                "Columns differ in length: 'a' has 2 rows, 'b' has 3 rows.",
+                "Columns differ in length: 'a' has length 2, 'b' has length 3.",
                 id="short_first_column",
             ),
         ],

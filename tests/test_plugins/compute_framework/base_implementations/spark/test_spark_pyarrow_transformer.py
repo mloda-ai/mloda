@@ -461,6 +461,11 @@ _AWARE = datetime(2023, 3, 12, 6, 30, tzinfo=ZoneInfo("America/New_York"))
             ["decimal"],
             id="map_decimal256_past_38",
         ),
+        pytest.param(
+            pa.array([Decimal("1.25")], pa.decimal256(40, 2)).dictionary_encode(),
+            ["decimal"],
+            id="dictionary_decimal256_past_38",
+        ),
     ],
 )
 def test_spark_table_rejects_columns_naming_column_jvm_free(values: Any, words: list[str]) -> None:
@@ -524,12 +529,21 @@ def test_spark_schema_rejects_types_spark_cannot_take_naming_column_jvm_free(arr
         spark_schema(pa.schema([("ok", pa.int64()), ("n", arrow_type)]))
     for text in ["'n'", "cannot take Arrow type", str(arrow_type)]:
         assert text in str(error.value)
+    if "time32" in str(arrow_type):
+        assert "time32" in str(error.value)
 
 
 @pytest.mark.parametrize("rows", [1, 0], ids=["rows", "zero_rows"])
 def test_transform_other_fw_to_fw_rejects_nested_zones_jvm_free(rows: int) -> None:
     values = [[datetime(2021, 1, 1, 1, 30)]][:rows]
     table = pa.table({"n": pa.array(values, type=pa.list_(pa.timestamp("us", tz="UTC")))})
+    with pytest.raises(ValueError, match="'n'"):
+        SparkPyArrowTransformer.transform_other_fw_to_fw(table)
+
+
+def test_transform_other_fw_to_fw_rejects_unsupported_type_without_session_jvm_free() -> None:
+    pytest.importorskip("pyspark.sql.types")
+    table = pa.table({"n": pa.array([b"0123456789abcdef"], pa.binary(16)).cast(pa.uuid())})
     with pytest.raises(ValueError, match="'n'"):
         SparkPyArrowTransformer.transform_other_fw_to_fw(table)
 

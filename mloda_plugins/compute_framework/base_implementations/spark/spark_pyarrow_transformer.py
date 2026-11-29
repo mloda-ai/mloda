@@ -112,6 +112,8 @@ def _has_wide_decimal(dtype: Any) -> bool:
         return bool(dtype.precision > 38)
     if pa.types.is_list(dtype) or pa.types.is_large_list(dtype) or pa.types.is_fixed_size_list(dtype):
         return _has_wide_decimal(dtype.value_type)
+    if pa.types.is_dictionary(dtype):
+        return _has_wide_decimal(dtype.value_type)
     if pa.types.is_struct(dtype):
         return any(_has_wide_decimal(f.type) for f in dtype)
     if pa.types.is_map(dtype):
@@ -134,7 +136,7 @@ def spark_table(table: Any) -> Any:
         if not field.type.equals(column.type):
             try:
                 column = column.cast(field.type)
-            except pa.ArrowInvalid as error:
+            except (pa.ArrowInvalid, pa.ArrowNotImplementedError) as error:
                 raise ValueError(
                     f"Column {field.name!r} cannot be cast to {field.type} for Spark: {error}; store as float or str."
                 ) from error
@@ -174,7 +176,7 @@ def spark_schema(schema: Any) -> Any:
         try:
             spark_type = from_arrow_type(f.type, prefer_timestamp_ntz=True)
         except PySparkTypeError as error:
-            raise ValueError(f"Column {f.name!r}: Spark cannot take Arrow type {f.type}") from error
+            raise ValueError(f"Column {f.name!r}: Spark cannot take Arrow type {f.type}: {error}") from error
         fields.append(StructField(f.name, spark_type, nullable=f.nullable))
     return _arrays_without_void(StructType(fields))
 
@@ -231,6 +233,7 @@ class SparkPyArrowTransformer(BaseTransformer):
         table = spark_table(data)
         if DataFrame is None or SparkSession is None:
             raise ImportError("PySpark is not installed. To be able to use this framework, please install pyspark.")
+        schema = spark_schema(table.schema)
 
         if framework_connection_object is not None:
             if not isinstance(framework_connection_object, SparkSession):
@@ -241,4 +244,4 @@ class SparkPyArrowTransformer(BaseTransformer):
             if spark is None:
                 raise ValueError("No active SparkSession found and no framework connection object provided.")
 
-        return with_time_zones(spark.createDataFrame(table, schema=spark_schema(table.schema)), table.schema)
+        return with_time_zones(spark.createDataFrame(table, schema=schema), table.schema)

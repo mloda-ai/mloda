@@ -70,8 +70,8 @@ class TestDuckDBFilterEngine(FilterEngineSuite):
         assert None not in ages
         assert sorted(ages) == [30, 35, 40, 45]
 
-    def test_min_filter_date_bound_on_date_column(self) -> None:
-        conn = duckdb.connect()
+    def test_min_filter_date_bound_on_date_column(self, adapter: FrameworkAdapter) -> None:
+        conn = adapter.connection
         days = [date(2025, 5, 31), date(2025, 6, 1), date(2025, 6, 2), date(2025, 6, 3)]
         table = pa.table({"id": [1, 2, 3, 4], "d": pa.array(days, pa.date32())})
         rel = DuckdbRelation.from_arrow(conn, table)

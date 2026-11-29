@@ -82,6 +82,13 @@ def test_inherit_context_keys_defaults_to_empty_frozenset() -> None:
     assert feature.inherit_context_keys == frozenset()
 
 
+def test_split_context_keys_defaults_to_empty_frozenset() -> None:
+    """Without the keyword, split_context_keys is an empty frozenset."""
+    feature = Feature("subject_token")
+    assert isinstance(feature.split_context_keys, frozenset)
+    assert feature.split_context_keys == frozenset()
+
+
 # ---------------------------------------------------------------------------
 # Constructor contract: forward_group normalisation
 # ---------------------------------------------------------------------------

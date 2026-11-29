@@ -250,7 +250,8 @@ class Feature:
         # forward_group, forward_group_exclude and inherit_context_keys are merge directives
         # for input features with forward-by-default semantics (None/True inherit all consumer
         # group options, False isolates, an allowlist restricts, exclude subtracts),
-        # excluded from equality and hash like link/index.
+        # excluded from equality and hash like link/index. split_context_keys is too; it holds
+        # only the keys passed here (options.split_context_keys also has inherited and twin keys).
         # Only the literal False triggers the contradiction guard with a non-empty
         # forward_group_exclude; an EMPTY allowlist frozenset combined with an exclude stays
         # legal because allowlists may be computed dynamically.
@@ -266,11 +267,13 @@ class Feature:
         )
         validate_forwarding_directives(self.forward_group, self.forward_group_exclude)
         self.inherit_context_keys = self._normalize_allowlist(inherit_context_keys, "inherit_context_keys")
-        split_keys = self._normalize_allowlist(split_context_keys, "split_context_keys")
-        OptionsValidator.validate_propagate_keys_in_context(split_keys, self.options.context, "split_context_keys")
-        if split_keys:
+        self.split_context_keys: frozenset[str] = self._normalize_allowlist(split_context_keys, "split_context_keys")
+        OptionsValidator.validate_propagate_keys_in_context(
+            self.split_context_keys, self.options.context, "split_context_keys"
+        )
+        if self.split_context_keys:
             self.options = self.options._fork()
-            self.options.explicit_split_context_keys |= split_keys
+            self.options.explicit_split_context_keys |= self.split_context_keys
 
     def _inherit_consumer_options(
         self, target: Options, consumer: Options, consumer_local_keys: frozenset[str]
@@ -778,7 +781,7 @@ class Feature:
         (ExecutionPlan._merge_same_framework_groups), except artifact groups, overlapping names,
         differing filters or a variant conflict.
 
-        When split_keys is None it falls back to THIS feature's own split_context_keys, a
+        When split_keys is None it falls back to THIS feature's own options.split_context_keys, a
         per-feature convenience. Production grouping in
         ExecutionPlan.group_features_by_compute_framework_and_options passes the resolution-wide
         union of every in-scope feature's split_context_keys; any caller performing grouping
@@ -791,7 +794,7 @@ class Feature:
         """similarity_hash without data_type, for lenient grouping of None-typed features.
 
         split_keys follows the same rule as similarity_hash: None falls back to THIS feature's own
-        split_context_keys (a per-feature convenience), whereas production grouping in
+        options.split_context_keys (a per-feature convenience), whereas production grouping in
         ExecutionPlan.group_features_by_compute_framework_and_options passes the resolution-wide
         union of every in-scope feature's split_context_keys. Any caller performing grouping
         must pass that resolution-wide split_keys rather than relying on the per-feature default.

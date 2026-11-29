@@ -124,6 +124,8 @@ results = mloda.run_all(
 SchemaError: Column 'DocBaseValidateInputFeaturesBase' failed element-wise validator: in_range(1, 2)
 ```
 
+Importing pandera sets `PYARROW_IGNORE_TIMEZONE=1` for the rest of the process unless the variable is already set ([pandera#2345](https://github.com/unionai-oss/pandera/pull/2345) stops this), and so does importing `pyspark.pandas`. With any non-empty value, plain `pa.array` stores an aware datetime's wall time as UTC, and `to_pandas` returns aware timestamps inside structs, or with `timestamp_as_object=True`, as naive UTC. Build Arrow data from aware datetimes with `arrow_array` and `arrow_table` from `mloda.user.pyarrow`, or set the variable to an empty value before those imports.
+
 ###### Log only validator and Extender use
 
 -   We throw a warning instead of raising an error.

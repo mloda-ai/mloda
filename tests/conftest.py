@@ -55,6 +55,9 @@ os.environ.setdefault("MLODA_MP_PRELOAD", ",".join(MP_PRELOAD_MODULES))
 # OPENBLAS_NUM_THREADS=1 keeps numpy's thread pool out of the forkserver; pyarrow's jemalloc thread is fork-safe
 # (jemalloc's atfork handlers reset its state in the child); polars and duckdb stay out of the preload.
 os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
+# pandera and pyspark.pandas set PYARROW_IGNORE_TIMEZONE=1 only when it is missing, and pyarrow reads "" as off, so
+# this default keeps plain pa.array from storing aware datetimes' wall time as UTC once a test imports them.
+os.environ.setdefault("PYARROW_IGNORE_TIMEZONE", "")
 
 
 # Autouse fixtures in one module are ordered by name, and this one sorts first, so it tears down last.

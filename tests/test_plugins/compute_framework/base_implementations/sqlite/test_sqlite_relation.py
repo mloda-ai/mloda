@@ -939,6 +939,34 @@ class TestSqliteDatetimeAdapter:
         assert "sub-microsecond" in str(error.value)
         assert connection.execute("SELECT name FROM sqlite_temp_master WHERE type = 'table'").fetchall() == []
 
+    def test_from_dict_numpy_datetime64_cells_store_as_timestamps(self, connection: sqlite3.Connection) -> None:
+        rel = SqliteRelation.from_dict(
+            connection,
+            {"ts": [np.datetime64("2024-01-01T12:00:00"), np.datetime64("NaT"), np.datetime64("2024-01-02")]},
+        )
+        assert rel.types == [pa.timestamp("us")]
+        rows = connection.execute(f"SELECT ts, typeof(ts) FROM {quote_ident(rel._table_name)}").fetchall()  # nosec
+        assert rows == [("2024-01-01T12:00:00", "text"), (None, "null"), ("2024-01-02T00:00:00", "text")]
+        assert rel.to_arrow_table().column("ts").to_pylist() == [
+            datetime.datetime(2024, 1, 1, 12, 0),
+            None,
+            datetime.datetime(2024, 1, 2),
+        ]
+        appended = rel.append_column(
+            "ts2", [np.datetime64("2024-01-03"), np.datetime64("2024-01-04"), np.datetime64("2024-01-05")]
+        )
+        assert appended.to_arrow_table().column("ts2").to_pylist() == [
+            datetime.datetime(2024, 1, 3),
+            datetime.datetime(2024, 1, 4),
+            datetime.datetime(2024, 1, 5),
+        ]
+
+    def test_from_dict_numpy_datetime64_sub_microsecond_raises(self, connection: sqlite3.Connection) -> None:
+        with pytest.raises(ValueError) as error:
+            SqliteRelation.from_dict(connection, {"ts": [np.datetime64("2024-01-02T00:00:00.000000001")]})
+        assert "ts" in str(error.value)
+        assert "sub-microsecond" in str(error.value)
+
     def test_all_null_ns_column_builds_without_raising(self, connection: sqlite3.Connection) -> None:
         rel = SqliteRelation.from_arrow(connection, pa.table({"ts": pa.array([None, None], pa.timestamp("ns"))}))
         assert rel.to_arrow_table().column("ts").to_pylist() == [None, None]

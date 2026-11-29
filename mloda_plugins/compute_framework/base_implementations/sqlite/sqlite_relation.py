@@ -69,11 +69,33 @@ def _infer_sqlite_type_from_values(values: list[Any]) -> str:
     return result
 
 
+def _is_datetime64(value: Any) -> bool:
+    return type(value).__name__ == "datetime64"
+
+
+def _datetime64_iso(value: Any) -> str:
+    """ISO text for a NumPy datetime64, at microsecond precision like a datetime cell."""
+    return value.astype("datetime64[us]").item().isoformat()
+
+
+def _has_sub_microsecond_digits(value: Any) -> bool:
+    if isinstance(value, datetime.datetime):
+        return bool(getattr(value, "nanosecond", 0))
+    if _is_datetime64(value) and not is_gap(value):
+        try:
+            return bool(value.astype("datetime64[us]").astype(value.dtype) != value)
+        except (AttributeError, TypeError, ValueError):
+            return False
+    return False
+
+
 def _bind_value(v: Any) -> Any:
-    """None for a gap; datetime subclasses (pd.Timestamp) bind as the isoformat text the sqlite adapter writes."""
+    """None for a gap; datetime and NumPy datetime64 values bind as ISO text, as the sqlite adapter writes."""
     if is_gap(v):
         return None
-    return datetime.datetime.isoformat(v) if isinstance(v, datetime.datetime) else v
+    if isinstance(v, datetime.datetime):
+        return datetime.datetime.isoformat(v)
+    return _datetime64_iso(v) if _is_datetime64(v) else v
 
 
 def _sub_microsecond_error(column: str) -> ValueError:
@@ -95,9 +117,9 @@ def _assert_arrow_microsecond_precision(arrow_table: pa.Table) -> None:
 
 
 def _assert_dict_microsecond_precision(data: dict[str, list[Any]]) -> None:
-    """Reject datetime values with a non-zero nanosecond attribute (pd.Timestamp)."""
+    """Reject datetime/datetime64 values with digits below the microsecond."""
     for column, values in data.items():
-        if any(isinstance(v, datetime.datetime) and getattr(v, "nanosecond", 0) and not is_gap(v) for v in values):
+        if any(_has_sub_microsecond_digits(v) and not is_gap(v) for v in values):
             raise _sub_microsecond_error(column)
 
 
@@ -129,13 +151,13 @@ def _sqlite_affinity_to_arrow_type(affinity: str) -> pa.DataType:
 def _infer_arrow_type_from_values(values: list[Any], column: str | None = None) -> pa.DataType:
     non_null_values = [value for value in values if not is_gap(value)]
     if not non_null_values:
-        if any(isinstance(v, datetime.datetime) or type(v).__name__ == "datetime64" for v in values):
+        if any(isinstance(v, datetime.datetime) or _is_datetime64(v) for v in values):
             return pa.timestamp("us")
         return pa.string()
     if all(isinstance(value, bool) for value in non_null_values):
         return pa.bool_()
-    if all(isinstance(value, datetime.datetime) for value in non_null_values):
-        zone = aware_zone(non_null_values, column)
+    if all(isinstance(value, datetime.datetime) or _is_datetime64(value) for value in non_null_values):
+        zone = aware_zone([value for value in non_null_values if isinstance(value, datetime.datetime)], column)
         return pa.timestamp("us") if zone is None else pa.timestamp("us", tz=zone)
     if all(isinstance(value, datetime.date) and not isinstance(value, datetime.datetime) for value in non_null_values):
         return pa.date32()

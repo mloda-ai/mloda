@@ -553,43 +553,6 @@ class FilterEngineSuite(ComputeFrameworkSuite, suite_base=True):
         assert values == [Decimal("12.34"), None]
         assert self.decimal_dtype(adapter, result) == self.decimal_dtype(adapter, decimal_data)
 
-    def test_do_range_filter_tz_aware_datetime_bounds(
-        self, filter_engine: Any, adapter: FrameworkAdapter, time_data: Any
-    ) -> None:
-        """Range filter with tz-aware UTC datetime bounds against a tz-aware temporal column."""
-        single_filter = SingleFilter(
-            Feature("ts"),
-            FilterType.RANGE,
-            {"min": RANGE_MIN, "max": RANGE_MAX, "max_exclusive": True},
-        )
-
-        result = filter_engine.do_range_filter(self.per_filter_frame(adapter, time_data), single_filter)
-
-        ids = sorted(self.column_values(adapter, result, "id"))
-        assert ids == EXPECTED_IDS_RANGE_EXCLUSIVE
-
-    def test_do_min_filter_tz_aware_datetime_bound(
-        self, filter_engine: Any, adapter: FrameworkAdapter, time_data: Any
-    ) -> None:
-        """Min filter with a tz-aware UTC datetime bound against a tz-aware temporal column."""
-        single_filter = SingleFilter(Feature("ts"), FilterType.MIN, {"value": MIN_BOUND})
-
-        result = filter_engine.do_min_filter(self.per_filter_frame(adapter, time_data), single_filter)
-
-        ids = sorted(self.column_values(adapter, result, "id"))
-        assert ids == EXPECTED_IDS_MIN
-
-    def test_do_max_filter_tz_aware_datetime_bound(
-        self, filter_engine: Any, adapter: FrameworkAdapter, time_data: Any
-    ) -> None:
-        """Max filter with a tz-aware UTC datetime bound against a tz-aware temporal column."""
-        single_filter = SingleFilter(Feature("ts"), FilterType.MAX, {"value": MAX_BOUND})
-
-        result = filter_engine.do_max_filter(self.per_filter_frame(adapter, time_data), single_filter)
-
-        ids = sorted(self.column_values(adapter, result, "id"))
-        assert ids == EXPECTED_IDS_MAX
-
     @staticmethod
     def _temporal_filter(kind: str, aware: bool) -> SingleFilter:
         def bound(value: datetime) -> datetime:

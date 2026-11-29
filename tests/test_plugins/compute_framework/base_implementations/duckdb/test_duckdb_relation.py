@@ -393,6 +393,13 @@ class TestDuckdbRelation(SqlRelationWindowSuite):
         columns["empty_int"] = pa.array(
             [{"": 1, "t": _naive_ts(1)[0]}], type=pa.struct([("", pa.int64()), ("t", berlin)])
         )
+        columns["dict_naive"] = pa.array(_naive_ts(1), type=pa.timestamp("us")).dictionary_encode()
+        columns["dict_str"] = pa.array(["a"]).dictionary_encode()
+        columns["list_view_naive"] = pa.array([_naive_ts(1)], type=pa.list_view(pa.timestamp("us")))
+        columns["union_naive"] = pa.nulls(
+            1, type=pa.sparse_union([pa.field("t", pa.timestamp("us")), pa.field("i", pa.int64())])
+        )
+        columns["ext_naive"] = pa.nulls(1, type=pa.opaque(pa.timestamp("us"), "plain", "test"))
         rel = DuckdbRelation.from_arrow(connection, pa.table(columns))
 
         assert [rel.time_zone(f"z{i}") for i in range(len(_ZONES))] == _ZONES
@@ -406,6 +413,11 @@ class TestDuckdbRelation(SqlRelationWindowSuite):
         assert rel.time_zone("fixed_naive") is None
         assert rel.time_zone("map_naive") is None
         assert rel.time_zone("empty_int") is None
+        assert rel.time_zone("dict_naive") is None
+        assert rel.time_zone("dict_str") is None
+        assert rel.time_zone("list_view_naive") is None
+        assert rel.time_zone("union_naive") is None
+        assert rel.time_zone("ext_naive") is None
         sibling = _leaves(rel.to_arrow_table().schema.field("empty_int").type)[("t",)]
         assert sibling.tz == "Europe/Berlin"
 
@@ -422,6 +434,10 @@ class TestDuckdbRelation(SqlRelationWindowSuite):
             pa.struct([("a", _NY_US), ("a", pa.timestamp("us"))]),
             pa.list_(pa.list_(_NY_US, 1)),
             pa.map_(pa.string(), pa.list_(_NY_US, 1)),
+            pa.dictionary(pa.int32(), _NY_US),
+            pa.list_view(_NY_US),
+            pa.sparse_union([pa.field("t", _NY_US), pa.field("i", pa.int64())]),
+            pa.opaque(_NY_US, "zoned", "test"),
         ],
         ids=[
             "fixed_list",
@@ -434,6 +450,10 @@ class TestDuckdbRelation(SqlRelationWindowSuite):
             "repeated_name_one_aware",
             "list_of_fixed_list",
             "map_of_fixed_list",
+            "dictionary",
+            "list_view",
+            "sparse_union",
+            "extension",
         ],
     )
     def test_from_arrow_rejects_zones_it_cannot_keep_naming_column(self, connection: Any, arrow_type: Any) -> None:

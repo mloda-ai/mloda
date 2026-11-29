@@ -56,39 +56,43 @@ def _tz_paths(duckdb_type: Any, path: tuple[str, ...] = ()) -> set[tuple[str, ..
     return {path} if is_tz_aware_type(duckdb_type) else set()
 
 
-def _zones_of(
-    arrow_type: Any, column: str, path: tuple[str, ...] = (), in_fixed: bool = False
-) -> dict[tuple[str, ...], str]:
+def _holds_aware(arrow_type: Any) -> bool:
+    """Whether an aware timestamp sits anywhere under ``arrow_type``."""
+    if pa.types.is_timestamp(arrow_type):
+        return arrow_type.tz is not None
+    if pa.types.is_dictionary(arrow_type):
+        return _holds_aware(arrow_type.value_type)
+    if isinstance(arrow_type, pa.BaseExtensionType):
+        return _holds_aware(arrow_type.storage_type)
+    return any(_holds_aware(arrow_type.field(i).type) for i in range(arrow_type.num_fields))
+
+
+def _zones_of(arrow_type: Any, column: str, path: tuple[str, ...] = ()) -> dict[tuple[str, ...], str]:
     """Zone per field path of the aware timestamps; raises where DuckDB cannot keep the zone."""
     if pa.types.is_timestamp(arrow_type):
-        if not arrow_type.tz:
-            return {}
-        if in_fixed:
-            raise ValueError(
-                f"Column {column!r} holds aware datetimes in a fixed-size list; DuckDB cannot keep the zone."
-            )
-        return {path: arrow_type.tz}
-    if pa.types.is_fixed_size_list(arrow_type):
-        return _zones_of(arrow_type.value_type, column, path, True)
+        return {path: arrow_type.tz} if arrow_type.tz else {}
     if pa.types.is_list(arrow_type) or pa.types.is_large_list(arrow_type):
-        return _zones_of(arrow_type.value_type, column, path, in_fixed)
+        return _zones_of(arrow_type.value_type, column, path)
     if pa.types.is_map(arrow_type):
         return {
-            **_zones_of(arrow_type.key_type, column, (*path, "key"), in_fixed),
-            **_zones_of(arrow_type.item_type, column, (*path, "value"), in_fixed),
+            **_zones_of(arrow_type.key_type, column, (*path, "key")),
+            **_zones_of(arrow_type.item_type, column, (*path, "value")),
         }
-    zones: dict[tuple[str, ...], str] = {}
     if pa.types.is_struct(arrow_type):
+        zones: dict[tuple[str, ...], str] = {}
         names = [f.name for f in arrow_type]
         for field in arrow_type:
-            found = _zones_of(field.type, column, (*path, field.name), in_fixed)
+            found = _zones_of(field.type, column, (*path, field.name))
             if found and (not field.name or names.count(field.name) > 1):
                 raise ValueError(
                     f"Column {column!r} holds aware datetimes in a struct field with an empty or repeated name "
                     f"({field.name!r}); DuckDB cannot keep the zone."
                 )
             zones.update(found)
-    return zones
+        return zones
+    if _holds_aware(arrow_type):
+        raise ValueError(f"Column {column!r} holds aware datetimes under {arrow_type}; DuckDB cannot keep the zone.")
+    return {}
 
 
 def _object_array(items: list[Any]) -> Any:

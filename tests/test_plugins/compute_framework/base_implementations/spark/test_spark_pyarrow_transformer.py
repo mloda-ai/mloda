@@ -451,6 +451,16 @@ _AWARE = datetime(2023, 3, 12, 6, 30, tzinfo=ZoneInfo("America/New_York"))
         pytest.param(
             pa.array([[Decimal("1.25")]], pa.list_(pa.decimal256(40, 2))), ["decimal"], id="list_decimal256_past_38"
         ),
+        pytest.param(
+            pa.array([{"a": Decimal("1.25")}], pa.struct([("a", pa.decimal256(40, 2))])),
+            ["decimal"],
+            id="struct_decimal256_past_38",
+        ),
+        pytest.param(
+            pa.array([[("k", Decimal("1.25"))]], pa.map_(pa.string(), pa.decimal256(40, 2))),
+            ["decimal"],
+            id="map_decimal256_past_38",
+        ),
     ],
 )
 def test_spark_table_rejects_columns_naming_column_jvm_free(values: Any, words: list[str]) -> None:
@@ -484,11 +494,15 @@ def test_spark_schema_maps_arrow_map_types_jvm_free() -> None:
             [
                 ("m", pa.list_(pa.map_(pa.string(), pa.null()))),
                 ("top", pa.map_(pa.string(), pa.null())),
+                pa.field("req", pa.map_(pa.string(), pa.int64()), nullable=False),
             ]
         )
     )
     assert schema["m"].dataType.simpleString() == "array<map<string,string>>"
     assert schema["top"].dataType.simpleString() == "map<string,void>"
+    assert schema["req"].nullable is False
+    assert schema["top"].nullable is True
+    assert schema.fieldNames() == ["m", "top", "req"]
 
 
 @pytest.mark.parametrize(
@@ -506,8 +520,10 @@ def test_spark_schema_rejects_types_spark_cannot_take_naming_column_jvm_free(arr
     pytest.importorskip("pyspark.sql.types")
     from mloda_plugins.compute_framework.base_implementations.spark.spark_pyarrow_transformer import spark_schema
 
-    with pytest.raises(ValueError, match="'n'"):
+    with pytest.raises(ValueError) as error:
         spark_schema(pa.schema([("ok", pa.int64()), ("n", arrow_type)]))
+    for text in ["'n'", "cannot take Arrow type", str(arrow_type)]:
+        assert text in str(error.value)
 
 
 @pytest.mark.parametrize("rows", [1, 0], ids=["rows", "zero_rows"])
@@ -591,10 +607,18 @@ def test_spark_table_cast_keeps_field_and_schema_metadata_jvm_free() -> None:
     from mloda_plugins.compute_framework.base_implementations.spark.spark_pyarrow_transformer import spark_table
 
     field = pa.field("n", pa.uint32(), nullable=False, metadata={b"k": b"v"})
-    table = pa.table({"n": pa.array([1, 2], pa.uint32())}).cast(pa.schema([field], metadata={b"s": b"t"}))
+    kept = pa.field("m", pa.int64(), nullable=False, metadata={b"k2": b"v2"})
+    table = pa.table({"n": pa.array([1, 2], pa.uint32()), "m": pa.array([3, 4], pa.int64())}).cast(
+        pa.schema([field, kept], metadata={b"s": b"t"})
+    )
     result = spark_table(table)
     out = result.schema.field("n")
     assert out.type == pa.int64()
     assert out.nullable is False
     assert out.metadata == {b"k": b"v"}
+    same = result.schema.field("m")
+    assert same.type == pa.int64()
+    assert same.nullable is False
+    assert same.metadata == {b"k2": b"v2"}
+    assert result.column("m").to_pylist() == [3, 4]
     assert result.schema.metadata == {b"s": b"t"}

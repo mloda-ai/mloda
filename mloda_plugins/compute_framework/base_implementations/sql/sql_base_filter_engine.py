@@ -115,6 +115,11 @@ class SqlBaseFilterEngine(BaseFilterEngine):
         return cls._apply_filter(data, condition, params)
 
     @classmethod
+    def _inclusion_condition(cls, col: str, param: str, present: list[Any]) -> str:
+        placeholders = ", ".join(param for _ in present)
+        return f"{col} IN ({placeholders})"
+
+    @classmethod
     def do_categorical_inclusion_filter(cls, data: Any, filter_feature: SingleFilter) -> Any:
         column_name = filter_feature.name
         values = filter_feature.parameter.values
@@ -128,8 +133,7 @@ class SqlBaseFilterEngine(BaseFilterEngine):
         params: list[Any] = []
         if present:
             col, param = cls._comparison_operands(data, column_name)
-            placeholders = ", ".join(param for _ in present)
-            conditions.append(f"{col} IN ({placeholders})")
+            conditions.append(cls._inclusion_condition(col, param, present))
             params.extend(present)
         if has_null_or_nan:
             conditions.append(cls._null_or_nan_condition(data, column_name))

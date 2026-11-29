@@ -101,6 +101,9 @@ def zone_name_or_none(tz: tzinfo | str) -> str | None:
         return _offset_name(fixed)
     if isinstance(key, str):
         return _text_zone_name(key)
+    pytz_fixed = getattr(tz, "_utcoffset", None)
+    if isinstance(pytz_fixed, timedelta) and _overrides(tz, "utcoffset") and tz.utcoffset(None) == pytz_fixed:
+        return _offset_name(pytz_fixed)
     if isinstance(filename, str):
         return _text_zone_name(filename.rpartition("zoneinfo/")[2])
     if _overrides(tz, "utcoffset") and _overrides(tz, "tzname"):

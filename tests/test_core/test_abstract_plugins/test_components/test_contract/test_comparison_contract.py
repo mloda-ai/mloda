@@ -218,6 +218,42 @@ class _ZoneAttrTz(tzinfo):
         return None
 
 
+class _PytzFixedLike(tzinfo):
+    """A pytz._FixedOffset-like tzinfo: no zone key, offset in ``_utcoffset``."""
+
+    zone = None
+
+    def __init__(self) -> None:
+        self._utcoffset = timedelta(hours=5, minutes=30)
+
+    def utcoffset(self, dt: datetime | None) -> timedelta | None:
+        return self._utcoffset
+
+    def dst(self, dt: datetime | None) -> timedelta | None:
+        return timedelta(0)
+
+    def tzname(self, dt: datetime | None) -> str | None:
+        return None
+
+
+class _PytzLocalizedLike(tzinfo):
+    """A localized pytz DST zone: the ``zone`` key must win over the offset."""
+
+    zone = "America/New_York"
+
+    def __init__(self) -> None:
+        self._utcoffset = timedelta(hours=-5)
+
+    def utcoffset(self, dt: datetime | None) -> timedelta | None:
+        return self._utcoffset
+
+    def dst(self, dt: datetime | None) -> timedelta | None:
+        return timedelta(0)
+
+    def tzname(self, dt: datetime | None) -> str | None:
+        return None
+
+
 class _OddTz(tzinfo):
     def utcoffset(self, dt: datetime | None) -> timedelta | None:
         return None
@@ -266,6 +302,8 @@ class TestZoneName:
             ("Etc/UTC", "UTC"),
             ("America/New_York", "America/New_York"),
             (_ZoneAttrTz("Etc/GMT-2"), "+02:00"),
+            (_PytzFixedLike(), "+05:30"),
+            (_PytzLocalizedLike(), "America/New_York"),
         ],
     )
     def test_zone_name(self, tz: tzinfo | str, expected: str) -> None:

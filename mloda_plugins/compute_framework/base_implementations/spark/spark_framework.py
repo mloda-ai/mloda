@@ -81,7 +81,7 @@ def _leaf_type(where: str, bag: list[Any], infer: Callable[[Any], Any]) -> Any:
     ints = [v for v in bag if isinstance(v, int) and not isinstance(v, bool)]
     lo, hi = min(ints), max(ints)
     if lo < -(2**63) or hi >= 2**63:
-        raise ValueError(f"{where} has ints beyond int64.")
+        raise ValueError(f"{where} has ints beyond int64; Spark integers stop there, use float or str.")
     return LongType() if lo < -(2**31) or hi >= 2**31 else infer(first)
 
 

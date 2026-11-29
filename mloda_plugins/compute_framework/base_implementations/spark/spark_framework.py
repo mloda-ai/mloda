@@ -30,6 +30,7 @@ try:
         StructField,
         StringType,
         IntegerType,
+        LongType,
         DoubleType,
         BooleanType,
         TimestampType,
@@ -48,6 +49,7 @@ except ImportError:
     StructField = None
     StringType = None
     IntegerType = None
+    LongType = None
     DoubleType = None
     BooleanType = None
     TimestampType = None
@@ -69,6 +71,18 @@ def _bag_kind(value: Any) -> Any:
     if isinstance(value, dict):
         return dict
     return type(value)
+
+
+def _leaf_type(where: str, bag: list[Any], infer: Callable[[Any], Any]) -> Any:
+    """Spark type of a non-empty leaf bag; ints past int32 become LongType, past int64 raise ValueError."""
+    first = bag[0]
+    if not isinstance(first, int) or isinstance(first, bool):
+        return infer(first)
+    ints = [v for v in bag if isinstance(v, int) and not isinstance(v, bool)]
+    lo, hi = min(ints), max(ints)
+    if lo < -(2**63) or hi >= 2**63:
+        raise ValueError(f"{where} has ints beyond int64; Spark integers stop there, use float or str.")
+    return LongType() if lo < -(2**31) or hi >= 2**31 else infer(first)
 
 
 def _nested_type(name: str, path: str, bag: list[Any], infer: Callable[[Any], Any]) -> Any:
@@ -97,7 +111,7 @@ def _nested_type(name: str, path: str, bag: list[Any], infer: Callable[[Any], An
         if any(v.tzinfo is not None for v in bag):
             raise ValueError(f"{where} has aware datetimes inside a list or dict; use naive datetimes.")
         return TimestampNTZType()
-    return infer(bag[0])
+    return _leaf_type(where, bag, infer)
 
 
 def _cell(value: Any) -> Any:
@@ -128,7 +142,7 @@ def _column_field(name: str, values: Sequence[Any], infer: Callable[[Any], Any])
         return StructField(name, TimestampNTZType(), True), None
     if any(isinstance(v, (list, tuple, dict)) for v in present):
         return StructField(name, _nested_type(name, "", present, infer), True), None
-    return StructField(name, infer(present[0] if present else ""), True), None
+    return StructField(name, _leaf_type(f"Column {name!r}", present, infer) if present else infer(""), True), None
 
 
 class SparkFramework(ComputeFramework):

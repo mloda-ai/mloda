@@ -266,6 +266,8 @@ class TestSparkFrameworkComputeFramework:
             "cells": ([{"a": 1, "b": "x"}, {"a": 2}, {"a": pd.NaT, "b": "y"}], "struct<a:int,b:string>"),
             "dicts": ([[{"a": 1}, {"a": 2, "b": 1.5}], [], None], "array<struct<a:int,b:double>>"),
             "empty": ([[], [], []], "array<string>"),
+            "wide": ([2**40, 1, None], "bigint"),
+            "big": ([[2**40], [-(2**40)], [1]], "array<bigint>"),
         }
         expected: dict[str, list[Any]] = {
             "ints": [[1, 2], [], [3]],
@@ -276,6 +278,8 @@ class TestSparkFrameworkComputeFramework:
             "cells": [{"a": 1, "b": "x"}, {"a": 2, "b": None}, {"a": None, "b": "y"}],
             "dicts": [[{"a": 1, "b": None}, {"a": 2, "b": 1.5}], [], None],
             "empty": [[], [], []],
+            "wide": [2**40, 1, None],
+            "big": [[2**40], [-(2**40)], [1]],
         }
         data = {name: cells for name, (cells, _) in columns.items()}
         with SparkAdapter() as adapter:
@@ -862,6 +866,12 @@ _COLUMN_FIELD_TYPES = [
     pytest.param([{"a": 1}, {"b": "x"}], "struct<a:int,b:string>", None, id="dict_disjoint_keys"),
     pytest.param([[{"a": 1}, {"a": 2, "b": 1.5}]], "array<struct<a:int,b:double>>", None, id="list_of_dicts"),
     pytest.param([{}, {}], "struct<>", None, id="empty_dicts"),
+    pytest.param([-(2**31), 2**31 - 1], "int", None, id="int32_bounds_stay_int"),
+    pytest.param([None, 1, 2**31], "bigint", None, id="int_past_int32_is_long"),
+    pytest.param([-(2**31) - 1], "bigint", None, id="int_below_int32_is_long"),
+    pytest.param([2**63 - 1, -(2**63)], "bigint", None, id="int64_bounds_are_long"),
+    pytest.param([[1], [2**40]], "array<bigint>", None, id="list_int_past_int32"),
+    pytest.param([{"a": 1}, {"a": -(2**40)}], "struct<a:bigint>", None, id="struct_int_past_int32"),
 ]
 
 
@@ -902,6 +912,9 @@ def test_column_field_types_jvm_free(values: list[Any], expected: str, zone: str
         pytest.param([[(_NY_START.astimezone(_NY),)]], ["nested"], id="tuple_in_list"),
         pytest.param([{"a": _NY_START.astimezone(_NY)}], [], id="aware_in_struct_cell"),
         pytest.param([[{"a": _NY_START.astimezone(_NY)}]], [], id="aware_in_list_of_struct_cells"),
+        pytest.param([2**63], ["int64"], id="int_past_int64"),
+        pytest.param([-(2**63) - 1], ["int64"], id="int_below_int64"),
+        pytest.param([{"a": [2**63]}], ["field 'a'", "int64"], id="nested_int_past_int64"),
     ],
 )
 def test_column_field_rejects_mixed_columns_naming_column_jvm_free(values: list[Any], words: list[str]) -> None:

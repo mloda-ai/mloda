@@ -174,7 +174,8 @@ class BaseFilterEngine(ABC):
 
         param = filter_feature.parameter
         candidates = [param.value, param.min_value, param.max_value, *(param.values or [])]
-        datetime_bounds = [b for b in candidates if isinstance(b, datetime)]
+        # pd.NaT is a datetime that never equals itself; skip it.
+        datetime_bounds = [b for b in candidates if isinstance(b, datetime) and b == b]
         if not datetime_bounds:
             return
 

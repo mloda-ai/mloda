@@ -10,6 +10,7 @@ import pytest
 
 import pandas as pd
 
+from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnSemantics
 from mloda.provider import BaseFilterEngine
 from mloda.user import Feature, FilterType, SingleFilter
 
@@ -175,3 +176,34 @@ def test_temporal_filter_guard_raises_when_opted_in_without_hook() -> None:
     single_filter = _min_filter(MIN_BOUND_AWARE)
     with pytest.raises(NotImplementedError, match=r"_column_semantics"):
         OptedInFilterEngine.do_filter({"ts": list(TS_AWARE)}, single_filter)
+
+
+@pytest.mark.parametrize(
+    "filter_type, parameter",
+    [
+        (FilterType.CATEGORICAL_INCLUSION, {"values": [datetime(2023, 1, 2, tzinfo=UTC), pd.NaT]}),
+        (FilterType.EQUAL, {"value": pd.NaT}),
+    ],
+    ids=["categorical_inclusion", "equal"],
+)
+def test_temporal_guard_skips_nat_bound_on_tz_aware_column(filter_type: FilterType, parameter: dict[str, Any]) -> None:
+    """pd.NaT is a missing value, not a naive bound, so the guard must not reject it."""
+    sentinel = object()
+
+    class AwareSemanticsFilterEngine(BaseFilterEngine):
+        provides_column_semantics = True
+
+        @classmethod
+        def _column_semantics(cls, data: Any, column: str) -> ColumnSemantics:
+            return ColumnSemantics(is_ordered=True, is_temporal=True, is_tz_aware=True)
+
+        @classmethod
+        def do_equal_filter(cls, data: Any, filter_feature: SingleFilter) -> Any:
+            return sentinel
+
+        @classmethod
+        def do_categorical_inclusion_filter(cls, data: Any, filter_feature: SingleFilter) -> Any:
+            return sentinel
+
+    single_filter = SingleFilter(Feature("ts"), filter_type, parameter)
+    assert AwareSemanticsFilterEngine.do_filter({"ts": list(TS_AWARE)}, single_filter) is sentinel

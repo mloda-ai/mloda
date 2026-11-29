@@ -268,6 +268,8 @@ class TestSparkFrameworkComputeFramework:
             "empty": ([[], [], []], "array<string>"),
             "wide": ([2**40, 1, None], "bigint"),
             "big": ([[2**40], [-(2**40)], [1]], "array<bigint>"),
+            "np_ints": ([np.int64(1), np.int32(2), None], "int"),
+            "np_wide": ([np.int64(2**40), np.int32(1), None], "bigint"),
         }
         expected: dict[str, list[Any]] = {
             "ints": [[1, 2], [], [3]],
@@ -280,6 +282,8 @@ class TestSparkFrameworkComputeFramework:
             "empty": [[], [], []],
             "wide": [2**40, 1, None],
             "big": [[2**40], [-(2**40)], [1]],
+            "np_ints": [1, 2, None],
+            "np_wide": [2**40, 1, None],
         }
         data = {name: cells for name, (cells, _) in columns.items()}
         with SparkAdapter() as adapter:
@@ -872,6 +876,9 @@ _COLUMN_FIELD_TYPES = [
     pytest.param([2**63 - 1, -(2**63)], "bigint", None, id="int64_bounds_are_long"),
     pytest.param([[1], [2**40]], "array<bigint>", None, id="list_int_past_int32"),
     pytest.param([{"a": 1}, {"a": -(2**40)}], "struct<a:bigint>", None, id="struct_int_past_int32"),
+    pytest.param([None, np.int64(1), np.int32(-2), np.uint32(5)], "int", None, id="numpy_ints_stay_int"),
+    pytest.param([None, np.int64(2**40)], "bigint", None, id="numpy_int_past_int32_is_long"),
+    pytest.param([1, np.int64(2**40)], "bigint", None, id="python_int_then_numpy_past_int32"),
 ]
 
 
@@ -902,6 +909,8 @@ def test_column_field_types_jvm_free(values: list[Any], expected: str, zone: str
         pytest.param([[Decimal("1.5")]], ["unsupported", "Decimal"], id="decimal_leaf"),
         pytest.param([[date(2023, 3, 12)]], ["unsupported", "date"], id="date_leaf"),
         pytest.param([[np.float64(1.5)]], ["unsupported", "float64"], id="numpy_float_leaf"),
+        pytest.param([[np.int64(1)]], ["unsupported", "int64"], id="numpy_int_leaf"),
+        pytest.param([{"a": np.int64(1)}], ["unsupported", "int64"], id="numpy_int_struct_leaf"),
         pytest.param([{1: "a"}], ["non-str"], id="non_str_dict_key"),
         pytest.param([{"a": 1}, {"a": "x"}], ["mixes", "field 'a'"], id="mixed_kinds_in_struct_key"),
         pytest.param([[_NY_START.astimezone(_NY)]], ["nested"], id="aware_in_list"),
@@ -914,6 +923,7 @@ def test_column_field_types_jvm_free(values: list[Any], expected: str, zone: str
         pytest.param([[{"a": _NY_START.astimezone(_NY)}]], [], id="aware_in_list_of_struct_cells"),
         pytest.param([2**63], ["int64"], id="int_past_int64"),
         pytest.param([-(2**63) - 1], ["int64"], id="int_below_int64"),
+        pytest.param([np.uint64(2**63)], ["int64"], id="numpy_uint_past_int64"),
         pytest.param([{"a": [2**63]}], ["field 'a'", "int64"], id="nested_int_past_int64"),
     ],
 )
@@ -925,3 +935,22 @@ def test_column_field_rejects_mixed_columns_naming_column_jvm_free(values: list[
         _column_field("n", values, framework._infer_spark_type)
     for text in ["'n'", *words]:
         assert text in str(error.value)
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        pytest.param(np.int64(3), 3, id="np_int64"),
+        pytest.param(np.uint8(3), 3, id="np_uint8"),
+        pytest.param(2**40, 2**40, id="python_int"),
+        pytest.param(True, True, id="bool_stays_bool"),
+        pytest.param(np.bool_(True), np.bool_(True), id="np_bool_stays_np_bool"),
+        pytest.param(None, None, id="none"),
+    ],
+)
+def test_cell_hands_numpy_ints_to_spark_as_python_ints_jvm_free(value: Any, expected: Any) -> None:
+    from mloda_plugins.compute_framework.base_implementations.spark.spark_framework import _cell
+
+    result = _cell(value)
+    assert result == expected
+    assert type(result) is type(expected)

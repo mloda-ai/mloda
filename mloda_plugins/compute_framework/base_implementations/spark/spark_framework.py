@@ -1,4 +1,5 @@
 import logging
+import numbers
 from datetime import datetime
 from collections.abc import Callable, Sequence
 from typing import Any
@@ -73,16 +74,21 @@ def _bag_kind(value: Any) -> Any:
     return type(value)
 
 
+def _is_int(value: Any) -> bool:
+    """True for non-bool integers, numpy ints included."""
+    return isinstance(value, numbers.Integral) and not isinstance(value, bool)
+
+
 def _leaf_type(where: str, bag: list[Any], infer: Callable[[Any], Any]) -> Any:
     """Spark type of a non-empty leaf bag; ints past int32 become LongType, past int64 raise ValueError."""
     first = bag[0]
-    if not isinstance(first, int) or isinstance(first, bool):
+    if not _is_int(first):
         return infer(first)
-    ints = [v for v in bag if isinstance(v, int) and not isinstance(v, bool)]
+    ints = [int(v) for v in bag if _is_int(v)]
     lo, hi = min(ints), max(ints)
     if lo < -(2**63) or hi >= 2**63:
         raise ValueError(f"{where} has ints beyond int64; Spark integers stop there, use float or str.")
-    return LongType() if lo < -(2**31) or hi >= 2**31 else infer(first)
+    return LongType() if lo < -(2**31) or hi >= 2**31 else infer(int(first))
 
 
 def _nested_type(name: str, path: str, bag: list[Any], infer: Callable[[Any], Any]) -> Any:
@@ -115,10 +121,12 @@ def _nested_type(name: str, path: str, bag: list[Any], infer: Callable[[Any], An
 
 
 def _cell(value: Any) -> Any:
-    """Row value for a cell: gaps, also nested ones, become None."""
+    """Row value for a cell: gaps, also nested ones, become None; numpy ints become Python ints."""
     if isinstance(value, (list, tuple, dict)):
         return null_gaps(value)
-    return None if is_gap(value) else value
+    if is_gap(value):
+        return None
+    return int(value) if _is_int(value) and type(value) is not int else value
 
 
 def _has_aware_in_list(value: Any) -> bool:

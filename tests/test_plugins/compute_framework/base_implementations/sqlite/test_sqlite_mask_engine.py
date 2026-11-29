@@ -108,15 +108,17 @@ class TestSqliteTemporalMasks:
         mask = getattr(SqliteMaskEngine, op)(rel, "t", bound)
         assert sorted(rel.filter(mask).to_arrow_table().column("id").to_pylist()) == expected
 
-    def test_is_in_selects_by_instant_and_keeps_null_row(self, connection: sqlite3.Connection) -> None:
+    @pytest.mark.parametrize(
+        ("values", "expected"),
+        [([_utc(6, 1, 9), None], [4, 5]), ([_utc(6, 1, 9), _utc(1, 15, 23, 30)], [1, 4])],
+        ids=["with_null", "without_null"],
+    )
+    def test_is_in_selects_by_instant(
+        self, connection: sqlite3.Connection, values: list[datetime.datetime | None], expected: list[int]
+    ) -> None:
         rel = _temporal(connection, _BERLIN)
-        mask = SqliteMaskEngine.is_in(rel, "t", [_utc(6, 1, 9), None])
-        assert sorted(rel.filter(mask).to_arrow_table().column("id").to_pylist()) == [4, 5]
-
-    def test_is_in_without_null_selects_by_instant(self, connection: sqlite3.Connection) -> None:
-        rel = _temporal(connection, _BERLIN)
-        mask = SqliteMaskEngine.is_in(rel, "t", [_utc(6, 1, 9), _utc(1, 15, 23, 30)])
-        assert sorted(rel.filter(mask).to_arrow_table().column("id").to_pylist()) == [1, 4]
+        mask = SqliteMaskEngine.is_in(rel, "t", values)
+        assert sorted(rel.filter(mask).to_arrow_table().column("id").to_pylist()) == expected
 
     def test_numeric_bound_on_timestamp_column_raises(self, connection: sqlite3.Connection) -> None:
         rel = _temporal(connection, _BERLIN)

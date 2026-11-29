@@ -653,3 +653,47 @@ class TestSqliteCrossZoneUnion:
         arrow = result.to_arrow_table()
         assert arrow.schema.field("t").type == _ZONE_PLUS2
         assert arrow.num_rows == 0
+
+    @pytest.mark.parametrize(
+        ("left_type", "right_type", "expected_type", "rows"),
+        [
+            (pa.timestamp("us"), _ZONE_UTC, pa.string(), None),
+            (_ZONE_UTC, pa.timestamp("us"), pa.string(), None),
+            (_ZONE_UTC, _ZONE_UTC, _ZONE_UTC, 2),
+        ],
+        ids=["naive_left", "naive_right", "same_zone"],
+    )
+    def test_no_rewrite_when_zones_do_not_differ(
+        self,
+        connection: sqlite3.Connection,
+        left_type: pa.DataType,
+        right_type: pa.DataType,
+        expected_type: pa.DataType,
+        rows: int | None,
+    ) -> None:
+        other = datetime.datetime(2025, 6, 2, 8, tzinfo=datetime.UTC)
+        naive = {None: _S.replace(tzinfo=None)}
+        left = _zone_rel(connection, left_type, [naive.get(getattr(left_type, "tz", None), _S)])
+        right_first = naive.get(getattr(right_type, "tz", None), _S)
+        right = _zone_rel(connection, right_type, [right_first, other.replace(tzinfo=right_first.tzinfo)])
+        index = Index(("t",))
+        result = SqliteMergeEngine(connection).merge_union(left, right, index, index)
+        assert dict(zip(result.columns, result.types, strict=True)) == {"t": expected_type}
+        if rows is not None:
+            assert result.to_arrow_table().num_rows == rows
+
+    def test_one_sided_columns_are_null_on_the_other_side(self, connection: sqlite3.Connection) -> None:
+        only_utc = datetime.datetime(2025, 6, 3, 8, tzinfo=datetime.UTC)
+        left = SqliteRelation.from_arrow(
+            connection, pa.table({"t": pa.array([_S], _ZONE_PLUS2), "lonly": pa.array([1])})
+        )
+        right = SqliteRelation.from_arrow(
+            connection, pa.table({"t": pa.array([_S, only_utc], _ZONE_UTC), "ronly": pa.array([2, 3])})
+        )
+        index = Index(("t",))
+        result = SqliteMergeEngine(connection).merge_union(left, right, index, index)
+        by_name = dict(zip(result.columns, result.types, strict=True))
+        assert by_name["t"] == _ZONE_PLUS2
+        rows = result.to_arrow_table().to_pylist()
+        keyed = sorted(((r["t"], r["lonly"], r["ronly"]) for r in rows), key=lambda r: (r[0], r[1] or 0, r[2] or 0))
+        assert keyed == [(_S, None, 2), (_S, 1, None), (only_utc, None, 3)]

@@ -114,6 +114,9 @@ def _walk(values: Any, path: tuple[Any, ...], dtype: Any, groups: dict[Any, list
             for key, item in v.items() if isinstance(v, dict) else v:
                 _walk([key], (*path, "key"), dtype.key_type, groups, dead)
                 _walk([item], (*path, "value"), dtype.item_type, groups, dead)
+        elif isinstance(v, tuple) and dtype is not None and pa.types.is_struct(dtype):
+            for field, item in zip(dtype, v):
+                _walk([item], (*path, field.name), field.type, groups, dead)
         elif isinstance(v, (list, tuple)):
             _walk(v, path, _child_type(dtype), groups, dead)
         elif isinstance(v, dict):
@@ -142,7 +145,7 @@ def utc_copy(values: Any) -> Any:
         return {utc_copy(k): utc_copy(v) for k, v in values.items()}
     if is_gap(values):
         return None
-    return values.astimezone(UTC) if isinstance(values, datetime) else values
+    return values.astimezone(UTC) if isinstance(values, datetime) and values.tzinfo is not None else values
 
 
 def _with_zone(dtype: pa.DataType, zones: dict[tuple[str, ...], str], path: tuple[str, ...] = ()) -> pa.DataType:

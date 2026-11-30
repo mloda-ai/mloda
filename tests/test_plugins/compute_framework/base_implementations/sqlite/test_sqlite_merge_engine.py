@@ -384,7 +384,9 @@ class TestSqliteMergeEngineViewLeak:
         for _ in range(5):
             left = SqliteRelation.from_arrow(connection, pa.Table.from_pydict({"k": [1], "t": [10], "lv": [100]}))
             right = SqliteRelation.from_arrow(connection, pa.Table.from_pydict({"k": [1], "t": [8], "rv": [7]}))
-            table = engine.merge_asof(left, right, Index(("k",)), Index(("k",)), cfg).to_arrow_table()
+            table = engine.merge(
+                left, right, make_merge_link(JoinType.ASOF, Index(("k",)), Index(("k",)), cfg)
+            ).to_arrow_table()
             assert table.num_rows == 1
             assert table.column("rv").to_pylist()[0] == 7
 

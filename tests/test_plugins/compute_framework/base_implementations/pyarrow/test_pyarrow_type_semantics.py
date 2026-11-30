@@ -57,3 +57,26 @@ class TestPyArrowColumnSemantics:
         assert sem.is_ordered is False
         assert sem.is_temporal is False
         assert sem.is_tz_aware is False
+
+
+@pytest.mark.skipif(pa is None, reason="PyArrow is not installed. Skipping this test.")
+class TestPyArrowColumnKind:
+    @pytest.mark.parametrize(
+        "arrow_type, kind",
+        [
+            pytest.param(lambda: pa.int64(), "numeric", id="int"),
+            pytest.param(lambda: pa.float64(), "numeric", id="float"),
+            pytest.param(lambda: pa.decimal128(5, 2), "numeric", id="decimal"),
+            pytest.param(lambda: pa.date32(), "date", id="date32"),
+            pytest.param(lambda: pa.date64(), "date", id="date64"),
+            pytest.param(lambda: pa.timestamp("us"), "timestamp", id="naive"),
+            pytest.param(lambda: pa.timestamp("ms", "UTC"), "timestamp", id="aware"),
+            pytest.param(lambda: pa.duration("us"), "duration", id="duration"),
+            pytest.param(lambda: pa.string(), None, id="text"),
+            pytest.param(lambda: pa.bool_(), None, id="bool"),
+            pytest.param(lambda: pa.time64("us"), "time", id="time_of_day"),
+        ],
+    )
+    def test_kind(self, arrow_type: Any, kind: str | None) -> None:
+        table = pa.table({"c": pa.array([], arrow_type())})
+        assert column_semantics(table, "c").kind == kind

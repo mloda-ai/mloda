@@ -9,10 +9,11 @@ import pandas as pd
 import pyarrow as pa
 import pytest
 
+from mloda._testing.compute_framework.merge_suite import make_merge_link
 from mloda._testing.compute_framework.relation_suite import SqlRelationWindowSuite
 from mloda._testing.framework_adapter import SqliteAdapter
 from mloda.core.abstract_plugins.components.contract.comparison_contract import TimeValueError
-from mloda.core.abstract_plugins.components.link import AsOfJoinConfig
+from mloda.core.abstract_plugins.components.link import AsOfJoinConfig, JoinType
 from mloda.user import DataType, Index
 from tests.helpers.time_zones import bad_zone_values
 from mloda_plugins.compute_framework.base_implementations.sqlite.sqlite_merge_engine import SqliteMergeEngine
@@ -57,7 +58,9 @@ def _merge_asof_loose(c: sqlite3.Connection) -> SqliteRelation:
     index = Index(("i",))
     cfg = AsOfJoinConfig(left_time_column="r", right_time_column="r", direction="backward")
     right = SqliteRelation(c, "loose").select("i", "r")
-    result: SqliteRelation = SqliteMergeEngine(c).merge_asof(SqliteRelation(c, "loose"), right, index, index, cfg)
+    result: SqliteRelation = SqliteMergeEngine(c).merge(
+        SqliteRelation(c, "loose"), right, make_merge_link(JoinType.ASOF, index, index, cfg)
+    )
     return result
 
 

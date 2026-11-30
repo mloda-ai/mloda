@@ -4,6 +4,8 @@ Covers timestamp/int/string Arrow types, the zone read off an Arrow timestamp ty
 ISO-TEXT value samples on string-like types (large_string).
 """
 
+from typing import Any
+
 import pytest
 
 from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnSemantics
@@ -47,6 +49,10 @@ class TestSqlColumnSemanticsFromArrow:
         assert sem.is_temporal is False
         assert sem.is_tz_aware is False
 
+    def test_interval_is_not_ordered(self) -> None:
+        sem = column_semantics_from_arrow(pa.month_day_nano_interval())
+        assert sem.is_ordered is False
+
     def test_large_string_value_sample_classifies_temporal(self) -> None:
         # pa.types.is_string() is False for large_string, so value-inspection must also
         # cover large_string (and string_view) column types.
@@ -66,3 +72,27 @@ class TestSqlColumnSemanticsZone:
     def test_naive_timestamp_has_no_tz(self) -> None:
         sem = column_semantics_from_arrow(pa.timestamp("us"))
         assert sem.tz is None
+
+
+@pytest.mark.skipif(pa is None, reason="PyArrow is not installed. Skipping this test.")
+class TestSqlColumnKind:
+    @pytest.mark.parametrize(
+        "arrow_type, kind",
+        [
+            pytest.param(lambda: pa.int32(), "numeric", id="int"),
+            pytest.param(lambda: pa.float64(), "numeric", id="float"),
+            pytest.param(lambda: pa.date32(), "date", id="date32"),
+            pytest.param(lambda: pa.timestamp("us"), "timestamp", id="naive"),
+            pytest.param(lambda: pa.timestamp("us", "UTC"), "timestamp", id="aware"),
+            pytest.param(lambda: pa.duration("us"), "duration", id="duration"),
+            pytest.param(lambda: pa.string(), None, id="text"),
+            pytest.param(lambda: pa.bool_(), None, id="bool"),
+            pytest.param(lambda: pa.time64("us"), "time", id="time_of_day"),
+            pytest.param(lambda: pa.time32("s"), "time", id="time32"),
+        ],
+    )
+    def test_kind(self, arrow_type: Any, kind: str | None) -> None:
+        assert column_semantics_from_arrow(arrow_type()).kind == kind
+
+    def test_iso_text_value_sample_has_no_kind(self) -> None:
+        assert column_semantics_from_arrow(pa.large_string(), value_sample=["2024-01-01T00:00:00"]).kind is None

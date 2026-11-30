@@ -51,7 +51,6 @@ class DuckDBMergeEngine(SqlBaseMergeEngine):
             left_data, right_data, left_by, right_by, asof_config
         )
 
-        left_data, right_data = self.validate_asof_time_columns(left_data, right_data, asof_config)
         if self.framework_connection is None:
             raise ValueError("Framework connection not set. SQL merge engine requires a connection from the framework.")
         if asof_config.direction == "nearest":
@@ -77,14 +76,16 @@ class DuckDBMergeEngine(SqlBaseMergeEngine):
 
         conds = [f"L.{quote_ident(lb)} = R.{quote_ident(rmap[rb])}" for lb, rb in zip(left_by, right_by)]
         conds.append(f"L.{quote_ident(lt)} {op} R.{quote_ident(rmap[rt])}")
-        if asof_config.tolerance is not None:
-            if isinstance(asof_config.tolerance, timedelta):
-                raise ValueError(
-                    f"{self.__class__.__name__} ASOF does not support a timedelta tolerance; provide a numeric "
-                    "tolerance (e.g. epoch seconds matching the time column)."
-                )
-            tol = float(asof_config.tolerance)
-            conds.append(f"ABS(L.{quote_ident(lt)} - R.{quote_ident(rmap[rt])}) <= {tol}")
+        tolerance = asof_config.tolerance
+        qlt, qrt_on = f"L.{quote_ident(lt)}", f"R.{quote_ident(rmap[rt])}"
+        if isinstance(tolerance, timedelta):
+            interval = f"to_microseconds({tolerance // timedelta(microseconds=1)})"
+            if asof_config.direction == "backward":
+                conds.append(f"{qrt_on} >= {qlt} - {interval}")
+            else:
+                conds.append(f"{qrt_on} <= {qlt} + {interval}")
+        elif tolerance is not None:
+            conds.append(f"ABS({qlt} - {qrt_on}) <= {float(tolerance)}")
         on_clause = " AND ".join(conds)
 
         joined = left_rel.join(right_rel, on_clause, how="left")

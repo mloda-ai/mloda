@@ -117,3 +117,33 @@ class TestPandasColumnSemanticsZone:
     def test_naive_column_has_no_tz(self) -> None:
         df = pd.DataFrame({"ts": pd.to_datetime(["2021-01-01 12:00:00"])})
         assert column_semantics(df, "ts").tz is None
+
+
+@pytest.mark.skipif(pd is None or pa is None, reason="Pandas or PyArrow is not installed. Skipping this test.")
+class TestPandasColumnKind:
+    @pytest.mark.parametrize(
+        "series, kind",
+        [
+            pytest.param(lambda: pd.Series([1, 2]), "numeric", id="int"),
+            pytest.param(lambda: pd.Series([1.5, 2.5]), "numeric", id="float"),
+            pytest.param(lambda: pd.Series(pd.to_datetime(["2021-01-01"])), "timestamp", id="naive"),
+            pytest.param(lambda: pd.Series(pd.to_datetime(["2021-01-01"]).tz_localize("UTC")), "timestamp", id="aware"),
+            pytest.param(lambda: pd.Series(pd.to_timedelta([1, 2], unit="s")), "duration", id="timedelta"),
+            pytest.param(lambda: pd.Series(["a", "b"]), None, id="text"),
+            pytest.param(lambda: pd.Series([True, False]), None, id="bool"),
+            pytest.param(lambda: pd.Series(pd.array([0], dtype=pd.ArrowDtype(pa.date32()))), "date", id="arrow_date32"),
+            pytest.param(lambda: pd.Series(pd.array([0], dtype=pd.ArrowDtype(pa.int64()))), "numeric", id="arrow_int"),
+            pytest.param(
+                lambda: pd.Series(pd.array([0], dtype=pd.ArrowDtype(pa.timestamp("us")))), "timestamp", id="arrow_ts"
+            ),
+            pytest.param(
+                lambda: pd.Series(pd.array([0], dtype=pd.ArrowDtype(pa.duration("us")))), "duration", id="arrow_dur"
+            ),
+            pytest.param(
+                lambda: pd.Series(pd.array([0], dtype=pd.ArrowDtype(pa.time64("us")))), "time", id="arrow_time_of_day"
+            ),
+        ],
+    )
+    def test_kind(self, series: Any, kind: str | None) -> None:
+        df = pd.DataFrame({"c": series()})
+        assert column_semantics(df, "c").kind == kind

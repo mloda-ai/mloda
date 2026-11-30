@@ -1,7 +1,9 @@
 # Annotations stay strings so the pa.Table signatures below do not dereference pa at import time.
 from __future__ import annotations
 
-from typing import Any, cast
+import numbers
+from datetime import timedelta
+from typing import Any
 
 from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnSemantics
 from mloda.core.abstract_plugins.components.link import AsOfJoinConfig
@@ -199,7 +201,6 @@ class PyArrowMergeEngine(BaseMergeEngine):
         right_index: Index,
         asof_config: AsOfJoinConfig,
     ) -> Any:
-        left_data, right_data = self.validate_asof_time_columns(left_data, right_data, asof_config)
         if asof_config.direction == "nearest":
             raise ValueError(f"{self.__class__.__name__} asof does not support direction='nearest'.")
 
@@ -210,18 +211,22 @@ class PyArrowMergeEngine(BaseMergeEngine):
             )
 
         tol = asof_config.tolerance
-        if tol is not None:
-            is_integer = isinstance(tol, int) and not isinstance(tol, bool)
-            is_integer_valued_float = isinstance(tol, float) and tol.is_integer()
-            if not (is_integer or is_integer_valued_float):
+        if tol is not None and not isinstance(tol, timedelta):
+            if not (isinstance(tol, numbers.Integral) or float(tol).is_integer()):
                 raise ValueError(
-                    f"{self.__class__.__name__} asof requires an integer tolerance; "
-                    "timedelta, boolean and non-integer tolerances are not supported."
+                    f"{self.__class__.__name__} asof requires an integer number tolerance; "
+                    "non-integer numbers are not supported."
                 )
 
         by_left = list(left_index.index)
         by_right = list(right_index.index)
         lt, rt = asof_config.left_time_column, asof_config.right_time_column
+        for column in (left_data[lt], right_data[rt]):
+            if pa.types.is_duration(column.type):
+                raise ValueError(
+                    f"{self.__class__.__name__} asof cannot join on a duration time column ({column.type}); "
+                    "Acero does not support it."
+                )
 
         left_cols = list(left_data.column_names)
         right_cols = list(right_data.column_names)
@@ -248,11 +253,13 @@ class PyArrowMergeEngine(BaseMergeEngine):
         left_data = self._swap_out_payload_columns(left_data, by_left + [lt], taken, placeholders, asof=True)
         right_join = self._swap_out_payload_columns(right_join, by_right + [rt], taken, placeholders, asof=True)
 
-        if tol is not None:
-            magnitude = int(cast(float, tol))
+        if isinstance(tol, timedelta):
+            magnitude = self._timedelta_in_on_unit(tol, left_data[lt].type)
+        elif tol is not None:
+            magnitude = int(tol)
         else:
-            left_on_i = pc.cast(left_data[lt], pa.int64())
-            right_on_i = pc.cast(right_join[rt], pa.int64())
+            left_on_i = self._on_as_int64(left_data[lt])
+            right_on_i = self._on_as_int64(right_join[rt])
             combined = pa.concat_arrays([left_on_i.combine_chunks(), right_on_i.combine_chunks()])
             mm = pc.min_max(combined).as_py()
             magnitude = 0 if mm["min"] is None or mm["max"] is None else (mm["max"] - mm["min"])
@@ -278,10 +285,30 @@ class PyArrowMergeEngine(BaseMergeEngine):
 
         return result
 
+    @staticmethod
+    def _on_as_int64(column: pa.ChunkedArray) -> pa.ChunkedArray:
+        if pa.types.is_date32(column.type) or pa.types.is_time32(column.type):
+            column = pc.cast(column, pa.int32())
+        return pc.cast(column, pa.int64())
+
+    @staticmethod
+    def _timedelta_in_on_unit(tol: timedelta, on_type: pa.DataType) -> int:
+        """Whole units of the on-column's type in the timedelta, floored."""
+        micros = tol // timedelta(microseconds=1)
+        if pa.types.is_date32(on_type):
+            return micros // 86_400_000_000
+        if pa.types.is_date64(on_type):
+            return micros // 1000
+        factor = {"s": 1_000_000, "ms": 1000, "us": 1, "ns": 1}[on_type.unit]
+        return micros * 1000 if on_type.unit == "ns" else micros // factor
+
     def _coerce_asof_time_column(self, data: Any, column: str) -> Any:
         index = data.schema.get_field_index(column)
         casted = pc.cast(data.column(column), pa.timestamp("us"))
         return data.set_column(index, pa.field(column, pa.timestamp("us")), casted)
+
+    def get_column_names(self, data: Any) -> list[str] | None:
+        return list(data.column_names)
 
     def _column_semantics(self, data: Any, column: str) -> ColumnSemantics:
         return pyarrow_type_semantics.column_semantics(data, column)

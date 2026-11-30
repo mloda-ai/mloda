@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import math
+import numbers
 from copy import deepcopy
 from dataclasses import FrozenInstanceError, dataclass
 from datetime import timedelta
@@ -7,6 +9,7 @@ from enum import Enum
 from uuid import UUID, uuid4
 from typing import TYPE_CHECKING, Any, ClassVar, Literal
 
+from mloda.core.abstract_plugins.components.contract.comparison_contract import TimeValueError
 from mloda.core.abstract_plugins.components.credential_scrub import _mask_secret_keys, redact_option_value
 from mloda.core.abstract_plugins.components.hashable_dict import _deep_equal, _deep_hashable
 from mloda.core.abstract_plugins.components.utils import is_nominal_subclass, safe_field
@@ -65,6 +68,20 @@ class AsOfJoinConfig:
             raise ValueError(
                 f"Invalid asof direction {self.direction!r}; expected 'backward', 'forward', or 'nearest'."
             )
+        if isinstance(self.tolerance, bool):
+            raise TimeValueError("As-of tolerance must be a timedelta or a number, not a bool.")
+        tolerance = self.tolerance
+        if tolerance is not None:
+            is_np_timedelta = getattr(getattr(tolerance, "dtype", None), "kind", None) == "m"
+            # numpy registers timedelta64 as Integral, so it is rejected above before the Integral shortcut.
+            is_finite_number = isinstance(tolerance, numbers.Integral) or (
+                isinstance(tolerance, numbers.Real) and math.isfinite(tolerance)
+            )
+            if is_np_timedelta or (not isinstance(tolerance, timedelta) and not is_finite_number):
+                raise TimeValueError(f"As-of tolerance must be a timedelta or a finite number, got {tolerance!r}.")
+            negative = tolerance < timedelta(0) if isinstance(tolerance, timedelta) else tolerance < 0
+            if negative:
+                raise TimeValueError(f"As-of tolerance must not be negative, got {tolerance!r}.")
 
 
 class JoinSpec:

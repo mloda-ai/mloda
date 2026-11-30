@@ -11,10 +11,15 @@ The implementation does not exist yet, so these tests are expected to FAIL
 (at import / attribute level or assertion level).
 """
 
+from datetime import timedelta
+from decimal import Decimal
 from typing import Any
 
+import numpy as np
 import pytest
 
+from mloda.core.abstract_plugins.components.contract.comparison_contract import TimeValueError
+from mloda.core.abstract_plugins.components.link import AsOfJoinConfig
 from mloda.provider import FeatureGroup
 from mloda.user import FeatureName
 from mloda.user import Index
@@ -62,8 +67,6 @@ class TestJoinTypeAsof:
 class TestAsOfJoinConfig:
     def test_construction_defaults(self) -> None:
         """AsOfJoinConfig defaults: direction='backward', tolerance=None, allow_exact_matches=True."""
-        from mloda.core.abstract_plugins.components.link import AsOfJoinConfig
-
         cfg = AsOfJoinConfig(left_time_column="t", right_time_column="t")
         assert cfg.left_time_column == "t"
         assert cfg.right_time_column == "t"
@@ -73,8 +76,6 @@ class TestAsOfJoinConfig:
 
     def test_construction_explicit(self) -> None:
         """AsOfJoinConfig accepts explicit field values."""
-        from mloda.core.abstract_plugins.components.link import AsOfJoinConfig
-
         cfg = AsOfJoinConfig(
             left_time_column="lt",
             right_time_column="rt",
@@ -90,8 +91,6 @@ class TestAsOfJoinConfig:
 
     def test_invalid_direction_raises(self) -> None:
         """An invalid direction must raise ValueError in __post_init__."""
-        from mloda.core.abstract_plugins.components.link import AsOfJoinConfig
-
         with pytest.raises(ValueError):
             AsOfJoinConfig(left_time_column="t", right_time_column="t", direction="sideways")  # type: ignore[arg-type]  # intentionally invalid to exercise the runtime guard
 
@@ -99,20 +98,46 @@ class TestAsOfJoinConfig:
         """AsOfJoinConfig is frozen (immutable)."""
         from dataclasses import FrozenInstanceError
 
-        from mloda.core.abstract_plugins.components.link import AsOfJoinConfig
-
         cfg = AsOfJoinConfig(left_time_column="t", right_time_column="t")
         with pytest.raises(FrozenInstanceError):
             cfg.direction = "forward"  # type: ignore[misc]
 
     def test_is_hashable(self) -> None:
         """Two AsOfJoinConfig instances can be placed in a set (hashable)."""
-        from mloda.core.abstract_plugins.components.link import AsOfJoinConfig
-
         cfg1 = AsOfJoinConfig(left_time_column="t", right_time_column="t", direction="backward")
         cfg2 = AsOfJoinConfig(left_time_column="t", right_time_column="t", direction="forward")
         cfg_set = {cfg1, cfg2}
         assert len(cfg_set) == 2
+
+    @pytest.mark.parametrize("tolerance", [True, False])
+    def test_bool_tolerance_raises(self, tolerance: bool) -> None:
+        with pytest.raises(TimeValueError) as excinfo:
+            AsOfJoinConfig(left_time_column="t", right_time_column="t", tolerance=tolerance)
+        assert str(excinfo.value) == "As-of tolerance must be a timedelta or a number, not a bool."
+
+    @pytest.mark.parametrize(
+        "tolerance",
+        [float("nan"), float("inf"), float("-inf"), "5", np.bool_(True), np.timedelta64(5, "s"), Decimal("0.5")],
+        ids=repr,
+    )
+    def test_non_finite_or_non_number_tolerance_raises(self, tolerance: Any) -> None:
+        with pytest.raises(TimeValueError) as excinfo:
+            AsOfJoinConfig(left_time_column="t", right_time_column="t", tolerance=tolerance)
+        assert str(excinfo.value) == f"As-of tolerance must be a timedelta or a finite number, got {tolerance!r}."
+
+    @pytest.mark.parametrize("tolerance", [np.int64(5), np.float64(2.5)], ids=repr)
+    def test_numpy_number_tolerance_accepted(self, tolerance: Any) -> None:
+        assert AsOfJoinConfig(left_time_column="t", right_time_column="t", tolerance=tolerance).tolerance == tolerance
+
+    @pytest.mark.parametrize("tolerance", [-1, -0.5, timedelta(seconds=-1)])
+    def test_negative_tolerance_raises(self, tolerance: Any) -> None:
+        with pytest.raises(TimeValueError) as excinfo:
+            AsOfJoinConfig(left_time_column="t", right_time_column="t", tolerance=tolerance)
+        assert str(excinfo.value) == f"As-of tolerance must not be negative, got {tolerance!r}."
+
+    @pytest.mark.parametrize("tolerance", [0, 0.0, timedelta(0), 5, 2.5, timedelta(seconds=5), 10**400, None])
+    def test_zero_and_positive_tolerance_accepted(self, tolerance: Any) -> None:
+        assert AsOfJoinConfig(left_time_column="t", right_time_column="t", tolerance=tolerance).tolerance == tolerance
 
 
 # ============================================================================
@@ -224,8 +249,6 @@ class TestAsofLinkEqHash:
 class TestAsofCoerceTimeColumns:
     def test_config_defaults_coerce_time_columns_false(self) -> None:
         """AsOfJoinConfig defaults coerce_time_columns to False (coercion is opt-in)."""
-        from mloda.core.abstract_plugins.components.link import AsOfJoinConfig
-
         cfg = AsOfJoinConfig(left_time_column="t", right_time_column="t")
         assert cfg.coerce_time_columns is False
 

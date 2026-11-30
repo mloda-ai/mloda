@@ -44,6 +44,30 @@ class TestDuckdbOrderedTemporalSemantics:
 
 
 @pytest.mark.skipif(duckdb is None, reason="DuckDB is not installed. Skipping this test.")
+class TestDuckdbColumnKind:
+    @pytest.mark.parametrize(
+        "expr, kind",
+        [
+            ("42::INTEGER", "numeric"),
+            ("42::HUGEINT", "numeric"),
+            ("1.5::DOUBLE", "numeric"),
+            ("1.5::DECIMAL(10,2)", "numeric"),
+            ("DATE '2021-01-01'", "date"),
+            ("TIMESTAMP '2021-01-01'", "timestamp"),
+            ("TIMESTAMP_MS '2021-01-01'", "timestamp"),
+            ("TIMESTAMPTZ '2021-01-01 01:30:00+00'", "timestamp"),
+            ("INTERVAL 1 HOUR", "duration"),
+            ("'x'::VARCHAR", None),
+            ("TRUE", None),
+            ("TIME '01:02:03'", "time"),
+            ("'01:02:03+00'::TIMETZ", "time"),
+        ],
+    )
+    def test_kind(self, connection: Any, expr: str, kind: str | None) -> None:
+        assert column_semantics(connection.sql(f"SELECT {expr} AS c"), "c").kind == kind
+
+
+@pytest.mark.skipif(duckdb is None, reason="DuckDB is not installed. Skipping this test.")
 class TestDuckdbNanConditionExactLookup:
     def test_case_mismatched_name_raises(self, connection: Any) -> None:
         relation = connection.sql("SELECT 1.5::DOUBLE AS Ratio")

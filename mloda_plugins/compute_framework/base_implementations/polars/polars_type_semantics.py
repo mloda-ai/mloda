@@ -5,7 +5,7 @@ Works for both ``pl.DataFrame`` and ``pl.LazyFrame`` via ``collect_schema``.
 
 from typing import Any
 
-from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnSemantics
+from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnKind, ColumnSemantics
 
 
 def column_semantics(df: Any, column: str) -> ColumnSemantics:
@@ -22,10 +22,23 @@ def column_semantics(df: Any, column: str) -> ColumnSemantics:
     if isinstance(dtype, pl.Datetime):
         tz = dtype.time_zone
 
+    kind: ColumnKind | None = None
+    if isinstance(dtype, pl.Datetime):
+        kind = "timestamp"
+    elif isinstance(dtype, pl.Date):
+        kind = "date"
+    elif isinstance(dtype, pl.Duration):
+        kind = "duration"
+    elif isinstance(dtype, pl.Time):
+        kind = "time"
+    elif is_numeric:
+        kind = "numeric"
+
     return ColumnSemantics(
         is_ordered=is_ordered,
         is_temporal=is_temporal,
         tz=tz,
+        kind=kind,
     )
 
 

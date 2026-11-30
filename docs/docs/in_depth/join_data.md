@@ -53,17 +53,33 @@ engine and does not support joins.
 
 Support per backend (`yes`: works; `raises`: `ValueError`):
 
-| Backend | `direction='nearest'` | `timedelta` tolerance | `allow_exact_matches=False` |
+| Backend | `direction='nearest'` | `allow_exact_matches=False` | Time-column kinds joined |
 | --- | --- | --- | --- |
-| pandas | yes | yes | yes |
-| polars | yes | yes | yes |
-| python_dict | yes | yes | yes |
-| pyarrow | raises | raises | raises |
-| duckdb | raises | raises | yes |
-| sqlite | raises | date/timestamp columns only | yes |
-| spark | raises | raises | yes |
+| pandas | yes | yes | numeric, timestamp, duration (no date columns, they are object dtype) |
+| polars | yes | yes | numeric, date, timestamp, duration |
+| python_dict | yes | yes | numeric, date, timestamp, duration |
+| pyarrow | raises | raises | numeric, date, timestamp (no durations) |
+| duckdb | raises | yes | numeric, date, timestamp, duration |
+| sqlite | raises | yes | numeric, date, timestamp (no durations) |
+| spark | raises | yes | numeric, date, timestamp (no durations) |
 
-`tolerance` accepts `float | int | timedelta`; where `timedelta` raises, give a numeric tolerance (e.g. epoch seconds matching the time column). `pyarrow` (Acero `Table.join_asof`) and the SQL/Spark backends express only a directional match. `pyarrow` also needs an integer tolerance (`5.0` is accepted, `5.5` is not). These errors come from the merge engine at run time, not at `Link.asof(...)` construction.
+One tolerance rule on every backend, checked once in `merge()` before the engine runs: on a date,
+timestamp or duration time column `tolerance` is a `timedelta`; on a numeric one it is a number in the
+column's unit. A `bool`, a negative value (both at `Link.asof(...)` construction), a number on a temporal
+column, a `timedelta` on a numeric column and mismatched kinds (date vs timestamp, timestamp vs numeric)
+raise `TimeValueError` with the same message on every backend. Each engine converts a `timedelta` to its own
+form; `pyarrow` floors it to a whole number of the column's unit (a day on date columns). `pyarrow` (Acero
+`Table.join_asof`) and the SQL/Spark backends express only a directional match. `pyarrow` also needs an
+integer number tolerance (`5.0` is accepted, `5.5` is not). The remaining errors come from the merge engine
+at run time.
+
+Migration: a number tolerance on a date, timestamp or duration column, a `timedelta` on a numeric column,
+a tolerance on a time-of-day column, a date vs timestamp pair on `sqlite` and `duckdb`, and a timestamp vs
+numeric pair on `duckdb` now raise `TimeValueError` (`sqlite` already raised on timestamp vs numeric; only the exception type changed).
+A `Decimal` or numpy `timedelta64` tolerance is rejected too. A third-party as-of merge engine that does not
+implement `_column_semantics` skips the as-of checks and raises on `coerce_time_columns`; with it (and its `kind`, where
+time-of-day columns report `time`) and `get_column_names` (enables the missing-time-column check) the checks run.
+The shipped `AsofMergeEngineSuite` checks kinds, tolerance and missing columns.
 
 Other cross-backend caveats:
 
@@ -71,15 +87,15 @@ Other cross-backend caveats:
     by-keys/time columns, `pandas` keeps both with `_x`/`_y` suffixes, whereas `pyarrow` and the
     SQL/`polars`/`python_dict` backends keep the left column and drop the right one. Rename
     conflicting columns upstream if you need both.
--   **`sqlite` date/timestamp columns** (time column and `by` keys) match by instant (UTC offsets and DST respected). A numeric
-    `tolerance` on them raises; pass a `timedelta`. Naive timestamps and dates are read as UTC (a date is
-    midnight); string columns coerced with `coerce_time_columns` keep a numeric tolerance in days.
+-   **`sqlite` date/timestamp columns** (time column and `by` keys) match by instant (UTC offsets and DST respected).
+    Naive timestamps and dates are read as UTC (a date is midnight); string columns coerced with
+    `coerce_time_columns` keep a number tolerance in days.
 -   **Time-column dtype.** As-of time columns must be ordered (datetime, numeric, or timedelta). A
-    non-ordered column (e.g. ISO-date strings / object dtype) raises a clear `ValueError` naming the
+    non-ordered column (e.g. ISO-date strings / object dtype) raises a clear `TimeValueError` naming the
     column; cast it to a real datetime or numeric before joining. This is enforced uniformly across
     all backends inside the merge engine at run time.
 -   **`coerce_time_columns`** (opt-in flag on `Link.asof(...)` / `Link.asof_on(...)` /
-    `AsOfJoinConfig`, default `False`). With the default, the strict `ValueError` above applies.
+    `AsOfJoinConfig`, default `False`). With the default, the strict error above applies.
     When `True`, ISO-8601 string time columns are coerced per backend: `pandas`, `polars`,
     `pyarrow`, and `spark` cast to native timestamps, `python_dict` to `datetime` (a trailing `Z`
     on a datetime is accepted as UTC), and `sqlite` to `julianday` NUMERIC (so a numeric `tolerance` is in
@@ -366,7 +382,7 @@ The merge can implement:
 -   **merge_union**
 -   **merge_asof**
 
-`BaseMergeEngine.merge` dispatches on `link.jointype`; `merge_asof` receives `link.asof_config` as a fifth argument.
+`BaseMergeEngine.merge` dispatches on `link.jointype`; `merge_asof` receives `link.asof_config` as a fifth argument, after `merge` has checked the time columns and tolerance.
 
 A simplified MergeEngine implementation looks like this:
 ```py

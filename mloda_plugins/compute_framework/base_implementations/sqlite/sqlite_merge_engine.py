@@ -172,7 +172,6 @@ class SqliteMergeEngine(SqlBaseMergeEngine):
             left_data, right_data, left_by, right_by, asof_config
         )
 
-        left_data, right_data = self.validate_asof_time_columns(left_data, right_data, asof_config)
         if self.framework_connection is None:
             raise ValueError("Framework connection not set. SQL merge engine requires a connection from the framework.")
         if asof_config.direction == "nearest":
@@ -191,14 +190,7 @@ class SqliteMergeEngine(SqlBaseMergeEngine):
         lt = quote_ident(asof_config.left_time_column)
         rt = quote_ident(asof_config.right_time_column)
 
-        left_temporal = is_date_or_timestamp(left_data, asof_config.left_time_column)
-        right_temporal = is_date_or_timestamp(right_data, asof_config.right_time_column)
-        if left_temporal != right_temporal:
-            raise ValueError(
-                f"As-of time columns '{asof_config.left_time_column}' and '{asof_config.right_time_column}' mix a "
-                "date/timestamp column with a non-date/timestamp column; cast them to the same kind before joining."
-            )
-        temporal = left_temporal
+        temporal = is_date_or_timestamp(left_data, asof_config.left_time_column)
         by_temporal = [
             i
             for i, (lb, rb) in enumerate(zip(left_by, right_by))
@@ -248,22 +240,11 @@ class SqliteMergeEngine(SqlBaseMergeEngine):
             for i, (left, right) in enumerate(zip(left_by, right_by))
         ]
         on_conds.append(f"{rkey} {op} {lkey}")
-        if asof_config.tolerance is not None:
-            if temporal:
-                if not isinstance(asof_config.tolerance, timedelta):
-                    raise ValueError(
-                        f"As-of time columns '{asof_config.left_time_column}' and '{asof_config.right_time_column}' "
-                        "are date/timestamp columns; pass the tolerance as a timedelta, not a number."
-                    )
-                tol_us = asof_config.tolerance // timedelta(microseconds=1)
-                on_conds.append(f"ABS({lkey} - {rkey}) <= {tol_us}")
-            else:
-                if isinstance(asof_config.tolerance, timedelta):
-                    raise ValueError(
-                        f"{self.__class__.__name__} ASOF supports a timedelta tolerance only on date/timestamp time "
-                        "columns; provide a numeric tolerance (e.g. epoch seconds matching the time column)."
-                    )
-                on_conds.append(f"ABS({lkey} - {rkey}) <= {float(asof_config.tolerance)}")
+        if isinstance(asof_config.tolerance, timedelta):
+            tol_us = asof_config.tolerance // timedelta(microseconds=1)
+            on_conds.append(f"ABS({lkey} - {rkey}) <= {tol_us}")
+        elif asof_config.tolerance is not None:
+            on_conds.append(f"ABS({lkey} - {rkey}) <= {float(asof_config.tolerance)}")
         on_clause = " AND ".join(on_conds)
 
         order_keys = [f"({rkey} IS NULL)", f"{rkey} {time_order}"]

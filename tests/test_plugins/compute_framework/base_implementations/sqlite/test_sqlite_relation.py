@@ -629,7 +629,10 @@ class TestSqliteRelation(SqlRelationWindowSuite):
         expected: list[Any],
     ) -> None:
         rel = SqliteRelation.from_dict(connection, {"x": cells})
-        stored = [row[0] for row in connection.execute(f"SELECT typeof(x) FROM {rel.table_name}").fetchall()]
+        stored = [
+            row[0]
+            for row in connection.execute(f"SELECT typeof(x) FROM {quote_ident(rel.table_name)}").fetchall()  # nosec
+        ]
         assert rel.types == [arrow_type]
         assert {t for t in stored if t != "null"} == {sqlite_type}
         assert rel.to_arrow_table().to_pylist() == [{"x": value} for value in expected]

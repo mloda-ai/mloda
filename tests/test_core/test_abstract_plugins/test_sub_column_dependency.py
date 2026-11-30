@@ -1025,13 +1025,24 @@ class ConfigPartProducer(FeatureChainParserMixin, FeatureGroup):
 class ConfigWholeNameProducer(ConfigPartProducer):
     """The same configuration-path group declaring no parts; reads `cfg~x` as a whole name."""
 
-    OUTPUT_PARTS = None
+    OUTPUT_PARTS: ClassVar[tuple[str, ...] | None] = None
 
     @classmethod
     def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
         for feature in features.features:
             data[str(feature.name)] = data[cls._extract_source_features(feature)[0]].values
         return data
+
+
+class ConfigAnyPartsProducer(ConfigWholeNameProducer):
+    """The same group declaring any part; it cannot tell a part from a whole name, so `cfg~z` stays whole."""
+
+    OUTPUT_PARTS = (ANY_OUTPUT_PART,)
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        cls.handed.extend(str(f.name) for f in features.features)
+        return super().calculate_feature(data, features)
 
 
 def _cfg(name: str) -> Feature:
@@ -1602,6 +1613,12 @@ class TestDeclaredOutputParts:
         results = _run([_cfg("cfg~c")], ConfigWholeNameProducer)
 
         assert _columns(results) == {"cfg~c"}
+
+    def test_configuration_path_group_declaring_any_part_keeps_the_whole_name(self) -> None:
+        results = _run([_cfg("cfg~z")], ConfigAnyPartsProducer)
+
+        assert _columns(results) == {"cfg~z"}
+        assert ConfigPartProducer.handed == ["cfg~z"]
 
     def test_match_criteria_stays_true_outside_part_resolution_for_configuration_path_group(self) -> None:
         options = Options(context={DefaultOptionKeys.in_features: "source_data"})

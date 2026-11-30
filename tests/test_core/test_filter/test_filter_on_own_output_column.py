@@ -4,10 +4,20 @@ from typing import Any, ClassVar
 
 import pytest
 
-from mloda.provider import ANY_OUTPUT_PART, ComputeFramework, FeatureSet, DataCreatorFeatureGroup
+from mloda.provider import (
+    ANY_OUTPUT_PART,
+    ComputeFramework,
+    DefaultOptionKeys,
+    FeatureChainParserMixin,
+    FeatureGroup,
+    FeatureSet,
+    DataCreatorFeatureGroup,
+    PropertySpec,
+)
 from mloda.core.filter.filter_engine import BaseFilterEngine
 from mloda.user import (
     Feature,
+    FeatureName,
     Features,
     FilterType,
     GlobalFilter,
@@ -160,6 +170,64 @@ def test_filter_part_differs_from_requested_part(
 
     assert len(result.results) == 1
     assert result.results[0] == {f"{out_base}~{other}": [1]}
+
+
+class FpartConfigFG(FeatureChainParserMixin, FeatureGroup):
+    """Configuration-path chain group declaring parts s and t over a configured source."""
+
+    OUTPUT_PARTS = ("s", "t")
+    PROPERTY_MAPPING = {DefaultOptionKeys.in_features: PropertySpec("Source feature", context=True)}
+
+    @classmethod
+    def compute_framework_rule(cls) -> set[type[ComputeFramework]]:
+        return {PythonDictFramework}
+
+    @classmethod
+    def match_feature_group_criteria(
+        cls, feature_name: FeatureName | str, options: Options, data_access_collection: Any = None
+    ) -> bool:
+        if str(feature_name).split("~")[0] != "fpart__cfg":
+            return False
+        return super().match_feature_group_criteria(feature_name, options, data_access_collection)
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        names = {str(feature.name) for feature in features.features}
+        assert names == {"fpart__cfg"}, f"a parts group must be handed the base name only, got {names}"
+        return {**data, "fpart__cfg~s": ["alice", "bob"], "fpart__cfg~t": [1, 2]}
+
+
+class FpartConfigSourceFG(DataCreatorFeatureGroup):
+    """Root group serving the configured source column."""
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"fpart__src"}
+
+    @classmethod
+    def compute_framework_rule(cls) -> set[type[ComputeFramework]]:
+        return {PythonDictFramework}
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        return {"fpart__src": [1, 2]}
+
+
+def test_filter_on_configuration_path_part_filters_rows(flight_server: Any) -> None:
+    options = Options(context={DefaultOptionKeys.in_features: "fpart__src"})
+    global_filter = GlobalFilter()
+    global_filter.add_filter(Feature("fpart__cfg~s", options), "equal", {"value": "alice"})
+    result = MlodaTestRunner.run_api(
+        Features([Feature("fpart__cfg~s", options)]),
+        compute_frameworks=[PythonDictFramework],
+        parallelization_modes={ParallelizationMode.SYNC},
+        flight_server=flight_server,
+        global_filter=global_filter,
+        plugin_collector=PluginCollector.enabled_feature_groups({FpartConfigFG, FpartConfigSourceFG}),
+    )
+
+    assert len(result.results) == 1
+    assert result.results[0] == {"fpart__cfg~s": ["alice"]}
 
 
 def test_filter_on_literal_whole_name_with_tilde_still_applies(flight_server: Any) -> None:

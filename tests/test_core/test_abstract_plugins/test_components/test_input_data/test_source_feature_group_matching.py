@@ -1306,9 +1306,26 @@ class TestOpenClaimDefersToAComputingCandidate:
 
         assert set(result.identified) == {ToyOpenFG}
 
+    def test_pointed_open_group_steps_aside_for_the_base_of_a_declared_part(self) -> None:
+        name = _COL_PART_BASE + "~value"
+        result = mloda.run_all(
+            [self._open_feature(name)],
+            compute_frameworks=[PyArrowTable],
+            plugin_collector=PluginCollector.enabled_feature_groups({ToyOpenFG, _PartOfColFG}),
+        )
+
+        assert column_values(result, name) == [10, 20]
+
+    def test_open_group_keeps_the_part_name_when_the_part_group_cannot_resolve(self) -> None:
+        feature = self._open_feature(_COL_PART_BASE + "~value")
+        result = evaluate_or_raise(feature, _plugins(ToyOpenFG, _PartOfColRaisingFG), None, None)
+
+        assert set(result.identified) == {ToyOpenFG}
+
 
 _PART_BASE = "toyfmt_pbase"
 _PART_NAME = _PART_BASE + "~value"
+_COL_PART_BASE = COL + "__part"
 
 
 class _PartOnlyFG(FeatureGroup):
@@ -1326,6 +1343,34 @@ class _PartOnlyFG(FeatureGroup):
     @classmethod
     def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
         return data
+
+
+class _PartOfColFG(FeatureGroup):
+    """Computes the base toyfmt_col__part from COL and declares the part value."""
+
+    OUTPUT_PARTS = ("value",)
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {_COL_PART_BASE}
+
+    def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
+        return {Feature(COL)}
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        return data.append_column(_COL_PART_BASE + "~value", pc.multiply(data[COL], 10))
+
+    @classmethod
+    def compute_framework_rule(cls) -> set[type[ComputeFramework]]:
+        return {PyArrowTable}
+
+
+class _PartOfColRaisingFG(_PartOfColFG):
+    """The part group whose input chain cannot resolve."""
+
+    def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
+        raise ValueError("input_features failed")
 
 
 class TestSearchedRouteDefersToAComputingCandidate:

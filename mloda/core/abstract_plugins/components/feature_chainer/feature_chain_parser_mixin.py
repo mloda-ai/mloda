@@ -60,6 +60,7 @@ from numbers import Number
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any, ClassVar
 
+from mloda.core.abstract_plugins.components.constants import ANY_OUTPUT_PART
 from mloda.core.abstract_plugins.components.feature import Feature
 from mloda.core.abstract_plugins.components.feature_name import FeatureName
 from mloda.core.abstract_plugins.components.options import Options
@@ -77,6 +78,7 @@ from mloda.core.abstract_plugins.components.feature_chainer.feature_chain_parser
     PropertyValueRejection,
 )
 from mloda.core.abstract_plugins.components.feature_chainer.parsed_feature_name import NameResolution
+from mloda.core.abstract_plugins.components.match_hook import part_being_resolved
 from mloda.core.abstract_plugins.components.match_rejection import NAME_STAGE, CoreDeclineCode, record_match_rejection
 from mloda.core.abstract_plugins.components.property_spec import PropertySpec, is_no_default
 from mloda.core.abstract_plugins.components.default_options_key import DefaultOptionKeys
@@ -276,6 +278,9 @@ class FeatureChainParserMixin:
         in_features option value the matcher cannot resolve is a silent non-match. An
         absent in_features counts as zero on the configuration path. This gate runs before ``match_guard``.
 
+        A configuration-path name whose group declares a fixed list of parts for its base does not match whole
+        while core reads ``<base>~<part>`` as a part, so the base is retried and the part is stamped or refused.
+
         ``NAME_ONLY_MATCH`` turns the configuration path off: only a name the patterns own matches.
 
         ``required_when`` is NOT evaluated here. The guard installed at class definition
@@ -312,6 +317,13 @@ class FeatureChainParserMixin:
         name_sources: list[str] | None = None
         if result:
             resolution = cls.resolve_feature_name(feature_name)
+            if not resolution.owned:
+                split = part_being_resolved()
+                output_parts = getattr(cls, "output_parts", None)
+                if split is not None and str(feature_name) == f"{split[0]}~{split[1]}" and callable(output_parts):
+                    parts = output_parts(split[0], options._fork())
+                    if parts is not None and ANY_OUTPUT_PART not in parts:
+                        return False
             parsed = resolution.parsed
             if resolution.owned:
                 if resolution.sources:

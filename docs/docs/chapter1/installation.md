@@ -48,24 +48,25 @@ from mloda.user import PluginLoader, mloda
 PluginLoader.all()
 
 result = mloda.run_all(
-    features=["customer_id", "income", "income__sum_aggr", "age__avg_aggr"],
+    features=["glucose", "glucose__ffill_imputed", "glucose__ffill_imputed__avg_aggr"],
     compute_frameworks=["PythonDictFramework"],
-    api_data={"SampleData": {
-        "customer_id": ["C001", "C002", "C003", "C004", "C005"],
-        "age": [25, None, 45, 30, 50],
-        "income": [50000, 75000, None, 60000, 85000],
-    }},
+    api_data={"Readings": {"glucose": [110, 150, None, 180]}},
 )
 print(result)
+for step in result.plan:
+    print(step.feature_group.__name__, step.feature_names)
 ```
 
 ```text
-[{'customer_id': ['C001', 'C002', 'C003', 'C004', 'C005'], 'income': [50000, 75000, None, 60000, 85000]}, {'age__avg_aggr': [37.5, 37.5, 37.5, 37.5, 37.5], 'income__sum_aggr': [270000, 270000, 270000, 270000, 270000]}]
+[{'glucose': [110, 150, None, 180]}, {'glucose__ffill_imputed': [110, 150, 150, 180]}, {'glucose__ffill_imputed__avg_aggr': [147.5, 147.5, 147.5, 147.5]}]
+ApiDataFG ('glucose',)
+MissingValueFeatureGroup ('glucose__ffill_imputed',)
+AggregatedFeatureGroup ('glucose__ffill_imputed__avg_aggr',)
 ```
 
-The same request also runs on pandas, PyArrow or Polars. Install its extra (for example `pip install "mloda[pandas]"`) and set `compute_frameworks=["PandasDataFrame"]`.
+The same request also runs on pandas or PyArrow. Install its extra (for example `pip install "mloda[pandas]"`) and set `compute_frameworks=["PandasDataFrame"]`.
 
-`api_data` passes inline data to mloda. Each top-level key (e.g. `"SampleData"`)
+`api_data` passes inline data to mloda. Each top-level key (e.g. `"Readings"`)
 is a label grouping related columns. Features are matched to columns by name.
 
 Next: [API Request](api-request.md) | [Feature Groups](feature-groups.md)

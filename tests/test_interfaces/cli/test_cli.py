@@ -1116,23 +1116,28 @@ class TestUsage:
 
 DEMO_STDOUT = """\
 Result
-customer_id  income
-C001         50000
-C002         75000
-C003         None
-C004         60000
-C005         85000
+glucose
+110
+150
+None
+180
 
-income__sum_aggr  age__avg_aggr
-270000            37.5
-270000            37.5
-270000            37.5
-270000            37.5
-270000            37.5
+glucose__ffill_imputed
+110
+150
+150
+180
+
+glucose__ffill_imputed__avg_aggr
+147.5
+147.5
+147.5
+147.5
 
 Plan
-step 1  ApiDataFG               age, customer_id, income  (source SampleData)
-step 2  AggregatedFeatureGroup  age__avg_aggr, income__sum_aggr  (from age, income)
+step 1  ApiDataFG                 glucose  (source Readings)
+step 2  MissingValueFeatureGroup  glucose__ffill_imputed  (from glucose)
+step 3  AggregatedFeatureGroup    glucose__ffill_imputed__avg_aggr  (from glucose__ffill_imputed)
 
 Next
 Edit the README example: https://github.com/mloda-ai/mloda#30-second-example

@@ -98,7 +98,8 @@ def main(readme: Path, dist: Path) -> int:
         if demo.returncode != 0 or demo.stderr.strip():
             print(f"mloda demo failed, exit code {demo.returncode}\nstdout:\n{demo.stdout}\nstderr:\n{demo.stderr}")
             return 1
-        missing = [s for s in ("ApiDataFG", "AggregatedFeatureGroup", "270000", _PANDAS_HINT) if s not in demo.stdout]
+        expected_in_demo = ("ApiDataFG", "MissingValueFeatureGroup", "AggregatedFeatureGroup", "147.5", _PANDAS_HINT)
+        missing = [s for s in expected_in_demo if s not in demo.stdout]
         if missing:
             print(f"mloda demo output lacks {missing}\nstdout:\n{demo.stdout}\nstderr:\n{demo.stderr}")
             return 1

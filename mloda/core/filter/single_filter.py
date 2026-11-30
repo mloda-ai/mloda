@@ -39,7 +39,7 @@ class SingleFilter:
         object.__setattr__(self, name, value)
 
     def freeze(self) -> None:
-        """Freeze the filter feature and block attribute writes; idempotent, copies stay writable."""
+        """Freeze the filter feature and block attribute writes; idempotent."""
         if self.__dict__.get("_frozen"):
             return
         self.filter_feature.freeze()

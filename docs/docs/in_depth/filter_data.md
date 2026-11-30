@@ -217,7 +217,7 @@ Guard on truthiness, not on `is not None`. `features.filters` has three states:
 "Somewhere" reaches further than your calculation: it covers another FeatureGroup, another
 `FeatureSet` of your own FeatureGroup (your FeatureGroup is planned as one `FeatureSet` per
 compute framework, option set, data type and dependency level). Each plan copies your
-`GlobalFilter`, so an earlier run never leaks matches into a later one. Which of the two empty states you
+`GlobalFilter`, so no earlier run leaks matches into a later one. Which of the two empty states you
 get is therefore decided outside your FeatureGroup. `if features.filters:` covers both;
 `if features.filters is not None:` passes with nothing to iterate.
 
@@ -231,8 +231,7 @@ records lands in the same ledger, at DEBUG. A framework-owned raise still aborts
 `GlobalFilter.dropped_filters` maps (FeatureGroup, filter feature name, filter uuid) to the gate that
 dropped the filter and that gate's reason, for the current engine setup only. The match report
 (`dropped_filters`, `matched_filter_uuids`, `collection`) lives on the prepared session's
-`global_filter`, a frozen copy of yours; your own object is never written, and `run_all` reports
-through the WARNING logs only. A plain `False` is an
+`global_filter`, a frozen copy of yours; `run_all` reports through the WARNING logs only. A plain `False` is an
 ordinary non-match and records nothing. A matcher defect takes the key from a stored near-miss;
 otherwise the deepest gate the filter reached keeps it, and two facts at one depth leave the first one
 in place.

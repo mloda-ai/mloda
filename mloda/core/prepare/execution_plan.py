@@ -104,7 +104,7 @@ def _describe_step(step: Step) -> str:
 
 
 def _read_only(value: Any, label: str) -> Any:
-    """Read-only form of a plain container, recursively; any other object is returned as is."""
+    """Recursively read-only form of plain containers."""
     if isinstance(value, dict) and not isinstance(value, ReadOnlyDict):
         return ReadOnlyDict({key: _read_only(item, label) for key, item in value.items()}, label)
     if type(value) in (list, tuple):
@@ -203,7 +203,7 @@ class ExecutionPlan:
         object.__setattr__(self, name, value)
 
     def freeze(self) -> None:
-        """Freeze every step, including those held only in tfs_collection, then every container in place."""
+        """Freeze every step (including those only in tfs_collection), then every container."""
         for step in (*self.execution_plan, *self.tfs_collection.values()):
             step.freeze()
         self.joinstep_collection.freeze()

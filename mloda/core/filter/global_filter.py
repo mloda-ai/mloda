@@ -106,7 +106,7 @@ class GlobalFilter:
         return duplicate
 
     def copy_for_plan(self) -> "GlobalFilter":
-        """Copy of the declared filters with empty match state, so a plan never writes the caller's object."""
+        """Copy with empty match state, so a plan never writes the caller's object."""
         duplicate = copy(self)
         duplicate.filters = {copy(single) for single in self.filters}
         duplicate.collection = {}
@@ -119,7 +119,7 @@ class GlobalFilter:
         return duplicate
 
     def freeze(self) -> None:
-        """Make the filters and the match state read-only; idempotent, a copy stays writable."""
+        """Make filters and match state read-only; idempotent."""
         if self.__dict__.get("_frozen"):
             return
         stored = chain(self.filters, *self.collection.values(), *self.probes.values())

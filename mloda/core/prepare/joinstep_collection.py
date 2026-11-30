@@ -19,7 +19,7 @@ class JoinStepCollection:
         object.__setattr__(self, name, value)
 
     def freeze(self) -> None:
-        """Make the planning dicts read-only and block attribute writes; after that only reads are valid."""
+        """Make the planning dicts read-only and block attribute writes."""
         self.collection = ReadOnlyDict({key: frozenset(tokens) for key, tokens in self.collection.items()}, "joins")
         self.__dict__["_open"] = ReadOnlyDict(
             {key: frozenset(tokens) for key, tokens in self._open.items()}, "open joins"

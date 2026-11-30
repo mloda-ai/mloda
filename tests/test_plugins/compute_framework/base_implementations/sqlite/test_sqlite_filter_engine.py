@@ -2,6 +2,7 @@ import datetime
 import sqlite3
 from typing import Any
 
+import numpy as np
 import pyarrow as pa
 import pytest
 
@@ -98,6 +99,13 @@ class TestSqliteFilterEngine(FilterEngineSuite):
         assert len(result_df) == 2
         statuses = result_df["status"].tolist()
         assert all(status == "active" for status in statuses)
+
+    def test_equal_filter_with_numpy_int(self, connection: sqlite3.Connection) -> None:
+        data = SqliteRelation.from_dict(connection, {"x": [1, 2, 3]})
+        result = SqliteFilterEngine.do_equal_filter(
+            data, SingleFilter(Feature("x"), FilterType.EQUAL, {"value": np.int64(2)})
+        )
+        assert result.to_arrow_table().to_pylist() == [{"x": 2}]
 
     def test_complex_regex_patterns(self, connection: sqlite3.Connection) -> None:
         arrow_table = pa.Table.from_pydict(

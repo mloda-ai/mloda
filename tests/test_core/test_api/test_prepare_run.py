@@ -1066,6 +1066,12 @@ class PrepareRunMutatingOptionsFG(FeatureGroup):
                 feature.options.add_to_context("late_ctx_key", 1)
             elif trigger == "group":
                 feature.options.group["late_group_key"] = 1
+            elif trigger == "nested_list":
+                feature.options.get("nested_list").append(2)
+            elif trigger == "nested_dict":
+                feature.options.get("nested_dict")["late"] = 2
+            elif trigger == "nested_set":
+                feature.options.get("nested_set").add(2)
         data["PrepareRunMutatingOptionsFG"] = data["api_id"]
         return data
 
@@ -1090,13 +1096,23 @@ class TestOptionWriteInCalculateFeatureIsRefused:
         [{ParallelizationMode.SYNC}, {ParallelizationMode.THREADING}, {ParallelizationMode.MULTIPROCESSING}],
         ids=["sync", "threading", "multiprocessing"],
     )
-    @pytest.mark.parametrize("trigger,key", [("set", "late_ctx_key"), ("group", "late_group_key")])
+    @pytest.mark.parametrize(
+        "trigger,key",
+        [
+            ("set", "late_ctx_key"),
+            ("group", "late_group_key"),
+            ("nested_list", "nested_list"),
+            ("nested_dict", "nested_dict"),
+            ("nested_set", "nested_set"),
+        ],
+    )
     def test_write_raises_then_session_runs_cleanly(
         self, modes: set[ParallelizationMode], trigger: str, key: str, flight_server: Any
     ) -> None:
         from mloda.provider import FrozenPlanError
 
-        features: list[Feature | str] = [Feature(name="PrepareRunMutatingOptionsFG")]
+        nested = Options(context={"nested_list": [1], "nested_dict": {"a": 1}, "nested_set": {1}})
+        features: list[Feature | str] = [Feature(name="PrepareRunMutatingOptionsFG", options=nested)]
         session = mloda.prepare(
             features,
             compute_frameworks=[PandasDataFrame],
@@ -1180,13 +1196,30 @@ def _writable_reachable(root: Any) -> list[str]:
     """Bounded walk over mloda objects and containers from root; names every one still writable."""
     import enum
     import inspect
-    from mloda.core.abstract_plugins.components.plan_freeze import ReadOnlyDict, ReadOnlySet
+    from mloda.core.abstract_plugins.components.plan_freeze import ReadOnlyDict, ReadOnlyList, ReadOnlySet
     from mloda.core.abstract_plugins.components.read_only_dict import _ReadOnlyDict
 
-    read_only = (ReadOnlyDict, ReadOnlySet, _ReadOnlyDict)  # _ReadOnlyDict: Options' own read-only dict
+    read_only = (ReadOnlyDict, ReadOnlyList, ReadOnlySet, _ReadOnlyDict)  # _ReadOnlyDict: Options' own
 
     found: list[str] = []
     seen: set[int] = set()
+
+    def walk_option_value(value: Any) -> None:
+        """Only exact containers are walked; Feature objects, subclasses and other objects are leaves."""
+        if id(value) in seen:
+            return
+        seen.add(id(value))
+        kind = type(value)
+        if kind in (list, dict, set):
+            found.append(f"writable {kind.__name__} in an option value")
+        if kind in (list, tuple, set, frozenset, ReadOnlyList, ReadOnlySet):
+            for item in list(value):
+                walk_option_value(item)
+        elif kind in (dict, ReadOnlyDict):
+            for key, item in dict.items(value):
+                walk_option_value(key)
+                walk_option_value(item)
+
     stack: list[Any] = [root]
     while stack:
         obj = stack.pop()
@@ -1213,7 +1246,11 @@ def _writable_reachable(root: Any) -> list[str]:
                     found.append(f"writable {type(obj).__name__}.{name}")
                 except (TypeError, AttributeError):
                     pass
-            if not isinstance(obj, Options):
+            if isinstance(obj, Options):
+                for mapping in (obj.group, obj.context):
+                    for value in dict.values(mapping):
+                        walk_option_value(value)
+            else:
                 stack.extend(list(attrs.values()))
     return found
 
@@ -1333,8 +1370,28 @@ class TestPreparedPlanIsFrozen:
         assert joins.similar_dependent_joins_uuids(PandasDataFrame, PythonDictFramework)
 
     def test_nothing_reachable_from_a_joined_filtered_plan_is_writable(self) -> None:
+        cyclic_group: list[Any] = [1]
+        cyclic_group.append(cyclic_group)
+        cyclic_context: list[Any] = [1]
+        cyclic_context.append(cyclic_context)
+        nested = Options(
+            group={
+                "n_list": [1, [2]],
+                "n_dict": {"a": {"b": [3]}},
+                "n_set": {1, 2},
+                "n_tuple": ([1],),
+                "n_cyc": cyclic_group,
+            },
+            context={
+                "c_list": [1],
+                "c_dict": {"a": [3]},
+                "c_set": {1},
+                "c_tuple": ({"k": [1]},),
+                "c_cyc": cyclic_context,
+            },
+        )
         session = mloda.prepare(
-            [Feature(name="PrepareRunJoinedFeature")],
+            [Feature(name="PrepareRunJoinedFeature", options=nested)],
             compute_frameworks=[PandasDataFrame, PythonDictFramework],
             api_data=_API,
             plugin_collector=_joined_enabled,
@@ -1346,6 +1403,21 @@ class TestPreparedPlanIsFrozen:
         assert any(isinstance(step, JoinStep) for step in plan.execution_plan)
         assert session.global_filter is not None and session.global_filter.collection
         assert sorted(set(_writable_reachable(plan))) == []
+
+    def test_the_walk_flags_a_writable_nested_list_and_skips_leaf_objects(self) -> None:
+        from mloda.core.abstract_plugins.components.credential import RegisteredCredential
+
+        leaves = Options(
+            group={"f": Feature("x", options={"a": [1]}), "rc": RegisteredCredential({"u": "v"}), "t": (1, "p")},
+        )
+        leaves.freeze()
+        assert _writable_reachable(leaves) == []
+
+        frozen = Options(group={"g": [1]}, context={"c": {"d": {1}}})
+        frozen.freeze()
+        assert _writable_reachable(frozen) == []
+        dict.__setitem__(frozen.group, "w", [2])
+        assert _writable_reachable(frozen) == ["writable list in an option value"]
 
 
 class TestSecondPrepareLeavesFirstPlanUnchanged:

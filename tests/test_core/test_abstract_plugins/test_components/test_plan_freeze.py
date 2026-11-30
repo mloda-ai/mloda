@@ -1,4 +1,4 @@
-"""plan_freeze primitives: FrozenPlanError, ReadOnlyDict, ReadOnlySet."""
+"""plan_freeze primitives: FrozenPlanError, ReadOnlyDict, ReadOnlySet, ReadOnlyList."""
 
 import copy
 import pickle  # nosec B403
@@ -7,7 +7,14 @@ from typing import Any
 
 import pytest
 
-from mloda.core.abstract_plugins.components.plan_freeze import FrozenPlanError, ReadOnlyDict, ReadOnlySet
+from mloda.core.abstract_plugins.components.plan_freeze import (
+    FrozenPlanError,
+    ReadOnlyDict,
+    ReadOnlyList,
+    ReadOnlySet,
+    freeze_value,
+)
+from mloda.user import Options
 
 
 def _ro() -> ReadOnlyDict:
@@ -91,6 +98,38 @@ def test_read_only_set_mutators_raise(mutate: Callable[[ReadOnlySet], Any]) -> N
     assert set(s) == {1, 2}
 
 
+@pytest.mark.parametrize(
+    ("value", "mutate"),
+    [
+        ({"a": 1}, lambda x: x.update({"a": 9})),
+        ({"a": 1}, lambda x: x.pop("a")),
+        ({"a": 1}, lambda x: x.clear()),
+        ({"a": 1}, lambda x: x.__ior__({"a": 9})),
+        ({"a": 1}, lambda x: x.popitem()),
+        ({1, 2}, lambda x: x.discard(1)),
+        ({1, 2}, lambda x: x.update({9})),
+        ({1, 2}, lambda x: x.__ior__({9})),
+        ({1, 2}, lambda x: x.clear()),
+    ],
+    ids=[
+        "dict_update",
+        "dict_pop",
+        "dict_clear",
+        "dict_ior",
+        "dict_popitem",
+        "set_discard",
+        "set_update",
+        "set_ior",
+        "set_clear",
+    ],
+)
+def test_keyed_read_only_dict_and_set_mutators_name_the_option(value: Any, mutate: Callable[[Any], Any]) -> None:
+    ro = freeze_value(value, "k", {})
+    with pytest.raises(FrozenPlanError, match="Cannot modify the value of option 'k'"):
+        mutate(ro)
+    assert ro == value
+
+
 def test_read_only_set_pickle_keeps_type_and_equals_plain_set() -> None:
     restored = pickle.loads(pickle.dumps(ReadOnlySet({1, 2})))  # nosec B301
     assert type(restored) is ReadOnlySet
@@ -124,3 +163,130 @@ def test_read_only_set_copy_module_gives_a_writable_plain_set(duplicate: Callabl
     assert plain == {1, 2}
     plain.add(3)
     assert 3 not in ro
+
+
+def _ro_list() -> ReadOnlyList:
+    frozen = freeze_value([3, 1, 2], "k", {})
+    assert type(frozen) is ReadOnlyList
+    return frozen
+
+
+@pytest.mark.parametrize(
+    "mutate",
+    [
+        lambda x: x.__setitem__(0, 9),
+        lambda x: x.__setitem__(slice(0, 2), [9]),
+        lambda x: x.__delitem__(0),
+        lambda x: x.__iadd__([9]),
+        lambda x: x.__imul__(2),
+        lambda x: x.append(9),
+        lambda x: x.extend([9]),
+        lambda x: x.insert(0, 9),
+        lambda x: x.pop(),
+        lambda x: x.remove(1),
+        lambda x: x.clear(),
+        lambda x: x.sort(),
+        lambda x: x.reverse(),
+    ],
+    ids=[
+        "setitem",
+        "setitem_slice",
+        "delitem",
+        "iadd",
+        "imul",
+        "append",
+        "extend",
+        "insert",
+        "pop",
+        "remove",
+        "clear",
+        "sort",
+        "reverse",
+    ],
+)
+def test_read_only_list_mutators_raise(mutate: Callable[[ReadOnlyList], Any]) -> None:
+    ro = _ro_list()
+    with pytest.raises(FrozenPlanError, match="'k'"):
+        mutate(ro)
+    assert list(ro) == [3, 1, 2]
+
+
+def test_read_only_list_equals_plain_list_and_gives_plain_copies() -> None:
+    ro = _ro_list()
+    assert ro == [3, 1, 2]
+    for plain in (list(ro), ro[:], ro + [4], ro.copy()):
+        assert type(plain) is list
+        plain.append(9)
+    assert ro == [3, 1, 2]
+
+
+@pytest.mark.parametrize("duplicate", [copy.copy, copy.deepcopy], ids=["copy", "deepcopy"])
+def test_read_only_list_copy_module_gives_a_writable_plain_list(duplicate: Callable[[Any], Any]) -> None:
+    ro = freeze_value([[1], 2], "k", {})
+    plain = duplicate(ro)
+    assert type(plain) is list
+    assert plain == [[1], 2]
+    plain.append(3)
+    assert len(ro) == 2
+    if duplicate is copy.deepcopy:
+        assert type(plain[0]) is list
+        plain[0].append(2)
+        assert list(ro[0]) == [1]
+
+
+def test_read_only_list_pickle_keeps_type_and_key() -> None:
+    restored = pickle.loads(pickle.dumps(_ro_list()))  # nosec B301
+    assert type(restored) is ReadOnlyList
+    assert restored == [3, 1, 2]
+    with pytest.raises(FrozenPlanError, match="'k'"):
+        restored.append(4)
+
+
+def _cyclic_list() -> Any:
+    cyclic: list[Any] = [1]
+    cyclic.append(cyclic)
+    return freeze_value(cyclic, "k", {})
+
+
+def _cyclic_dict() -> Any:
+    cyclic: dict[str, Any] = {"a": 1}
+    cyclic["self"] = cyclic
+    return freeze_value(cyclic, "k", {})
+
+
+def _cyclic_set() -> Any:
+    options = Options(group={"s": set()})
+    options.group["s"].add(options)
+    options.freeze()
+    return options.group["s"]
+
+
+def _loops_back(value: Any) -> bool:
+    if isinstance(value, set):
+        return any(isinstance(e, Options) and e.group["s"] is value for e in value)
+    return bool(value[1 if isinstance(value, list) else "self"] is value)
+
+
+@pytest.mark.parametrize("build", [_cyclic_list, _cyclic_dict, _cyclic_set], ids=["list", "dict", "set"])
+def test_a_cyclic_read_only_container_pickles_with_the_cycle_kept(build: Callable[[], Any]) -> None:
+    original = build()
+    restored = pickle.loads(pickle.dumps(original))  # nosec B301
+    assert type(restored) is type(original)
+    assert _loops_back(restored)
+    if not isinstance(restored, set):
+        with pytest.raises(FrozenPlanError, match="'k'"):
+            restored.clear()
+
+
+@pytest.mark.parametrize("build", [_cyclic_list, _cyclic_dict, _cyclic_set], ids=["list", "dict", "set"])
+def test_a_cyclic_read_only_container_deepcopies_with_the_cycle_kept(build: Callable[[], Any]) -> None:
+    original = build()
+    duplicate = copy.deepcopy(original)
+    assert type(duplicate) in (list, dict, set)
+    assert duplicate is not original
+    assert _loops_back(duplicate)
+
+
+def test_read_only_set_repr_is_the_plain_set_repr() -> None:
+    assert repr(ReadOnlySet({1})) == "{1}"
+    assert repr(ReadOnlySet()) == repr(set())

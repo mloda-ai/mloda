@@ -29,6 +29,7 @@ import dataclasses
 import pickle  # nosec B403
 import threading
 import time
+from collections.abc import Callable
 from typing import Any
 from unittest.mock import patch
 from uuid import uuid4
@@ -844,6 +845,32 @@ class TestRunResultFrameFor:
 
         assert results.frame_for(_secret_feature(_SECRET_A))["run_result_secret_value"].tolist() == [_SECRET_A]
         assert results.frame_for(_secret_feature(_SECRET_B))["run_result_secret_value"].tolist() == [_SECRET_B]
+
+    @pytest.mark.parametrize(
+        "make",
+        [
+            lambda tag: {1, tag},
+            lambda tag: [{"b": 1, "a": tag}, {"d": 2, "c": 3}],
+            lambda tag: ([{"b": 1, "a": tag}, {"d": 2, "c": 3}],),
+        ],
+        ids=["set", "list_of_dicts", "tuple_of_list_of_dicts"],
+    )
+    def test_frozen_nested_secret_values_with_different_repr_and_stable_text_resolve_to_their_own_frame(
+        self, make: Callable[[int], Any]
+    ) -> None:
+        a, b = make(7), make(8)
+        results = mlodaAPI.run_all(
+            [_secret_feature(a), _secret_feature(b)],
+            compute_frameworks=[PandasDataFrame],
+            parallelization_modes={ParallelizationMode.SYNC},
+            plugin_collector=_SECRET_PLUGINS,
+        )
+
+        for value in (a, b):
+            [got] = results.frame_for(_secret_feature(value))["run_result_secret_value"].tolist()
+            assert got == value
+            inner = got[0] if isinstance(got, tuple) else got
+            assert type(inner).__name__ in ("ReadOnlySet", "ReadOnlyList")
 
     def test_a_str_request_stays_ambiguous_for_masked_mappings(self) -> None:
         with pytest.raises(ValueError, match="ambiguous") as excinfo:

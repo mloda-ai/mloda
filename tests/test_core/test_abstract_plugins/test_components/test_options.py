@@ -1,14 +1,21 @@
 import copy
+from collections import OrderedDict
 from collections.abc import Callable
 import pickle  # nosec B403
 from copy import deepcopy
 from itertools import islice
-from typing import Any
+from typing import Any, NamedTuple
 
 import pytest
+from mloda.core.abstract_plugins.components.credential import RegisteredCredential
 from mloda.core.abstract_plugins.components.default_options_key import DefaultOptionKeys
 from mloda.core.abstract_plugins.components.options import RESERVED_READER_OPTION_KEY
-from mloda.core.abstract_plugins.components.plan_freeze import FrozenPlanError, ReadOnlyDict
+from mloda.core.abstract_plugins.components.plan_freeze import (
+    FrozenPlanError,
+    ReadOnlyDict,
+    ReadOnlyList,
+    freeze_value,
+)
 from mloda.provider import SourceFeatureGroup
 from mloda.user import Credential, Feature, Options
 from mloda_plugins.feature_group.input_data.db_sources.sqlite_fg import SqliteFG
@@ -882,7 +889,7 @@ class TestOptionsFreeze:
         with pytest.raises(TypeError):
             self._frozen().set("x", 1)
 
-    def test_copies_are_writable(self) -> None:
+    def test_copies_are_writable_at_the_top_level_and_share_nested_values(self) -> None:
         options = self._frozen()
         for dup in (
             copy.copy(options),
@@ -895,13 +902,114 @@ class TestOptionsFreeze:
             assert dup == Options(group={"g": 1, "added": 1, "direct": 2}, context={"c": 2})
         assert options.group == {"g": 1}
 
+        nested = Options(group={"g": [1]}, context={"c": {"a": [2]}})
+        nested.freeze()
+        for dup in (copy.copy(nested), nested.rebuild(dict(nested.group), dict(nested.context)), nested._fork()):
+            dup.group["direct"] = 2
+            assert dup.group["g"] is nested.group["g"]
+            assert type(dup.context["c"]) is ReadOnlyDict
+            with pytest.raises(FrozenPlanError):
+                dup.group["g"].append(2)
+
+    def test_deepcopy_thaws_nested_values_also_for_a_cycle(self) -> None:
+        cyclic: list[Any] = [1]
+        cyclic.append(cyclic)
+        options = Options(group={"g": [1], "cyc": cyclic}, context={"c": {"a": {2}}})
+        options.freeze()
+        dup = deepcopy(options)
+        assert type(dup.group["g"]) is list
+        assert type(dup.context["c"]) is dict
+        assert type(dup.context["c"]["a"]) is set
+        assert type(dup.group["cyc"]) is list
+        assert dup.group["cyc"][1] is dup.group["cyc"]
+        dup.group["g"].append(2)
+        dup.context["c"]["a"].add(3)
+        assert options.group["g"] == [1]
+
+    @pytest.mark.parametrize("where", ["group", "context"])
+    @pytest.mark.parametrize(
+        ("value", "write"),
+        [
+            ([1], lambda v: v.append(2)),
+            ({"a": 1}, lambda v: v.__setitem__("b", 2)),
+            ({1}, lambda v: v.add(2)),
+            (({"d": [1]},), lambda v: v[0]["d"].append(2)),
+            ({"d": ({1},)}, lambda v: v["d"][0].add(2)),
+        ],
+        ids=["list", "dict", "set", "list_in_dict_in_tuple", "set_in_tuple_in_dict"],
+    )
+    @pytest.mark.parametrize("key", ["nk", 5], ids=["str_key", "non_str_key"])
+    def test_nested_values_are_frozen_and_a_write_names_the_top_level_key(
+        self, where: str, value: Any, write: Callable[[Any], Any], key: Any
+    ) -> None:
+        mapping: dict[Any, Any] = {key: value}
+        options = Options(group=mapping) if where == "group" else Options(context=mapping)
+        options.freeze()
+        with pytest.raises(FrozenPlanError) as exc:
+            write(getattr(options, where)[key])
+        self._assert_message(exc, f"Cannot modify the value of option {key!r}")
+        assert getattr(options, where) == {key: value}
+
+    def test_empty_containers_become_read_only_empties(self) -> None:
+        options = Options(group={"l": [], "d": {}, "s": set()})
+        options.freeze()
+        assert [type(options.group[k]).__name__ for k in "lds"] == ["ReadOnlyList", "ReadOnlyDict", "ReadOnlySet"]
+        with pytest.raises(FrozenPlanError):
+            options.group["l"].append(1)
+
+    def test_values_that_are_not_exact_list_dict_set_tuple_pass_through_by_identity(self) -> None:
+        class Point(NamedTuple):
+            x: int
+            y: int
+
+        point = Point(1, 2)
+        values: dict[str, Any] = {
+            "fs": frozenset({1}),
+            "od": OrderedDict(a=1),
+            "nt": point,
+            "rc": RegisteredCredential({"user": "u"}),
+        }
+        options = Options(group=dict(values))
+        options.freeze()
+        for key, value in values.items():
+            assert options.group[key] is value
+        same = (1, "x")
+        assert freeze_value(same, "k", {}) is same
+
+    def test_freeze_leaves_the_callers_nested_objects_writable_and_equal(self) -> None:
+        nested = [1]
+        plain = Options(group={"g": nested, "s": {1}}, context={"c": {"a": [2]}})
+        frozen = Options(group={"g": nested, "s": {1}}, context={"c": {"a": [2]}})
+        frozen.freeze()
+        assert nested == [1]
+        nested.append(2)
+        nested.pop()
+        assert type(nested) is list
+        assert frozen == plain
+        assert plain == frozen
+        assert hash(frozen) == hash(plain)
+
+    def test_a_container_shared_by_two_keys_stays_one_shared_frozen_container(self) -> None:
+        shared = [1]
+        options = Options(group={"a": shared, "b": shared}, context={"c": {"s": shared}})
+        options.freeze()
+        assert type(options.group["a"]) is ReadOnlyList
+        assert options.group["a"] is options.group["b"]
+        assert options.context["c"]["s"] is options.group["a"]
+
+    def test_str_of_a_set_value_is_the_same_before_and_after_freeze(self) -> None:
+        options = Options(group={"s": {1, 2}}, context={"c": [{3}]})
+        before = str(options)
+        options.freeze()
+        assert str(options) == before
+
     def test_dict_of_group_is_plain_and_writable(self) -> None:
         plain = dict(self._frozen().group)
         assert type(plain) is dict
         plain["x"] = 1
 
     def test_pickle_round_trip_stays_frozen_and_strips_non_forwarded(self) -> None:
-        options = Options(group={"conn": "h", "g": 1})
+        options = Options(group={"conn": "h", "g": 1, "nl": [1], "nd": {"a": {2}}})
         options.mark_non_forwarded("conn")
         options.freeze()
         restored: Options = pickle.loads(pickle.dumps(options))  # nosec B301
@@ -911,11 +1019,29 @@ class TestOptionsFreeze:
             restored.set("n", 1)
         with pytest.raises(FrozenPlanError):
             restored.group["n"] = 1
+        with pytest.raises(FrozenPlanError, match="'nl'"):
+            restored.group["nl"].append(2)
+        with pytest.raises(FrozenPlanError, match="'nd'"):
+            restored.group["nd"]["a"].add(3)
 
 
-def test_stable_text_renders_a_read_only_dict_like_a_plain_dict() -> None:
+@pytest.mark.parametrize(
+    "value",
+    [
+        {"b": 0x1, "a": {"z": 1}},
+        [3, 1, 2],
+        {3, 1, 2},
+        [{3, 1, 2}, [2, 1]],
+        {"k": {3, 1, 2}},
+    ],
+    ids=["dict", "list", "set", "set_in_list", "set_in_dict"],
+)
+def test_stable_text_renders_read_only_containers_like_plain_ones(value: Any) -> None:
     from mloda.core.prepare.stable_text import stable_text
 
-    data = {"b": 0x1, "a": {"z": 1}}
-    assert stable_text(ReadOnlyDict(data, "options")) == stable_text(data)
-    assert stable_text(ReadOnlyDict(data, "options")).startswith("{'a': ")
+    frozen = (
+        ReadOnlyDict(value, "options") if isinstance(value, dict) and "b" in value else freeze_value(value, "g", {})
+    )
+    assert stable_text(frozen) == stable_text(value)
+    if isinstance(value, dict) and "b" in value:
+        assert stable_text(frozen).startswith("{'a': ")

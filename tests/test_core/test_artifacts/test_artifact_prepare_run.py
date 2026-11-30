@@ -86,6 +86,25 @@ class RecordingArtifactFeature(PrepareRunArtifactFeature):
         return {cls.get_class_name(): [1, 2, 3]}
 
 
+class FrozenArtifactOptionFeature(DataCreatorFeatureGroup):
+    """Loads its artifact from an option and checks that the value it sees is the frozen option value."""
+
+    @staticmethod
+    def artifact() -> type[BaseArtifact] | None:
+        return BaseArtifact
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        from mloda.provider import FrozenPlanError
+
+        assert features.artifact_to_load
+        assert features.options is not None
+        assert features.artifact_value is features.options[features.artifact_to_load]
+        with pytest.raises(FrozenPlanError, match="before prepare"):
+            features.artifact_value.append("late")
+        return {cls.get_class_name(): [1, 2, 3]}
+
+
 class VerifiableArtifactFeatureB(VerifiableArtifactFeature):
     """Second artifact group in the same request."""
 
@@ -169,6 +188,16 @@ class TestArtifactLoadViaOptionsWithPrepareRun:
         assert len(result) == 1
         # Load mode produces no new artifacts
         assert result.artifacts == {}
+
+    def test_an_artifact_value_given_through_options_is_the_frozen_option_value(self) -> None:
+        feat = Feature(name="FrozenArtifactOptionFeature", options={"FrozenArtifactOptionFeature": ["w", 1]})
+        session = mloda.prepare(
+            [feat],
+            [PyArrowTable],
+            plugin_collector=PluginCollector.enabled_feature_groups({FrozenArtifactOptionFeature}),
+        )
+
+        assert len(session.run()) == 1
 
 
 class TestArtifactSaveThenLoadSameSession:

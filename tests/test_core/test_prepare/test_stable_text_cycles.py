@@ -96,9 +96,28 @@ def test_a_cycle_closing_through_options_has_a_text(build: Any, expected: str) -
     assert stable_text(build()) == expected
 
 
-@pytest.mark.parametrize("build", [_self_referential_list, _self_referential_dict], ids=["list", "dict"])
-def test_planning_a_request_with_a_self_referential_context_value_does_not_recurse(build: Any) -> None:
-    feature = Feature("cyclic_option_source", Options(context={"c": build()}))
+def _tuple_cycle() -> tuple[Any, ...]:
+    inner: list[Any] = []
+    outer = (inner,)
+    inner.append(outer)
+    return outer
+
+
+def _set_through_options_value() -> set[Any]:
+    value: set[Any] = _set_through_options().group["s"]
+    return value
+
+
+@pytest.mark.parametrize("where", ["group", "context"])
+@pytest.mark.parametrize(
+    "build",
+    [_self_referential_list, _self_referential_dict, _tuple_cycle, _set_through_options_value],
+    ids=["list", "dict", "tuple", "set_through_options"],
+)
+def test_planning_a_request_with_a_self_referential_context_value_does_not_recurse(build: Any, where: str) -> None:
+    mapping: dict[str, Any] = {"c": build()}
+    options = Options(group=mapping) if where == "group" else Options(context=mapping)
+    feature = Feature("cyclic_option_source", options)
 
     results = mloda.run_all(
         [feature],

@@ -886,6 +886,35 @@ def test_plan_content_hash_is_independent_of_set_and_dict_order() -> None:
     assert plan_content_hash([third]) == plan_content_hash([fourth])
 
 
+class _Uncopyable:
+    def __deepcopy__(self, memo: dict[int, object]) -> "_Uncopyable":
+        raise KeyError("int")
+
+    def __repr__(self) -> str:
+        return "<uncopyable>"
+
+
+def test_the_lock_text_and_content_hash_do_not_change_when_the_options_are_frozen() -> None:
+    def options() -> Options:
+        return Options(
+            group={
+                "s": {"b", "a"},
+                "conns": [{"password": "p", "host": "h"}],
+                "u": [_Uncopyable(), {"api_key": "k", "z": 1}],
+                "t": ([{"password": "p"}],),
+            },
+            context={"c": {"x": {2, 1}}},
+        )
+
+    frozen = options()
+    frozen.freeze()
+    plain_plan = [_compute_step(feature_set_options=options())]
+    frozen_plan = [_compute_step(feature_set_options=frozen)]
+
+    assert _lock_text(frozen_plan) == _lock_text(plain_plan)
+    assert plan_content_hash(frozen_plan) == plan_content_hash(plain_plan)
+
+
 _NO_HANDLE_LOCK = (
     '{\n  "compute": [\n    {\n      "compute_framework": '
     '"mloda_plugins.compute_framework.base_implementations.pandas.dataframe:PandasDataFrame",\n'

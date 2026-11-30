@@ -12,6 +12,7 @@ from mloda.core.abstract_plugins.components.validators.options_validator import 
 from mloda.core.abstract_plugins.components.default_options_key import DefaultOptionKeys
 from mloda.core.abstract_plugins.components.plan_freeze import (
     ReadOnlyDict,
+    freeze_value,
     attribute_write_error,
     check_options_writable,
 )
@@ -255,11 +256,12 @@ class Options:
         object.__setattr__(self, name, value)
 
     def freeze(self) -> None:
-        """Make group and context read-only; copies stay writable."""
+        """Make group, context and nested plain list, dict and set values read-only; deepcopy thaws them."""
         if self.__dict__.get("_frozen"):
             return
-        self.group = ReadOnlyDict(self.group, "options")
-        self.context = ReadOnlyDict(self.context, "options")
+        memo: dict[int, Any] = {}
+        self.group = ReadOnlyDict({k: freeze_value(v, k, memo) for k, v in self.group.items()}, "options")
+        self.context = ReadOnlyDict({k: freeze_value(v, k, memo) for k, v in self.context.items()}, "options")
         self.__dict__["_frozen"] = True
 
     _check_writable = check_options_writable

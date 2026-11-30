@@ -107,13 +107,15 @@ class FeatureSet:
         return duplicate
 
     def freeze(self) -> None:
-        """Freeze features, options, filters and planned dicts, mark it prepared; copies and run views stay writable."""
+        """Freeze features, options, filters and planned dicts, mark it prepared; copies stay top-level writable."""
         if self.__dict__.get("_frozen"):
             return
         for feature in self.features:
             feature.freeze()
         if self.options is not None:
             self.options.freeze()
+            if self.artifact_to_load is not None and self.artifact_to_load in self.options:
+                self.artifact_value = self.options[self.artifact_to_load]
         self.features = ReadOnlySet(self.features)
         if self.filters is not None:
             for single_filter in self.filters:

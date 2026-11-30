@@ -149,6 +149,16 @@ class TestSqliteFrameworkBasics:
         assert not any("pragma_function_list" in s for s in statements)
         conn.close()
 
+    def test_bind_keeps_existing_regexp(self) -> None:
+        conn = sqlite3.connect(":memory:")
+        conn.create_function("REGEXP", 2, lambda pattern, value: 42)
+
+        fw = SqliteFramework(mode=ParallelizationMode.SYNC, children_if_root=frozenset())
+        fw.set_framework_connection_object(conn)
+
+        assert conn.execute("SELECT 'x' REGEXP 'y'").fetchone() == (42,)
+        conn.close()
+
     def test_set_column_names(self, connection: sqlite3.Connection) -> None:
         fw = SqliteFramework(mode=ParallelizationMode.SYNC, children_if_root=frozenset())
         arrow = pa.Table.from_pydict({"column1": [1, 2, 3], "column2": [4, 5, 6]})

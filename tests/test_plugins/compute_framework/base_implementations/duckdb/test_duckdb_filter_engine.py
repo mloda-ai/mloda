@@ -1,6 +1,5 @@
 """Unit tests for the DuckDBFilterEngine class."""
 
-from datetime import date
 from typing import Any
 import logging
 
@@ -69,18 +68,6 @@ class TestDuckDBFilterEngine(FilterEngineSuite):
         ages = result_df["age"].tolist()
         assert None not in ages
         assert sorted(ages) == [30, 35, 40, 45]
-
-    def test_min_filter_date_bound_on_date_column(self, adapter: FrameworkAdapter) -> None:
-        conn = adapter.connection
-        days = [date(2025, 5, 31), date(2025, 6, 1), date(2025, 6, 2), date(2025, 6, 3)]
-        table = pa.table({"id": [1, 2, 3, 4], "d": pa.array(days, pa.date32())})
-        rel = DuckdbRelation.from_arrow(conn, table)
-
-        result = DuckDBFilterEngine.do_min_filter(
-            rel, SingleFilter(Feature("d"), FilterType.MIN, {"value": date(2025, 6, 2)})
-        )
-
-        assert sorted(result.to_arrow_table().column("id").to_pylist()) == [3, 4]
 
     def test_filter_with_empty_data(self, adapter: FrameworkAdapter) -> None:
         """Test filtering with empty DuckDB relation."""

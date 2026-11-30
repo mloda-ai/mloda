@@ -110,8 +110,15 @@ class TestFlightServerProcessLocation:
             "mloda.core.runtime.flight.runner_flight_server.create_location", lambda: "grpc://127.0.0.1:0"
         )
 
+        attempts: list[DeadProcess] = []
+
+        class RecordedDeadProcess(DeadProcess):
+            def __init__(self, target: Any, args: tuple[Any, ...], **kwargs: Any) -> None:
+                super().__init__(target, args, **kwargs)
+                attempts.append(self)
+
         class FakeCtx:
-            Process = DeadProcess
+            Process = RecordedDeadProcess
             Queue: Any = staticmethod(multiprocessing.Queue)
 
         monkeypatch.setattr("mloda.core.runtime.flight.runner_flight_server.mp_start_context", lambda: FakeCtx())
@@ -133,6 +140,7 @@ class TestFlightServerProcessLocation:
             assert "did not publish its Flight location" in str(error)
         assert server.flight_server_process is None
         assert server.location is None
+        assert len(attempts) == threads
 
 
 class TestFlightServerProcessDaemon:

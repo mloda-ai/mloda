@@ -8,6 +8,7 @@ import uuid
 from collections.abc import Sequence
 from typing import Any
 
+from mloda.core.abstract_plugins.components.contract.comparison_contract import TimeValueError
 from mloda_plugins.compute_framework.base_implementations.pyarrow.arrow_build import aware_zone, is_gap
 from mloda_plugins.compute_framework.base_implementations.sql.sql_base_relation import SqlBaseRelation
 from mloda_plugins.compute_framework.base_implementations.sql.sql_utils import (
@@ -73,6 +74,10 @@ def _is_datetime64(value: Any) -> bool:
     return type(value).__name__ == "datetime64"
 
 
+def _is_timedelta64(value: Any) -> bool:
+    return type(value).__name__ == "timedelta64"
+
+
 def _bind_value(v: Any) -> Any:
     """None for a gap; datetime subclasses (pd.Timestamp) bind as the isoformat text the sqlite adapter writes."""
     if is_gap(v):
@@ -103,6 +108,15 @@ def _assert_dict_microsecond_precision(data: dict[str, list[Any]]) -> None:
     for column, values in data.items():
         if any(isinstance(v, datetime.datetime) and getattr(v, "nanosecond", 0) and not is_gap(v) for v in values):
             raise _sub_microsecond_error(column)
+
+
+def _assert_dict_no_durations(data: dict[str, list[Any]]) -> None:
+    """Reject duration cells; SQLite has no duration type."""
+    for column, values in data.items():
+        if any(not is_gap(v) and (_is_timedelta64(v) or isinstance(v, datetime.timedelta)) for v in values):
+            raise TimeValueError(
+                f"Column {column!r} holds durations; SQLite has no duration type, convert them to a number first."
+            )
 
 
 def _datetime64_cells_as_datetimes(column: str, values: list[Any]) -> list[Any]:
@@ -834,6 +848,7 @@ class SqliteRelation(SqlBaseRelation):
             raise ValueError("Cannot create relation from empty dictionary")
         ensure_distinct_identifiers(cols, "from_dict")
         _assert_dict_microsecond_precision(data)
+        _assert_dict_no_durations(data)
         data = {c: _datetime64_cells_as_datetimes(c, data[c]) for c in cols}
 
         types = [_infer_arrow_type_from_values(data[column], column) for column in cols]

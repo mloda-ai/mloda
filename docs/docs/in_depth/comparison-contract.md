@@ -12,8 +12,8 @@ timezone-aware column (which clock applies, daylight saving lengths, the zone of
 [time zone computation rule](timezone-computation.md).
 
 Zone naming, the builders' zone checks, the comparison contract (a column that must be temporal,
-mixed timezone awareness) and SQLite date/timestamp bounds raise `TimeValueError`, a `ValueError`
-subclass exported from `mloda.provider`.
+mixed timezone awareness), SQLite date/timestamp bounds and SQLite duration cells raise
+`TimeValueError`, a `ValueError` subclass exported from `mloda.provider`.
 
 ## The pieces
 

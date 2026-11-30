@@ -29,6 +29,8 @@ def column_semantics(df: Any, column: str) -> ColumnSemantics:
         kind = "date"
     elif isinstance(dtype, pl.Duration):
         kind = "duration"
+    elif isinstance(dtype, pl.Time):
+        kind = "time"
     elif is_numeric:
         kind = "numeric"
 

@@ -111,13 +111,6 @@ class BaseMergeEngine(ABC):
         ComparisonContract(required=frozenset()).require_compatible(
             sems["left"], sems["right"], cols["left"], cols["right"]
         )
-        if asof_config.tolerance is not None:
-            for side in ("left", "right"):
-                if sems[side].is_temporal and sems[side].kind is None:
-                    raise TimeValueError(
-                        f"As-of time column '{cols[side]}' is temporal but not a date, timestamp or duration "
-                        f"column; a tolerance needs numeric, date, timestamp or duration time columns."
-                    )
         self._validate_asof_tolerance(left_kind or right_kind, asof_config, cols["left"], cols["right"])
         return sides["left"], sides["right"]
 
@@ -126,6 +119,11 @@ class BaseMergeEngine(ABC):
         tolerance = asof_config.tolerance
         if tolerance is None or kind is None:
             return
+        if kind == "time":
+            raise TimeValueError(
+                f"As-of time columns '{left_col}' and '{right_col}' are time columns; "
+                f"a tolerance needs numeric, date, timestamp or duration time columns."
+            )
         if kind == "numeric" and isinstance(tolerance, timedelta):
             raise TimeValueError(
                 f"As-of time columns '{left_col}' and '{right_col}' are numeric; pass the tolerance as a number "
@@ -156,8 +154,8 @@ class BaseMergeEngine(ABC):
         Opt-in hook (Option B, epic #518): the equi-join timezone guard only calls
         this when the engine sets ``provides_column_semantics = True``. An engine that
         opts in promises to expose its framework-native ColumnSemantics; the base raises
-        NotImplementedError so a forgotten override fails loudly. As-of engines override
-        this unconditionally, so the as-of path always relies on it.
+        NotImplementedError so a forgotten override fails loudly. Without the override,
+        the as-of checks (including ``coerce_time_columns``) are skipped.
         ``is_ordered`` follows the definition on ``ColumnSemantics``: quantity types only, never text.
         """
         raise NotImplementedError(
@@ -252,7 +250,8 @@ class BaseMergeEngine(ABC):
             if type(self).merge_asof is BaseMergeEngine.merge_asof:
                 return self.merge_asof(left_data, right_data, left_index, right_index, link.asof_config)
             self._check_asof_columns_present(left_data, right_data, link.asof_config)
-            left_data, right_data = self.validate_asof_time_columns(left_data, right_data, link.asof_config)
+            if type(self)._column_semantics is not BaseMergeEngine._column_semantics:
+                left_data, right_data = self.validate_asof_time_columns(left_data, right_data, link.asof_config)
             return self.merge_asof(left_data, right_data, left_index, right_index, link.asof_config)
         else:
             raise ValueError(f"JoinType {jointype} is not yet implemented {self.__class__.__name__}")

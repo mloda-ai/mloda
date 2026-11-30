@@ -140,7 +140,7 @@ class TestPandasColumnKind:
                 lambda: pd.Series(pd.array([0], dtype=pd.ArrowDtype(pa.duration("us")))), "duration", id="arrow_dur"
             ),
             pytest.param(
-                lambda: pd.Series(pd.array([0], dtype=pd.ArrowDtype(pa.time64("us")))), None, id="arrow_time_of_day"
+                lambda: pd.Series(pd.array([0], dtype=pd.ArrowDtype(pa.time64("us")))), "time", id="arrow_time_of_day"
             ),
         ],
     )

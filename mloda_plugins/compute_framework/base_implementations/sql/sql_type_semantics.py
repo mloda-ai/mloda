@@ -63,6 +63,8 @@ def column_semantics_from_arrow(
         kind = "date"
     elif pa.types.is_duration(arrow_type):
         kind = "duration"
+    elif pa.types.is_time(arrow_type):
+        kind = "time"
     elif pa.types.is_integer(arrow_type) or pa.types.is_floating(arrow_type) or pa.types.is_decimal(arrow_type):
         kind = "numeric"
 

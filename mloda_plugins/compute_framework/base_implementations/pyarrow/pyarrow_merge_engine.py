@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from datetime import timedelta
-from typing import Any, cast
+from typing import Any
 
 from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnSemantics
 from mloda.core.abstract_plugins.components.link import AsOfJoinConfig
@@ -211,9 +211,7 @@ class PyArrowMergeEngine(BaseMergeEngine):
 
         tol = asof_config.tolerance
         if tol is not None and not isinstance(tol, timedelta):
-            is_integer = isinstance(tol, int) and not isinstance(tol, bool)
-            is_integer_valued_float = isinstance(tol, float) and tol.is_integer()
-            if not (is_integer or is_integer_valued_float):
+            if not float(tol).is_integer():
                 raise ValueError(
                     f"{self.__class__.__name__} asof requires an integer number tolerance; "
                     "non-integer numbers are not supported."
@@ -257,7 +255,7 @@ class PyArrowMergeEngine(BaseMergeEngine):
         if isinstance(tol, timedelta):
             magnitude = self._timedelta_in_on_unit(tol, left_data[lt].type)
         elif tol is not None:
-            magnitude = int(cast(float, tol))
+            magnitude = int(tol)
         else:
             left_on_i = self._on_as_int64(left_data[lt])
             right_on_i = self._on_as_int64(right_join[rt])
@@ -288,7 +286,7 @@ class PyArrowMergeEngine(BaseMergeEngine):
 
     @staticmethod
     def _on_as_int64(column: pa.ChunkedArray) -> pa.ChunkedArray:
-        if pa.types.is_date32(column.type):
+        if pa.types.is_date32(column.type) or pa.types.is_time32(column.type):
             column = pc.cast(column, pa.int32())
         return pc.cast(column, pa.int64())
 

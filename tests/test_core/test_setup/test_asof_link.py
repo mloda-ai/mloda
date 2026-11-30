@@ -12,6 +12,7 @@ The implementation does not exist yet, so these tests are expected to FAIL
 """
 
 from datetime import timedelta
+from decimal import Decimal
 from typing import Any
 
 import numpy as np
@@ -114,7 +115,11 @@ class TestAsOfJoinConfig:
             AsOfJoinConfig(left_time_column="t", right_time_column="t", tolerance=tolerance)
         assert str(excinfo.value) == "As-of tolerance must be a timedelta or a number, not a bool."
 
-    @pytest.mark.parametrize("tolerance", [float("nan"), float("inf"), float("-inf"), "5", np.bool_(True)], ids=repr)
+    @pytest.mark.parametrize(
+        "tolerance",
+        [float("nan"), float("inf"), float("-inf"), "5", np.bool_(True), np.timedelta64(5, "s"), Decimal("0.5")],
+        ids=repr,
+    )
     def test_non_finite_or_non_number_tolerance_raises(self, tolerance: Any) -> None:
         with pytest.raises(TimeValueError) as excinfo:
             AsOfJoinConfig(left_time_column="t", right_time_column="t", tolerance=tolerance)

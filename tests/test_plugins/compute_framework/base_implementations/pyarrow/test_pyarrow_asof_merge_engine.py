@@ -4,10 +4,11 @@ Tests for PyArrowMergeEngine.merge_asof (point-in-time / as-of join).
 Consumes the shared AsofMergeEngineSuite.
 """
 
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from typing import Any
 
+import numpy as np
 import pytest
 
 from mloda._testing.compute_framework.merge_suite import AsofMergeEngineSuite, make_merge_link
@@ -130,8 +131,25 @@ class TestPyArrowAsofMergeEngine(AsofMergeEngineSuite):
         with pytest.raises(ValueError, match="PyArrowMergeEngine"):
             engine.merge(left, right, make_merge_link(JoinType.ASOF, Index(("k",)), Index(("k",)), cfg))
 
-    def test_tolerance_float_integer_valued_accepted(self) -> None:
-        """An integer-valued float tolerance (5.0) must be accepted and behave like the int."""
+    def test_time32_time_column_joins_without_tolerance(self) -> None:
+        left = pa.table({"k": [1], "t": pa.array([time(0, 0, 10)], pa.time32("s")), "lv": [1]})
+        right = pa.table({"k": [1, 1], "t": pa.array([time(0, 0, 8), time(0, 0, 15)], pa.time32("s")), "rv": [7, 9]})
+        cfg = AsOfJoinConfig(left_time_column="t", right_time_column="t")
+        index = Index(("k",))
+
+        result = PyArrowMergeEngine().merge(left, right, make_merge_link(JoinType.ASOF, index, index, cfg))
+        assert [row["rv"] for row in result.to_pylist()] == [7]
+
+    @pytest.mark.parametrize(
+        "tolerance",
+        [
+            pytest.param(5.0, id="float"),
+            pytest.param(np.int64(5), id="np_int64"),
+            pytest.param(np.float32(5.0), id="np_float32"),
+        ],
+    )
+    def test_tolerance_float_integer_valued_accepted(self, tolerance: Any) -> None:
+        """An integer-valued float or NumPy scalar tolerance must be accepted and behave like the int."""
         left = pa.Table.from_pydict({"k": [1], "t": [10], "lv": [100]})
         right = pa.Table.from_pydict({"k": [1, 1], "t": [8, 15], "rv": ["A", "B"]})
 
@@ -140,7 +158,7 @@ class TestPyArrowAsofMergeEngine(AsofMergeEngineSuite):
             left_time_column="t",
             right_time_column="t",
             direction="backward",
-            tolerance=5.0,
+            tolerance=tolerance,
         )
         result = engine.merge(left, right, make_merge_link(JoinType.ASOF, Index(("k",)), Index(("k",)), cfg))
         rows = result.to_pylist()

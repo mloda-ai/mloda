@@ -76,9 +76,10 @@ at run time.
 Migration: a number tolerance on a date, timestamp or duration column, a `timedelta` on a numeric column,
 a tolerance on a time-of-day column, a date vs timestamp pair on `sqlite` and `duckdb`, and a timestamp vs
 numeric pair on `duckdb` now raise `TimeValueError` (`sqlite` already raised on timestamp vs numeric; only the exception type changed).
-A third-party as-of merge engine must implement `_column_semantics` (with `kind`) and `get_column_names`
-(enables the missing-time-column check), which the check reads. The shipped `AsofMergeEngineSuite` checks kinds,
-tolerance and missing columns.
+A `Decimal` or numpy `timedelta64` tolerance is rejected too. A third-party as-of merge engine that does not
+implement `_column_semantics` skips the as-of checks and `coerce_time_columns`; with it (and its `kind`, where
+time-of-day columns report `time`) and `get_column_names` (enables the missing-time-column check) the checks run.
+The shipped `AsofMergeEngineSuite` checks kinds, tolerance and missing columns.
 
 Other cross-backend caveats:
 

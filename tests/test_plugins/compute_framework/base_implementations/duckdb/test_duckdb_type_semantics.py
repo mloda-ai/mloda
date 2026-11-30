@@ -59,7 +59,8 @@ class TestDuckdbColumnKind:
             ("INTERVAL 1 HOUR", "duration"),
             ("'x'::VARCHAR", None),
             ("TRUE", None),
-            ("TIME '01:02:03'", None),
+            ("TIME '01:02:03'", "time"),
+            ("'01:02:03+00'::TIMETZ", "time"),
         ],
     )
     def test_kind(self, connection: Any, expr: str, kind: str | None) -> None:

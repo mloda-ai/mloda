@@ -16,7 +16,7 @@ class SemanticDimension(Enum):
     TEMPORAL = "temporal"
 
 
-ColumnKind = Literal["numeric", "date", "timestamp", "duration"]
+ColumnKind = Literal["numeric", "date", "timestamp", "duration", "time"]
 
 
 @dataclass(frozen=True)
@@ -27,7 +27,7 @@ class ColumnSemantics:
     quantity type such as a number, a date, a datetime or a duration; bool does not count. Text is
     never ordered, also when every value parses as ISO-8601; such a column can still be
     ``is_temporal``. It does not promise that the engine's as-of join accepts every ordered column.
-    ``kind``: numeric, date, timestamp or duration; None when unknown or not one of these.
+    ``kind``: numeric, date, timestamp, duration or time (time of day); None when unknown or not one of these.
     """
 
     is_ordered: bool

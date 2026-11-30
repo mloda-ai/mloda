@@ -72,8 +72,10 @@ class AsOfJoinConfig:
             raise TimeValueError("As-of tolerance must be a timedelta or a number, not a bool.")
         tolerance = self.tolerance
         if tolerance is not None:
-            if not isinstance(tolerance, timedelta) and not (
-                isinstance(tolerance, numbers.Real) and math.isfinite(tolerance)
+            is_np_timedelta = getattr(getattr(tolerance, "dtype", None), "kind", None) == "m"
+            if is_np_timedelta or (
+                not isinstance(tolerance, timedelta)
+                and not (isinstance(tolerance, numbers.Real) and math.isfinite(tolerance))
             ):
                 raise TimeValueError(f"As-of tolerance must be a timedelta or a finite number, got {tolerance!r}.")
             negative = tolerance < timedelta(0) if isinstance(tolerance, timedelta) else tolerance < 0

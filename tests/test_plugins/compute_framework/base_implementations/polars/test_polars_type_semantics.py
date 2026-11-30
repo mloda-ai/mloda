@@ -103,7 +103,7 @@ class TestPolarsColumnKind:
             pytest.param(lambda: pl.Duration("us"), "duration", id="duration"),
             pytest.param(lambda: pl.String, None, id="text"),
             pytest.param(lambda: pl.Boolean, None, id="bool"),
-            pytest.param(lambda: pl.Time, None, id="time_of_day"),
+            pytest.param(lambda: pl.Time, "time", id="time_of_day"),
         ],
     )
     @pytest.mark.parametrize("lazy", [False, True])

@@ -26,7 +26,7 @@ These raise `TimeValueError`, a `ValueError` subclass exported from `mloda.provi
 - `ComparisonContract` declares the semantics an operation requires: a set of
   `SemanticDimension` values (`ORDERED`, `TEMPORAL`).
 - `ColumnSemantics` is the framework-neutral view of one column: `is_ordered`, `is_temporal`,
-  `is_tz_aware`, `tz`, `kind` (`numeric`, `date`, `timestamp` or `duration`; `None` when unknown, and the as-of checks skip an unknown kind). `tz` is the canonical zone name (`UTC`, `+HH:MM` or an IANA key, so `Etc/UTC` is `UTC` and
+  `is_tz_aware`, `tz`, `kind` (`numeric`, `date`, `timestamp`, `duration` or `time` (time of day); `None` when unknown, and the as-of checks skip an unknown kind). `tz` is the canonical zone name (`UTC`, `+HH:MM` or an IANA key, so `Etc/UTC` is `UTC` and
   `Etc/GMT-2` is `+02:00`); giving it makes the column aware, and `is_tz_aware=True` with `tz=None` means aware in an unknown zone. Each merge and filter engine
   (`BaseMergeEngine` / `BaseFilterEngine` subclass) derives it through the
   `_column_semantics(data, column)` hook from its framework's native schema; sqlite and python_dict
@@ -63,8 +63,8 @@ What each backend can determine from its native schema or, where noted, from its
 by setting `provides_column_semantics = True` and implementing the hook. Engines that leave the flag
 `False` (for example a time-agnostic custom ComputeFramework) skip the guard entirely and are never
 forced to implement it. An engine that opts in but forgets to implement the hook raises a clear
-error rather than silently skipping validation. As-of joins always require `_column_semantics`
-regardless of the flag, as ordered time columns are intrinsic to the operation. All built-in
+error rather than silently skipping validation. As-of joins read `_column_semantics`
+regardless of the flag; an as-of engine without it skips the as-of checks. All built-in
 backends below opt in.
 
 | Backend | ordered / temporal | timezone-awareness | zone (`tz`) |

@@ -35,6 +35,8 @@ def column_semantics(data: Any, column: str) -> ColumnSemantics:
         kind = "duration"
     elif "timestamp" in type_id:
         kind = "timestamp"
+    elif type_id.startswith("time"):
+        kind = "time"
     elif type_id == "date":
         kind = "date"
     elif not is_temporal and is_ordered:

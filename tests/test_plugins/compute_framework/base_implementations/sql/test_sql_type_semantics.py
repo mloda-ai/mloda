@@ -83,7 +83,8 @@ class TestSqlColumnKind:
             pytest.param(lambda: pa.duration("us"), "duration", id="duration"),
             pytest.param(lambda: pa.string(), None, id="text"),
             pytest.param(lambda: pa.bool_(), None, id="bool"),
-            pytest.param(lambda: pa.time64("us"), None, id="time_of_day"),
+            pytest.param(lambda: pa.time64("us"), "time", id="time_of_day"),
+            pytest.param(lambda: pa.time32("s"), "time", id="time32"),
         ],
     )
     def test_kind(self, arrow_type: Any, kind: str | None) -> None:

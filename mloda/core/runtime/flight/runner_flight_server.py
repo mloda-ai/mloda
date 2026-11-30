@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import multiprocessing
 import queue
+import threading
 import time
 
 from typing import Any
@@ -25,8 +26,11 @@ class ParallelRunnerFlightServer:
         self.flight_server_process: Any = None
         self.location: Any = None
         self.queue: Any
+        self._start_lock = threading.Lock()
 
-    def start_flight_server(self, location: Any, location_queue: Any) -> None:
+    @staticmethod
+    def start_flight_server(location: Any, location_queue: Any) -> None:
+        # Static: spawn pickles the target, and a bound method would pickle the lock.
         start_parent_death_watchdog()
         leave_parent_working_directory()
         flight_server = FlightServer(location=location)
@@ -35,17 +39,22 @@ class ParallelRunnerFlightServer:
 
     def start_flight_server_process(self) -> None:
         _require_pyarrow_flight()
-        if not self.flight_server_process:
-            location = create_location()
-            ctx = mp_start_context()
-            location_queue: multiprocessing.Queue[Any] = ctx.Queue()
-            self.flight_server_process = start_daemon_process(ctx, self.start_flight_server, (location, location_queue))
-            self.flight_server_process.start()
-            try:
-                self.location = self.wait_for_flight_server_location(location_queue)
-            except Exception:
-                self.end_flight_server_process()
-                raise
+        if self.location is not None:  # location is set last, so this skips the lock once started
+            return
+        with self._start_lock:
+            if not self.flight_server_process:
+                location = create_location()
+                ctx = mp_start_context()
+                location_queue: multiprocessing.Queue[Any] = ctx.Queue()
+                self.flight_server_process = start_daemon_process(
+                    ctx, self.start_flight_server, (location, location_queue)
+                )
+                self.flight_server_process.start()
+                try:
+                    self.location = self.wait_for_flight_server_location(location_queue)
+                except BaseException:
+                    self.end_flight_server_process()
+                    raise
 
     def wait_for_flight_server_location(self, location_queue: multiprocessing.Queue[Any]) -> Any:
         deadline = time.monotonic() + LOCATION_PUBLISH_TIMEOUT_SECONDS

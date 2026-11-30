@@ -10,6 +10,7 @@ import dataclasses
 import threading
 import time
 from collections import OrderedDict
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from types import MappingProxyType
 from unittest.mock import patch
@@ -23,6 +24,8 @@ from mloda.core.abstract_plugins.function_extender import Extender, ExtenderHook
 from mloda.core.api.plan_lock import _lock_text, plan_structure_hash
 from mloda.core.core.step.join_step import JoinStep
 from mloda.core.core.step.transform_frame_work_step import TransformFrameworkStep
+from mloda.core.runtime import mp_context
+from mloda.core.runtime.flight.runner_flight_server import ParallelRunnerFlightServer
 from mloda.core.runtime.run import ExecutionOrchestrator
 from mloda.core.runtime.worker_manager import WorkerManager
 from mloda.user import mloda, mlodaAPI, Feature, JoinSpec, Link, ParallelizationMode, PluginCollector
@@ -579,6 +582,53 @@ class TestConcurrentRunsOnOneSession:
             assert [f["PrepareRunJoinedFeature"].tolist() for f in result] == [[f"v{i}_c{i}", f"w{i}_"]]
 
         self._assert_unchanged(session, snapshot)
+
+    @pytest.fixture
+    def fresh_server(self, monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[ParallelRunnerFlightServer, list[Any]]]:
+        """An unstarted flight server and every child process it spawns; all reaped on teardown."""
+        started: list[Any] = []
+        real_start = mp_context.start_daemon_process
+
+        def spy(*args: Any, **kwargs: Any) -> Any:
+            process = real_start(*args, **kwargs)
+            started.append(process)
+            return process
+
+        monkeypatch.setattr("mloda.core.runtime.flight.runner_flight_server.start_daemon_process", spy)
+        server = ParallelRunnerFlightServer()
+        yield server, started
+        server.end_flight_server_process()
+        for process in started:
+            if process.is_alive():
+                process.terminate()
+            process.join(timeout=5)
+
+    # Three threads share one fresh flight server; the cold starts (Manager, forkserver, server) overlap.
+    @pytest.mark.timeout(60)
+    def test_concurrent_multiprocessing_runs_start_one_flight_server(
+        self, fresh_server: tuple[ParallelRunnerFlightServer, list[Any]]
+    ) -> None:
+        server, started = fresh_server
+        modes = {ParallelizationMode.MULTIPROCESSING}
+        # One session per thread: concurrent runs of one session share Flight table keys.
+        sessions = [self._prepare("transform_join", modes) for _ in range(3)]
+        snapshots = [self._snapshot(s) for s in sessions]
+        threads = 3
+        barrier = threading.Barrier(threads, timeout=30)
+
+        def run(i: int) -> Any:
+            barrier.wait()
+            return sessions[i].run(api_data=self._data(i), parallelization_modes=modes, flight_server=server)
+
+        with ThreadPoolExecutor(max_workers=threads) as pool:
+            futures = [pool.submit(run, i) for i in range(threads)]
+            results = [f.result(timeout=55) for f in futures]
+
+        for i, result in enumerate(results):
+            assert [f["PrepareRunJoinedFeature"].tolist() for f in result] == [[f"v{i}_c{i}", f"w{i}_"]]
+        for session, snapshot in zip(sessions, snapshots):
+            self._assert_unchanged(session, snapshot)
+        assert len(started) == 1
 
     @pytest.mark.parametrize("call_site", ["run", "stream_run", "run_all", "stream_all"])
     def test_multiprocessing_without_flight_server_is_refused_naming_it(self, call_site: str) -> None:

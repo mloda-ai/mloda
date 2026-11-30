@@ -7,11 +7,13 @@ This test file defines the requirements for the ExecutionOrchestrator class.
 from __future__ import annotations
 
 import logging
+import queue
 import os
 import threading
 import time
 import uuid as uuid_mod
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import Mock, patch, MagicMock
@@ -28,6 +30,7 @@ from mloda.core.prepare.execution_plan import ExecutionPlan
 
 from mloda.core.runtime.run import ExecutionOrchestrator, planned_worker_count, planned_worker_modules
 from mloda.core.runtime.worker_manager import WorkerManager
+from mloda.core.runtime.flight.runner_flight_server import ParallelRunnerFlightServer
 from mloda.core.runtime.worker.thread_worker import thread_worker
 from tests.test_core.test_prepare.test_multi_link_group_resolution import SidePathPandasP, _side_path_prepare
 import mloda.core.core.cfw_manager as cfw_manager_module
@@ -675,6 +678,75 @@ class TestEnterPrestartsStandbyWorkers:
         count.assert_called_once_with(orchestrator.execution_planner, modes)
         mods.assert_called_once_with(orchestrator.execution_planner, modes, feature_groups=warms_feature_groups)
         worker_manager.prestart_workers.assert_called_once_with(3, standby_worker, (("m",),))
+
+    @pytest.mark.parametrize("staggered", [False, True], ids=["together", "staggered"])
+    def test_concurrent_enters_on_one_unstarted_flight_server_start_it_once(
+        self, monkeypatch: pytest.MonkeyPatch, staggered: bool
+    ) -> None:
+        published_location = "grpc://127.0.0.1:39125"
+        created: list[Any] = []
+        start_began = threading.Event()
+        entering = threading.Semaphore(0)
+
+        class BoundFlightServer:
+            def __init__(self, location: str) -> None:
+                self.location = published_location
+
+            def serve(self) -> None:
+                return None
+
+        class InlineProcess:
+            def __init__(self, target: Any, args: tuple[Any, ...], **kwargs: Any) -> None:
+                self.target = target
+                self.args = args
+                created.append(self)
+
+            def start(self) -> None:
+                start_began.set()
+                for _ in range(threads - 1 if staggered else 0):
+                    assert entering.acquire(timeout=5)
+                time.sleep(0.2)
+                self.target(*self.args)
+
+            def is_alive(self) -> bool:
+                return False
+
+        class FakeCtx:
+            Process = InlineProcess
+            Queue: Any = staticmethod(queue.Queue)
+
+        module = "mloda.core.runtime.flight.runner_flight_server"
+        monkeypatch.setattr(f"{module}.create_location", lambda: "grpc://127.0.0.1:0")
+        monkeypatch.setattr(f"{module}.FlightServer", BoundFlightServer)
+        monkeypatch.setattr(f"{module}.mp_start_context", lambda: FakeCtx())
+
+        server = ParallelRunnerFlightServer()
+        threads = 4
+        orchestrators = [self._entering(Mock()) for _ in range(threads)]
+        for orchestrator in orchestrators:
+            orchestrator.flight_server = server
+        barrier = threading.Barrier(threads, timeout=5)
+        modes = {ParallelizationMode.MULTIPROCESSING}
+
+        def enter(index: int, orchestrator: ExecutionOrchestrator) -> None:
+            if not staggered:
+                barrier.wait()
+            elif index:
+                assert start_began.wait(timeout=5)
+                entering.release()
+            orchestrator.__enter__(modes)
+
+        with (
+            patch("mloda.core.runtime.run.planned_worker_count", return_value=1),
+            patch("mloda.core.runtime.run.shared_manager"),
+            ThreadPoolExecutor(max_workers=threads) as pool,
+        ):
+            futures = [pool.submit(enter, i, o) for i, o in enumerate(orchestrators)]
+            errors = [f.exception(timeout=30) for f in futures]
+
+        assert errors == [None] * threads
+        assert [o.location for o in orchestrators] == [published_location] * threads
+        assert len(created) == 1
 
     def test_prestart_happens_before_the_manager_starts(self) -> None:
         worker_manager = Mock()

@@ -97,9 +97,9 @@ def _bind_value(v: Any) -> Any:
     return datetime.datetime.isoformat(v) if isinstance(v, datetime.datetime) else v
 
 
-def _sub_microsecond_error(column: str) -> ValueError:
+def _sub_microsecond_error(subject: str) -> ValueError:
     return ValueError(
-        f"Column {column!r} has timestamps with sub-microsecond digits; "
+        f"{subject} has timestamps with sub-microsecond digits; "
         "SQLite stores microseconds, round them to microseconds first."
     )
 
@@ -112,7 +112,7 @@ def _assert_arrow_microsecond_precision(arrow_table: pa.Table) -> None:
             continue
         truncated = pc.cast(pc.cast(col, pa.timestamp("us", col.type.tz), safe=False), col.type)
         if pc.any(pc.not_equal(truncated, col)).as_py():
-            raise _sub_microsecond_error(column)
+            raise _sub_microsecond_error(f"Column {column!r}")
 
 
 def _duration_error(column: str) -> TimeValueError:
@@ -133,7 +133,7 @@ def _assert_dict_microsecond_precision(data: dict[str, list[Any]]) -> None:
     """Reject datetime values with a non-zero nanosecond attribute (pd.Timestamp)."""
     for column, values in data.items():
         if any(isinstance(v, datetime.datetime) and getattr(v, "nanosecond", 0) and not is_gap(v) for v in values):
-            raise _sub_microsecond_error(column)
+            raise _sub_microsecond_error(f"Column {column!r}")
 
 
 def _assert_dict_no_durations(data: dict[str, list[Any]]) -> None:
@@ -153,21 +153,30 @@ def _assert_params_no_durations(params: tuple[Any, ...]) -> None:
             )
 
 
-def _datetime64_cells_as_datetimes(column: str, values: list[Any]) -> list[Any]:
-    """Convert NumPy datetime64 cells to datetimes; reject sub-microsecond or out-of-range cells."""
-    result: list[Any] = []
-    for value in values:
-        if not _is_datetime64(value) or is_gap(value):
-            result.append(value)
-            continue
+def _is_numpy_scalar(value: Any) -> bool:
+    """True for NumPy scalars (np.generic subclasses), not arrays."""
+    return any(c.__name__ == "generic" and c.__module__ == "numpy" for c in type(value).__mro__)
+
+
+def _numpy_scalar_as_python(value: Any, subject: str) -> Any:
+    """Convert a NumPy scalar to its Python value; reject sub-microsecond or out-of-range datetime64."""
+    if not _is_numpy_scalar(value) or is_gap(value):
+        return value
+    if _is_datetime64(value):
         year = int(value.astype("datetime64[Y]").astype("int64")) + 1970
         if not 1 <= year <= 9999:
-            raise ValueError(f"Column {column!r} has a datetime64 value outside the supported datetime range")
+            raise ValueError(f"{subject} has a datetime64 value outside the supported datetime range")
         us = value.astype("datetime64[us]")
         if us.astype(value.dtype) != value:
-            raise _sub_microsecond_error(column)
-        result.append(us.item())
-    return result
+            raise _sub_microsecond_error(subject)
+        return us.item()
+    if _is_timedelta64(value):
+        return value
+    return value.item()
+
+
+def _numpy_cells_as_python(column: str, values: list[Any]) -> list[Any]:
+    return [_numpy_scalar_as_python(v, f"Column {column!r}") for v in values]
 
 
 def _assert_nulls_supported(order_by: Sequence[str | OrderBy]) -> None:
@@ -492,6 +501,7 @@ class SqliteRelation(SqlBaseRelation):
     def filter(self, condition: str, params: tuple[Any, ...] = ()) -> "SqliteRelation":
         """Apply a filter condition using PEP 249 parameterized queries."""
         _assert_params_no_durations(params)
+        params = tuple(_bind_value(_numpy_scalar_as_python(v, f"Filter parameter {i}")) for i, v in enumerate(params))
         new_name = _next_table_name()
         types = self._types_for_current_columns()
         sql = (
@@ -911,7 +921,7 @@ class SqliteRelation(SqlBaseRelation):
         ensure_distinct_identifiers(cols, "from_dict")
         _assert_dict_microsecond_precision(data)
         _assert_dict_no_durations(data)
-        data = {c: _datetime64_cells_as_datetimes(c, data[c]) for c in cols}
+        data = {c: _numpy_cells_as_python(c, data[c]) for c in cols}
 
         types = [_infer_arrow_type_from_values(data[column], column) for column in cols]
         sqlite_types = {column: _infer_sqlite_type_from_values(data[column]) for column in cols}

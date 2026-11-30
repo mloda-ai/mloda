@@ -29,6 +29,7 @@ from mloda_plugins.compute_framework.base_implementations.sqlite.sqlite_relation
     _PROBE_ROWS,
     SqliteRelation,
     _infer_arrow_type_from_values,
+    _is_numpy_scalar,
     _infer_sqlite_type_from_values,
     _sqlite_affinity_to_arrow_type,
 )
@@ -609,6 +610,75 @@ class TestSqliteRelation(SqlRelationWindowSuite):
         assert arrow.schema.field("payload").type == expected_type
         assert arrow.column("payload").to_pylist() == [b"abc", b"\xff\x00"]
 
+    @pytest.mark.parametrize(
+        ("cells", "arrow_type", "sqlite_type", "expected"),
+        [
+            ([np.int64(1), None, np.int64(3)], pa.int64(), "integer", [1, None, 3]),
+            ([np.int32(1), np.int32(2), None], pa.int64(), "integer", [1, 2, None]),
+            ([np.bool_(True), None, np.bool_(False)], pa.bool_(), "integer", [True, None, False]),
+            ([np.float32(1.5), None, np.float32(2.5)], pa.float64(), "real", [1.5, None, 2.5]),
+        ],
+        ids=["int64", "int32", "bool", "float32"],
+    )
+    def test_from_dict_numpy_scalar_cells_store_as_python_values(
+        self,
+        connection: sqlite3.Connection,
+        cells: list[Any],
+        arrow_type: pa.DataType,
+        sqlite_type: str,
+        expected: list[Any],
+    ) -> None:
+        rel = SqliteRelation.from_dict(connection, {"x": cells})
+        stored = [row[0] for row in connection.execute(f"SELECT typeof(x) FROM {rel.table_name}").fetchall()]
+        assert rel.types == [arrow_type]
+        assert {t for t in stored if t != "null"} == {sqlite_type}
+        assert rel.to_arrow_table().to_pylist() == [{"x": value} for value in expected]
+
+    @pytest.mark.parametrize(
+        ("column", "operator", "param", "expected_ids"),
+        [
+            ("n", "=", np.int64(2), [2]),
+            ("n", "=", np.int32(2), [2]),
+            ("flag", "=", np.bool_(True), [1]),
+            ("f", "=", np.float32(1.5), [3]),
+            ("ts", "=", np.datetime64("2024-01-02"), [2]),
+            ("ts", "=", np.datetime64("2024-01-02T00:00:00"), [2]),
+            ("ts", "<", np.datetime64("NaT"), []),
+        ],
+        ids=["int64", "int32", "bool", "float32", "datetime64_day", "datetime64_second", "nat"],
+    )
+    def test_filter_binds_numpy_scalar_params(
+        self, connection: sqlite3.Connection, column: str, operator: str, param: Any, expected_ids: list[int]
+    ) -> None:
+        rel = SqliteRelation.from_dict(
+            connection,
+            {
+                "id": [1, 2, 3],
+                "n": [0, 2, 5],
+                "flag": [True, False, False],
+                "f": [0.5, 2.5, 1.5],
+                "ts": [datetime.datetime(2024, 1, 1), datetime.datetime(2024, 1, 2), datetime.datetime(2024, 1, 3)],
+            },
+        )
+        result = rel.filter(f'"{column}" {operator} ?', (param,))
+        assert [row["id"] for row in result.to_arrow_table().to_pylist()] == expected_ids
+
+    @pytest.mark.parametrize(
+        ("value", "expected"),
+        [
+            (np.int64(1), True),
+            (np.bool_(True), True),
+            (np.datetime64("2024-01-01"), True),
+            (np.array(1), False),
+            (np.array([1, 2]), False),
+            (1, False),
+            (None, False),
+        ],
+        ids=["int64", "bool", "datetime64", "zero_dim_array", "array", "python_int", "none"],
+    )
+    def test_is_numpy_scalar(self, value: Any, expected: bool) -> None:
+        assert _is_numpy_scalar(value) is expected
+
     def test_raw_sql_all_null_expression_type_is_order_independent(self, connection: sqlite3.Connection) -> None:
         rel = SqliteRelation.from_arrow(connection, pa.table({"id": pa.array([1, 2], type=pa.int32())}))
 
@@ -1149,6 +1219,28 @@ class TestSqliteDatetimeAdapter:
         assert "duration" in str(error.value)
         assert f"Filter parameter {position}" in str(error.value)
         assert connection.execute(query).fetchall() == before
+
+    @pytest.mark.parametrize(
+        ("param", "fragment"),
+        [
+            (np.datetime64("2024-01-01T00:00:00.000000001"), "sub-microsecond"),
+            (np.datetime64("10000-01-01T00:00:00", "us"), "outside the supported datetime range"),
+            (np.datetime64(300000, "Y"), "outside the supported datetime range"),
+        ],
+        ids=["sub_microsecond", "out_of_range", "coarse_out_of_range"],
+    )
+    def test_filter_invalid_datetime64_param_raises_naming_param_and_leaves_no_table(
+        self, connection: sqlite3.Connection, param: np.datetime64, fragment: str
+    ) -> None:
+        rel = SqliteRelation.from_dict(connection, {"id": [1, 2], "ts": [datetime.datetime(2024, 1, 1), None]})
+        tables_before = connection.execute("SELECT name FROM sqlite_temp_master WHERE type = 'table'").fetchall()
+        with pytest.raises(ValueError) as error:
+            rel.filter('"id" = ? AND "ts" < ?', (1, param))
+        assert "Filter parameter 1" in str(error.value)
+        assert fragment in str(error.value)
+        assert (
+            connection.execute("SELECT name FROM sqlite_temp_master WHERE type = 'table'").fetchall() == tables_before
+        )
 
     def test_all_null_ns_column_builds_without_raising(self, connection: sqlite3.Connection) -> None:
         rel = SqliteRelation.from_arrow(connection, pa.table({"ts": pa.array([None, None], pa.timestamp("ns"))}))

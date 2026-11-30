@@ -1430,6 +1430,14 @@ def _chain_no_property_mapping(m: str) -> dict[str, type[Any]]:
     return {"ChainNoMapping": ChainNoMapping}
 
 
+def _chain_feature_group_matcher_first(m: str) -> dict[str, type[Any]]:
+    class ChainFeatureGroupFirst(FeatureGroup, FeatureChainParserMixin):
+        __module__ = m
+        PROPERTY_MAPPING = {DefaultOptionKeys.in_features: PropertySpec("src", context=True)}
+
+    return {"ChainFeatureGroupFirst": ChainFeatureGroupFirst}
+
+
 _CLAIMER_CASES: list[Any] = [
     pytest.param(_sqlite_bare, ["BareSqlite"], id="sqlite-bare-produce-rows"),
     pytest.param(_sqlite_own_key, [], id="sqlite-own-credential-key"),
@@ -1455,6 +1463,7 @@ _CLAIMER_CASES: list[Any] = [
     pytest.param(_chain_child_of_own_matcher, [], id="chain-child-of-own-matcher"),
     pytest.param(_chain_allow_universal, ["ChainAllowUniversal"], id="chain-allow-universal"),
     pytest.param(_chain_no_property_mapping, [], id="chain-no-property-mapping"),
+    pytest.param(_chain_feature_group_matcher_first, [], id="chain-feature-group-matcher-first"),
 ]
 
 

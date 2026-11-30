@@ -83,4 +83,4 @@ modules a full run imports.
 
 A module-level `FeatureChainParserMixin` group whose configuration path needs no option besides `in_features` matches
 any feature name: set `NAME_ONLY_MATCH = True`, require an option of its own, override `match_feature_group_criteria`
-to narrow it, or define it inside the test. The same check covers it.
+to narrow it, or define it inside the test. The same check covers it; `ALLOW_UNIVERSAL_MATCHER` does not exempt it.

@@ -204,23 +204,22 @@ def loaded_test_modules(modules: Mapping[str, object]) -> list[types.ModuleType]
     return [m for m in found if Path(str(m.__file__)).resolve().is_relative_to(TESTS_DIR)]
 
 
-def _ships_module(module_name: str) -> bool:
-    return module_name.split(".")[0] in SHIPPED_ROOTS
-
-
 def _ships(cls: type[Any]) -> bool:
-    return _ships_module(cls.__module__)
+    return cls.__module__.split(".")[0] in SHIPPED_ROOTS
+
+
+_MIXIN_MATCHER = inspect.unwrap(FeatureChainParserMixin.match_feature_group_criteria.__func__)  # type: ignore[attr-defined]
 
 
 def _claims_any_configuration_name(cls: type[Any]) -> bool:
-    """A chain group with a shipped matcher whose configuration path needs no option besides in_features."""
+    """A chain group on the mixin's matcher whose configuration path needs no option besides in_features."""
     if not (is_nominal_subclass(cls, FeatureGroup) and is_nominal_subclass(cls, FeatureChainParserMixin)):
         return False
     if cls.NAME_ONLY_MATCH:
         return False
     matcher = cls.match_feature_group_criteria
     resolved = inspect.unwrap(getattr(matcher, "__func__", matcher))
-    if not _ships_module(getattr(resolved, "__module__", None) or ""):
+    if resolved is not _MIXIN_MATCHER:
         return False
     mapping = getattr(cls, "PROPERTY_MAPPING", None)
     if not isinstance(mapping, Mapping):

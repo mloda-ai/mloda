@@ -17,6 +17,7 @@ from mloda_plugins.compute_framework.base_implementations.sql.sql_utils import (
     fold_identifier,
 )
 from mloda_plugins.compute_framework.base_implementations.sqlite.sqlite_filter_engine import SqliteFilterEngine
+from mloda_plugins.compute_framework.base_implementations.sqlite.sqlite_instant import is_function_registered
 from mloda_plugins.compute_framework.base_implementations.sqlite.sqlite_mask_engine import SqliteMaskEngine
 from mloda_plugins.compute_framework.base_implementations.sqlite.sqlite_merge_engine import SqliteMergeEngine
 from mloda_plugins.compute_framework.base_implementations.sqlite.sqlite_relation import SqliteRelation
@@ -24,6 +25,7 @@ from mloda_plugins.compute_framework.base_implementations.sqlite.sqlite_relation
 logger = logging.getLogger(__name__)
 
 _SQLITE_MISSING_COLUMN_PREFIX = "no such column"
+_REGEXP_MARKER = "_mloda_regexp"
 
 
 def _regexp(pattern: str, string: str | None) -> bool:
@@ -48,7 +50,10 @@ class SqliteFramework(ComputeFramework):
             if self.framework_connection_object is not framework_connection_object:
                 raise ValueError("A different connection is already set. Cannot replace an existing connection.")
             return  # same connection passed again — safe no-op
-        framework_connection_object.create_function("REGEXP", 2, _regexp, deterministic=True)
+        # Re-registering fails mid-fetch; the private marker tells mloda's REGEXP from a foreign one.
+        if not is_function_registered(framework_connection_object, _REGEXP_MARKER):
+            framework_connection_object.create_function("REGEXP", 2, _regexp, deterministic=True)
+            framework_connection_object.create_function(_REGEXP_MARKER, 2, _regexp, deterministic=True)
         # Quoted unknown columns raise instead of reading as string literals; Connection.setconfig needs 3.12+.
         if sys.version_info >= (3, 12) and hasattr(sqlite3, "SQLITE_DBCONFIG_DQS_DML"):
             framework_connection_object.setconfig(sqlite3.SQLITE_DBCONFIG_DQS_DML, False)

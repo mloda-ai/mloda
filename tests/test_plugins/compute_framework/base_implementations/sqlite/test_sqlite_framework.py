@@ -120,6 +120,46 @@ class TestSqliteFrameworkBasics:
         fw.set_framework_connection_object(connection)  # should not raise
         assert fw.framework_connection_object is connection
 
+    def test_second_framework_on_connection_with_active_cursor_does_not_reregister(self) -> None:
+        conn = sqlite3.connect(":memory:")
+        first = SqliteFramework(mode=ParallelizationMode.SYNC, children_if_root=frozenset())
+        first.set_framework_connection_object(conn)
+        cursor = conn.execute("VALUES (1), (2), (3)")
+        cursor.fetchone()
+
+        second = SqliteFramework(mode=ParallelizationMode.SYNC, children_if_root=frozenset())
+        second.set_framework_connection_object(conn)  # must not raise
+
+        assert conn.execute("SELECT 'abc' REGEXP 'b'").fetchone() == (1,)
+        assert conn.execute("SELECT NULL REGEXP 'a'").fetchone() == (0,)
+        assert cursor.fetchall() == [(2,), (3,)]
+        conn.close()
+
+    def test_old_sqlite_bind_never_queries_function_list(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(sqlite3, "sqlite_version_info", (3, 29, 0))
+        monkeypatch.setattr(sqlite3, "sqlite_version", "3.29.0")
+        conn = sqlite3.connect(":memory:")
+        statements: list[str] = []
+        conn.set_trace_callback(statements.append)
+
+        fw = SqliteFramework(mode=ParallelizationMode.SYNC, children_if_root=frozenset())
+        fw.set_framework_connection_object(conn)
+
+        assert conn.execute("SELECT 'abc' REGEXP 'b'").fetchone() == (1,)
+        assert not any("pragma_function_list" in s for s in statements)
+        conn.close()
+
+    def test_first_bind_replaces_foreign_regexp(self) -> None:
+        conn = sqlite3.connect(":memory:")
+        conn.create_function("REGEXP", 2, lambda pattern, value: 42)
+
+        fw = SqliteFramework(mode=ParallelizationMode.SYNC, children_if_root=frozenset())
+        fw.set_framework_connection_object(conn)
+
+        assert conn.execute("SELECT 'abc' REGEXP 'b'").fetchone() == (1,)
+        assert conn.execute("SELECT NULL REGEXP 'a'").fetchone() == (0,)
+        conn.close()
+
     def test_set_column_names(self, connection: sqlite3.Connection) -> None:
         fw = SqliteFramework(mode=ParallelizationMode.SYNC, children_if_root=frozenset())
         arrow = pa.Table.from_pydict({"column1": [1, 2, 3], "column2": [4, 5, 6]})

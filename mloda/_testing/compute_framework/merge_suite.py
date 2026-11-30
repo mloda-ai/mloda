@@ -764,6 +764,24 @@ class AsofMergeEngineSuite(ComputeFrameworkSuite, suite_base=True):
             )
         assert str(excinfo.value) == expected
 
+    def test_number_tolerance_on_date_raises(self, adapter: FrameworkAdapter, merge_engine: Any) -> None:
+        """A number tolerance on date columns raises the same TimeValueError text."""
+        left, right = self._typed_pair(DataType.DATE, [date(2025, 6, 1)], DataType.DATE, [date(2025, 5, 30)])
+        cfg = AsOfJoinConfig(left_time_column="lt", right_time_column="rt", tolerance=5)
+
+        with pytest.raises(TimeValueError) as excinfo:
+            self._asof(
+                merge_engine,
+                self.frame(adapter, "tol_date_left", left),
+                self.frame(adapter, "tol_date_right", right),
+                Index(("k",)),
+                Index(("k",)),
+                cfg,
+            )
+        assert str(excinfo.value) == (
+            "As-of time columns 'lt' and 'rt' are date columns; pass the tolerance as a timedelta, not a number."
+        )
+
     @staticmethod
     def _kind_values(kind: str) -> tuple[DataType, list[Any]]:
         if kind == "date":

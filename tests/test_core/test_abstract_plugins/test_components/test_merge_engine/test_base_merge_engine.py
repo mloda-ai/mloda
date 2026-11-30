@@ -215,6 +215,19 @@ class TestBaseMergeEngine:
         # Sanity: JoinType.ASOF must exist for the dispatch tests below.
         assert JoinType.ASOF.value == "asof"
 
+    @pytest.mark.parametrize("tolerance", [None, 5, timedelta(seconds=5)])
+    def test_merge_asof_default_raises_value_error_via_merge(self, tolerance: Any) -> None:
+        """merge() on an engine without merge_asof or _column_semantics raises the 'not yet implemented' ValueError."""
+
+        class BareMergeEngine(BaseMergeEngine):
+            pass
+
+        idx = Index(("k",))
+        cfg = AsOfJoinConfig(left_time_column="t", right_time_column="t", tolerance=tolerance)
+
+        with pytest.raises(ValueError, match="asof is not yet implemented"):
+            BareMergeEngine().merge(None, None, make_merge_link(JoinType.ASOF, idx, idx, cfg))
+
     def test_merge_asof_link_without_config_raises_value_error(self) -> None:
         """An ASOF-jointype Link whose asof_config is None must raise ValueError mentioning 'asof_config'."""
         from mloda.user import JoinType
@@ -497,6 +510,33 @@ class TestAsofGate:
     @pytest.mark.parametrize("tolerance", [None, 0, 5, 2.5, timedelta(seconds=5)])
     def test_both_unknown_kinds_skip_the_tolerance_check(self, tolerance: Any) -> None:
         assert _run(_GateEngine(), None, None, tolerance) is _SENTINEL
+
+    @pytest.mark.parametrize("tolerance", [timedelta(seconds=5), 5])
+    @pytest.mark.parametrize("bad_side", ["left", "right", "both"])
+    def test_temporal_side_without_kind_raises_with_tolerance(self, bad_side: str, tolerance: Any) -> None:
+        engine = _GateEngine()
+        idx = Index(("k",))
+        cfg = AsOfJoinConfig(left_time_column="lt", right_time_column="rt", tolerance=tolerance)
+        temporal_unknown = ColumnSemantics(is_ordered=True, is_temporal=True, kind=None)
+        left = {"lt": temporal_unknown if bad_side != "right" else _sem("timestamp")}
+        right = {"rt": temporal_unknown if bad_side != "left" else _sem("timestamp")}
+        column = "rt" if bad_side == "right" else "lt"
+        with pytest.raises(TimeValueError) as excinfo:
+            engine.merge(left, right, make_merge_link(JoinType.ASOF, idx, idx, cfg))
+        assert str(excinfo.value) == (
+            f"As-of time column '{column}' is temporal but not a date, timestamp or duration column; "
+            f"a tolerance needs numeric, date, timestamp or duration time columns."
+        )
+        assert engine.reached == []
+
+    @pytest.mark.parametrize("bad_side", ["left", "right"])
+    def test_temporal_side_without_kind_passes_without_tolerance(self, bad_side: str) -> None:
+        temporal_unknown = ColumnSemantics(is_ordered=True, is_temporal=True, kind=None)
+        left = {"lt": temporal_unknown if bad_side == "left" else _sem("timestamp")}
+        right = {"rt": temporal_unknown if bad_side == "right" else _sem("timestamp")}
+        idx = Index(("k",))
+        cfg = AsOfJoinConfig(left_time_column="lt", right_time_column="rt")
+        assert _GateEngine().merge(left, right, make_merge_link(JoinType.ASOF, idx, idx, cfg)) is _SENTINEL
 
     def test_unordered_column_raises_time_value_error(self) -> None:
         engine = _GateEngine()

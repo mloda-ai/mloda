@@ -96,10 +96,9 @@ class TestPyArrowAsofMergeEngine(AsofMergeEngineSuite):
         lefts = [t0 + timedelta(seconds=1), t0 + timedelta(seconds=2)]
         assert self._timedelta_join(pa.timestamp("s"), t0, lefts, timedelta(milliseconds=1500)) == [7, None]
 
-    @pytest.mark.parametrize("type_name", ["date64"])
-    def test_timedelta_tolerance_is_converted_on_dates(self, type_name: str) -> None:
+    def test_timedelta_tolerance_is_converted_on_dates(self) -> None:
         lefts = [date(2025, 6, 10), date(2025, 9, 8)]
-        assert self._timedelta_join(getattr(pa, type_name)(), date(2025, 6, 8), lefts, timedelta(days=5)) == [7, None]
+        assert self._timedelta_join(pa.date64(), date(2025, 6, 8), lefts, timedelta(days=5)) == [7, None]
 
     def test_timedelta_tolerance_is_floored_to_whole_days_on_dates(self) -> None:
         """2.5 days on a date column is 2 days: a gap of 2 days matches, a gap of 3 days does not."""

@@ -215,8 +215,8 @@ class PyArrowMergeEngine(BaseMergeEngine):
             is_integer_valued_float = isinstance(tol, float) and tol.is_integer()
             if not (is_integer or is_integer_valued_float):
                 raise ValueError(
-                    f"{self.__class__.__name__} asof requires an integer tolerance; "
-                    "timedelta, boolean and non-integer tolerances are not supported."
+                    f"{self.__class__.__name__} asof requires an integer number tolerance; "
+                    "non-integer numbers are not supported."
                 )
 
         by_left = list(left_index.index)

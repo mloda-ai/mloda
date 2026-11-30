@@ -14,6 +14,7 @@ The implementation does not exist yet, so these tests are expected to FAIL
 from datetime import timedelta
 from typing import Any
 
+import numpy as np
 import pytest
 
 from mloda.core.abstract_plugins.components.contract.comparison_contract import TimeValueError
@@ -112,6 +113,16 @@ class TestAsOfJoinConfig:
         with pytest.raises(TimeValueError) as excinfo:
             AsOfJoinConfig(left_time_column="t", right_time_column="t", tolerance=tolerance)
         assert str(excinfo.value) == "As-of tolerance must be a timedelta or a number, not a bool."
+
+    @pytest.mark.parametrize("tolerance", [float("nan"), float("inf"), float("-inf"), "5", np.bool_(True)], ids=repr)
+    def test_non_finite_or_non_number_tolerance_raises(self, tolerance: Any) -> None:
+        with pytest.raises(TimeValueError) as excinfo:
+            AsOfJoinConfig(left_time_column="t", right_time_column="t", tolerance=tolerance)
+        assert str(excinfo.value) == f"As-of tolerance must be a timedelta or a finite number, got {tolerance!r}."
+
+    @pytest.mark.parametrize("tolerance", [np.int64(5), np.float64(2.5)], ids=repr)
+    def test_numpy_number_tolerance_accepted(self, tolerance: Any) -> None:
+        assert AsOfJoinConfig(left_time_column="t", right_time_column="t", tolerance=tolerance).tolerance == tolerance
 
     @pytest.mark.parametrize("tolerance", [-1, -0.5, timedelta(seconds=-1)])
     def test_negative_tolerance_raises(self, tolerance: Any) -> None:

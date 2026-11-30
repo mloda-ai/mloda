@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import math
+import numbers
 from copy import deepcopy
 from dataclasses import FrozenInstanceError, dataclass
 from datetime import timedelta
@@ -70,6 +72,10 @@ class AsOfJoinConfig:
             raise TimeValueError("As-of tolerance must be a timedelta or a number, not a bool.")
         tolerance = self.tolerance
         if tolerance is not None:
+            if not isinstance(tolerance, timedelta) and not (
+                isinstance(tolerance, numbers.Real) and math.isfinite(tolerance)
+            ):
+                raise TimeValueError(f"As-of tolerance must be a timedelta or a finite number, got {tolerance!r}.")
             negative = tolerance < timedelta(0) if isinstance(tolerance, timedelta) else tolerance < 0
             if negative:
                 raise TimeValueError(f"As-of tolerance must not be negative, got {tolerance!r}.")

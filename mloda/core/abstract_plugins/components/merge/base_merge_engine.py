@@ -111,6 +111,13 @@ class BaseMergeEngine(ABC):
         ComparisonContract(required=frozenset()).require_compatible(
             sems["left"], sems["right"], cols["left"], cols["right"]
         )
+        if asof_config.tolerance is not None:
+            for side in ("left", "right"):
+                if sems[side].is_temporal and sems[side].kind is None:
+                    raise TimeValueError(
+                        f"As-of time column '{cols[side]}' is temporal but not a date, timestamp or duration "
+                        f"column; a tolerance needs numeric, date, timestamp or duration time columns."
+                    )
         self._validate_asof_tolerance(left_kind or right_kind, asof_config, cols["left"], cols["right"])
         return sides["left"], sides["right"]
 
@@ -242,6 +249,8 @@ class BaseMergeEngine(ABC):
         elif jointype == JoinType.ASOF:
             if link.asof_config is None:
                 raise ValueError("ASOF join requires a Link carrying an asof_config.")
+            if type(self).merge_asof is BaseMergeEngine.merge_asof:
+                return self.merge_asof(left_data, right_data, left_index, right_index, link.asof_config)
             self._check_asof_columns_present(left_data, right_data, link.asof_config)
             left_data, right_data = self.validate_asof_time_columns(left_data, right_data, link.asof_config)
             return self.merge_asof(left_data, right_data, left_index, right_index, link.asof_config)

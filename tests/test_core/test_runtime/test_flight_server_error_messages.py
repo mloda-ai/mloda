@@ -2,6 +2,8 @@
 
 import multiprocessing
 import os
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any, cast
 from unittest.mock import Mock
 
@@ -9,6 +11,29 @@ import pytest
 
 from mloda.core.runtime import mp_context
 from mloda.core.runtime.flight.runner_flight_server import ParallelRunnerFlightServer
+
+
+class DeadProcess:
+    """Child that exits at once without publishing a location."""
+
+    def __init__(self, target: Any, args: tuple[Any, ...], **kwargs: Any) -> None:
+        self.target = target
+        self.args = args
+        self.exitcode: int | None = None
+        self.join_called = False
+        self.terminate_called = False
+
+    def start(self) -> None:
+        self.exitcode = 1
+
+    def is_alive(self) -> bool:
+        return False
+
+    def join(self, timeout: float | None = None) -> None:
+        self.join_called = True
+
+    def terminate(self) -> None:
+        self.terminate_called = True
 
 
 class TestFlightServerProcessLocation:
@@ -55,26 +80,6 @@ class TestFlightServerProcessLocation:
     def test_start_flight_server_process_reaps_child_when_location_not_published(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        class DeadProcess:
-            def __init__(self, target: Any, args: tuple[Any, ...], **kwargs: Any) -> None:
-                self.target = target
-                self.args = args
-                self.exitcode: int | None = None
-                self.join_called = False
-                self.terminate_called = False
-
-            def start(self) -> None:
-                self.exitcode = 1
-
-            def is_alive(self) -> bool:
-                return False
-
-            def join(self, timeout: float | None = None) -> None:
-                self.join_called = True
-
-            def terminate(self) -> None:
-                self.terminate_called = True
-
         monkeypatch.setattr(
             "mloda.core.runtime.flight.runner_flight_server.create_location", lambda: "grpc://127.0.0.1:0"
         )
@@ -95,6 +100,37 @@ class TestFlightServerProcessLocation:
 
         assert "exitcode" in str(exc_info.value)
         assert "1" in str(exc_info.value)
+        assert server.flight_server_process is None
+        assert server.location is None
+
+    def test_concurrent_starts_all_raise_the_publish_error_and_leave_server_reset(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(
+            "mloda.core.runtime.flight.runner_flight_server.create_location", lambda: "grpc://127.0.0.1:0"
+        )
+
+        class FakeCtx:
+            Process = DeadProcess
+            Queue: Any = staticmethod(multiprocessing.Queue)
+
+        monkeypatch.setattr("mloda.core.runtime.flight.runner_flight_server.mp_start_context", lambda: FakeCtx())
+
+        server = ParallelRunnerFlightServer()
+        threads = 4
+        barrier = threading.Barrier(threads, timeout=5)
+
+        def start() -> None:
+            barrier.wait()
+            server.start_flight_server_process()
+
+        with ThreadPoolExecutor(max_workers=threads) as pool:
+            futures = [pool.submit(start) for _ in range(threads)]
+            errors = [f.exception(timeout=30) for f in futures]
+
+        for error in errors:
+            assert isinstance(error, RuntimeError), repr(error)
+            assert "did not publish its Flight location" in str(error)
         assert server.flight_server_process is None
         assert server.location is None
 

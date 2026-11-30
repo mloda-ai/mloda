@@ -718,10 +718,7 @@ class ExecutionOrchestrator:
         self.cfw_register.set_run_context(run_context)
 
         if self.flight_server:
-            if self.flight_server.flight_server_process is None:
-                self.flight_server.start_flight_server_process()
-
-        if self.flight_server:
+            self.flight_server.start_flight_server_process()
             self.location = self.flight_server.get_location()
 
             if self.location is None:

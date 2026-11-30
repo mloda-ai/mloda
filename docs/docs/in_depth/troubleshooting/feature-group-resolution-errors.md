@@ -300,7 +300,7 @@ return {
 }
 ```
 
-A pointer (or `query_text`) on a derived name such as `price__sum_aggr` does not make an open-route group claim it: the group that computes the feature wins, and the open group is eliminated at stage `input_data` with a reason naming the computing group. The open group steps aside even when the computing group is filtered out later (for example by a framework pin or links). To read the derived name straight from the source, pass `feature_group=<OpenGroup>`, which reads the name from the source.
+A pointer (or `query_text`) on a derived name such as `price__sum_aggr` does not make an open-route group claim it: the group that computes the feature wins, and the open group is eliminated at stage `input_data` with a reason naming the computing group. The open group steps aside even when the computing group is filtered out later (for example by a framework pin or links). It also steps aside for a group computing the base of a declared part (`price__sum_aggr~value`) whose input chain resolves. To read the derived name straight from the source, pass `feature_group=<OpenGroup>`, which reads the name from the source.
 
 An unpointed searched route steps aside the same way, but only for a computing group that survives its own filters; point the request at the group to read the name from the source.
 

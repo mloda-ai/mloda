@@ -1251,6 +1251,7 @@ class IdentifyFeatureGroupClass:
         candidates = set(_identified_feature_groups)
         _identified_feature_groups = self.filter_subclasses(_identified_feature_groups)
         self._replaced = candidates - set(_identified_feature_groups)
+        self._drop_open_claims(feature, _identified_feature_groups)
         whole = [
             fg
             for fg in _identified_feature_groups
@@ -1264,7 +1265,6 @@ class IdentifyFeatureGroupClass:
                 )
         if len(_identified_feature_groups) > 1:
             self._filter_input_chains(feature, _identified_feature_groups)
-        self._drop_open_claims(feature, _identified_feature_groups)
         self._raise_unmasked_deferred_abort(feature, _identified_feature_groups)
         if len(_identified_feature_groups) == 1:
             winner = next(iter(_identified_feature_groups))

@@ -23,6 +23,9 @@ import pyarrow.compute as pc
 import pytest
 
 from mloda.provider import ANY_OUTPUT_PART
+from mloda.provider import DefaultOptionKeys
+from mloda.provider import FeatureChainParserMixin
+from mloda.provider import PropertySpec
 from mloda.provider import FeatureGroup
 from mloda.provider import FeatureSet
 from mloda.provider import DataCreatorFeatureGroup
@@ -991,6 +994,50 @@ class TestSubColumnInputsInPlan:
 _SOURCE = np.array([10, 20, 30, 40, 50])
 
 
+class ConfigPartProducer(FeatureChainParserMixin, FeatureGroup):
+    """Configuration-path chain group declaring parts a and b; records the names it is handed."""
+
+    OUTPUT_PARTS: ClassVar[tuple[str, ...] | None] = ("a", "b")
+    PROPERTY_MAPPING = {DefaultOptionKeys.in_features: PropertySpec("Source feature", context=True)}
+    handed: ClassVar[list[str]] = []
+
+    @classmethod
+    def match_feature_group_criteria(
+        cls, feature_name: FeatureName | str, options: Options, data_access_collection: Any = None
+    ) -> bool:
+        if str(feature_name).split("~")[0] != "cfg":
+            return False
+        return super().match_feature_group_criteria(feature_name, options, data_access_collection)
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        cls.handed.extend(str(f.name) for f in features.features)
+        source = cls._extract_source_features(next(iter(features.features)))[0]
+        data["cfg~a"] = data[source].values
+        data["cfg~b"] = data[source].values * 2
+        return data
+
+    @classmethod
+    def compute_framework_rule(cls) -> set[type[ComputeFramework]]:
+        return {PandasDataFrame}
+
+
+class ConfigWholeNameProducer(ConfigPartProducer):
+    """The same configuration-path group declaring no parts; reads `cfg~x` as a whole name."""
+
+    OUTPUT_PARTS = None
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        for feature in features.features:
+            data[str(feature.name)] = data[cls._extract_source_features(feature)[0]].values
+        return data
+
+
+def _cfg(name: str) -> Feature:
+    return Feature(name, Options(context={DefaultOptionKeys.in_features: "source_data"}))
+
+
 class MeasureProducer(FeatureGroup):
     """Declares parts value and unit; counts calculate_feature calls."""
 
@@ -1374,6 +1421,7 @@ def _reset_measure_state() -> None:
     PartAwareProducer.calls = 0
     PartAwareProducer.ran_on = []
     WideWholePartAwareProducer.calls = 0
+    ConfigPartProducer.handed = []
     ChainPartAwareProducer.calls = 0
 
 
@@ -1532,6 +1580,33 @@ class TestDeclaredOutputParts:
         result = MeasureProducer.match_feature_group_criteria(FeatureName("measure~value"), Options({}), None)
 
         assert result is False
+
+    def test_configuration_path_group_with_parts_reads_a_declared_part(self) -> None:
+        results = _run([_cfg("cfg~a")], ConfigPartProducer)
+
+        assert _columns(results) == {"cfg~a"}
+        np.testing.assert_array_equal(results[0]["cfg~a"].values, _SOURCE)
+        assert ConfigPartProducer.handed == ["cfg"]
+
+    def test_configuration_path_group_with_parts_refuses_an_undeclared_part(self) -> None:
+        with pytest.raises(ValueError) as exc_info:
+            _run([_cfg("cfg~c")], ConfigPartProducer)
+
+        message = str(exc_info.value)
+        assert "ConfigPartProducer (feature name): 'c' is not an output part" in message
+        assert message.count("[code: output_part_unknown]") == 1
+        assert "a" in message and "b" in message
+        assert ConfigPartProducer.handed == []
+
+    def test_configuration_path_group_without_parts_keeps_the_whole_name(self) -> None:
+        results = _run([_cfg("cfg~c")], ConfigWholeNameProducer)
+
+        assert _columns(results) == {"cfg~c"}
+
+    def test_match_criteria_stays_true_outside_part_resolution_for_configuration_path_group(self) -> None:
+        options = Options(context={DefaultOptionKeys.in_features: "source_data"})
+
+        assert ConfigPartProducer.match_feature_group_criteria(FeatureName("cfg~a"), options, None) is True
 
     @pytest.mark.parametrize("name", ["measure~", "measure~val ue", "measure~value\n"])
     def test_malformed_part_is_not_a_part(self, name: str) -> None:

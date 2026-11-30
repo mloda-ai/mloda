@@ -241,22 +241,6 @@ class TestSqliteTemporalFilters:
         assert _ids(_apply(rel, f)) == expected
 
     @pytest.mark.parametrize(
-        ("filter_type", "bound", "expected"),
-        [(FilterType.MIN, datetime.date(2025, 6, 2), [3, 4]), (FilterType.EQUAL, datetime.date(2025, 6, 2), [3])],
-    )
-    def test_date_column_with_date_bound(
-        self, connection: sqlite3.Connection, filter_type: FilterType, bound: datetime.date, expected: list[int]
-    ) -> None:
-        days = [
-            datetime.date(2025, 5, 31),
-            datetime.date(2025, 6, 1),
-            datetime.date(2025, 6, 2),
-            datetime.date(2025, 6, 3),
-        ]
-        rel = SqliteRelation.from_arrow(connection, pa.table({"id": [1, 2, 3, 4], "t": pa.array(days, pa.date32())}))
-        assert _ids(_apply(rel, SingleFilter(Feature("t"), filter_type, {"value": bound}))) == expected
-
-    @pytest.mark.parametrize(
         ("filter_type", "expected"), [(FilterType.MIN, [2, 3]), (FilterType.EQUAL, [2])], ids=["min", "equal"]
     )
     def test_naive_timestamp_column_with_naive_bound(

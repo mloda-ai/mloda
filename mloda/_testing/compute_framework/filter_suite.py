@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 
@@ -21,6 +21,7 @@ if TYPE_CHECKING:
     import pyarrow as pa
 
 __all__ = [
+    "DATE_DATA",
     "DECIMAL_DATA",
     "EXPECTED_IDS_MAX",
     "EXPECTED_IDS_MIN",
@@ -83,6 +84,13 @@ NAIVE_TIME_DATA = TypedTestData(
     }
 )
 
+DATE_DATA = TypedTestData(
+    {
+        "id": (DataType.INT64, [1, 2, 3, 4, 5, 6]),
+        "d": (DataType.DATE, [date(2023, 1, day) for day in range(1, 7)]),
+    }
+)
+
 RANGE_MIN = datetime(2023, 1, 2, tzinfo=UTC)
 RANGE_MAX = datetime(2023, 1, 5, tzinfo=UTC)
 EXPECTED_IDS_RANGE_EXCLUSIVE: list[int] = [2, 3, 4]
@@ -122,6 +130,10 @@ class FilterEngineSuite(ComputeFrameworkSuite, suite_base=True):
     @pytest.fixture
     def naive_time_data(self, adapter: FrameworkAdapter) -> Any:
         return self.frame(adapter, "naive_time", NAIVE_TIME_DATA)
+
+    @pytest.fixture
+    def date_data(self, adapter: FrameworkAdapter) -> Any:
+        return self.frame(adapter, "date", DATE_DATA)
 
     def arrow_types(self, name: str) -> Mapping[str, pa.DataType] | None:
         if name == "decimal":
@@ -629,5 +641,27 @@ class FilterEngineSuite(ComputeFrameworkSuite, suite_base=True):
         single_filter = self._temporal_filter(kind, aware=column_aware)
 
         result = filter_engine.do_filter(self.per_filter_frame(adapter, frame), single_filter)
+
+        assert sorted(self.column_values(adapter, result, "id")) == expected_ids
+
+    @pytest.mark.parametrize(
+        ("filter_type", "bound", "expected_ids"),
+        [
+            pytest.param(FilterType.MIN, date(2023, 1, 4), [4, 5, 6], id="min"),
+            pytest.param(FilterType.EQUAL, date(2023, 1, 3), [3], id="equal"),
+        ],
+    )
+    def test_do_filter_date_bound(
+        self,
+        filter_engine: Any,
+        adapter: FrameworkAdapter,
+        date_data: Any,
+        filter_type: FilterType,
+        bound: date,
+        expected_ids: list[int],
+    ) -> None:
+        single_filter = SingleFilter(Feature("d"), filter_type, {"value": bound})
+
+        result = filter_engine.do_filter(self.per_filter_frame(adapter, date_data), single_filter)
 
         assert sorted(self.column_values(adapter, result, "id")) == expected_ids

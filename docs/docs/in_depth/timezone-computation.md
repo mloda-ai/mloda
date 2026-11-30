@@ -120,7 +120,7 @@ class TestMyTimeWindowRule(TimeWindowRuleSuite):
     implementation = MyTimeWindow
 ```
 
-Raise cases (`expected=None` in a shift case, `members=None` in a window case) expect a `TimeValueError` from `mloda.provider`.
+Raise cases (`expected=None` in a shift case, `members=None` in a window case) expect a `TimeValueError`.
 
 ## Compute frameworks
 
@@ -146,11 +146,11 @@ mixes zones or has a zone that is neither a ZoneInfo zone nor a whole-minute fix
 naive and aware datetimes (in a datetime column, `None`, `pd.NaT` and NumPy `NaT` count as missing, not naive).
 In the Arrow-based builders, Polars and DuckDB, list columns follow the same rules, and gaps count as missing at any
 list depth and in struct fields. In the Arrow-based builders, Polars and DuckDB, struct fields follow the same rules
-too, with the zone decided per field. DuckDB raises a `TimeValueError`, naming the column, for aware datetimes under any Arrow type other
-than a list, large list, struct or map (a fixed-size list, dictionary, list view or union, for example), or in a struct
-field with an empty or repeated name. `DuckdbRelation.df()` returns struct and map fields holding aware datetimes as
-DuckDB converts them, in the session zone, and DuckDB needs pytz for that conversion. Spark raises a `TimeValueError`, naming the column,
-for aware datetimes in list or struct columns, on the dict and the Arrow entry.
+too, with the zone decided per field. DuckDB raises a `TimeValueError`, naming the column, for aware datetimes under any Arrow type
+other than a list, large list, struct or map (a fixed-size list, dictionary, list view or union, for example), or in a
+struct field with an empty or repeated name. `DuckdbRelation.df()` returns struct and map fields holding aware datetimes as
+DuckDB converts them, in the session zone, and DuckDB needs pytz for that conversion. Spark raises a `TimeValueError`, naming
+the column, for aware datetimes in list or struct columns, on the dict and the Arrow entry.
 
 Polars keeps a whole-hour fixed offset as an `Etc/GMT-N` zone but reports it as `+05:00`, and raises for
 a sub-hour one such as `+05:30`, naming the column, the field (for struct fields) and the zone.

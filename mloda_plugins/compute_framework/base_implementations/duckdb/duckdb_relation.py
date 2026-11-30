@@ -207,7 +207,7 @@ class DuckdbRelation(SqlBaseRelation):
         self._require_columns(column)
         if () not in _tz_paths(self._relation.dtypes[self._relation.columns.index(column)]):
             raise TimeValueError(
-                f"Column {column!r} is not a time zone aware timestamp; pass a time zone aware flat or list timestamp column."
+                f"Column {column!r} is not a time zone aware timestamp; pass a zone aware flat or list column."
             )
         return self._derive(self._relation, {**self._time_zones, column: {(): zone}})
 

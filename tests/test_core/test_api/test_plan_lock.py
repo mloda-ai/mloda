@@ -52,6 +52,9 @@ from collections.abc import Iterator
 from mloda.core.abstract_plugins.components import base_feature_group_version
 from mloda.core.abstract_plugins.components.code_closure import closure_parts, dependency_entry
 from mloda.user import Feature, Options, PluginCollector, mloda
+from mloda.provider import ApiDataFG
+from tests.test_core.test_api.test_prepare_run import PrepareRunApiFeature
+from tests.test_core.test_artifacts.test_artifact_prepare_run import PrepareRunArtifactFeature
 from tests.mixins.neutral_csv_source import neutral_csv_group
 from tests.test_core.test_abstract_plugins.test_components.test_input_data.toy_source_group import (
     toy_dac,
@@ -156,7 +159,7 @@ def test_written_text_is_canonical_json_and_passes_check(tmp_path: Path) -> None
     text = lock.read_text(encoding="utf-8")
     content = json.loads(text)
     assert text == json.dumps(content, sort_keys=True, indent=2) + "\n"
-    assert content["format"] == PLAN_LOCK_FORMAT == 10
+    assert content["format"] == PLAN_LOCK_FORMAT == 11
     assert set(content) == {"format", "requested_features", "compute", "joins", "transforms"}
     assert content["requested_features"] == ["lock_io_value"]
     assert set(content["compute"][0]) == {
@@ -569,19 +572,21 @@ def test_a_lock_with_an_edited_format_version_fails_check(tmp_path: Path) -> Non
         check_plan_lock(plan, lock)
 
 
-def test_a_lock_written_in_the_previous_format_with_a_reader_entry_fails_check(tmp_path: Path) -> None:
+def test_a_format_10_lock_fails_check_with_a_diff_naming_the_format(tmp_path: Path) -> None:
     lock = tmp_path / "plan.lock"
     plan = _plan()
     write_plan_lock(plan, lock)
     content = json.loads(lock.read_text(encoding="utf-8"))
     content["format"] = PLAN_LOCK_FORMAT - 1
-    assert content["format"] == 9
-    for record in content["compute"]:
-        record["reader"] = None
+    assert content["format"] == 10
     lock.write_text(json.dumps(content, sort_keys=True, indent=2) + "\n", encoding="utf-8")
 
-    with pytest.raises(PlanLockMismatchError, match="format"):
+    with pytest.raises(PlanLockMismatchError) as caught:
         check_plan_lock(plan, lock)
+
+    lines = str(caught.value).splitlines()
+    assert any(ln.startswith("-") and '"format": 10' in ln for ln in lines)
+    assert any(ln.startswith("+") and '"format": 11' in ln for ln in lines)
 
 
 def test_a_differing_plan_raises_with_a_unified_diff_and_leaves_the_file_alone(tmp_path: Path) -> None:
@@ -889,10 +894,10 @@ _NO_HANDLE_LOCK = (
     '      "feature_names": [\n        "lock_io_value"\n      ],\n      "implementation": null,\n'
     '      "implementation_hash": null,\n      "implementation_specialized_from": [],\n'
     '      "input_feature_edges": {},\n      "leaves_connection": null,\n      "result_framework": null,\n'
-    '      "specialized_from": []\n    }\n  ],\n  "format": 10,\n  "joins": [],\n'
+    '      "specialized_from": []\n    }\n  ],\n  "format": 11,\n  "joins": [],\n'
     '  "requested_features": [\n    "lock_io_value"\n  ],\n  "transforms": []\n}\n'
 )
-_NO_HANDLE_STRUCTURE_HASH = "bb0bc05f6104047bd206c1903ebfd259b50efcea8dead5278a42fcc13d7a0945"
+_NO_HANDLE_STRUCTURE_HASH = "7f7571bdeda92d6ce87ada0d7d49c436eb0b7e7d30c42f4b4bd2bc4719693237"
 _HANDLES = ("vault-a", "vault-b")
 
 
@@ -943,15 +948,7 @@ def test_the_handle_key_is_written_only_in_the_compute_record() -> None:
     assert content["compute"][0]["credential_handles"] == list(_HANDLES)
     assert all("credential_handles" not in r for r in content["joins"] + content["transforms"])
     assert "credentials_read" not in _lock_text([_compute_step(credential_handles=_HANDLES)])
-    assert content["format"] == PLAN_LOCK_FORMAT == 10
-
-
-def test_plan_content_hash_ignores_the_declared_handles() -> None:
-    with_handles = [_compute_step(credential_handles=_HANDLES)]
-    without = [_compute_step()]
-
-    assert plan_content_hash(with_handles) == plan_content_hash(without)
-    assert plan_structure_hash(with_handles) != plan_structure_hash(without)
+    assert content["format"] == PLAN_LOCK_FORMAT == 11
 
 
 @pytest.mark.parametrize("plan_kind", ["declared", "bound"])
@@ -999,6 +996,9 @@ def test_the_lock_of_a_database_source_plan_names_the_bound_handle(tmp_path: Pat
     assert compute.credential_handles == ("db-main",)
     assert compute.bound_credential_handle == "db-main"
     assert json.loads(_lock_text(steps))["compute"][0]["credential_handles"] == ["db-main"]
+    assert compute.data_access_identity is not None and not compute.data_access_identity.startswith("api_data:")
+    assert compute.api_data_set is None
+    assert "api_data_set" not in json.loads(_lock_text(steps))["compute"][0]
 
 
 @pytest.mark.parametrize(
@@ -1040,6 +1040,7 @@ def test_a_pre_field_lock_still_passes_for_a_no_handle_plan(tmp_path: Path) -> N
 
 
 _RUNTIME = ("rtlock_a", "rtlock_z")
+_PREPARE_API = {"PrepareExample": {"api_id": [1, 2], "api_value": ["a", "b"]}}
 
 
 class RtLockFG(DataCreatorFeatureGroup):
@@ -1079,6 +1080,33 @@ def test_explain_shows_the_declared_runtime_parameters_sorted_and_the_lock_recor
     assert json.loads(_lock_text(steps))["compute"][0]["runtime_parameters"] == list(_RUNTIME)
 
 
+def test_a_real_plan_shows_the_api_data_set_and_artifact_inputs_and_matches_the_run_surface() -> None:
+    session = mloda.prepare(
+        ["PrepareRunApiFeature", "PrepareRunArtifactFeature"],
+        compute_frameworks=[PandasDataFrame, PythonDictFramework],
+        api_data=_PREPARE_API,
+        plugin_collector=PluginCollector.enabled_feature_groups(
+            {ApiDataFG, PrepareRunApiFeature, PrepareRunArtifactFeature}
+        ),
+    )
+    steps = list(session.resolved_plan())
+    compute = [s for s in steps if s.step_kind == "compute"]
+
+    api_steps = [s for s in compute if s.api_data_set is not None]
+    artifact_steps = [s for s in compute if s.artifact_inputs]
+    assert [s.api_data_set for s in api_steps] == ["PrepareExample"]
+    assert [s.artifact_inputs for s in artifact_steps] == [("PrepareRunArtifactFeature",)]
+    assert all(s.api_data_set is None for s in compute if s not in api_steps)
+    assert all(s.artifact_inputs == () for s in compute if s not in artifact_steps)
+
+    records = json.loads(_lock_text(steps))["compute"]
+    assert [r["api_data_set"] for r in records if "api_data_set" in r] == ["PrepareExample"]
+    assert [r["artifact_inputs"] for r in records if "artifact_inputs" in r] == [["PrepareRunArtifactFeature"]]
+
+    assert set(session.run_surface.api_data) == {s.api_data_set for s in compute if s.api_data_set}
+    assert set(session.run_surface.artifacts) == {n for s in compute for n in s.artifact_inputs}
+
+
 def test_a_session_resolved_plan_shows_the_declared_runtime_parameters() -> None:
     session = mloda.prepare(**_runtime_inputs())
 
@@ -1106,12 +1134,22 @@ def test_the_runtime_key_is_written_only_in_the_compute_record() -> None:
     assert all("runtime_parameters" not in r for r in content["joins"] + content["transforms"])
 
 
-def test_plan_content_hash_ignores_the_declared_runtime_parameters() -> None:
-    with_runtime = [_compute_step(runtime_parameters=_RUNTIME)]
+@pytest.mark.parametrize(
+    "step_inputs",
+    [
+        {"credential_handles": _HANDLES},
+        {"runtime_parameters": _RUNTIME},
+        {"api_data_set": "orders"},
+        {"artifact_inputs": ("a_feat", "b_feat")},
+    ],
+    ids=["handles", "runtime-keys", "api-data-set", "artifact-inputs"],
+)
+def test_plan_content_hash_ignores_the_run_input_keys(step_inputs: dict[str, Any]) -> None:
+    with_key = [_compute_step(**step_inputs)]
     without = [_compute_step()]
 
-    assert plan_content_hash(with_runtime) == plan_content_hash(without)
-    assert plan_structure_hash(with_runtime) != plan_structure_hash(without)
+    assert plan_content_hash(with_key) == plan_content_hash(without)
+    assert plan_structure_hash(with_key) != plan_structure_hash(without)
 
 
 @pytest.mark.parametrize(
@@ -1125,8 +1163,16 @@ def test_plan_content_hash_ignores_the_declared_runtime_parameters() -> None:
             {"runtime_parameters": _RUNTIME},
             {'"runtime_parameters": [', '"rtlock_a",', '"rtlock_z"', "],"},
         ),
+        (
+            {"api_data_set": "orders"},
+            {'"api_data_set": "orders",'},
+        ),
+        (
+            {"artifact_inputs": ("a_feat", "b_feat")},
+            {'"artifact_inputs": [', '"a_feat",', '"b_feat"', "],"},
+        ),
     ],
-    ids=["handles", "runtime-keys"],
+    ids=["handles", "runtime-keys", "api-data-set", "artifact-inputs"],
 )
 def test_a_pre_field_lock_fails_for_a_new_field_plan_with_a_diff_naming_only_that_field(
     tmp_path: Path, step_inputs: dict[str, Any], expected: set[str]
@@ -1232,6 +1278,8 @@ def test_a_compute_record_omits_the_new_keys_when_empty_or_none() -> None:
     assert "contract_version" not in record
     assert "divergences" not in record
     assert "allowed_variants" not in record
+    assert "api_data_set" not in record
+    assert "artifact_inputs" not in record
 
 
 def test_a_compute_record_writes_the_allowed_variants_only_when_non_empty() -> None:

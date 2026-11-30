@@ -46,6 +46,8 @@ Sorted JSON with a `format` number (not in the content hash), the `requested_fea
 | `feature_group_hash` | The group's code hash; `unavailable` (not refused) for a group without readable source, whose edits are then not tracked. | only when an inherited implementation serves a subclass group or a source group loads neutrally | yes |
 | `credential_handles` | Declared and bound handle names, sorted, `<unnamed>` for an auto handle, `<pointer>` for a credential not in the collection, both reserved so no handle can use them. | only when the step has any | no |
 | `runtime_parameters` | The runtime parameter keys the step declares, sorted. | only when the step declares any | no |
+| `api_data_set` | The name of the api_data set the step reads. | only on a step that reads one | no |
+| `artifact_inputs` | The step's feature names that accept a `run(artifacts=...)` value, sorted. | only when the step's group declares an artifact | no |
 | `contract_version` | The group's `CONTRACT_VERSION`. | only when set | yes |
 | `divergences` | The stamped, scrubbed records of the group, its serving implementation and its compute framework that apply, each with `source`, `framework`, `kind`, `cause`, `subtypes`, `outputs`, `reason`, `variant`, `docs` and `name`, sorted. | only when non-empty | no |
 | `allowed_variants` | The rule variants the step's features allow, sorted. | only when non-empty | no |
@@ -75,13 +77,15 @@ Sorted JSON with a `format` number (not in the content hash), the `requested_fea
 
 For `leaves_connection`, a step bound implicitly to the same handle as its parent counts as on that connection.
 
-An older lock of a plan whose records carry `feature_group_hash`, `credential_handles` or `divergences` fails once until rewritten; for `credential_handles` that includes a plan whose source binds a handle sorting before a declared one. `allowed_variants` came without a format bump, so existing locks stay valid. `potential_nan_null_loss` also came without one, but a lock of a plan with such a step fails `check_plan_lock` once; rewrite it with `write_plan_lock`. A `format` bump (now 10) makes a lock file written by an older mloda fail `check_plan_lock` until rewritten with `write_plan_lock`.
+An older lock of a plan whose records carry `feature_group_hash`, `credential_handles` or `divergences` fails once until rewritten; for `credential_handles` that includes a plan whose source binds a handle sorting before a declared one. `allowed_variants` came without a format bump, so existing locks stay valid. `potential_nan_null_loss` also came without one, but a lock of a plan with such a step fails `check_plan_lock` once; rewrite it with `write_plan_lock`. A `format` bump (now 11) makes a lock file written by an older mloda fail `check_plan_lock` until rewritten with `write_plan_lock`.
+
+Since format 11 a compute record shows every kind of run input its step takes (`credential_handles`, `runtime_parameters`, `api_data_set`, `artifact_inputs`), so a missing key means the step takes none of that kind. An api_data set passed to `prepare` that no step reads appears in `session.run_surface` but in no record.
 
 When the only difference from the lock is a group's `contract_version`, `check_plan_lock` does not raise: it warns with `PlanLockContractVersionWarning` (from `mloda.steward`), naming each group with its locked and resolved version. A steward makes it fail with `warnings.filterwarnings("error", category=PlanLockContractVersionWarning)`.
 
 `plan_structure_hash` includes the format number, so a bump changes it for every plan; `plan_content_hash` leaves the format out and changes only when the records do.
 
-It never holds option values (except the handle names under `credential_handles` and the variant names under `allowed_variants`), `data_access_identity`, feature group or implementation versions, per-run ids or the mloda version. An overridden `Implementation.version()` does not reach the lock, which reads the hash.
+It never holds option values (except the handle names under `credential_handles` and the variant names under `allowed_variants`), `data_access_identity` (beyond the api_data set name), feature group or implementation versions, per-run ids or the mloda version. An overridden `Implementation.version()` does not reach the lock, which reads the hash.
 
 ## What it does not cover
 

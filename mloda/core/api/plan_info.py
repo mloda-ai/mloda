@@ -29,6 +29,7 @@ from mloda.core.abstract_plugins.components.input_data.source_feature_group impo
     implementation_path,
 )
 from mloda.core.abstract_plugins.components.input_data.claim_route import SourceMatch
+from mloda.core.abstract_plugins.components.input_data.api_data_scope import ApiDataRef
 from mloda.core.abstract_plugins.components.options import Options, _safe_deepcopy
 from mloda.core.abstract_plugins.components.utils import as_str, is_nominal_subclass, safe_field
 from mloda.core.core.step.feature_group_step import FeatureGroupStep
@@ -123,6 +124,9 @@ class PlanStep:
     apply, else ().
     ``contract_version``: the step's feature group CONTRACT_VERSION, else None.
     ``allowed_variants``: the sorted rule variants the step's features allow, else ().
+    ``api_data_set``: the api_data set a compute step reads, else None; excluded from equality.
+    ``artifact_inputs``: the sorted feature names of a compute step whose group declares ``artifact()``, else ();
+    excluded from equality.
 
     ``bound_credential_handle``: the handle a compute step's source binds ("<unnamed>", "<pointer>" for placeholders),
     else None; excluded from equality.
@@ -173,6 +177,8 @@ class PlanStep:
     contract_version: int | None = None
     bound_credential_handle: str | None = field(default=None, compare=False)
     allowed_variants: tuple[str, ...] = ()
+    api_data_set: str | None = field(default=None, compare=False)
+    artifact_inputs: tuple[str, ...] = field(default=(), compare=False)
     _data_access_identity: str | None = field(default=None, compare=False)
     _data_access_identity_is_fallback: bool | None = field(default=None, compare=False)
     _neutral: bool = field(default=False, compare=False)
@@ -440,6 +446,14 @@ def build_plan_steps(
                     divergences=step.features.divergences,
                     contract_version=step.feature_group.CONTRACT_VERSION,
                     allowed_variants=step.features.allowed_variants,
+                    api_data_set=match[1].access.key
+                    if match is not None and isinstance(match[1].access, ApiDataRef)
+                    else None,
+                    artifact_inputs=(
+                        tuple(sorted(step.features.get_all_names()))
+                        if step.feature_group.artifact() is not None
+                        else ()
+                    ),
                     _match_digests=match_digests(options.group) if options else {},
                     _match_key_id=_key_id(),
                     input_feature_edges={

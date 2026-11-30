@@ -15,7 +15,7 @@ verified once. Every run is traceable and auditable, and everything runs on your
 
 <p align="center">
   <a href="https://pypi.org/project/mloda/"><img alt="PyPI" src="https://img.shields.io/pypi/v/mloda?logo=pypi&logoColor=white&label=PyPI"></a>
-  <a href="https://pepy.tech/projects/mloda"><img alt="PyPI Downloads" src="https://static.pepy.tech/personalized-badge/mloda?period=total&units=INTERNATIONAL_SYSTEM&left_color=BLACK&right_color=GREEN&left_text=downloads"></a>
+  <a href="https://pepy.tech/projects/mloda"><img alt="PyPI Downloads" src="https://static.pepy.tech/personalized-badge/mloda?period=total&units=INTERNATIONAL_SYSTEM&left_color=GREY&right_color=GREEN&left_text=downloads"></a>
   <a href="https://pypi.org/project/mloda/"><img alt="Python versions" src="https://img.shields.io/pypi/pyversions/mloda?logo=python&logoColor=white"></a>
   <a href="https://github.com/mloda-ai/mloda/actions/workflows/ci.yaml"><img alt="CI" src="https://github.com/mloda-ai/mloda/actions/workflows/ci.yaml/badge.svg?branch=main"></a>
   <a href="https://github.com/mloda-ai/mloda/blob/main/LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-blue"></a>
@@ -71,6 +71,15 @@ pip install "mloda[mcp]"
 claude mcp add mloda -- mloda-mcp
 ```
 
+Or let your coding agent set it up with this prompt:
+
+```text
+Add the mloda MCP server to my AI assistant. Install it with `pip install "mloda[mcp]"` in this
+project's environment, register `mloda-mcp` as an MCP server in my client (for Claude Code:
+`claude mcp add mloda -- mloda-mcp`, using the absolute path of `mloda-mcp` if it is not on the
+PATH), then search the mloda features to check that it works.
+```
+
 The MCP server starts in plan mode: your agent can find features and plan requests, but nothing runs until you allow
 it. To work with your own data, list your sources in `mloda.toml`, see the
 [MCP docs](https://mloda-ai.github.io/mloda/in_depth/mcp-server/).
@@ -84,6 +93,8 @@ it. To work with your own data, list your sources in `mloda.toml`, see the
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/layer-dark.png">
     <img alt="Inside your infrastructure, databases, files, APIs and documents feed mloda, whose FeatureGroups are verified once and which makes a plan for every run. Agents, reports and notebooks ask for glucose__ffill_imputed__avg_aggr and get 147.5 plus its data trace." src="docs/assets/readme/layer-light.png" width="820">
   </picture>
+  <br>
+  <em>mloda sits between your data and your agents: they ask for a feature and get the answer with its data trace.</em>
 </p>
 
 ### Example

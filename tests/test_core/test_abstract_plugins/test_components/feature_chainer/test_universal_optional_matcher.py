@@ -1,6 +1,6 @@
 """Definition-time diagnostic for a "universal configuration matcher" PROPERTY_MAPPING (issue #771).
 
-A FeatureGroup whose PROPERTY_MAPPING has ZERO unconditionally-required keys, declares no capturing
+A FeatureGroup whose PROPERTY_MAPPING has no unconditionally-required key besides in_features, declares no capturing
 pattern, and inherits the mixin's configuration matcher will match ANY feature name given only an
 in_features source. That silent over-matching is what this diagnostic warns about at
 class-definition time. The warning names the escape hatch ``ALLOW_UNIVERSAL_MATCHER`` and the class.
@@ -33,6 +33,7 @@ import pytest
 from mloda.core.abstract_plugins.components.feature_chainer.feature_chain_author_guards import (
     _UNIVERSAL_MATCHER_PROBE_NAME,
 )
+from mloda.core.abstract_plugins.components.default_options_key import DefaultOptionKeys
 from mloda.core.abstract_plugins.components.feature_chainer.feature_chain_parser import FeatureChainParser
 from mloda.core.abstract_plugins.components.feature_chainer.feature_chain_parser_mixin import FeatureChainParserMixin
 from mloda.core.abstract_plugins.components.feature_name import FeatureName
@@ -101,6 +102,28 @@ class TestUniversalMatcherWarns:
 
         warnings = _universal_matcher_warnings(caplog, "_InheritedAllDefaultU771a")
         assert warnings, "expected an ALLOW_UNIVERSAL_MATCHER warning naming the class"
+
+    @pytest.mark.parametrize("case_id", ["enum_key", "string_key", "mixed_defaulted"])
+    def test_in_features_only_required_key_warns(self, case_id: str, caplog: pytest.LogCaptureFixture) -> None:
+        """in_features is always supplied on the config path, so it alone does not make the matcher selective."""
+        src_spec = PropertySpec("Source feature", context=True)
+        if case_id == "enum_key":
+            mapping: dict[Any, PropertySpec] = {DefaultOptionKeys.in_features: src_spec}
+        elif case_id == "string_key":
+            mapping = {"in_features": src_spec}
+        else:
+            mapping = {
+                DefaultOptionKeys.in_features: src_spec,
+                "opt_u3295": PropertySpec("optional", default=None),
+            }
+        class_name = f"_InFeaturesOnly_{case_id}_U3295"
+
+        with caplog.at_level(logging.WARNING):
+            cls: Any = type(class_name, (FeatureChainParserMixin, FeatureGroup), {"PROPERTY_MAPPING": mapping})
+
+        # Precondition: the class claims an unrelated name given only a source.
+        assert cls.match_feature_group_criteria(UNRELATED_NAME_U771, _source_only_options()) is True
+        assert _universal_matcher_warnings(caplog, class_name), "expected an ALLOW_UNIVERSAL_MATCHER warning"
 
     def test_declared_default_value_is_optional_warns(self, caplog: pytest.LogCaptureFixture) -> None:
         """Case 6: a concrete declared default (not just None) still counts as optional -> WARNS."""
@@ -310,6 +333,43 @@ class TestUniversalMatcherDoesNotWarn:
             assert _EscapeHatchU771g.ALLOW_UNIVERSAL_MATCHER is True
 
         assert not _universal_matcher_warnings(caplog), "the escape hatch must silence the diagnostic"
+
+    @pytest.mark.parametrize(
+        "case_id",
+        ["required_plus_required", "required_when_sibling", "probe_rejecting_spec", "name_only"],
+    )
+    def test_in_features_required_shapes_no_warn(self, case_id: str, caplog: pytest.LogCaptureFixture) -> None:
+        """An in_features-required group that is not universal (other required key, required_when, reject, name-only)."""
+        src_spec = PropertySpec("Source feature", context=True)
+        attrs: dict[str, Any] = {}
+        if case_id == "required_plus_required":
+            mapping = {
+                DefaultOptionKeys.in_features: src_spec,
+                "req_u3295": PropertySpec("required op"),
+            }
+        elif case_id == "required_when_sibling":
+            mapping = {
+                DefaultOptionKeys.in_features: src_spec,
+                "cond_u3295": PropertySpec(
+                    "conditional", default=None, required_when=(lambda options: options.get("flag_u3295") is None)
+                ),
+            }
+        elif case_id == "probe_rejecting_spec":
+            mapping = {
+                DefaultOptionKeys.in_features: PropertySpec(
+                    "Source feature", context=True, allowed_values=("src_u3295",), strict_validation=True
+                ),
+            }
+        else:
+            mapping = {DefaultOptionKeys.in_features: src_spec}
+            attrs["NAME_ONLY_MATCH"] = True
+        class_name = f"_InFeaturesNoWarn_{case_id}_U3295"
+
+        with caplog.at_level(logging.WARNING):
+            cls = type(class_name, (FeatureChainParserMixin, FeatureGroup), {"PROPERTY_MAPPING": mapping, **attrs})
+
+        assert class_name in cls.__name__
+        assert not _universal_matcher_warnings(caplog, class_name)
 
     def test_name_only_match_no_warn(self, caplog: pytest.LogCaptureFixture) -> None:
         """An all-optional NAME_ONLY_MATCH class declines the probe name, so it is not universal (regression pin)."""
@@ -544,5 +604,6 @@ class TestUniversalMatcherMotivation:
         """
         assert any(
             not FeatureChainParser._can_skip_required_check(spec)
-            for spec in AggregatedFeatureGroup.PROPERTY_MAPPING.values()
-        ), "AggregatedFeatureGroup must keep an unconditionally-required key so it is not a universal matcher"
+            for key, spec in AggregatedFeatureGroup.PROPERTY_MAPPING.items()
+            if key not in (DefaultOptionKeys.in_features, "in_features")
+        ), "AggregatedFeatureGroup must keep a required key besides in_features so it is not a universal matcher"

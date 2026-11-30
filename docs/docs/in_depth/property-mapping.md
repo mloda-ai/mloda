@@ -77,7 +77,7 @@ does not understand can be absorbed silently.
 | Match time (mixin) | `match_guard` | The whole value has an acceptable shape | The raw value | Non-match (`False`), reported when the spec is strict or declares `expected` |
 | Match time (mixin) | `MIN/MAX_IN_FEATURES` | In-feature count is within bounds | The in-features | Non-match (`False`) |
 | Match time (guard installed at class definition) | `required_when` | A conditionally required option is present | `Options` | Non-match (`False`) |
-| Class definition (mixin) | Universal-matcher diagnostic | An all-optional `PROPERTY_MAPPING` inherits the configuration matcher, so it matches any name once `in_features` supplies a source | The class | `logger.warning`, unless `ALLOW_UNIVERSAL_MATCHER = True` |
+| Class definition (mixin) | Universal-matcher diagnostic | A `PROPERTY_MAPPING` with no required key besides `in_features` inherits the configuration matcher, so it matches any name once `in_features` supplies a source | The class | `logger.warning`, unless `ALLOW_UNIVERSAL_MATCHER = True` |
 | Class definition (mixin) | Missing-`in_features` diagnostic | A `PROPERTY_MAPPING` declares no `in_features` key while `MIN_IN_FEATURES >= 1`, and the group inherits `input_features` and the matcher | The class | `logger.warning`, silenced by `MIN_IN_FEATURES = 0` or an `in_features` key |
 
 The declared-default check runs last in `__post_init__`, because it calls the validators the shape rules just certified.
@@ -570,7 +570,7 @@ This guard, the name-path presence guard, and the class-definition diagnostics b
 A key is unconditionally required only when it declares no `default` and no `required_when`. A
 `PROPERTY_MAPPING` with only declared-default keys (and, as the degenerate case, an empty mapping)
 has no such key, so on the configuration path it matches any feature name once `in_features` supplies a
-source. A feature group that inherits the mixin's `match_feature_group_criteria` and declares such a
+source. A required `in_features` does not count, because it is always supplied on that path. A feature group that inherits the mixin's `match_feature_group_criteria` and declares such a
 mapping is a universal matcher: it claims features it was never meant to.
 
 At class definition the mixin warns about this, naming the class and the escape hatch. A key that is
@@ -581,7 +581,7 @@ discriminating `match_feature_group_criteria` is not warned, while a pass-throug
 delegates to the base still is.
 
 Set `ALLOW_UNIVERSAL_MATCHER = True` on the class to declare the universal match intentional and
-silence the warning. Otherwise give one key no `default` (making it unconditionally required), or a
+silence the warning. Otherwise give a key other than `in_features` no `default` (making it unconditionally required), or a
 `required_when` predicate that fires when the option is absent. A group with no discriminator option
 can instead set `NAME_ONLY_MATCH = True` to claim only names its patterns own.
 

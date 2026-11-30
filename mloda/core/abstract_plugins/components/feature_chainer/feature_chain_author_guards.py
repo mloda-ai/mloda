@@ -218,9 +218,9 @@ def warn_captureless_without_binding(owner: type[Any]) -> None:
 
 
 def warn_universal_optional_matcher(owner: type[Any]) -> None:
-    """Nudge authors whose all-optional PROPERTY_MAPPING inherits the universal configuration matcher (#771).
+    """Nudge authors whose PROPERTY_MAPPING has no required key besides in_features and inherits the universal configuration matcher (#771).
 
-    With zero unconditionally required keys, the configuration path matches any feature name given
+    With no unconditionally required key besides in_features, the configuration path matches any feature name given
     a source supplied through in_features. Warn unless the class opts in with ALLOW_UNIVERSAL_MATCHER = True.
     A key that is unconditionally required, or conditionally required via required_when, gates the match, so the
     mapping is not warned. Universality is confirmed behaviorally: the resolved matcher is called
@@ -234,7 +234,7 @@ def warn_universal_optional_matcher(owner: type[Any]) -> None:
     # matcher (it validates vacuously), so it stays in scope.
     if not isinstance(property_mapping, Mapping):
         return
-    for spec in property_mapping.values():
+    for key, spec in property_mapping.items():
         if not isinstance(spec, PropertySpec):
             continue
         # A required_when key gates the match with a runtime predicate, so the mapping is not a
@@ -245,7 +245,8 @@ def warn_universal_optional_matcher(owner: type[Any]) -> None:
             return
         # A key that declares no default (and, per the check above, no required_when) is
         # unconditionally required and already discriminates on the configuration path.
-        if not FeatureChainParser._can_skip_required_check(spec):
+        # in_features is always supplied on the configuration path, so requiring it does not discriminate.
+        if key != DefaultOptionKeys.in_features and not FeatureChainParser._can_skip_required_check(spec):
             return
     matcher = getattr(owner, "match_feature_group_criteria", None)
     if matcher is None:
@@ -266,9 +267,10 @@ def warn_universal_optional_matcher(owner: type[Any]) -> None:
     if not universal:
         return
     logger.warning(
-        "%s declares a PROPERTY_MAPPING with no unconditionally required key and inherits the "
-        "universal configuration matcher: once in_features supplies a source it matches any feature name. Add a "
-        "required key (a PropertySpec with no default, or a required_when predicate that fires), or "
+        "%s declares a PROPERTY_MAPPING with no unconditionally required key besides in_features and "
+        "inherits the universal configuration matcher: once in_features supplies a source it matches any feature "
+        "name. Add a required key other than in_features (a PropertySpec with no default, or a required_when "
+        "predicate that fires), or "
         "set ALLOW_UNIVERSAL_MATCHER = True to declare the universal match intentional.",
         owner.__name__,
     )

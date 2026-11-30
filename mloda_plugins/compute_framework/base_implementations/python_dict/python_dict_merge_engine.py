@@ -85,7 +85,7 @@ class PythonDictMergeEngine(BaseMergeEngine):
             ("left", left_data, asof_config.left_time_column),
             ("right", right_data, asof_config.right_time_column),
         ):
-            if column not in data:
+            if data and column not in data:
                 raise ValueError(f"As-of {side} time column '{column}' is missing; available columns: {sorted(data)}")
         left_data, right_data = self.validate_asof_time_columns(left_data, right_data, asof_config)
         left_by = list(left_index.index)

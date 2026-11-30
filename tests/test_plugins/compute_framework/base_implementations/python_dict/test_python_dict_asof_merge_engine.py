@@ -71,6 +71,18 @@ class TestPythonDictAsofMergeEngine(AsofMergeEngineSuite):
                 {"k": [1, 2], "t": [10, 11], "lv": [100, 200], "rv": [None, None]},
                 id="all_none_right_time",
             ),
+            pytest.param(
+                {},
+                {"k": [1], "t": [5], "rv": ["A"]},
+                {"k": [], "t": [], "rv": []},
+                id="schemaless_left",
+            ),
+            pytest.param(
+                {"k": [1, 2], "t": [10, 11], "lv": [100, 200]},
+                {},
+                {"k": [1, 2], "t": [10, 11], "lv": [100, 200]},
+                id="schemaless_right",
+            ),
         ],
     )
     def test_empty_and_all_none_inputs(

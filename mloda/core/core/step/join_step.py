@@ -123,7 +123,7 @@ class JoinStep(Step):
             left_columns = self.link.left_index.index
             right_columns = self.link.right_index.index
             asof = self.link.asof_config
-            if asof:
+            if asof is not None:
                 left_columns = (*left_columns, asof.left_time_column)
                 right_columns = (*right_columns, asof.right_time_column)
             self._check_link_keys(cfw, "left", left_data, left_columns, self.link.left_feature_group)

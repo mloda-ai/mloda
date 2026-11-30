@@ -15,7 +15,7 @@ from mloda.core.abstract_plugins.components.divergence import divergence_dicts
 from mloda.core.api.plan_info import PlanStep
 from mloda.core.prepare.stable_text import stable_text
 
-PLAN_LOCK_FORMAT = 10
+PLAN_LOCK_FORMAT = 11
 
 
 class PlanLockContractVersionWarning(UserWarning):
@@ -70,6 +70,10 @@ def _build(plan: Sequence[PlanStep]) -> tuple[dict[str, Any], dict[str, Any]]:
                 record["credential_handles"] = list(step.credential_handles)
             if step.runtime_parameters:
                 record["runtime_parameters"] = list(step.runtime_parameters)
+            if step.api_data_set is not None:
+                record["api_data_set"] = step.api_data_set
+            if step.artifact_inputs:
+                record["artifact_inputs"] = list(step.artifact_inputs)
             if step.contract_version is not None:
                 record["contract_version"] = step.contract_version
             if step.divergences:
@@ -88,6 +92,8 @@ def _build(plan: Sequence[PlanStep]) -> tuple[dict[str, Any], dict[str, Any]]:
                     "leaves_connection",
                     "credential_handles",
                     "runtime_parameters",
+                    "api_data_set",
+                    "artifact_inputs",
                     "divergences",
                     "allowed_variants",
                     "potential_nan_null_loss",

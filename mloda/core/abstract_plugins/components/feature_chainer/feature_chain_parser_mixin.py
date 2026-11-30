@@ -278,8 +278,8 @@ class FeatureChainParserMixin:
         in_features option value the matcher cannot resolve is a silent non-match. An
         absent in_features counts as zero on the configuration path. This gate runs before ``match_guard``.
 
-        A configuration-path name whose group declares a fixed list of parts for its base does not match whole while core reads
-        ``<base>~<part>`` as a part, so the base is retried and the part is stamped or refused.
+        A configuration-path name whose group declares a fixed list of parts for its base does not match whole
+        while core reads ``<base>~<part>`` as a part, so the base is retried and the part is stamped or refused.
 
         ``NAME_ONLY_MATCH`` turns the configuration path off: only a name the patterns own matches.
 

@@ -1606,7 +1606,7 @@ class TestDeclaredOutputParts:
         message = str(exc_info.value)
         assert "ConfigPartProducer (feature name): 'c' is not an output part" in message
         assert message.count("[code: output_part_unknown]") == 1
-        assert "a" in message and "b" in message
+        assert "declared parts: ['a', 'b']" in message
         assert ConfigPartProducer.handed == []
 
     def test_configuration_path_group_without_parts_keeps_the_whole_name(self) -> None:
@@ -1618,7 +1618,7 @@ class TestDeclaredOutputParts:
         results = _run([_cfg("cfg~z")], ConfigAnyPartsProducer)
 
         assert _columns(results) == {"cfg~z"}
-        assert ConfigPartProducer.handed == ["cfg~z"]
+        assert ConfigAnyPartsProducer.handed == ["cfg~z"]
 
     def test_match_criteria_stays_true_outside_part_resolution_for_configuration_path_group(self) -> None:
         options = Options(context={DefaultOptionKeys.in_features: "source_data"})

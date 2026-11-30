@@ -1333,17 +1333,13 @@ class IdentifyFeatureGroupClass:
         identified: FeatureGroupEnvironmentMapping,
         excluding: frozenset[type[FeatureGroup]] = frozenset(),
     ) -> list[type[FeatureGroup]]:
-        # A candidate eliminated after the chain filter is not probed; it only masks the claim by declaring inputs.
+        # A candidate still in play is probed; an eliminated one only masks the claim by declaring inputs.
         return [
             fg
             for fg in sorted(
                 self._criteria_matched_feature_groups - excluding - self._replaced, key=_candidate_sort_key
             )
-            if (
-                self._computes(fg, feature)
-                if fg in identified or fg in self._input_refusals
-                else self._declares_inputs(fg, feature)
-            )
+            if (self._computes(fg, feature) if fg in identified else self._declares_inputs(fg, feature))
         ]
 
     def _drop_open_claims(self, feature: Feature, identified: FeatureGroupEnvironmentMapping) -> None:

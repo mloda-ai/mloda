@@ -29,6 +29,7 @@ __all__ = [
     "FilterEngineSuite",
     "MAX_BOUND",
     "MIN_BOUND",
+    "NAIVE_TIME_DATA",
     "NON_COLLECTION_VALUES",
     "NULLABLE_DATA",
     "RANGE_MAX",
@@ -76,6 +77,13 @@ TIME_DATA = TypedTestData(
     }
 )
 
+NAIVE_TIME_DATA = TypedTestData(
+    {
+        "id": (DataType.INT64, [1, 2, 3, 4, 5, 6]),
+        "ts": (DataType.TIMESTAMP_MICROS, [datetime(2023, 1, day) for day in range(1, 7)]),
+    }
+)
+
 DATE_DATA = TypedTestData(
     {
         "id": (DataType.INT64, [1, 2, 3, 4, 5, 6]),
@@ -118,6 +126,10 @@ class FilterEngineSuite(ComputeFrameworkSuite, suite_base=True):
     @pytest.fixture
     def time_data(self, adapter: FrameworkAdapter) -> Any:
         return self.frame(adapter, "time", TIME_DATA)
+
+    @pytest.fixture
+    def naive_time_data(self, adapter: FrameworkAdapter) -> Any:
+        return self.frame(adapter, "naive_time", NAIVE_TIME_DATA)
 
     @pytest.fixture
     def date_data(self, adapter: FrameworkAdapter) -> Any:
@@ -553,42 +565,84 @@ class FilterEngineSuite(ComputeFrameworkSuite, suite_base=True):
         assert values == [Decimal("12.34"), None]
         assert self.decimal_dtype(adapter, result) == self.decimal_dtype(adapter, decimal_data)
 
-    def test_do_range_filter_tz_aware_datetime_bounds(
+    @staticmethod
+    def _temporal_filter(kind: str, aware: bool) -> SingleFilter:
+        def bound(value: datetime) -> datetime:
+            return value if aware else value.replace(tzinfo=None)
+
+        day3 = datetime(2023, 1, 3, tzinfo=UTC)
+        parameters: dict[str, tuple[FilterType, dict[str, Any]]] = {
+            "range": (FilterType.RANGE, {"min": bound(RANGE_MIN), "max": bound(RANGE_MAX), "max_exclusive": True}),
+            "min": (FilterType.MIN, {"value": bound(MIN_BOUND)}),
+            "max": (FilterType.MAX, {"value": bound(MAX_BOUND)}),
+            "equal": (FilterType.EQUAL, {"value": bound(day3)}),
+            "categorical_inclusion": (
+                FilterType.CATEGORICAL_INCLUSION,
+                {"values": [bound(datetime(2023, 1, 2, tzinfo=UTC)), bound(datetime(2023, 1, 4, tzinfo=UTC))]},
+            ),
+        }
+        filter_type, parameter = parameters[kind]
+        return SingleFilter(Feature("ts"), filter_type, parameter)
+
+    @pytest.mark.parametrize("kind", ["range", "min", "max", "equal", "categorical_inclusion"])
+    @pytest.mark.parametrize(
+        "column_aware", [True, False], ids=["aware_column_naive_bound", "naive_column_aware_bound"]
+    )
+    def test_do_filter_rejects_mismatched_timezone_awareness(
+        self,
+        filter_engine: Any,
+        adapter: FrameworkAdapter,
+        time_data: Any,
+        naive_time_data: Any,
+        kind: str,
+        column_aware: bool,
+    ) -> None:
+        if not filter_engine.provides_column_semantics:
+            pytest.skip("the temporal bound guard is opt-in via provides_column_semantics")
+        frame = time_data if column_aware else naive_time_data
+        single_filter = self._temporal_filter(kind, aware=not column_aware)
+
+        with pytest.raises(ValueError, match="incompatible timezone awareness"):
+            filter_engine.do_filter(self.per_filter_frame(adapter, frame), single_filter)
+
+    def test_do_filter_rejects_mismatched_datetime_after_matching_and_none(
         self, filter_engine: Any, adapter: FrameworkAdapter, time_data: Any
     ) -> None:
-        """Range filter with tz-aware UTC datetime bounds against a tz-aware temporal column."""
-        single_filter = SingleFilter(
-            Feature("ts"),
-            FilterType.RANGE,
-            {"min": RANGE_MIN, "max": RANGE_MAX, "max_exclusive": True},
-        )
+        if not filter_engine.provides_column_semantics:
+            pytest.skip("the temporal bound guard is opt-in via provides_column_semantics")
+        values = [datetime(2023, 1, 2, tzinfo=UTC), None, datetime(2023, 1, 4)]
+        single_filter = SingleFilter(Feature("ts"), FilterType.CATEGORICAL_INCLUSION, {"values": values})
 
-        result = filter_engine.do_range_filter(self.per_filter_frame(adapter, time_data), single_filter)
+        with pytest.raises(ValueError, match="incompatible timezone awareness"):
+            filter_engine.do_filter(self.per_filter_frame(adapter, time_data), single_filter)
 
-        ids = sorted(self.column_values(adapter, result, "id"))
-        assert ids == EXPECTED_IDS_RANGE_EXCLUSIVE
-
-    def test_do_min_filter_tz_aware_datetime_bound(
-        self, filter_engine: Any, adapter: FrameworkAdapter, time_data: Any
+    @pytest.mark.parametrize(
+        ("kind", "expected_ids"),
+        [
+            ("range", EXPECTED_IDS_RANGE_EXCLUSIVE),
+            ("min", EXPECTED_IDS_MIN),
+            ("max", EXPECTED_IDS_MAX),
+            ("equal", [3]),
+            ("categorical_inclusion", [2, 4]),
+        ],
+    )
+    @pytest.mark.parametrize("column_aware", [True, False], ids=["both_aware", "both_naive"])
+    def test_do_filter_matching_timezone_awareness_returns_rows(
+        self,
+        filter_engine: Any,
+        adapter: FrameworkAdapter,
+        time_data: Any,
+        naive_time_data: Any,
+        kind: str,
+        expected_ids: list[int],
+        column_aware: bool,
     ) -> None:
-        """Min filter with a tz-aware UTC datetime bound against a tz-aware temporal column."""
-        single_filter = SingleFilter(Feature("ts"), FilterType.MIN, {"value": MIN_BOUND})
+        frame = time_data if column_aware else naive_time_data
+        single_filter = self._temporal_filter(kind, aware=column_aware)
 
-        result = filter_engine.do_min_filter(self.per_filter_frame(adapter, time_data), single_filter)
+        result = filter_engine.do_filter(self.per_filter_frame(adapter, frame), single_filter)
 
-        ids = sorted(self.column_values(adapter, result, "id"))
-        assert ids == EXPECTED_IDS_MIN
-
-    def test_do_max_filter_tz_aware_datetime_bound(
-        self, filter_engine: Any, adapter: FrameworkAdapter, time_data: Any
-    ) -> None:
-        """Max filter with a tz-aware UTC datetime bound against a tz-aware temporal column."""
-        single_filter = SingleFilter(Feature("ts"), FilterType.MAX, {"value": MAX_BOUND})
-
-        result = filter_engine.do_max_filter(self.per_filter_frame(adapter, time_data), single_filter)
-
-        ids = sorted(self.column_values(adapter, result, "id"))
-        assert ids == EXPECTED_IDS_MAX
+        assert sorted(self.column_values(adapter, result, "id")) == expected_ids
 
     def test_do_min_filter_date_bound(self, filter_engine: Any, adapter: FrameworkAdapter, date_data: Any) -> None:
         """Min filter with a date bound against a date column."""

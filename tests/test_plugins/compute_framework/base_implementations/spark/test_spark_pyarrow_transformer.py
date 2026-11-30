@@ -22,8 +22,12 @@ ensure proper resource management across all test methods.
 """
 
 import pytest
-from datetime import datetime
+from datetime import date, datetime
+from decimal import Decimal
 from typing import Any
+from zoneinfo import ZoneInfo
+
+import numpy as np
 
 from mloda_plugins.compute_framework.base_implementations.spark.spark_pyarrow_transformer import (
     SparkPyArrowTransformer,
@@ -362,6 +366,40 @@ class TestSparkPyArrowTransformer:
         assert result.schema.field("ts").type == pa.timestamp("us", tz="Asia/Kolkata")
         assert result.column("ts").to_pylist() == source.column("ts").to_pylist()
 
+    def test_arrow_table_types_map_to_spark_types_and_keep_values(self, spark_session: Any) -> None:
+        wall = datetime(2023, 3, 12, 6, 30)
+        source = pa.table(
+            {
+                "naive": pa.array([wall, None], pa.timestamp("us")),
+                "struct": pa.array([{"a": 1}, None], pa.struct([("a", pa.int64())])),
+                "map": pa.array([[("k", 1)], None], pa.map_(pa.string(), pa.int64())),
+                "null": pa.array([None, None], pa.null()),
+                "i32": pa.array([1, None], pa.int32()),
+                "i64": pa.array([2**40, None], pa.int64()),
+                "dec": pa.array([Decimal("1.25"), None], pa.decimal128(10, 2)),
+                "u32": pa.array([2**32 - 1, None], pa.uint32()),
+            }
+        )
+        frame = SparkPyArrowTransformer.transform_other_fw_to_fw(source, framework_connection_object=spark_session)
+
+        types = {f.name: f.dataType.simpleString() for f in frame.schema.fields}
+        assert types == {
+            "naive": "timestamp_ntz",
+            "struct": "struct<a:bigint>",
+            "map": "map<string,bigint>",
+            "null": "void",
+            "i32": "int",
+            "i64": "bigint",
+            "dec": "decimal(10,2)",
+            "u32": "bigint",
+        }
+        row = frame.collect()[0].asDict(recursive=True)
+        assert row["naive"] == wall
+        assert row["struct"] == {"a": 1}
+        assert row["map"] == {"k": 1}
+        assert row["dec"] == Decimal("1.25")
+        assert (row["i32"], row["i64"], row["u32"]) == (1, 2**40, 2**32 - 1)
+
     def test_with_time_zones_records_zones_in_field_metadata(self, spark_session: Any) -> None:
         from mloda_plugins.compute_framework.base_implementations.spark import spark_type_semantics as sem
         from mloda_plugins.compute_framework.base_implementations.spark.spark_pyarrow_transformer import (
@@ -394,6 +432,27 @@ def test_reject_nested_zones_names_column_jvm_free(kind: str) -> None:
         reject_nested_zones(pa.schema([("ok", pa.int64()), ("n", types[kind])]))
 
 
+_AWARE = datetime(2023, 3, 12, 6, 30, tzinfo=ZoneInfo("America/New_York"))
+
+
+@pytest.mark.parametrize(
+    ("values", "words"),
+    [
+        pytest.param([[_AWARE]], ["nested"], id="aware_in_list"),
+        pytest.param([{"a": _AWARE}], ["nested"], id="aware_in_struct_cell"),
+        pytest.param([np.uint64(2**63)], ["int64"], id="numpy_uint_past_int64"),
+    ],
+)
+def test_spark_table_rejects_columns_naming_column_jvm_free(values: list[Any], words: list[str]) -> None:
+    from mloda_plugins.compute_framework.base_implementations.pyarrow.arrow_build import arrow_table
+    from mloda_plugins.compute_framework.base_implementations.spark.spark_pyarrow_transformer import spark_table
+
+    with pytest.raises(ValueError) as error:
+        spark_table(arrow_table({"n": values}))
+    for text in ["'n'", *words]:
+        assert text in str(error.value)
+
+
 def test_reject_nested_zones_passes_naive_lists_and_flat_zones_jvm_free() -> None:
     reject_nested_zones(
         pa.schema(
@@ -406,9 +465,83 @@ def test_reject_nested_zones_passes_naive_lists_and_flat_zones_jvm_free() -> Non
     )
 
 
+def test_spark_schema_maps_arrow_map_types_jvm_free() -> None:
+    pytest.importorskip("pyspark.sql.types")
+    from mloda_plugins.compute_framework.base_implementations.spark.spark_pyarrow_transformer import spark_schema
+
+    schema = spark_schema(
+        pa.schema(
+            [
+                ("m", pa.list_(pa.map_(pa.string(), pa.null()))),
+                ("top", pa.map_(pa.string(), pa.null())),
+            ]
+        )
+    )
+    assert schema["m"].dataType.simpleString() == "array<map<string,string>>"
+    assert schema["top"].dataType.simpleString() == "map<string,void>"
+
+
 @pytest.mark.parametrize("rows", [1, 0], ids=["rows", "zero_rows"])
 def test_transform_other_fw_to_fw_rejects_nested_zones_jvm_free(rows: int) -> None:
     values = [[datetime(2021, 1, 1, 1, 30)]][:rows]
     table = pa.table({"n": pa.array(values, type=pa.list_(pa.timestamp("us", tz="UTC")))})
     with pytest.raises(ValueError, match="'n'"):
         SparkPyArrowTransformer.transform_other_fw_to_fw(table)
+
+
+@pytest.mark.parametrize(
+    "kind",
+    [
+        "uint8",
+        "uint16",
+        "uint32",
+        "uint64",
+        "float16",
+        "date64",
+        "uint64_max_int64",
+        "uint64_all_null",
+        "string_view",
+        "list_uint32",
+        "large_list_uint32",
+        "struct_uint16",
+        "map_uint8",
+        "list_date64",
+        "binary_view",
+    ],
+)
+def test_spark_table_casts_types_spark_cannot_take_jvm_free(kind: str) -> None:
+    from mloda_plugins.compute_framework.base_implementations.spark.spark_pyarrow_transformer import spark_table
+
+    cases = {
+        "uint8": (pa.array([1, None], pa.uint8()), pa.int16()),
+        "uint16": (pa.array([1, None], pa.uint16()), pa.int32()),
+        "uint32": (pa.array([1, None], pa.uint32()), pa.int64()),
+        "uint64": (pa.array([1, None], pa.uint64()), pa.int64()),
+        "float16": (pa.array([1.5, None], pa.float16()), pa.float32()),
+        "date64": (pa.array([date(2023, 3, 12), None], pa.date64()), pa.date32()),
+        "uint64_max_int64": (pa.array([2**63 - 1], pa.uint64()), pa.int64()),
+        "uint64_all_null": (pa.array([None, None], pa.uint64()), pa.int64()),
+        "list_uint32": (pa.array([[1, None], None], pa.list_(pa.uint32())), pa.list_(pa.int64())),
+        "large_list_uint32": (pa.array([[1, None], None], pa.large_list(pa.uint32())), pa.large_list(pa.int64())),
+        "struct_uint16": (
+            pa.array([{"a": 1}, None], pa.struct([("a", pa.uint16())])),
+            pa.struct([("a", pa.int32())]),
+        ),
+        "map_uint8": (
+            pa.array([[("k", 1)], None], pa.map_(pa.string(), pa.uint8())),
+            pa.map_(pa.string(), pa.int16()),
+        ),
+        "list_date64": (pa.array([[date(2023, 3, 12)], None], pa.list_(pa.date64())), pa.list_(pa.date32())),
+    }
+    if kind == "string_view":
+        if not hasattr(pa, "string_view"):
+            pytest.skip("pyarrow has no string_view")
+        cases["string_view"] = (pa.array(["a", None], pa.string_view()), pa.string())
+    if kind == "binary_view":
+        if not hasattr(pa, "binary_view"):
+            pytest.skip("pyarrow has no binary_view")
+        cases["binary_view"] = (pa.array([b"a", None], pa.binary_view()), pa.binary())
+    source, expected = cases[kind]
+    result = spark_table(pa.table({"n": source}))
+    assert result.schema.field("n").type == expected
+    assert result.column("n").to_pylist() == source.to_pylist()

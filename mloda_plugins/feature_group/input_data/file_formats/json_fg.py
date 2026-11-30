@@ -6,7 +6,7 @@ from typing import Any
 
 from mloda.core.optional_dependency import require
 from mloda.provider import ComputeFramework, FeatureSet, Implementation, ReadFileFG, SourceMatch, is_match_abort
-from mloda.user import DataType
+from mloda.user import DataType, Options
 from mloda_plugins.compute_framework.base_implementations.pyarrow.pyarrow_file_source_transformer import (
     pyarrow_file_loader,
 )
@@ -50,7 +50,7 @@ class JsonFG(ReadFileFG):
         return list(cls.describe_columns(SourceMatch(source=path, access=path)))
 
     @classmethod
-    def describe_columns(cls, match: SourceMatch) -> dict[str, DataType | None]:
+    def describe_columns(cls, match: SourceMatch, *, options: Options | None = None) -> dict[str, DataType | None]:
         pyarrow_json = require("pyarrow.json", "reading JSON files")
         # block_size is a chunking granularity, not a row-count sample; this parses the whole file.
         table = pyarrow_json.read_json(match.access, read_options=pyarrow_json.ReadOptions(block_size=65536))

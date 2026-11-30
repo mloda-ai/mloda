@@ -7,14 +7,14 @@ SQL injection prevention follows two layers:
 - Literal values should use PEP 249 (DB-API 2.0) parameterized queries
   whenever the backend supports them. ``quote_value`` and ``inline_params``
   exist as a fallback for backends whose API lacks PEP 249 parameter binding.
-  They accept primitive scalars (None, bool, int, float, str, Decimal),
+  They accept primitive scalars (None, bool, int, float, str, Decimal) and
   datetime and date; unsupported types raise.
 """
 
 import math
 import string
 from collections.abc import Callable, Iterable
-from datetime import date, datetime
+from datetime import date
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 
@@ -58,9 +58,8 @@ def quote_value(value: Any) -> str:
         if not value.is_finite():
             raise ValueError(f"Cannot convert non-finite Decimal to SQL: {value!r}")
         return format(value, "f")
-    if isinstance(value, (datetime, date)):
-        # ISO 8601 string literal. DuckDB / SQLite / most engines auto-cast against
-        # a temporal column. isoformat() emits no embedded single quotes.
+    if isinstance(value, date):
+        # ISO 8601 literal, auto-cast against a temporal column; isoformat() emits no quotes to escape.
         return f"'{value.isoformat()}'"
     if isinstance(value, str):
         escaped = value.replace("'", "''")

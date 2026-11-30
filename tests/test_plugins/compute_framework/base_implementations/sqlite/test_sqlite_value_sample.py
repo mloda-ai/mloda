@@ -1,18 +1,8 @@
-"""Failing tests for staged sqlite string value sampling (epic #518, perf follow-up).
+"""Tests for staged sqlite string value sampling.
 
-``sample_string_values`` currently issues one ``SELECT <col> ... LIMIT 100`` query for
-every string-typed equi-join key, even genuine string IDs that are never datetimes. That
-forces a bounded scan (often materializing a temp VIEW) on hot join paths.
-
-The refined behavior is fast-reject: issue a single ``LIMIT 1`` probe query first and only
-fetch the fuller ``LIMIT 100`` sample when the probed first value is an ISO-8601 date/datetime
-string. The ISO-8601 classifier disqualifies a column on its first non-ISO value, so this
-preserves classification while skipping the larger scan for non-datetime string columns.
-
-These tests use a lightweight stub connection (no real sqlite) that records each executed
-SQL string and returns canned rows per call. They fail today because the current
-implementation always issues exactly one full-limit query and never probes: the ISO case
-below expects two execute calls but only one is issued.
+Using a stub connection that records executed queries, checks that a single probe is
+issued for non-ISO/empty columns and a second full sample query follows when the
+first value is ISO-8601.
 """
 
 from typing import Any

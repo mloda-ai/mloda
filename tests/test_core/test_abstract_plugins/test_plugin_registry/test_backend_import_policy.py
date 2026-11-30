@@ -61,6 +61,7 @@ BACKENDS: list[Backend] = [
     Backend("mloda.user.duckdb", "duckdb", ("DuckDBFramework",), False),
     Backend("mloda.user.duckdb", "pyarrow", ("DuckDBFramework",), False),
     Backend("mloda.user.spark", "pyspark", ("SparkFramework",), False),
+    Backend("mloda.user.spark", "pyarrow", ("SparkFramework",), False),
     Backend("mloda.user.iceberg", "pyiceberg", ("IcebergFramework",), False),
     Backend("mloda.user.sqlite", "pyarrow", ("SqliteFramework",), False),
     Backend("mloda.user.python_dict", "pyarrow", ("PythonDictFramework",), True),

@@ -202,7 +202,7 @@ for step in mloda.explain(["sales__mean_aggr"], compute_frameworks=["PandasDataF
 - **feature_group_name** / **compute_framework_name** / **source_feature_group_name** / **source_compute_framework_name** / **result_framework_name** (`str | None`): Class names of the above, None when unset.
 - **declared_left_framework_names** / **declared_right_framework_names** (`tuple[str, ...]`): class names of the two tuples above, same order.
 
-`PlanStep` carries no data access, so nothing credential-bearing is in `dataclasses.asdict(step)`; use `data_access_identity` for display. To read a step's source, call `session.describe_columns(step)` or `session.count_rows(step)` on a session from `mloda.prepare(...)` (`explain()` discards its session). They read the source from the session, so the step stays credential-free, and open it outside a run, so no input-data-load hooks fire. A step without a source raises `ValueError`; guard with `step.data_access_identity is not None`. The other fields hold names, classes and uuids.
+`PlanStep` carries no data access, so nothing credential-bearing is in `dataclasses.asdict(step)`; use `data_access_identity` for display. To read a step's source, call `session.describe_columns(step)` or `session.count_rows(step)` on a session from `mloda.prepare(...)` (`explain()` discards its session). They read the source from the session (so the step stays credential-free), pass the step's options to the group, and open the source outside a run, so no input-data-load hooks fire. A step without a source raises `ValueError`; guard with `step.data_access_identity is not None`. The other fields hold names, classes and uuids.
 
 Join semantics:
 

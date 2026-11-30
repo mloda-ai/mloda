@@ -1,22 +1,27 @@
 # Comparison Contract
 
-Operations that assume ordered or temporal semantics (as-of joins, equi-joins, range/min/max
-filters, time-window and forecasting reference columns) validate the columns they touch at the
-backend boundary through a shared **comparison contract**. This turns a class of silent-wrongness
-bugs (for example joining or comparing a timezone-aware column against a timezone-naive one) into a
-clear error instead of a cryptic backend failure or a quietly incorrect result.
+Operations that assume ordered or temporal semantics (as-of joins, equi-joins, range, min, max, equal and
+categorical-inclusion filters, time-window and forecasting reference columns) validate the columns
+they touch at the backend boundary through a shared **comparison contract**. This turns a class of
+silent-wrongness bugs (for example joining or comparing a timezone-aware column against a
+timezone-naive one) into a clear error instead of a cryptic backend failure or a quietly incorrect
+result.
 
 The contract decides whether columns may be compared. What a zone means for a computation on a
 timezone-aware column (which clock applies, daylight saving lengths, the zone of the result) is the
 [time zone computation rule](timezone-computation.md).
+
+Zone naming, the builders' zone checks, the comparison contract (a column that must be temporal,
+mixed timezone awareness) and SQLite date/timestamp bounds raise `TimeValueError`, a `ValueError`
+subclass exported from `mloda.provider`.
 
 ## The pieces
 
 - `ComparisonContract` declares the semantics an operation requires: a set of
   `SemanticDimension` values (`ORDERED`, `TEMPORAL`).
 - `ColumnSemantics` is the framework-neutral view of one column: `is_ordered`, `is_temporal`,
-  `is_tz_aware`, `tz`. `tz` is the zone name; giving it makes the column aware,
-  and `is_tz_aware=True` with `tz=None` means aware in an unknown zone. Each merge and filter engine
+  `is_tz_aware`, `tz`. `tz` is the canonical zone name (`UTC`, `+HH:MM` or an IANA key, so `Etc/UTC` is `UTC` and
+  `Etc/GMT-2` is `+02:00`); giving it makes the column aware, and `is_tz_aware=True` with `tz=None` means aware in an unknown zone. Each merge and filter engine
   (`BaseMergeEngine` / `BaseFilterEngine` subclass) derives it through the
   `_column_semantics(data, column)` hook from its framework's native schema; sqlite and python_dict
   also read the values.
@@ -36,7 +41,7 @@ timezone-aware column (which clock applies, daylight saving lengths, the zone of
 |-----------|-------|
 | As-of joins | time columns must be ordered (opt-in `coerce_time_columns` otherwise); the two time columns must be timezone-compatible |
 | Equi-joins (inner/left/right/outer) | when **both** join keys are temporal, they must be timezone-compatible; string / numeric / id keys are never affected |
-| Range / min / max filters | when a bound is a native `datetime`, its timezone-awareness must match the filtered column |
+| Range / min / max / equal / categorical-inclusion filters | when a bound (or any categorical value) is a native `datetime`, its timezone-awareness must match the filtered column |
 | Time-window / forecasting | the reference time column must be temporal and ordered |
 
 The timezone check only fires when both sides are genuinely temporal, so ordinary non-temporal

@@ -69,6 +69,10 @@ def _infer_sqlite_type_from_values(values: list[Any]) -> str:
     return result
 
 
+def _is_datetime64(value: Any) -> bool:
+    return type(value).__name__ == "datetime64"
+
+
 def _bind_value(v: Any) -> Any:
     """None for a gap; datetime subclasses (pd.Timestamp) bind as the isoformat text the sqlite adapter writes."""
     if is_gap(v):
@@ -101,6 +105,23 @@ def _assert_dict_microsecond_precision(data: dict[str, list[Any]]) -> None:
             raise _sub_microsecond_error(column)
 
 
+def _datetime64_cells_as_datetimes(column: str, values: list[Any]) -> list[Any]:
+    """Convert NumPy datetime64 cells to datetimes; reject sub-microsecond or out-of-range cells."""
+    result: list[Any] = []
+    for value in values:
+        if not _is_datetime64(value) or is_gap(value):
+            result.append(value)
+            continue
+        year = int(value.astype("datetime64[Y]").astype("int64")) + 1970
+        if not 1 <= year <= 9999:
+            raise ValueError(f"Column {column!r} has a datetime64 value outside the supported datetime range")
+        us = value.astype("datetime64[us]")
+        if us.astype(value.dtype) != value:
+            raise _sub_microsecond_error(column)
+        result.append(us.item())
+    return result
+
+
 def _assert_nulls_supported(order_by: Sequence[str | OrderBy]) -> None:
     if sqlite3.sqlite_version_info >= (3, 30, 0):
         return
@@ -129,7 +150,7 @@ def _sqlite_affinity_to_arrow_type(affinity: str) -> pa.DataType:
 def _infer_arrow_type_from_values(values: list[Any], column: str | None = None) -> pa.DataType:
     non_null_values = [value for value in values if not is_gap(value)]
     if not non_null_values:
-        if any(isinstance(v, datetime.datetime) or type(v).__name__ == "datetime64" for v in values):
+        if any(isinstance(v, datetime.datetime) or _is_datetime64(v) for v in values):
             return pa.timestamp("us")
         return pa.string()
     if all(isinstance(value, bool) for value in non_null_values):
@@ -813,6 +834,7 @@ class SqliteRelation(SqlBaseRelation):
             raise ValueError("Cannot create relation from empty dictionary")
         ensure_distinct_identifiers(cols, "from_dict")
         _assert_dict_microsecond_precision(data)
+        data = {c: _datetime64_cells_as_datetimes(c, data[c]) for c in cols}
 
         types = [_infer_arrow_type_from_values(data[column], column) for column in cols]
         sqlite_types = {column: _infer_sqlite_type_from_values(data[column]) for column in cols}

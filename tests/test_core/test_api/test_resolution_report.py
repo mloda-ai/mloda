@@ -1,22 +1,8 @@
-"""Failing tests for per-feature EvaluationResult capture and ``session.resolution_report()`` (issue #811).
+"""Tests for per-feature ``EvaluationResult`` capture and ``session.resolution_report()``.
 
-Contract under test:
-  * ``mloda.core.prepare.resolution_types.ResolutionRecord`` is a frozen dataclass beside
-    ``EvaluationResult``, with fields ``feature_name: str``, ``requested: bool``, ``result: EvaluationResult``
-    in that order. It is re-exported from both ``mloda.user`` and ``mloda.steward``.
-  * ``IdentifyFeatureGroupClass.evaluate(...)`` returns the winning ``EvaluationResult`` on a successful
-    resolution (``failure_kind is None``, ``identified`` holding the winner).
-  * ``Engine`` gains ``resolution_records: list[ResolutionRecord]``, populated in traversal order as each
-    feature is identified: top-level requested features get ``requested=True``, features found via
-    ``input_features`` recursion get ``requested=False``. Records are not deduplicated.
-  * ``mlodaAPI.resolution_report() -> list[ResolutionRecord]`` returns those records (a fresh list each call)
-    without re-matching, available after ``prepare()`` and unchanged by ``run()`` (mirrors ``resolved_plan()``).
-  * On a mid-recursion ``FeatureResolutionError`` the records captured before the failing feature remain on
-    ``engine.resolution_records``; the failing feature's own record is not appended.
-
-All fixture feature-group names carry an ``_811`` suffix and all root feature names a ``res_report_`` prefix:
-test feature groups become global subclasses and a data creator group's name claim is registry-wide, so a shared name
-would leak into another module's candidate universe in the parallel suite.
+Covers the frozen ``ResolutionRecord`` dataclass, in-order requested/derived records, a fresh
+list per call unchanged by ``run()``, no re-matching, records surviving a mid-recursion
+failure, and the public re-exports.
 """
 
 import dataclasses
@@ -56,6 +42,7 @@ from mloda_plugins.compute_framework.base_implementations.pandas.dataframe impor
 # ---------------------------------------------------------------------------
 
 
+# Names are module-unique: test feature groups are global subclasses, so shared names leak across modules.
 class ResReportSource_811(DataCreatorFeatureGroup):
     """Pandas root source providing the feature the consumer chains off."""
 
@@ -366,7 +353,7 @@ class TestFailureReachabilityAtEngineLevel:
             features = Features([GOOD_FEATURE_811, BAD_FEATURE_811])
             engine = Engine(features, {ResReportFw_811}, None)
 
-            # The bare call must keep working: setup_features_recursion's new requested parameter defaults True.
+            # The bare call must keep working: setup_features_recursion's requested parameter defaults True.
             with pytest.raises(FeatureResolutionError):
                 engine.setup_features_recursion(features)
 

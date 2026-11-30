@@ -5,6 +5,7 @@ from mloda_plugins.compute_framework.base_implementations.sqlite.sqlite_instant 
     INSTANT_FN,
     is_date_or_timestamp,
     register_instant_function,
+    require_instant_bounds,
 )
 from mloda_plugins.compute_framework.base_implementations.sqlite.sqlite_relation import SqliteRelation
 from mloda_plugins.compute_framework.base_implementations.sql.sql_base_mask_engine import (
@@ -18,8 +19,9 @@ class SqliteMaskEngine(SqlBaseMaskEngine):
         return SqliteRelation
 
     @classmethod
-    def _comparison_sql(cls, data: Any, column: str) -> tuple[str, str]:
+    def _comparison_sql(cls, data: Any, column: str, *bounds: Any) -> tuple[str, str]:
         if data is not None and is_date_or_timestamp(data, column):
+            require_instant_bounds(column, bounds)
             register_instant_function(data.connection)
             return f"{INSTANT_FN}({quote_ident(column)})", f"{INSTANT_FN}({{}})"
-        return super()._comparison_sql(data, column)
+        return super()._comparison_sql(data, column, *bounds)

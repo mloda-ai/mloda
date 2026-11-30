@@ -71,6 +71,7 @@ _INSTANTS_UTC: tuple[datetime, ...] = (datetime(2023, 3, 11, 17, tzinfo=UTC), da
 _ZONED_CASES: dict[str, tuple[tzinfo, str, tuple[datetime | None, ...]]] = {
     "timestamp_us_dst_col": (ZoneInfo("America/New_York"), "America/New_York", (*_INSTANTS_UTC, None)),
     "timestamp_us_sub_hour_col": (timezone(timedelta(hours=5, minutes=30)), "+05:30", (*_INSTANTS_UTC, None)),
+    "timestamp_us_whole_hour_col": (timezone(timedelta(hours=2)), "+02:00", (*_INSTANTS_UTC, None)),
 }
 
 # Cases whose Arrow type differs from the declared type's own; the others get a type readback.

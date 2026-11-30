@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import UTC, date, datetime
 from decimal import Decimal
 
 import pytest
@@ -64,9 +64,6 @@ class TestQuoteValue:
         with pytest.raises(ValueError):
             quote_value(Decimal("Infinity"))
 
-    def test_date(self) -> None:
-        assert quote_value(date(2023, 1, 4)) == "'2023-01-04'"
-
     def test_string(self) -> None:
         assert quote_value("hello") == "'hello'"
 
@@ -87,6 +84,12 @@ class TestQuoteValue:
     def test_neg_inf_raises(self) -> None:
         with pytest.raises(ValueError):
             quote_value(float("-inf"))
+
+    def test_date(self) -> None:
+        assert quote_value(date(2025, 6, 2)) == "'2025-06-02'"
+
+    def test_datetime(self) -> None:
+        assert quote_value(datetime(2025, 6, 2, 9, 30, tzinfo=UTC)) == "'2025-06-02T09:30:00+00:00'"
 
     def test_unknown_type_raises_type_error(self) -> None:
         """Unknown types must be rejected, not silently converted via str()."""

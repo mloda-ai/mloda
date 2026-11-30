@@ -1,19 +1,8 @@
-"""Failing tests for the non-raising resolution preflight ``mlodaAPI.diagnose()`` (issue #812).
+"""Tests for the non-raising resolution preflight ``mlodaAPI.diagnose()``.
 
-Contract under test:
-  * ``mloda.core.prepare.resolution_types.ResolutionDiagnosis`` is a frozen dataclass beside
-    ``ResolutionRecord`` and ``EvaluationResult``, with fields ``records``, ``complete``, ``feature_name``,
-    ``failed_result``, ``message`` in that order. It is re-exported from ``mloda.user`` and ``mloda.steward``.
-  * ``mlodaAPI.diagnose(...)`` runs the SAME eager planning as ``prepare(...)`` but NEVER raises for a
-    resolution or configuration failure; it projects the outcome into a ``ResolutionDiagnosis``.
-      - success: ``complete is True``, ``records == prepare(...).resolution_report()``, the three failure fields None.
-      - resolution failure: ``complete is False``, ``records`` holds the records captured before the failing
-        feature, and ``feature_name``/``failed_result``/``message`` describe it and equal the raising path's error.
-      - configuration error: ``complete is False``, ``records == []``, ``message`` equals the raised ValueError text.
-
-All fixture feature-group names carry an ``_812`` suffix and root feature names a ``diagnose_`` prefix: test
-feature groups become global subclasses and a data creator group's name claim is registry-wide, so a shared name would
-leak into another module's candidate universe in the parallel suite.
+Covers the ``ResolutionDiagnosis`` dataclass, success/resolution-failure/configuration-error
+and empty-request outcomes, source-pointer errors, secret masking in published messages,
+and which planning errors still propagate.
 """
 
 import dataclasses
@@ -52,6 +41,7 @@ from tests.mixins.reader_feature_groups.lazy_source_group import load_group
 # Test feature groups and fixtures
 # ---------------------------------------------------------------------------
 
+# Names are module-unique: test feature groups are global subclasses, so shared names leak across modules.
 SOURCE_FEATURE_812 = "diagnose_sales_812"
 UNKNOWN_FEATURE_812 = "diagnose_unknown_812"
 BOGUS_ORDERING = "bogus"

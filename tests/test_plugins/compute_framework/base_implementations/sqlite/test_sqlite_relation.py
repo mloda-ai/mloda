@@ -913,8 +913,8 @@ class TestSqliteDatetimeAdapter:
 
     @pytest.mark.parametrize(
         "builder,tz",
-        [("from_arrow", None), ("from_arrow", "UTC"), ("from_dict", None)],
-        ids=["arrow", "arrow_tz", "dict"],
+        [("from_arrow", None), ("from_arrow", "UTC"), ("from_dict", None), ("from_dict_datetime64", None)],
+        ids=["arrow", "arrow_tz", "dict", "dict_datetime64"],
     )
     def test_sub_microsecond_timestamp_raises_naming_column_and_leaves_no_table(
         self, connection: sqlite3.Connection, builder: str, tz: str | None
@@ -925,6 +925,8 @@ class TestSqliteDatetimeAdapter:
             arrow = pa.array(values, pa.timestamp("ns", tz))
             arrow = pa.array([arrow[0].value, None, arrow[2].value + 1], pa.int64()).cast(pa.timestamp("ns", tz))
         cells: list[Any] = [pd.Timestamp("2024-01-01"), None, pd.Timestamp("2024-01-02 00:00:00.000000001")]
+        if builder == "from_dict_datetime64":
+            cells = [np.datetime64("2024-01-01"), None, np.datetime64("2024-01-02T00:00:00.000000001")]
         with pytest.raises(ValueError) as error:
             if builder == "from_arrow":
                 SqliteRelation.from_arrow(connection, pa.table({"ts": arrow}))
@@ -932,6 +934,65 @@ class TestSqliteDatetimeAdapter:
                 SqliteRelation.from_dict(connection, {"ts": cells})
         assert "ts" in str(error.value)
         assert "sub-microsecond" in str(error.value)
+        assert connection.execute("SELECT name FROM sqlite_temp_master WHERE type = 'table'").fetchall() == []
+
+    def test_from_dict_numpy_datetime64_cells_store_as_timestamps(self, connection: sqlite3.Connection) -> None:
+        rel = SqliteRelation.from_dict(
+            connection,
+            {
+                "ts": [np.datetime64("2024-01-01T12:00:00"), np.datetime64("NaT"), np.datetime64("2024-01-02")],
+                "mixed": [
+                    np.datetime64("2024-01-01T00:00:00.000001000", "ns"),
+                    pd.NaT,
+                    datetime.datetime(2024, 1, 3),
+                ],
+            },
+        )
+        assert rel.types == [pa.timestamp("us"), pa.timestamp("us")]
+        assert rel.to_arrow_table().column("mixed").to_pylist() == [
+            datetime.datetime(2024, 1, 1, 0, 0, 0, 1),
+            None,
+            datetime.datetime(2024, 1, 3),
+        ]
+        rows = connection.execute(f"SELECT ts, typeof(ts) FROM {quote_ident(rel._table_name)}").fetchall()  # nosec
+        assert rows == [("2024-01-01T12:00:00", "text"), (None, "null"), ("2024-01-02T00:00:00", "text")]
+        assert rel.to_arrow_table().column("ts").to_pylist() == [
+            datetime.datetime(2024, 1, 1, 12, 0),
+            None,
+            datetime.datetime(2024, 1, 2),
+        ]
+        appended = rel.append_column(
+            "ts2", [np.datetime64("2024-01-03"), np.datetime64("2024-01-04"), np.datetime64("2024-01-05")]
+        )
+        assert appended.to_arrow_table().column("ts2").to_pylist() == [
+            datetime.datetime(2024, 1, 3),
+            datetime.datetime(2024, 1, 4),
+            datetime.datetime(2024, 1, 5),
+        ]
+
+    @pytest.mark.parametrize(
+        ("cells", "fragment"),
+        [
+            (
+                [np.datetime64("2024-01-01T12:00:00"), datetime.datetime(2024, 1, 1, 12, tzinfo=datetime.UTC)],
+                "mixes naive and aware",
+            ),
+            (
+                [datetime.datetime(2024, 1, 1, 12, tzinfo=datetime.UTC), np.datetime64("2024-01-01T12:00:00")],
+                "mixes naive and aware",
+            ),
+            ([np.datetime64("10000-01-01T00:00:00", "us")], "outside the supported datetime range"),
+            ([np.datetime64(300000, "Y")], "outside the supported datetime range"),
+        ],
+        ids=["datetime64_then_aware", "aware_then_datetime64", "out_of_range", "coarse_out_of_range"],
+    )
+    def test_from_dict_invalid_datetime64_raises_naming_column_and_leaves_no_table(
+        self, connection: sqlite3.Connection, cells: list[Any], fragment: str
+    ) -> None:
+        with pytest.raises(ValueError) as error:
+            SqliteRelation.from_dict(connection, {"ts": cells})
+        assert "'ts'" in str(error.value)
+        assert fragment in str(error.value)
         assert connection.execute("SELECT name FROM sqlite_temp_master WHERE type = 'table'").fetchall() == []
 
     def test_all_null_ns_column_builds_without_raising(self, connection: sqlite3.Connection) -> None:

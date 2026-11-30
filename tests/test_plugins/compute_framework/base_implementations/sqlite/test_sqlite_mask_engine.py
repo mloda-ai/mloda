@@ -6,9 +6,9 @@ import pyarrow as pa
 import pytest
 
 from mloda._testing.compute_framework.mask_suite import SqlMaskEngineSuite
-from mloda.provider import Cause
 from mloda._testing.framework_adapter import FrameworkAdapter, SqliteAdapter
-from mloda.provider import BaseMaskEngine
+from mloda.core.abstract_plugins.components.contract.comparison_contract import TimeValueError
+from mloda.provider import BaseMaskEngine, Cause
 from mloda_plugins.compute_framework.base_implementations.sql.sql_utils import quote_ident, quote_value
 from mloda_plugins.compute_framework.base_implementations.sqlite.sqlite_mask_engine import SqliteMaskEngine
 from mloda_plugins.compute_framework.base_implementations.sqlite.sqlite_relation import SqliteRelation
@@ -60,6 +60,7 @@ _DATES = (
 _NAIVE_8 = datetime.datetime(2025, 6, 1, 8)
 _NAIVE_9 = datetime.datetime(2025, 6, 1, 9)
 _DAY2 = datetime.datetime(2025, 6, 2)
+_DATE2 = datetime.date(2025, 6, 2)
 
 
 def _temporal(connection: sqlite3.Connection, kind: tuple[pa.DataType, list[Any]]) -> SqliteRelation:
@@ -82,6 +83,8 @@ class TestSqliteTemporalMasks:
             (_PLUS2, "greater_equal", _NAIVE_9, [2]),
             (_DATES, "equal", _DAY2, [3]),
             (_DATES, "greater_equal", _DAY2, [3, 4]),
+            (_DATES, "equal", _DATE2, [3]),
+            (_DATES, "greater_equal", _DATE2, [3, 4]),
         ],
         ids=[
             "berlin_ge",
@@ -94,6 +97,8 @@ class TestSqliteTemporalMasks:
             "plus2_ge_naive",
             "date_eq_datetime",
             "date_ge_datetime",
+            "date_eq_date",
+            "date_ge_date",
         ],
     )
     def test_comparison_selects_by_instant(
@@ -101,7 +106,7 @@ class TestSqliteTemporalMasks:
         connection: sqlite3.Connection,
         kind: tuple[pa.DataType, list[Any]],
         op: str,
-        bound: datetime.datetime,
+        bound: datetime.date,
         expected: list[int],
     ) -> None:
         rel = _temporal(connection, kind)
@@ -120,11 +125,35 @@ class TestSqliteTemporalMasks:
         mask = SqliteMaskEngine.is_in(rel, "t", values)
         assert sorted(rel.filter(mask).to_arrow_table().column("id").to_pylist()) == expected
 
-    def test_numeric_bound_on_timestamp_column_raises(self, connection: sqlite3.Connection) -> None:
+    @pytest.mark.parametrize("op", ["greater_equal", "is_in"])
+    def test_numeric_bound_on_timestamp_column_raises(self, connection: sqlite3.Connection, op: str) -> None:
         rel = _temporal(connection, _BERLIN)
-        mask = SqliteMaskEngine.greater_equal(rel, "t", 5)
-        with pytest.raises(sqlite3.OperationalError):
-            rel.filter(mask).to_arrow_table()
+        bound: Any = [5] if op == "is_in" else 5
+        with pytest.raises(TimeValueError) as error:
+            getattr(SqliteMaskEngine, op)(rel, "t", bound)  # raised when the mask is built
+        assert "'t'" in str(error.value)
+
+    def test_rebuild_with_active_cursor_does_not_reregister(self, connection: sqlite3.Connection) -> None:
+        rel = _temporal(connection, _BERLIN)
+        SqliteMaskEngine.equal(rel, "t", _utc(6, 1, 9))
+        cursor = connection.execute("VALUES (1), (2), (3)")
+        cursor.fetchone()
+        mask = SqliteMaskEngine.equal(rel, "t", _utc(6, 1, 9))
+        assert sorted(rel.filter(mask).to_arrow_table().column("id").to_pylist()) == [4]
+        assert cursor.fetchall() == [(2,), (3,)]
+
+    def test_old_sqlite_never_queries_function_list(
+        self, connection: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr("sqlite3.sqlite_version_info", (3, 29, 0))
+        monkeypatch.setattr("sqlite3.sqlite_version", "3.29.0")
+        rel = _temporal(connection, _BERLIN)
+        statements: list[str] = []
+        connection.set_trace_callback(statements.append)
+        SqliteMaskEngine.equal(rel, "t", _utc(6, 1, 9))
+        mask = SqliteMaskEngine.equal(rel, "t", _utc(6, 1, 9))
+        assert sorted(rel.filter(mask).to_arrow_table().column("id").to_pylist()) == [4]
+        assert not any("pragma_function_list" in s for s in statements)
 
     def test_no_data_keeps_plain_text_condition(self) -> None:
         bound = _utc(6, 1, 9)

@@ -1,12 +1,8 @@
-"""Failing tests for the supported_parallelization_modes feature.
+"""Tests for per-framework ``supported_parallelization_modes()`` and mode filtering.
 
-These tests define requirements for:
-1. SqliteFramework.supported_parallelization_modes() returns {SYNC} only
-2. DuckDBFramework.supported_parallelization_modes() returns {SYNC} only
-3. ComputeFramework.supported_parallelization_modes() base class returns all three modes
-4. SetupComputeFramework filters out frameworks incompatible with requested parallelization_modes
-5. FeatureGroupStep.get_parallelization_mode() delegates to compute_framework.supported_parallelization_modes()
-6. SparkFramework and IcebergFramework support SYNC and THREADING only (no MULTIPROCESSING)
+Covers the base class (all three modes), Sqlite/DuckDB (SYNC only), Spark/Iceberg
+(SYNC+THREADING), ``SetupComputeFramework`` filtering, and delegation from
+feature-group, transform and join steps.
 """
 
 from unittest.mock import MagicMock

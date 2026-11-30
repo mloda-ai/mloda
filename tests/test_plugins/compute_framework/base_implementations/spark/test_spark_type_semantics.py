@@ -1,12 +1,7 @@
-"""Failing tests for the spark column-semantics introspector (epic #518, Phase 1).
+"""Tests for the spark ``column_semantics`` introspector.
 
-Defines the not-yet-implemented module-level function ``column_semantics(sdf, column)``
-in ``mloda_plugins.compute_framework.base_implementations.spark.spark_type_semantics``.
-
-Spark exposes no sub-type unit, so ``unit`` must be None for all columns. Spark
-timezone-awareness is deferred (set to False) for BOTH ``TimestampType`` and
-``TimestampNTZType`` to avoid false positives on naive filter bounds.
-Expected to fail at import time (ModuleNotFoundError) until Green implements it.
+Covers timestamp/numeric/string columns. A TimestampType column is aware only when its
+field metadata records a zone under ``TIME_ZONE_METADATA_KEY``; TimestampNTZType stays naive.
 """
 
 import pytest
@@ -66,8 +61,7 @@ class TestSparkColumnSemantics:
         assert sem.is_tz_aware is False
 
     def test_ts_aware(self, sdf: Any) -> None:
-        # Fix 4: spark tz-awareness is deferred (set to False) for TimestampType too,
-        # to avoid false positives on naive filter bounds. is_temporal stays True.
+        # Without zone metadata a TimestampType column is reported naive; is_temporal stays True.
         sem = column_semantics(sdf, "ts_aware")
         assert sem.is_ordered is True
         assert sem.is_temporal is True

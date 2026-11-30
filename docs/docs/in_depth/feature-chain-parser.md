@@ -283,8 +283,10 @@ isolated = Feature("knowledge_graph", forward_group=False)
 - Merge directives (`forward_group`, `forward_group_exclude`, `inherit_context_keys`,
   `split_context_keys`) are not part of `Feature` identity, so declare at most one child
   per upstream feature name in a single `input_features` return; duplicates collapse like
-  link/index. Duplicate requests union their `split_context_keys`; within one return, put
-  the marker on the single child you return, as a set drops one of two equal Features.
+  link/index. Duplicate requests union their markers on `options.split_context_keys`
+  (`Feature.split_context_keys` holds only the keys passed to that Feature); within one
+  return, put the marker on the single child you return, as a set drops one of two equal
+  Features.
 
 ### Pulling context with `inherit_context_keys`
 

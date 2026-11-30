@@ -3,6 +3,7 @@ from typing import Any, ClassVar
 from mloda.core.abstract_plugins.components.input_data.claim_route import SourceMatch
 from mloda.core.abstract_plugins.components.input_data.read_document_fg import FILE_TYPE_SUFFIX, SOURCE_SUFFIX
 from mloda.provider import PropertySpec, ReadDocumentFG
+from mloda.user import Options
 from mloda_plugins.feature_group.input_data.file_suffixes import TEXT_SUFFIXES, PY_SUFFIXES
 
 TEXT_LINES_OPTION = "text_lines"
@@ -24,6 +25,12 @@ class TextFG(ReadDocumentFG):
     @classmethod
     def _non_blank_lines(cls, path: str) -> list[str]:
         return [line for line in cls.read_text(path).splitlines() if line.strip()]
+
+    @classmethod
+    def count_rows(cls, match: SourceMatch, compute_framework: Any, *, options: Options | None = None) -> int | None:
+        if options is not None and cls.read_option(TEXT_LINES_OPTION, options) is True:
+            return len(cls._non_blank_lines(match.access))
+        return super().count_rows(match, compute_framework, options=options)
 
     @classmethod
     def load_neutral(cls, match: SourceMatch, features: Any) -> Any:

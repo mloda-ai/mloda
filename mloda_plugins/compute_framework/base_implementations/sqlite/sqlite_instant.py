@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import sqlite3
 from functools import lru_cache
-from datetime import datetime, timedelta, UTC
+from datetime import date, datetime, timedelta, UTC
 from typing import Any
+
+from mloda.core.abstract_plugins.components.contract.comparison_contract import TimeValueError
 
 try:
     import pyarrow as pa
@@ -42,6 +44,13 @@ def _in_zone(value: str | None, zone: str) -> str | None:
 
 
 def register_instant_function(conn: sqlite3.Connection) -> None:
+    """Register the instant functions once per connection (SQLite below 3.30 lacks the pragma and re-registers)."""
+    # Re-registering fails while a statement is active.
+    if (
+        sqlite3.sqlite_version_info >= (3, 30, 0)
+        and conn.execute("SELECT 1 FROM pragma_function_list WHERE name = ?", (IN_ZONE_FN,)).fetchone() is not None
+    ):
+        return
     conn.create_function(INSTANT_FN, 1, _instant_us, deterministic=True)
     conn.create_function(IN_ZONE_FN, 2, _in_zone, deterministic=True)
 
@@ -49,3 +58,25 @@ def register_instant_function(conn: sqlite3.Connection) -> None:
 def is_date_or_timestamp(data: Any, column: str) -> bool:
     arrow_type = data.types[data.columns.index(column)]
     return bool(pa.types.is_date(arrow_type) or pa.types.is_timestamp(arrow_type))
+
+
+def _is_instant_text(bound: Any) -> bool:
+    """True for text that ``_instant_us`` parses."""
+    if not isinstance(bound, str):
+        return False
+    # fromisoformat has no non-raising API
+    try:
+        datetime.fromisoformat(bound)
+    except ValueError:
+        return False
+    return True
+
+
+def require_instant_bounds(column: str, bounds: tuple[Any, ...]) -> None:
+    """Raise TimeValueError unless every bound is a date, a datetime or text ``_instant_us`` parses."""
+    for bound in bounds:
+        if not isinstance(bound, (date, datetime)) and not _is_instant_text(bound):
+            raise TimeValueError(
+                f"Column {column!r} is a date or timestamp column; "
+                f"the bound {bound!r} must be a date, a datetime or ISO-8601 text."
+            )

@@ -4,6 +4,7 @@ import csv
 from collections.abc import Collection
 from typing import Any
 
+from mloda.user import Options
 from mloda.core.abstract_plugins.implementation import loaded_implementations
 from mloda.provider import ComputeFramework, FeatureSet, Implementation, ReadFileFG, SourceMatch, is_match_abort
 from mloda_plugins.compute_framework.base_implementations.pyarrow.pyarrow_file_source_transformer import (
@@ -31,7 +32,9 @@ class CsvFG(ReadFileFG):
                 raise ValueError(str(exc)) from exc
 
     @classmethod
-    def count_rows(cls, match: SourceMatch, compute_framework: type[ComputeFramework]) -> int | None:
+    def count_rows(
+        cls, match: SourceMatch, compute_framework: type[ComputeFramework], *, options: Options | None = None
+    ) -> int | None:
         # Runs without an engine: consults every loaded implementation, not the governed set.
         # Other frameworks read CSV through pyarrow, whose row split can differ.
         if compute_framework.expected_data_framework() is not dict:

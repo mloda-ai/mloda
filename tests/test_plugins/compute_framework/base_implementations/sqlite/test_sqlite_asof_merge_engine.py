@@ -333,7 +333,7 @@ class TestSqliteAsofMergeEngine(AsofMergeEngineSuite):
         cfg = AsOfJoinConfig(left_time_column="t", right_time_column="t", direction="backward")
         adapter.rows(merge_engine.merge_asof(left, right, Index(("k",)), Index(("k",)), cfg))
         instant_columns = (by_kind == "timestamp") + (time_kind == "timestamp")
-        assert calls <= 2 * instant_columns * (n + n), calls
+        assert 0 < calls <= 2 * instant_columns * (n + n), calls
 
     @pytest.mark.parametrize(("tolerance_days", "matches"), [(2, True), (1, False)])
     def test_timedelta_tolerance_on_dates(

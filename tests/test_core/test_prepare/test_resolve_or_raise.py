@@ -1,24 +1,8 @@
-"""Failing tests for the shared resolution helper pair in identify_feature_group (board issue os-016).
+"""Tests for the shared resolution helpers ``evaluate_and_render`` and ``resolve_or_raise``.
 
-The "evaluate -> render -> raise" idiom is hand-copied in the engine, in the blessed os-014 test seam and
-(as a projection) in resolve_feature. Two module-level helpers replace those copies:
-
-  * ``evaluate_and_render(feature, accessible_plugins, links=None, data_access_collection=None)`` returns
-    ``(EvaluationResult, str | None)``: one ``IdentifyFeatureGroupClass.evaluate`` pass plus
-    ``render_resolution_failure`` over it, the message being None exactly when the feature resolved.
-  * ``resolve_or_raise(feature, accessible_plugins, links=None, data_access_collection=None, partial_records=())``
-    returns that same EvaluationResult on success and raises the typed ``FeatureResolutionError`` on failure,
-    carrying the rendered message, the feature name, the evaluation and the snapshotted, capped partial records.
-
-``ComputeFrameworkPinError`` is a misuse validated before matching, so it escapes both helpers unconverted, and
-the error ``resolve_or_raise`` raises must be equivalent to the one the os-014 seam raises for the same feature.
-
-The third converged call site, ``resolve_feature``, does not delegate to the helper: it projects the pair's
-result into a ``ResolvedFeature`` behind a never-raise guard that now covers rendering as well as evaluation.
-Both halves of that are pinned here, against the helper itself.
-
-All fixture names carry an ``016`` suffix: test feature groups become global subclasses and the suite runs in
-parallel, so a shared name would leak into another module's candidate universe.
+Covers success/failure results, the typed error with rendered message and capped partial-record
+snapshot, pin-error passthrough, parity with the test seam and ``resolve_feature``, and the
+latter's fail-closed guard around a raising helper.
 """
 
 import pytest
@@ -50,7 +34,7 @@ from tests.helpers.plugin_stubs import make_fg
 from tests.test_core.test_prepare.identify_seam import evaluate_or_raise
 
 
-# Unique names so nothing collides with the parallel suite (board issue os-016).
+# Unique names so nothing collides with the parallel suite.
 RESOLVE_MATCH_FEATURE_016 = "resolve_or_raise_016_single_match"
 RESOLVE_NO_MATCH_FEATURE_016 = "resolve_or_raise_016_no_match_at_all"
 RESOLVE_MULTIPLE_FEATURE_016 = "resolve_or_raise_016_multiple_match"
@@ -453,7 +437,7 @@ class TestComputeFrameworkPinErrorEscapesBothHelpers:
 
 
 class TestSeamParity:
-    """resolve_or_raise and the blessed os-014 seam raise equivalent errors for the same failing feature."""
+    """resolve_or_raise and the test seam raise equivalent errors for the same failing feature."""
 
     @pytest.mark.parametrize(("failure_kind", "feature_name"), FAILURE_CASES)
     def test_helper_and_seam_errors_are_equivalent(self, failure_kind: str, feature_name: str) -> None:
@@ -554,10 +538,9 @@ class TestResolveFeatureCallSiteParity:
 class TestResolveFeatureDegradesARaisingHelper:
     """resolve_feature guards evaluation AND rendering, so a raising helper becomes an error result.
 
-    The one intentional behaviour delta of the convergence: the never-raise guard now wraps the whole
-    evaluate-plus-render pair, so a renderer that blows up can no longer escape the debug API. The
-    degraded result is fail-closed exactly like the pre-existing raising-evaluate path: no candidates, and
-    the scope callout appended by resolve_feature because no rendered message carried one.
+    The never-raise guard wraps the whole evaluate-plus-render pair, so a renderer that raises cannot
+    escape the debug API. The degraded result is fail-closed like the raising-evaluate path: no candidates,
+    and the scope callout appended by resolve_feature because no rendered message carried one.
     """
 
     def test_a_raising_helper_becomes_the_error_instead_of_escaping(self, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -16,6 +16,7 @@ from mloda_plugins.compute_framework.base_implementations.duckdb.duckdb_relation
 from mloda_plugins.compute_framework.base_implementations.duckdb.duckdb_type_semantics import is_tz_aware_type
 from mloda._testing.compute_framework.relation_suite import SqlRelationWindowSuite
 from mloda._testing.framework_adapter import DuckDBAdapter, FrameworkAdapter
+from mloda.core.abstract_plugins.components.contract.comparison_contract import TimeValueError
 
 
 def _naive_ts(*hours: int) -> list[datetime]:
@@ -459,7 +460,7 @@ class TestDuckdbRelation(SqlRelationWindowSuite):
     def test_from_arrow_rejects_zones_it_cannot_keep_naming_column(self, connection: Any, arrow_type: Any) -> None:
         table = pa.table({"bad_col": pa.nulls(1, type=arrow_type)})
 
-        with pytest.raises(ValueError, match="bad_col"):
+        with pytest.raises(TimeValueError, match="bad_col"):
             DuckdbRelation.from_arrow(connection, table)
 
     @pytest.mark.parametrize("large_buffer", [False, True], ids=["default", "large_buffer"])
@@ -705,7 +706,7 @@ class TestDuckdbRelation(SqlRelationWindowSuite):
     def test_with_time_zone_on_non_tz_column_raises(self, connection: Any, shape: str) -> None:
         rel = DuckdbRelation.from_arrow(connection, _shaped_tz_table(shape))
 
-        with pytest.raises(ValueError):
+        with pytest.raises(TimeValueError, match="'id'" if shape == "flat" else "'ts'"):
             rel.with_time_zone("id" if shape == "flat" else "ts", "UTC")
 
     @pytest.mark.parametrize("shape", ["flat", "list"])

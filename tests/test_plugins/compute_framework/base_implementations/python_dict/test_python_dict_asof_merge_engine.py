@@ -12,6 +12,7 @@ from mloda._testing.compute_framework.merge_suite import AsofMergeEngineSuite
 from mloda._testing.framework_adapter import PythonDictAdapter
 from mloda.user import Index
 from mloda.core.abstract_plugins.components.link import AsOfJoinConfig
+from mloda.core.abstract_plugins.components.contract.comparison_contract import TimeValueError
 from mloda_plugins.compute_framework.base_implementations.python_dict.python_dict_merge_engine import (
     PythonDictMergeEngine,
 )
@@ -190,7 +191,7 @@ class TestPythonDictAsofMergeEngine(AsofMergeEngineSuite):
             direction="backward",
             coerce_time_columns=True,
         )
-        with pytest.raises(ValueError, match=r"(?i)mix"):
+        with pytest.raises(TimeValueError, match=r"(?i)mix.*'t'|'t'.*mix"):
             engine.merge_asof(left, right, Index(("k",)), Index(("k",)), cfg)
 
     @pytest.mark.parametrize("side", ["left", "right"])

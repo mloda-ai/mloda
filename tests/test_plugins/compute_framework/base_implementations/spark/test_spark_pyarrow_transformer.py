@@ -29,6 +29,7 @@ from zoneinfo import ZoneInfo
 
 import numpy as np
 
+from mloda.core.abstract_plugins.components.contract.comparison_contract import TimeValueError
 from mloda_plugins.compute_framework.base_implementations.spark.spark_pyarrow_transformer import (
     SparkPyArrowTransformer,
     reject_nested_zones,
@@ -431,7 +432,7 @@ def test_reject_nested_zones_names_column_jvm_free(kind: str) -> None:
         "struct": pa.struct([("ts", ts)]),
         "map": pa.map_(pa.string(), ts),
     }
-    with pytest.raises(ValueError, match="'n'"):
+    with pytest.raises(TimeValueError, match="'n'"):
         reject_nested_zones(pa.schema([("ok", pa.int64()), ("n", types[kind])]))
 
 
@@ -476,6 +477,8 @@ def test_spark_table_rejects_columns_naming_column_jvm_free(values: Any, words: 
         spark_table(arrow_table({"n": values}))
     for text in ["'n'", *words]:
         assert text in str(error.value)
+    if "nested" in words:
+        assert isinstance(error.value, TimeValueError)
 
 
 def test_reject_nested_zones_passes_naive_lists_and_flat_zones_jvm_free() -> None:
@@ -537,7 +540,7 @@ def test_spark_schema_rejects_types_spark_cannot_take_naming_column_jvm_free(arr
 def test_transform_other_fw_to_fw_rejects_nested_zones_jvm_free(rows: int) -> None:
     values = [[datetime(2021, 1, 1, 1, 30)]][:rows]
     table = pa.table({"n": pa.array(values, type=pa.list_(pa.timestamp("us", tz="UTC")))})
-    with pytest.raises(ValueError, match="'n'"):
+    with pytest.raises(TimeValueError, match="'n'"):
         SparkPyArrowTransformer.transform_other_fw_to_fw(table)
 
 

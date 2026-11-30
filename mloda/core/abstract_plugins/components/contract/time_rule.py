@@ -8,6 +8,8 @@ from dataclasses import dataclass, fields
 from datetime import UTC, datetime, timedelta, tzinfo
 from typing import ClassVar
 
+from .comparison_contract import TimeValueError
+
 _SECONDS = {
     "second": 1,
     "minute": 60,
@@ -83,7 +85,10 @@ class TimeRule:
             year, month0 = divmod(months, 12)
             last = calendar.monthrange(year, month0 + 1)[1]
             if wall.day > last and self.month_end == "raise":
-                raise ValueError(f"The date {year:04d}-{month0 + 1:02d}-{wall.day:02d} does not exist")
+                raise TimeValueError(
+                    f"The date {year:04d}-{month0 + 1:02d}-{wall.day:02d} does not exist; "
+                    "set month_end to 'clamp' to take the month's last day."
+                )
             wall = wall.replace(year=year, month=month0 + 1, day=min(wall.day, last))
         if value.tzinfo is None:
             return wall
@@ -101,10 +106,16 @@ class TimeRule:
         before_valid = before.astimezone(zone).utcoffset() == before_offset
         after_valid = after.astimezone(zone).utcoffset() == after_offset
         if not before_valid and not after_valid and self.gap == "raise":
-            raise ValueError(f"The wall time {wall.isoformat()} does not exist in {zone}")
+            raise TimeValueError(
+                f"The wall time {wall.isoformat()} does not exist in {zone}; "
+                "set gap to 'forward' to move it forward by the gap."
+            )
         if before_valid and after_valid and before_offset != after_offset:
             if self.repeated == "raise":
-                raise ValueError(f"The wall time {wall.isoformat()} occurs twice in {zone}")
+                raise TimeValueError(
+                    f"The wall time {wall.isoformat()} occurs twice in {zone}; "
+                    "set repeated to 'source', 'earlier' or 'later' to pick one instant."
+                )
             use_after = self.repeated == "later" or (self.repeated == "source" and prefer == after_offset)
         else:
             use_after = after_valid and not before_valid

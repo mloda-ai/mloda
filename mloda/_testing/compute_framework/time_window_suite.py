@@ -16,6 +16,7 @@ from mloda._testing.framework_adapter import FrameworkAdapter
 from mloda._testing.time_rule import WINDOW_CASES, WINDOW_FUNCTIONS, WindowCase
 from mloda._testing.typed_data import TypedTestData
 from mloda.core.abstract_plugins.compute_framework import ComputeFramework
+from mloda.core.abstract_plugins.components.contract.comparison_contract import TimeValueError
 from mloda.provider import DefaultOptionKeys, FeatureSet, TimeRule
 from mloda.user import DataType, Feature, Options
 
@@ -93,7 +94,7 @@ class TimeWindowRuleSuite(ComputeFrameworkSuite, suite_base=True):
         features.add(Feature(name, options))
         implementation = self.implementation
         if case.members is None:
-            with pytest.raises(ValueError):
+            with pytest.raises(TimeValueError):
                 implementation.calculate(implementation.feature_group, frame, features, None)
             return
         result = implementation.calculate(implementation.feature_group, frame, features, None)

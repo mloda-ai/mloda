@@ -14,7 +14,7 @@ try:
 except ImportError:
     pa = None  # type: ignore[assignment, unused-ignore]
 
-from mloda.provider import TimeValueError
+from mloda.core.abstract_plugins.components.contract.comparison_contract import TimeValueError
 from mloda_plugins.compute_framework.base_implementations.duckdb.duckdb_type_semantics import is_tz_aware_type
 from mloda_plugins.compute_framework.base_implementations.pyarrow.arrow_build import _with_zone
 from mloda_plugins.compute_framework.base_implementations.pyarrow.arrow_build import arrow_table as arrow_table_from
@@ -87,14 +87,14 @@ def _zones_of(arrow_type: Any, column: str, path: tuple[str, ...] = ()) -> dict[
             if found and (not field.name or names.count(field.name) > 1):
                 raise TimeValueError(
                     f"Column {column!r} holds aware datetimes in a struct field with an empty or repeated name "
-                    f"({field.name!r}); DuckDB cannot keep the zone; give the struct fields unique, non-empty names."
+                    f"({field.name!r}), so DuckDB cannot keep the zone; give the struct fields unique, non-empty names."
                 )
             zones.update(found)
         return zones
     if _holds_aware(arrow_type):
         raise TimeValueError(
-            f"Column {column!r} holds aware datetimes under {arrow_type}; DuckDB cannot keep the zone; "
-            "cast it to a timestamp, list, large list, struct or map type."
+            f"Column {column!r} holds aware datetimes under {arrow_type}, where DuckDB cannot keep the zone; "
+            "cast that type to a list, large list, struct, map or plain timestamp type."
         )
     return {}
 

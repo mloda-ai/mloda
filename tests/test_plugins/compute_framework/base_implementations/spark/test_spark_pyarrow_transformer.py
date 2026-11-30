@@ -29,13 +29,13 @@ from zoneinfo import ZoneInfo
 
 import numpy as np
 
+from mloda.core.abstract_plugins.components.contract.comparison_contract import TimeValueError
 from mloda_plugins.compute_framework.base_implementations.spark.spark_pyarrow_transformer import (
     SparkPyArrowTransformer,
     reject_nested_zones,
 )
 
 # Import shared fixtures and availability flags from conftest.py
-from mloda.core.abstract_plugins.components.contract.comparison_contract import TimeValueError
 from tests.test_plugins.compute_framework.base_implementations.spark.conftest import (
     PYSPARK_AVAILABLE,
     SKIP_REASON,

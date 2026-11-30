@@ -117,7 +117,7 @@ def test_a_shift_that_raises_a_plain_value_error_fails_on_a_raise_case() -> None
     failures = check_time_rule(_always_raises, cases=[case]).failures
     assert len(failures) == 1
     assert failures[0].startswith("raises: plain_value_error")
-    assert "ValueError" in failures[0]
+    assert "raised ValueError: always" in failures[0]
 
 
 def test_a_shift_that_never_raises_fails_on_raises() -> None:

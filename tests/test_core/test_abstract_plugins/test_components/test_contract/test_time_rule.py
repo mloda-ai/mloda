@@ -10,7 +10,6 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from mloda._testing.time_rule import SHIFT_CASES, WINDOW_CASES, ShiftCase, WindowCase, assert_time_rule
-from mloda._testing.time_rule import _GAP_WALL, _TWICE_EARLY
 from mloda.core.abstract_plugins.components.contract.time_rule import DEFAULT_TIME_RULE, TimeRule
 from mloda.core.abstract_plugins.components.contract.comparison_contract import TimeValueError
 
@@ -248,15 +247,9 @@ def test_the_docs_knob_table_equals_the_code() -> None:
 
 
 @pytest.mark.parametrize(
-    ("knob", "value", "amount", "unit"),
-    [
-        ("gap", _GAP_WALL, 1, "day"),
-        ("repeated", _TWICE_EARLY, 1, "day"),
-        ("month_end", datetime(2023, 1, 31, 12), 1, "month"),
-    ],
+    "case", [c for c in SHIFT_CASES if c.expected is None], ids=[c.id for c in SHIFT_CASES if c.expected is None]
 )
-def test_the_raise_rules_raise_a_time_value_error_naming_the_knob(
-    knob: str, value: datetime, amount: int, unit: str
-) -> None:
+def test_the_raise_rules_raise_a_time_value_error_naming_the_knob(case: ShiftCase) -> None:
+    knob = next(k for k in ("gap", "repeated", "month_end") if getattr(case.rule, k) == "raise")
     with pytest.raises(TimeValueError, match=knob):
-        TimeRule(**{knob: "raise"}).shift(value, amount, unit)
+        case.rule.shift(case.value, case.amount, case.unit)

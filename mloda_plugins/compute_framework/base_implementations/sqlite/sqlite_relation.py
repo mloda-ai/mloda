@@ -86,6 +86,10 @@ def _is_timedelta64(value: Any) -> bool:
     return type(value).__name__ == "timedelta64"
 
 
+def _is_duration(value: Any) -> bool:
+    return _is_timedelta64(value) or isinstance(value, datetime.timedelta)
+
+
 def _bind_value(v: Any) -> Any:
     """None for a gap; datetime subclasses (pd.Timestamp) bind as the isoformat text the sqlite adapter writes."""
     if is_gap(v):
@@ -135,8 +139,18 @@ def _assert_dict_microsecond_precision(data: dict[str, list[Any]]) -> None:
 def _assert_dict_no_durations(data: dict[str, list[Any]]) -> None:
     """Reject duration cells; SQLite has no duration type."""
     for column, values in data.items():
-        if any(not is_gap(v) and (_is_timedelta64(v) or isinstance(v, datetime.timedelta)) for v in values):
+        if any(not is_gap(v) and _is_duration(v) for v in values):
             raise _duration_error(column)
+
+
+def _assert_params_no_durations(params: tuple[Any, ...]) -> None:
+    """Reject duration filter parameters; a NaT duration raises too, since binding it would silently match nothing."""
+    for index, value in enumerate(params):
+        if _is_duration(value):
+            raise TimeValueError(
+                f"Filter parameter {index} ({value!r}) is a duration; SQLite has no duration type, "
+                "convert it to a number first."
+            )
 
 
 def _datetime64_cells_as_datetimes(column: str, values: list[Any]) -> list[Any]:
@@ -477,6 +491,7 @@ class SqliteRelation(SqlBaseRelation):
 
     def filter(self, condition: str, params: tuple[Any, ...] = ()) -> "SqliteRelation":
         """Apply a filter condition using PEP 249 parameterized queries."""
+        _assert_params_no_durations(params)
         new_name = _next_table_name()
         types = self._types_for_current_columns()
         sql = (

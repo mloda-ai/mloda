@@ -103,6 +103,13 @@ class GlobalFilter:
         duplicate = object.__new__(type(self))
         duplicate.__dict__.update(self.__dict__)
         duplicate.__dict__.pop("_frozen", None)
+        for key, value in self.__dict__.items():
+            if isinstance(value, ReadOnlySet):
+                duplicate.__dict__[key] = set(value)
+            elif isinstance(value, ReadOnlyDict):
+                duplicate.__dict__[key] = {
+                    name: set(item) if isinstance(item, ReadOnlySet) else item for name, item in value.items()
+                }
         return duplicate
 
     def copy_for_plan(self) -> "GlobalFilter":

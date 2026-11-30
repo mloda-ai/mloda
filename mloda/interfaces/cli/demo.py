@@ -41,14 +41,28 @@ def _plan_detail(step: Mapping[str, Any]) -> str:
     return detail
 
 
+def _framework_lines(steps: Sequence[Mapping[str, Any]]) -> list[str]:
+    """One line per compute framework record, naming the steps that carry it."""
+    covered: dict[str, dict[int, None]] = {}
+    for step in steps:
+        for record in step.get("divergences", ()):
+            if record["source"] == "compute_framework":
+                covered.setdefault(f"{record['framework']} {record['reason']}", {})[step["step"]] = None
+    return [
+        f"{text}  ({'step' if len(nums) == 1 else 'steps'} {', '.join(str(n) for n in nums)})"
+        for text, nums in covered.items()
+    ]
+
+
 def plan_lines(steps: Sequence[Mapping[str, Any]]) -> list[str]:
-    """One aligned line per plan step."""
+    """One aligned line per plan step, then one per compute framework record."""
     labels = [step["feature_group"] if step["kind"] == "compute" else step["kind"] for step in steps]
     details = [
         _plan_detail(step) + ("  (possible NaN/null loss)" if step.get("potential_nan_null_loss") else "")
         for step in steps
     ]
-    return _aligned([[f"step {step['step']}", label, detail] for step, label, detail in zip(steps, labels, details)])
+    aligned = _aligned([[f"step {step['step']}", label, detail] for step, label, detail in zip(steps, labels, details)])
+    return aligned + _framework_lines(steps)
 
 
 def write_demo(explained: Mapping[str, Any], ran: Mapping[str, Any], out: TextIO) -> None:

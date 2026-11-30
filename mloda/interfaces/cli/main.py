@@ -1,6 +1,7 @@
 """The ``mloda`` command line: try a demo, explain and run feature requests, or serve them over MCP.
 
-Results are printed as the services return them (``explain --format text`` prints one line per plan step);
+Results are printed as the services return them (``explain --format text`` prints the plan steps and the
+compute framework records);
 exit code 2 means an error result or nothing could run, exit code 3 a completed run that reported failed rows.
 """
 
@@ -133,7 +134,7 @@ COMMANDS: tuple[tuple[str, str, tuple[tuple[tuple[str, ...], dict[str, Any]], ..
                 {
                     "choices": ("json", "text"),
                     "default": "json",
-                    "help": "Output format of the plan; text shows only the steps.",
+                    "help": "Output format of the plan; text shows the steps and framework records.",
                 },
             ),
             OPTION,

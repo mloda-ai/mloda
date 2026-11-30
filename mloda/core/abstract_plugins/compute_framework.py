@@ -1464,15 +1464,21 @@ class ComputeFramework(ABC):
 
     @final
     def upload_finished_data(self, location: str) -> str:
-        """Uploads table by using its own cfw uuid."""
+        """Uploads the table under its run-scoped key."""
         return self.upload_table(location, self.uuid)
+
+    @final
+    def flight_table_key(self, object_id: UUID) -> str:
+        """Flight table key of an object, scoped by the run id when this framework has one."""
+        run_id = self.run_context.run_id
+        return f"{run_id}:{object_id}" if run_id else str(object_id)
 
     @final
     def upload_table(self, location: str, object_id: UUID | None = None) -> str:
         pa = require("pyarrow", _PYARROW_REASON)
         if object_id is None:
             object_id = uuid4()
-        _object_id = str(object_id)
+        _object_id = self.flight_table_key(object_id)
 
         # transform to pa.Table for better parquet support
         table = self.data
@@ -1514,10 +1520,9 @@ class ComputeFramework(ABC):
 
     @final
     def download_frame(self, location: str, object_id: UUID | str) -> Any:
-        """Downloads a flight table and converts it back to this framework's native type."""
-        return self.convert_flight_server_data_back(
-            FlightServer.download_table(location, str(object_id)), self.transformer
-        )
+        """Downloads a flight table (a UUID is run-scoped, a str is an uploaded key) as the native type."""
+        key = self.flight_table_key(object_id) if isinstance(object_id, UUID) else object_id
+        return self.convert_flight_server_data_back(FlightServer.download_table(location, key), self.transformer)
 
     @final
     def drop_data(self, table_keys: set[str], location: str) -> None:

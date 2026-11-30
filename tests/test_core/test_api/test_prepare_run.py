@@ -605,20 +605,19 @@ class TestConcurrentRunsOnOneSession:
 
     # Three threads share one fresh flight server; the cold starts (Manager, forkserver, server) overlap.
     @pytest.mark.timeout(60)
-    def test_concurrent_multiprocessing_runs_start_one_flight_server(
+    def test_concurrent_multiprocessing_runs_of_one_session_keep_their_own_flight_tables(
         self, fresh_server: tuple[ParallelRunnerFlightServer, list[Any]]
     ) -> None:
         server, started = fresh_server
         modes = {ParallelizationMode.MULTIPROCESSING}
-        # One session per thread: concurrent runs of one session share Flight table keys.
-        sessions = [self._prepare("transform_join", modes) for _ in range(3)]
-        snapshots = [self._snapshot(s) for s in sessions]
+        session = self._prepare("transform_join", modes)
+        snapshot = self._snapshot(session)
         threads = 3
         barrier = threading.Barrier(threads, timeout=30)
 
         def run(i: int) -> Any:
             barrier.wait()
-            return sessions[i].run(api_data=self._data(i), parallelization_modes=modes, flight_server=server)
+            return session.run(api_data=self._data(i), parallelization_modes=modes, flight_server=server)
 
         with ThreadPoolExecutor(max_workers=threads) as pool:
             futures = [pool.submit(run, i) for i in range(threads)]
@@ -626,8 +625,7 @@ class TestConcurrentRunsOnOneSession:
 
         for i, result in enumerate(results):
             assert [f["PrepareRunJoinedFeature"].tolist() for f in result] == [[f"v{i}_c{i}", f"w{i}_"]]
-        for session, snapshot in zip(sessions, snapshots):
-            self._assert_unchanged(session, snapshot)
+        self._assert_unchanged(session, snapshot)
         assert len(started) == 1
 
     @pytest.mark.parametrize("call_site", ["run", "stream_run", "run_all", "stream_all"])

@@ -119,7 +119,7 @@ class TransformFrameworkStep(Step):
                 )
             )
 
-        data = self.get_data(from_cfw, location)
+        data = self.get_data(from_cfw, cfw, location)
         source = data
         data = self.transform(cfw, source)
 
@@ -136,21 +136,20 @@ class TransformFrameworkStep(Step):
             return data
         return None
 
-    def get_data(self, cfw: ComputeFramework | UUID, location: str | None) -> Any:
+    def get_data(self, from_cfw: ComputeFramework | UUID, cfw: ComputeFramework, location: str | None) -> Any:
         """
         This method is used to get the data from the compute framework.
         If we are using multiprocessing, we use flightserver to transport the data.
 
         If we are not using multiprocessing, we just get the data from the compute framework.
         """
-        if isinstance(cfw, UUID) and location:
-            data = FlightServer.download_table(location, str(cfw))
-            return data
+        if isinstance(from_cfw, UUID) and location:
+            return FlightServer.download_table(location, cfw.flight_table_key(from_cfw))
 
-        if isinstance(cfw, UUID):
+        if isinstance(from_cfw, UUID):
             raise ValueError("From_cfw is a UUID, but we are not using flightserver.")
 
-        return cfw.get_data()
+        return from_cfw.get_data()
 
     def set_data(self, cfw: ComputeFramework, data: Any) -> None:
         cfw.set_data(data)

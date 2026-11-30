@@ -368,10 +368,10 @@ class ExecutionOrchestrator:
         return self._owner_pid is not None and self._owner_pid != os.getpid()
 
     def _drop_all_uploaded_flight_tables(self) -> None:
-        """Final sweep of every cfw's flight table by uuid key, including worker-dispatched cfws."""
+        """Final sweep of every cfw's flight table by run-scoped key, including worker-dispatched cfws."""
         if not self.location:
             return
-        table_keys = {str(uuid) for uuid in self.executor.cfw_collection}
+        table_keys = {cfw.flight_table_key(uuid) for uuid, cfw in self.executor.cfw_collection.items()}
         table_keys.update(oid for cfw in self.executor.cfw_collection.values() for oid in cfw.get_object_ids())
         if not table_keys:
             return

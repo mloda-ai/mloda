@@ -1297,6 +1297,22 @@ class TestDropAllUploadedFlightTablesScrubsCredentials:
         )
 
 
+class TestDropAllUploadedFlightTablesSweepsRunScopedKeys:
+    def test_sweep_uses_the_run_scoped_key_of_a_framework_with_a_run_id(self) -> None:
+        orchestrator = ExecutionOrchestrator(Mock(spec=ExecutionPlan))
+        orchestrator.location = "flight-location"
+        cfw_uuid = uuid_mod.uuid4()
+        cfw = PythonDictFramework(ParallelizationMode.MULTIPROCESSING, frozenset(), cfw_uuid)
+        cfw.run_context = RunContext(run_id="run-a")
+        orchestrator.executor = Mock()
+        orchestrator.executor.cfw_collection = {cfw_uuid: cfw}
+
+        with patch("mloda.core.runtime.run.FlightServer.drop_tables") as drop_tables:
+            orchestrator._drop_all_uploaded_flight_tables()
+
+        drop_tables.assert_called_once_with("flight-location", {f"run-a:{cfw_uuid}"})
+
+
 class TestFinalizeTouchesSharedStateOnlyInTheOwningProcess:
     @pytest.mark.parametrize(
         "cancelled, unwinding",

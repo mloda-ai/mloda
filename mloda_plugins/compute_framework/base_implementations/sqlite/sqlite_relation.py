@@ -14,8 +14,16 @@ from mloda_plugins.compute_framework.base_implementations.sql.sql_utils import (
     ensure_distinct_identifiers,
     quote_ident,
 )
-from mloda_plugins.compute_framework.base_implementations.sql.sql_window import OrderBy
+from mloda_plugins.compute_framework.base_implementations.sql.sql_window import (
+    OrderBy,
+    WindowFrame,
+    has_offset_bound,
+)
 from mloda_plugins.compute_framework.base_implementations.sqlite.sqlite_affinity import sqlite_affinity_class
+from mloda_plugins.compute_framework.base_implementations.sqlite.sqlite_instant import (
+    INSTANT_FN,
+    register_instant_function,
+)
 
 try:
     import pyarrow as pa
@@ -517,11 +525,37 @@ class SqliteRelation(SqlBaseRelation):
             _fallback_types=self._unhinted_types(),
         )
 
+    def _temporal_hint(self, column: str) -> pa.DataType | None:
+        """The propagated date or timestamp hint of a column, else None; never scans rows."""
+        hints = self._type_hints_for_current_columns()
+        if hints is None or column not in self.columns:
+            return None
+        hint = hints[self.columns.index(column)]
+        return hint if hint is not None and (pa.types.is_date(hint) or pa.types.is_timestamp(hint)) else None
+
+    def _sort_key(self, column: str) -> str:
+        hint = self._temporal_hint(column)
+        if hint is None:
+            return quote_ident(column)
+        register_instant_function(self._connection)
+        instant = f"{INSTANT_FN}({quote_ident(column)})"
+        return f"({instant} / 86400000000)" if pa.types.is_date(hint) else instant
+
+    def _assert_frame_supported(self, order_by: Sequence[str | OrderBy], frame: WindowFrame | None) -> None:
+        if frame is None or frame.kind != "range" or not has_offset_bound(frame):
+            return
+        for name in self._order_names(order_by):
+            hint = self._temporal_hint(name)
+            if hint is not None and pa.types.is_timestamp(hint):
+                raise ValueError(
+                    f"RANGE frame with numeric offset bounds is not supported on timestamp column {name!r}"
+                )
+
     def order(self, *columns: str) -> "SqliteRelation":
         """Return a new relation sorted by the given columns."""
         self._require_columns(*columns)
         new_name = _next_table_name()
-        order_clause = ", ".join(quote_ident(c) for c in columns)
+        order_clause = ", ".join(self._sort_key(c) for c in columns)
         sql = (
             f"CREATE TEMP VIEW {quote_ident(new_name)} AS "  # nosec
             f"SELECT * FROM {quote_ident(self._table_name)} ORDER BY {order_clause}"

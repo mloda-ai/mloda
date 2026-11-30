@@ -30,7 +30,10 @@ subclass exported from `mloda.provider`.
   never ordered, also when every value parses as ISO-8601; such a column can still be `is_temporal`.
   It does not promise that the engine's as-of join accepts every ordered column. Known gap: sqlite
   stores date and timestamp columns as text; filters, masks, joins, as-of joins and unions compare them
-  by instant, but ordering (`order`, window `order_by`) and aggregates still compare the text.
+  by instant, as does ordering (`order`, window `order_by` and `partition_by`). A RANGE frame with a
+  numeric offset counts days on a date key and is rejected on a timestamp key. Columns without a date
+  or timestamp type hint (such as raw SQL projection outputs) still order as text, as do aggregates
+  written as raw SQL (such as `MIN` or `MAX` in a `window` function, or GROUP BY in plugin SQL).
 - `ComparisonContract.validate(semantics, column)` checks a single column against the required
   dimensions. `require_compatible(left, right, ...)` checks two columns are comparable, using a
   **strict timezone model**: mixing timezone-aware and timezone-naive temporal columns is an error.

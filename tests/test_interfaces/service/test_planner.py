@@ -2098,8 +2098,11 @@ class TestInlineData:
 
         assert _inline_alias(dataclasses.replace(step, api_data_set=api_data_set), inline) == expected
 
-    def test_max_rows_applies_to_inline_rows(self, tmp_path: Path) -> None:
-        result = _explain(tmp_path, INLINE_REQUEST, inline_data=True, max_rows=2)
+    @pytest.mark.parametrize("feature", ["token", "token~0"])
+    def test_max_rows_applies_to_inline_rows(self, tmp_path: Path, feature: str) -> None:
+        request = {**INLINE_REQUEST, "features": [feature]}
+
+        result = _explain(tmp_path, request, inline_data=True, max_rows=2)
 
         error = _error(result, "limit_exceeded")
         assert _has_detail(error, source="Tokens", reason="over_limit", rows=3, max_rows=2)

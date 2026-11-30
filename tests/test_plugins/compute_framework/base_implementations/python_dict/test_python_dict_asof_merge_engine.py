@@ -8,10 +8,10 @@ from typing import Any
 
 import pytest
 
-from mloda._testing.compute_framework.merge_suite import AsofMergeEngineSuite
+from mloda._testing.compute_framework.merge_suite import AsofMergeEngineSuite, make_merge_link
 from mloda._testing.framework_adapter import PythonDictAdapter
 from mloda.user import Index
-from mloda.core.abstract_plugins.components.link import AsOfJoinConfig
+from mloda.core.abstract_plugins.components.link import AsOfJoinConfig, JoinType
 from mloda.core.abstract_plugins.components.contract.comparison_contract import TimeValueError
 from mloda_plugins.compute_framework.base_implementations.python_dict.python_dict_merge_engine import (
     PythonDictMergeEngine,
@@ -40,7 +40,7 @@ class TestPythonDictAsofMergeEngine(AsofMergeEngineSuite):
 
         engine = PythonDictMergeEngine()
         cfg = AsOfJoinConfig(left_time_column="t", right_time_column="t", direction="nearest")
-        result = engine.merge_asof(left, right, Index(("k",)), Index(("k",)), cfg)
+        result = engine.merge(left, right, make_merge_link(JoinType.ASOF, Index(("k",)), Index(("k",)), cfg))
 
         assert len(result["rv"]) == 1
         assert result["rv"][0] == "A"
@@ -86,12 +86,17 @@ class TestPythonDictAsofMergeEngine(AsofMergeEngineSuite):
             ),
         ],
     )
+    @pytest.mark.parametrize("tolerance", [None, 0, 5])
     def test_empty_and_all_none_inputs(
-        self, left: dict[str, list[Any]], right: dict[str, list[Any]], expected: dict[str, list[Any]]
+        self,
+        left: dict[str, list[Any]],
+        right: dict[str, list[Any]],
+        expected: dict[str, list[Any]],
+        tolerance: int | None,
     ) -> None:
         engine = PythonDictMergeEngine()
-        cfg = AsOfJoinConfig(left_time_column="t", right_time_column="t")
-        result = engine.merge_asof(left, right, Index(("k",)), Index(("k",)), cfg)
+        cfg = AsOfJoinConfig(left_time_column="t", right_time_column="t", tolerance=tolerance)
+        result = engine.merge(left, right, make_merge_link(JoinType.ASOF, Index(("k",)), Index(("k",)), cfg))
         assert result == expected
 
     def test_mixed_time_column_raises_value_error(self) -> None:
@@ -104,7 +109,7 @@ class TestPythonDictAsofMergeEngine(AsofMergeEngineSuite):
         engine = PythonDictMergeEngine()
         cfg = AsOfJoinConfig(left_time_column="t", right_time_column="t")
         with pytest.raises(ValueError, match=r"'t'.*(datetime|numeric)"):
-            engine.merge_asof(left, right, Index(("k",)), Index(("k",)), cfg)
+            engine.merge(left, right, make_merge_link(JoinType.ASOF, Index(("k",)), Index(("k",)), cfg))
 
     def test_tie_breaks_ascending_and_is_order_independent(self) -> None:
         """
@@ -128,12 +133,16 @@ class TestPythonDictAsofMergeEngine(AsofMergeEngineSuite):
             allow_exact_matches=True,
         )
 
-        result_a = PythonDictMergeEngine().merge_asof(left, right_a, Index(("k",)), Index(("k",)), cfg)
+        result_a = PythonDictMergeEngine().merge(
+            left, right_a, make_merge_link(JoinType.ASOF, Index(("k",)), Index(("k",)), cfg)
+        )
         assert len(result_a["rv"]) == 1
         assert result_a["rv"][0] == 2
 
         # Order-independence: reversed right input must yield the identical winner.
-        result_b = PythonDictMergeEngine().merge_asof(left, right_b, Index(("k",)), Index(("k",)), cfg)
+        result_b = PythonDictMergeEngine().merge(
+            left, right_b, make_merge_link(JoinType.ASOF, Index(("k",)), Index(("k",)), cfg)
+        )
         assert len(result_b["rv"]) == 1
         assert result_b["rv"][0] == 2
 
@@ -153,7 +162,7 @@ class TestPythonDictAsofMergeEngine(AsofMergeEngineSuite):
             direction="backward",
             coerce_time_columns=True,
         )
-        result = engine.merge_asof(left, right, Index(("k",)), Index(("k",)), cfg)
+        result = engine.merge(left, right, make_merge_link(JoinType.ASOF, Index(("k",)), Index(("k",)), cfg))
 
         assert len(result["rv"]) == 1
         assert result["rv"][0] == 1.0
@@ -171,7 +180,7 @@ class TestPythonDictAsofMergeEngine(AsofMergeEngineSuite):
             coerce_time_columns=True,
         )
         with pytest.raises(ValueError, match="Invalid isoformat"):
-            engine.merge_asof(left, right, Index(("k",)), Index(("k",)), cfg)
+            engine.merge(left, right, make_merge_link(JoinType.ASOF, Index(("k",)), Index(("k",)), cfg))
 
     def test_coerce_mixed_tz_naive_and_aware_raises(self) -> None:
         """Coercion of a column mixing tz-aware and tz-naive ISO strings must raise ValueError:
@@ -192,16 +201,4 @@ class TestPythonDictAsofMergeEngine(AsofMergeEngineSuite):
             coerce_time_columns=True,
         )
         with pytest.raises(TimeValueError, match=r"(?i)mix.*'t'|'t'.*mix"):
-            engine.merge_asof(left, right, Index(("k",)), Index(("k",)), cfg)
-
-    @pytest.mark.parametrize("side", ["left", "right"])
-    def test_missing_time_column_raises(self, side: str) -> None:
-        """A time column the side does not hold raises ValueError naming the side and column."""
-        left = {"k": ["a"], "t": [5], "lv": [1]}
-        right = {"k": ["a"], "t": [3], "rv": [9.0]}
-        cfg = AsOfJoinConfig(
-            left_time_column="tt" if side == "left" else "t",
-            right_time_column="tt" if side == "right" else "t",
-        )
-        with pytest.raises(ValueError, match=rf"As-of {side} time column 'tt' is missing"):
-            PythonDictMergeEngine().merge_asof(left, right, Index(("k",)), Index(("k",)), cfg)
+            engine.merge(left, right, make_merge_link(JoinType.ASOF, Index(("k",)), Index(("k",)), cfg))

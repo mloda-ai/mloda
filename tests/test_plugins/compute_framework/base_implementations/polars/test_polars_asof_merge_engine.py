@@ -10,10 +10,10 @@ from typing import Any
 
 import pytest
 
-from mloda._testing.compute_framework.merge_suite import AsofMergeEngineSuite
+from mloda._testing.compute_framework.merge_suite import AsofMergeEngineSuite, make_merge_link
 from mloda._testing.framework_adapter import FrameworkAdapter, PolarsAdapter, PolarsLazyAdapter
 from mloda.user import Index
-from mloda.core.abstract_plugins.components.link import AsOfJoinConfig
+from mloda.core.abstract_plugins.components.link import AsOfJoinConfig, JoinType
 
 import logging
 
@@ -74,13 +74,13 @@ class _PolarsAsofTzChecks:
         left, right = self._as_framework(adapter, *_tz_aware_left_naive_right())
         cfg = AsOfJoinConfig(left_time_column="t", right_time_column="t", direction="backward")
         with pytest.raises(ValueError, match=r"(?i)time[ -]?zone"):
-            result = merge_engine.merge_asof(left, right, Index(("k",)), Index(("k",)), cfg)
+            result = merge_engine.merge(left, right, make_merge_link(JoinType.ASOF, Index(("k",)), Index(("k",)), cfg))
             adapter.rows(result)
 
     def test_asof_both_tz_aware_succeeds(self, adapter: FrameworkAdapter, merge_engine: Any) -> None:
         left, right = self._as_framework(adapter, *_both_tz_aware())
         cfg = AsOfJoinConfig(left_time_column="t", right_time_column="t", direction="backward")
-        result = merge_engine.merge_asof(left, right, Index(("k",)), Index(("k",)), cfg)
+        result = merge_engine.merge(left, right, make_merge_link(JoinType.ASOF, Index(("k",)), Index(("k",)), cfg))
         rows = {row["lv"]: row["rv"] for row in adapter.rows(result)}
         assert rows[1] == 7.0
         assert rows[2] == 7.0

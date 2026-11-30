@@ -88,3 +88,25 @@ class TestPolarsColumnSemanticsZone:
     def test_naive_column_has_no_tz(self) -> None:
         df = pl.DataFrame({"ts": [datetime(2021, 1, 1, 12)]})
         assert column_semantics(df, "ts").tz is None
+
+
+@pytest.mark.skipif(pl is None, reason="Polars is not installed. Skipping this test.")
+class TestPolarsColumnKind:
+    @pytest.mark.parametrize(
+        "dtype, kind",
+        [
+            pytest.param(lambda: pl.Int64, "numeric", id="int"),
+            pytest.param(lambda: pl.Float64, "numeric", id="float"),
+            pytest.param(lambda: pl.Date, "date", id="date"),
+            pytest.param(lambda: pl.Datetime("us"), "timestamp", id="naive"),
+            pytest.param(lambda: pl.Datetime("us", "UTC"), "timestamp", id="aware"),
+            pytest.param(lambda: pl.Duration("us"), "duration", id="duration"),
+            pytest.param(lambda: pl.String, None, id="text"),
+            pytest.param(lambda: pl.Boolean, None, id="bool"),
+            pytest.param(lambda: pl.Time, None, id="time_of_day"),
+        ],
+    )
+    @pytest.mark.parametrize("lazy", [False, True])
+    def test_kind(self, dtype: Any, kind: str | None, lazy: bool) -> None:
+        df = pl.DataFrame({"c": pl.Series("c", [], dtype=dtype())})
+        assert column_semantics(df.lazy() if lazy else df, "c").kind == kind

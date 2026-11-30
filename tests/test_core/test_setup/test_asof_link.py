@@ -11,6 +11,7 @@ The implementation does not exist yet, so these tests are expected to FAIL
 (at import / attribute level or assertion level).
 """
 
+from datetime import timedelta
 from typing import Any
 
 import pytest
@@ -113,6 +114,41 @@ class TestAsOfJoinConfig:
         cfg2 = AsOfJoinConfig(left_time_column="t", right_time_column="t", direction="forward")
         cfg_set = {cfg1, cfg2}
         assert len(cfg_set) == 2
+
+    @pytest.mark.parametrize("tolerance", [True, False])
+    def test_bool_tolerance_raises(self, tolerance: bool) -> None:
+        from mloda.core.abstract_plugins.components.contract.comparison_contract import TimeValueError
+        from mloda.core.abstract_plugins.components.link import AsOfJoinConfig
+
+        with pytest.raises(TimeValueError) as excinfo:
+            AsOfJoinConfig(left_time_column="t", right_time_column="t", tolerance=tolerance)
+        assert str(excinfo.value) == "As-of tolerance must be a timedelta or a number, not a bool."
+
+    @pytest.mark.parametrize("tolerance", [-1, -0.5, timedelta(seconds=-1)])
+    def test_negative_tolerance_raises(self, tolerance: Any) -> None:
+        from mloda.core.abstract_plugins.components.contract.comparison_contract import TimeValueError
+        from mloda.core.abstract_plugins.components.link import AsOfJoinConfig
+
+        with pytest.raises(TimeValueError) as excinfo:
+            AsOfJoinConfig(left_time_column="t", right_time_column="t", tolerance=tolerance)
+        assert str(excinfo.value) == f"As-of tolerance must not be negative, got {tolerance!r}."
+
+    @pytest.mark.parametrize("tolerance", [0, 0.0, timedelta(0), 5, 2.5, timedelta(seconds=5), None])
+    def test_zero_and_positive_tolerance_accepted(self, tolerance: Any) -> None:
+        from mloda.core.abstract_plugins.components.link import AsOfJoinConfig
+
+        assert AsOfJoinConfig(left_time_column="t", right_time_column="t", tolerance=tolerance).tolerance == tolerance
+
+    def test_link_asof_rejects_bool_and_negative_tolerance(self) -> None:
+        for tolerance in (True, -1):
+            with pytest.raises(ValueError, match="tolerance"):
+                Link.asof(
+                    JoinSpec(AsofFGa, "k"),
+                    JoinSpec(AsofFGb, "k"),
+                    left_time_column="t",
+                    right_time_column="t",
+                    tolerance=tolerance,
+                )
 
 
 # ============================================================================

@@ -9,13 +9,14 @@ from typing import Any
 
 import pytest
 
-from mloda._testing.compute_framework.merge_suite import AsofMergeEngineSuite, _norm
-from mloda._testing.framework_adapter import PandasAdapter
+from mloda._testing.compute_framework.merge_suite import AsofMergeEngineSuite, _norm, make_merge_link
+from mloda._testing.framework_adapter import FrameworkAdapter, PandasAdapter
+from mloda.provider import Cause
 from mloda.provider import FeatureGroup
 from mloda.user import FeatureName
 from mloda.user import Index
 from mloda.user import Options
-from mloda.core.abstract_plugins.components.link import AsOfJoinConfig, JoinSpec, Link
+from mloda.core.abstract_plugins.components.link import AsOfJoinConfig, JoinSpec, Link, JoinType
 from mloda_plugins.compute_framework.base_implementations.pandas.pandas_merge_engine import PandasMergeEngine
 
 import logging
@@ -44,41 +45,16 @@ class TestPandasAsofMergeEngine(AsofMergeEngineSuite):
     """Unit tests for PandasMergeEngine.merge_asof."""
 
     adapter_class = PandasAdapter
+    switched_off = {
+        "test_timedelta_tolerance_date": Cause.NOT_IMPLEMENTED,
+        "test_date_vs_timestamp_raises": Cause.NOT_IMPLEMENTED,
+    }
 
-    def test_timedelta_tolerance_filters_far_match_on_datetime_column(self) -> None:
-        """timedelta tolerance must be honored on a real datetime time column (parity with
-        pandas merge_asof): the near row (gap 2s <= 5s) matches; the far row (gap 92s > 5s)
-        gets a null right value.
+    @pytest.mark.skip(reason="A date column is object dtype in pandas, which is not an ordered as-of time column")
+    def test_timedelta_tolerance_date(self, adapter: FrameworkAdapter, merge_engine: Any) -> None: ...
 
-        This exercises the widened ``AsOfJoinConfig.tolerance`` type (``... | timedelta``)
-        at runtime. pandas natively supports a timedelta tolerance on a datetime64 ``on``
-        column and the engine forwards it through, so this is a characterization test of the
-        promised behavior.
-        """
-        left = pd.DataFrame(
-            {
-                "k": [1, 1],
-                "t": [
-                    pd.Timestamp("2021-01-01 00:00:10"),
-                    pd.Timestamp("2021-01-01 00:01:42"),  # +92s from the right row
-                ],
-                "lv": [1, 2],
-            }
-        )
-        right = pd.DataFrame({"k": [1], "t": [pd.Timestamp("2021-01-01 00:00:08")], "rv": [7]})
-
-        engine = PandasMergeEngine()
-        cfg = AsOfJoinConfig(
-            left_time_column="t",
-            right_time_column="t",
-            direction="backward",
-            tolerance=timedelta(seconds=5),
-        )
-        result = engine.merge_asof(left, right, Index(("k",)), Index(("k",)), cfg)
-
-        rows = {row["t"]: _norm(row["rv"]) for _, row in result.iterrows()}
-        assert rows[pd.Timestamp("2021-01-01 00:00:10")] == 7
-        assert rows[pd.Timestamp("2021-01-01 00:01:42")] is None
+    @pytest.mark.skip(reason="A date column is object dtype in pandas, which is not an ordered as-of time column")
+    def test_date_vs_timestamp_raises(self, *args: Any, **kwargs: Any) -> None: ...
 
     def test_boolean_time_column_raises_value_error(self) -> None:
         """A boolean time column is not orderable for an as-of join. pandas would otherwise pass
@@ -90,7 +66,7 @@ class TestPandasAsofMergeEngine(AsofMergeEngineSuite):
         engine = PandasMergeEngine()
         cfg = AsOfJoinConfig(left_time_column="t", right_time_column="t")
         with pytest.raises(ValueError, match=r"'t'.*(datetime|numeric)"):
-            engine.merge_asof(left, right, Index(("k",)), Index(("k",)), cfg)
+            engine.merge(left, right, make_merge_link(JoinType.ASOF, Index(("k",)), Index(("k",)), cfg))
 
     def test_config_and_factories_accept_timedelta_tolerance(self) -> None:
         """AsOfJoinConfig, Link.asof and Link.asof_on accept a timedelta tolerance and carry it
@@ -144,7 +120,7 @@ class TestPandasAsofMergeEngine(AsofMergeEngineSuite):
         engine = PandasMergeEngine()
         cfg = AsOfJoinConfig(left_time_column="t", right_time_column="t", direction="backward")
         with pytest.raises(ValueError, match=r"(?i)time[ -]?zone"):
-            engine.merge_asof(left, right, Index(("k",)), Index(("k",)), cfg)
+            engine.merge(left, right, make_merge_link(JoinType.ASOF, Index(("k",)), Index(("k",)), cfg))
 
     def test_asof_both_tz_aware_succeeds(self) -> None:
         """False-positive guard for the cross-side timezone check: when BOTH sides are
@@ -163,7 +139,7 @@ class TestPandasAsofMergeEngine(AsofMergeEngineSuite):
 
         engine = PandasMergeEngine()
         cfg = AsOfJoinConfig(left_time_column="t", right_time_column="t", direction="backward")
-        result = engine.merge_asof(left, right, Index(("k",)), Index(("k",)), cfg)
+        result = engine.merge(left, right, make_merge_link(JoinType.ASOF, Index(("k",)), Index(("k",)), cfg))
 
         rows = {row["lv"]: _norm(row["rv"]) for _, row in result.iterrows()}
         assert rows[1] == 7.0
@@ -190,4 +166,4 @@ class TestPandasAsofMergeEngine(AsofMergeEngineSuite):
             coerce_time_columns=True,
         )
         with pytest.raises(ValueError):
-            engine.merge_asof(left, right, Index(("k",)), Index(("k",)), cfg)
+            engine.merge(left, right, make_merge_link(JoinType.ASOF, Index(("k",)), Index(("k",)), cfg))

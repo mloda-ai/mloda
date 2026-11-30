@@ -2,7 +2,11 @@
 
 from typing import TYPE_CHECKING, Any
 
-from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnSemantics, zone_name_or_none
+from mloda.core.abstract_plugins.components.contract.comparison_contract import (
+    ColumnKind,
+    ColumnSemantics,
+    zone_name_or_none,
+)
 
 if TYPE_CHECKING:
     import pandas as pd
@@ -28,11 +32,20 @@ def column_semantics(df: "pd.DataFrame", column: str) -> ColumnSemantics:
     is_ordered = (is_numeric or is_temporal or is_timedelta) and not is_bool
     tz = zone_name_or_none(dtype.tz) if isinstance(dtype, pd.DatetimeTZDtype) else None
 
+    kind: ColumnKind | None = None
+    if is_datetime:
+        kind = "timestamp"
+    elif is_timedelta:
+        kind = "duration"
+    elif is_numeric:
+        kind = "numeric"
+
     return ColumnSemantics(
         is_ordered=is_ordered,
         is_temporal=is_temporal,
         is_tz_aware=isinstance(dtype, pd.DatetimeTZDtype),
         tz=tz,
+        kind=kind,
     )
 
 

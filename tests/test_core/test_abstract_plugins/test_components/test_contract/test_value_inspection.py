@@ -221,3 +221,16 @@ class TestIsoStringsHaveNoZone:
         assert sem is not None
         assert sem.is_tz_aware is True
         assert sem.tz is None
+
+
+class TestIsoStringsHaveNoKind:
+    """ISO text is temporal but has no column kind, so an as-of join cannot take it without coercion."""
+
+    def test_iso_strings_report_no_kind(self) -> None:
+        for sample in (["2024-01-01"], ["2024-01-01T00:00:00"], ["2024-01-01T00:00:00Z"]):
+            sem = iso8601_string_semantics(sample)
+            assert sem is not None
+            assert sem.kind is None
+
+    def test_kind_defaults_to_none(self) -> None:
+        assert ColumnSemantics(is_ordered=True, is_temporal=False).kind is None

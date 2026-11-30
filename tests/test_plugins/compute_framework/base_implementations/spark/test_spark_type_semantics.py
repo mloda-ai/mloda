@@ -122,3 +122,22 @@ class TestSparkZoneMetadata:
         assert mod.time_zone(frame, "a") == "Asia/Kolkata"
         assert mod.time_zone(frame, "b") is None
         assert mod.time_zone(frame, "c") is None
+
+
+class TestSparkColumnKind:
+    @pytest.mark.parametrize(
+        "make_type, kind",
+        [
+            pytest.param(lambda t: t.LongType(), "numeric", id="long"),
+            pytest.param(lambda t: t.IntegerType(), "numeric", id="int"),
+            pytest.param(lambda t: t.DoubleType(), "numeric", id="double"),
+            pytest.param(lambda t: t.DecimalType(10, 2), "numeric", id="decimal"),
+            pytest.param(lambda t: t.DateType(), "date", id="date"),
+            pytest.param(lambda t: t.TimestampType(), "timestamp", id="timestamp_ltz"),
+            pytest.param(lambda t: t.TimestampNTZType(), "timestamp", id="timestamp_ntz"),
+            pytest.param(lambda t: t.StringType(), None, id="text"),
+            pytest.param(lambda t: t.BooleanType(), None, id="bool"),
+        ],
+    )
+    def test_kind(self, make_type: Any, kind: str | None) -> None:
+        assert column_semantics(_stub_frame(c=(make_type, {})), "c").kind == kind

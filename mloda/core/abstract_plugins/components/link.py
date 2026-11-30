@@ -7,6 +7,7 @@ from enum import Enum
 from uuid import UUID, uuid4
 from typing import TYPE_CHECKING, Any, ClassVar, Literal
 
+from mloda.core.abstract_plugins.components.contract.comparison_contract import TimeValueError
 from mloda.core.abstract_plugins.components.credential_scrub import _mask_secret_keys, redact_option_value
 from mloda.core.abstract_plugins.components.hashable_dict import _deep_equal, _deep_hashable
 from mloda.core.abstract_plugins.components.utils import is_nominal_subclass, safe_field
@@ -65,6 +66,13 @@ class AsOfJoinConfig:
             raise ValueError(
                 f"Invalid asof direction {self.direction!r}; expected 'backward', 'forward', or 'nearest'."
             )
+        if isinstance(self.tolerance, bool):
+            raise TimeValueError("As-of tolerance must be a timedelta or a number, not a bool.")
+        tolerance = self.tolerance
+        if tolerance is not None:
+            negative = tolerance < timedelta(0) if isinstance(tolerance, timedelta) else tolerance < 0
+            if negative:
+                raise TimeValueError(f"As-of tolerance must not be negative, got {tolerance!r}.")
 
 
 class JoinSpec:

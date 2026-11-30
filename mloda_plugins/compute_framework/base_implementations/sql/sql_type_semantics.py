@@ -8,7 +8,7 @@ are classified as temporal via ``iso8601_string_semantics``.
 
 from typing import TYPE_CHECKING, Any
 
-from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnSemantics
+from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnKind, ColumnSemantics
 from mloda.core.abstract_plugins.components.contract.value_inspection import iso8601_string_semantics
 from mloda_plugins.compute_framework.base_implementations.sql.sql_utils import is_ordered_arrow_type
 
@@ -56,8 +56,19 @@ def column_semantics_from_arrow(
     if pa.types.is_timestamp(arrow_type):
         tz = arrow_type.tz
 
+    kind: ColumnKind | None = None
+    if pa.types.is_timestamp(arrow_type):
+        kind = "timestamp"
+    elif pa.types.is_date(arrow_type):
+        kind = "date"
+    elif pa.types.is_duration(arrow_type):
+        kind = "duration"
+    elif pa.types.is_integer(arrow_type) or pa.types.is_floating(arrow_type) or pa.types.is_decimal(arrow_type):
+        kind = "numeric"
+
     return ColumnSemantics(
         is_ordered=is_ordered,
         is_temporal=is_temporal,
         tz=tz,
+        kind=kind,
     )

@@ -5,7 +5,7 @@ the first non-null value.
 """
 
 from collections.abc import Callable
-from datetime import UTC, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, time, timedelta, timezone
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -143,3 +143,27 @@ class TestPythonDictZone:
         sem = entry_point({"ts": [datetime(2021, 1, 1, tzinfo=MyZone())]}, "ts")
         assert sem.is_tz_aware is True
         assert sem.tz is None
+
+
+@pytest.mark.parametrize("entry_point", SEMANTICS_ENTRY_POINTS)
+@pytest.mark.parametrize(
+    "values, kind",
+    [
+        pytest.param([1, 2], "numeric", id="int"),
+        pytest.param([1.5, None], "numeric", id="float"),
+        pytest.param([datetime(2021, 1, 1)], "timestamp", id="datetime"),
+        pytest.param([datetime(2021, 1, 1, tzinfo=UTC)], "timestamp", id="aware_datetime"),
+        pytest.param([date(2021, 1, 1)], "date", id="date"),
+        pytest.param([timedelta(days=1)], "duration", id="timedelta"),
+        pytest.param([True, False], None, id="bool"),
+        pytest.param(["a", "b"], None, id="text"),
+        pytest.param(["2024-01-01T00:00:00"], None, id="iso_text"),
+        pytest.param([time(1, 2)], None, id="time_of_day"),
+        pytest.param([], None, id="empty"),
+        pytest.param([None, None], None, id="all_none"),
+    ],
+)
+def test_kind(
+    entry_point: Callable[[dict[str, list[Any]], str], ColumnSemantics], values: list[Any], kind: str | None
+) -> None:
+    assert entry_point({"c": values}, "c").kind == kind

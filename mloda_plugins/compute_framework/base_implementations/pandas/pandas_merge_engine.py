@@ -47,7 +47,6 @@ class PandasMergeEngine(BaseMergeEngine):
         right_index: Index,
         asof_config: AsOfJoinConfig,
     ) -> Any:
-        left_data, right_data = self.validate_asof_time_columns(left_data, right_data, asof_config)
         by_left = list(left_index.index)
         by_right = list(right_index.index)
         lt, rt = asof_config.left_time_column, asof_config.right_time_column
@@ -68,6 +67,9 @@ class PandasMergeEngine(BaseMergeEngine):
             right_by=by_right,
             **kwargs,
         )
+
+    def get_column_names(self, data: Any) -> list[str] | None:
+        return [str(c) for c in data.columns]
 
     def _column_semantics(self, data: Any, column: str) -> ColumnSemantics:
         return pandas_type_semantics.column_semantics(data, column)

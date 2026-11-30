@@ -4,20 +4,24 @@ from __future__ import annotations
 
 import collections
 import math
+import re
 import warnings
 from collections.abc import Callable
+from datetime import UTC, date, datetime, timedelta
 from typing import Any, TypedDict
 
 import pytest
 
 from mloda._testing.compute_framework.host import ComputeFrameworkSuite
 from mloda._testing.compute_framework_shape import serves_asof_merge
-from mloda._testing.framework_adapter import FrameworkAdapter
+from mloda._testing.framework_adapter import FrameworkAdapter, to_arrow_table
 from mloda._testing.typed_data import TypedTestData
+from mloda.core.abstract_plugins.components.contract.comparison_contract import TimeValueError
 from mloda.core.abstract_plugins.components.data_types import DataType
 from mloda.core.abstract_plugins.components.index.index import Index
 from mloda.core.abstract_plugins.components.link import AsOfJoinConfig, JoinSpec, JoinType, Link
 from mloda.core.abstract_plugins.compute_framework import ComputeFramework
+from mloda.core.optional_dependency import require
 from mloda.provider import FeatureGroup
 
 __all__ = [
@@ -89,9 +93,13 @@ class _AsofScenarioRequired(TypedDict):
 
 
 class AsofScenario(_AsofScenarioRequired, total=False):
-    """exact_columns: the result's column set must equal expected_columns, not merely contain it."""
+    """exact_columns: the result's column set must equal expected_columns, not merely contain it.
+
+    arrow_types: column name to a pyarrow type alias (e.g. "duration[us]") that overrides the declared type.
+    """
 
     exact_columns: bool
+    arrow_types: dict[str, str]
 
 
 _I = DataType.INT64
@@ -340,6 +348,71 @@ ASOF_SCENARIOS: dict[str, AsofScenario] = {
     },
 }
 
+_T0 = datetime(2021, 1, 1, 0, 0, 8)
+
+
+def _timedelta_scenario(
+    description: str,
+    left_t: Any,
+    right_t: Any,
+    time_type: DataType,
+    tolerance: timedelta,
+    arrow_types: dict[str, str] | None = None,
+) -> AsofScenario:
+    """Two left rows, one near (gap 2) and one far (gap 92) from the single right row; only the near one matches."""
+    scenario: AsofScenario = {
+        "description": description,
+        "left": TypedTestData({"k": (_I, [1, 1]), "t": (time_type, left_t), "lv": (_I, [1, 2])}),
+        "right": TypedTestData({"k": (_I, [1]), "t": (time_type, right_t), "rv": (_I, [7])}),
+        "left_index": ("k",),
+        "right_index": ("k",),
+        "left_time_column": "t",
+        "right_time_column": "t",
+        "cfg_kwargs": {"direction": "backward", "tolerance": tolerance},
+        "sort_columns": ["k", "t"],
+        "expected_rows": 2,
+        "expected_columns": _ASOF_COLUMNS,
+        "expected_rv": [7, None],
+    }
+    if arrow_types:
+        scenario["arrow_types"] = arrow_types
+    return scenario
+
+
+ASOF_SCENARIOS.update(
+    {
+        "timedelta_naive": _timedelta_scenario(
+            "A timedelta tolerance on naive timestamps: gap 2 s matches, gap 92 s is null.",
+            [_T0 + timedelta(seconds=2), _T0 + timedelta(seconds=92)],
+            [_T0],
+            DataType.TIMESTAMP_MICROS,
+            timedelta(seconds=5),
+        ),
+        "timedelta_aware": _timedelta_scenario(
+            "A timedelta tolerance on UTC timestamps: gap 2 s matches, gap 92 s is null.",
+            [(_T0 + timedelta(seconds=2)).replace(tzinfo=UTC), (_T0 + timedelta(seconds=92)).replace(tzinfo=UTC)],
+            [_T0.replace(tzinfo=UTC)],
+            DataType.TIMESTAMP_MICROS_TZ,
+            timedelta(seconds=5),
+        ),
+        "timedelta_date": _timedelta_scenario(
+            "A timedelta tolerance on dates: gap 2 days matches, gap 92 days is null.",
+            [date(2025, 6, 10), date(2025, 9, 8)],
+            [date(2025, 6, 8)],
+            DataType.DATE,
+            timedelta(days=5),
+        ),
+        "timedelta_duration": _timedelta_scenario(
+            "A timedelta tolerance on durations (microseconds): gap 2 s matches, gap 92 s is null.",
+            [10_000_000, 100_000_000],
+            [8_000_000],
+            DataType.INT64,
+            timedelta(seconds=5),
+            {"t": "duration[us]"},
+        ),
+    }
+)
+
 
 def _norm(value: Any) -> Any:
     """None stays None; float NaN collapses to None so nullable-int widening never matters (numeric/string data only)."""
@@ -505,18 +578,32 @@ class AsofMergeEngineSuite(ComputeFrameworkSuite, suite_base=True):
             return None
         return normalized
 
+    def _scenario_frame(
+        self, adapter: FrameworkAdapter, name: str, data: TypedTestData, aliases: dict[str, str]
+    ) -> Any:
+        if not aliases:
+            return self.frame(adapter, name, data)
+        pa = require("pyarrow", "building duration test columns")
+        return adapter.from_arrow(to_arrow_table(data, {col: pa.type_for_alias(a) for col, a in aliases.items()}))
+
+    @staticmethod
+    def _asof(merge_engine: Any, left: Any, right: Any, left_index: Index, right_index: Index, cfg: Any) -> Any:
+        """The as-of join through merge(), the single gate for validation, coercion and tolerance rules."""
+        return merge_engine.merge(left, right, make_merge_link(JoinType.ASOF, left_index, right_index, cfg))
+
     def _run_asof_test(self, adapter: FrameworkAdapter, merge_engine: Any, scenario_key: str) -> None:
         scenario = ASOF_SCENARIOS[scenario_key]
-        left = self.frame(adapter, f"{scenario_key}_left", scenario["left"])
-        right = self.frame(adapter, f"{scenario_key}_right", scenario["right"])
+        aliases = scenario.get("arrow_types", {})
+        left = self._scenario_frame(adapter, f"{scenario_key}_left", scenario["left"], aliases)
+        right = self._scenario_frame(adapter, f"{scenario_key}_right", scenario["right"], aliases)
         cfg = AsOfJoinConfig(
             left_time_column=scenario["left_time_column"],
             right_time_column=scenario["right_time_column"],
             **scenario["cfg_kwargs"],
         )
 
-        result = merge_engine.merge_asof(
-            left, right, Index(scenario["left_index"]), Index(scenario["right_index"]), cfg
+        result = self._asof(
+            merge_engine, left, right, Index(scenario["left_index"]), Index(scenario["right_index"]), cfg
         )
         rows = self.rows(adapter, result)
 
@@ -589,6 +676,123 @@ class AsofMergeEngineSuite(ComputeFrameworkSuite, suite_base=True):
         """Differing by-key and time-column names."""
         self._run_asof_test(adapter, merge_engine, "differing_names")
 
+    def test_timedelta_tolerance_naive_timestamp(self, adapter: FrameworkAdapter, merge_engine: Any) -> None:
+        """A timedelta tolerance on naive timestamps: gap 2 s matches, gap 92 s is null."""
+        self._run_asof_test(adapter, merge_engine, "timedelta_naive")
+
+    def test_timedelta_tolerance_aware_timestamp(self, adapter: FrameworkAdapter, merge_engine: Any) -> None:
+        """A timedelta tolerance on UTC timestamps: gap 2 s matches, gap 92 s is null."""
+        self._run_asof_test(adapter, merge_engine, "timedelta_aware")
+
+    def test_timedelta_tolerance_date(self, adapter: FrameworkAdapter, merge_engine: Any) -> None:
+        """A timedelta tolerance on date columns: gap 2 days matches, gap 92 days is null."""
+        self._run_asof_test(adapter, merge_engine, "timedelta_date")
+
+    def test_timedelta_tolerance_duration(self, adapter: FrameworkAdapter, merge_engine: Any) -> None:
+        """A timedelta tolerance on duration columns: gap 2 s matches, gap 92 s is null."""
+        self._run_asof_test(adapter, merge_engine, "timedelta_duration")
+
+    @staticmethod
+    def _typed_pair(
+        left_type: DataType, left_values: list[Any], right_type: DataType, right_values: list[Any]
+    ) -> tuple[Any, Any]:
+        left = TypedTestData({"k": (_I, [1]), "lt": (left_type, left_values), "lv": (_I, [1])})
+        right = TypedTestData({"k": (_I, [1]), "rt": (right_type, right_values), "rv": (_I, [2])})
+        return left, right
+
+    @pytest.mark.parametrize(
+        "case",
+        ["number_on_timestamp", "timedelta_on_numeric"],
+    )
+    def test_tolerance_type_violation_raises(self, adapter: FrameworkAdapter, merge_engine: Any, case: str) -> None:
+        """A number on a temporal column and a timedelta on a numeric one raise the same TimeValueError text."""
+        if case == "number_on_timestamp":
+            left, right = self._typed_pair(
+                DataType.TIMESTAMP_MICROS,
+                [datetime(2025, 6, 1, 10)],
+                DataType.TIMESTAMP_MICROS,
+                [datetime(2025, 6, 1, 9)],
+            )
+            tolerance: Any = 5
+            expected = "As-of time columns 'lt' and 'rt' are timestamp columns; pass the tolerance as a timedelta, not a number."
+        else:
+            left, right = self._typed_pair(_I, [10], _I, [8])
+            tolerance = timedelta(seconds=5)
+            expected = (
+                "As-of time columns 'lt' and 'rt' are numeric; pass the tolerance as a number in the columns' unit, "
+                "not a timedelta."
+            )
+        cfg = AsOfJoinConfig(left_time_column="lt", right_time_column="rt", tolerance=tolerance)
+
+        with pytest.raises(TimeValueError) as excinfo:
+            self._asof(
+                merge_engine,
+                self.frame(adapter, "tol_left", left),
+                self.frame(adapter, "tol_right", right),
+                Index(("k",)),
+                Index(("k",)),
+                cfg,
+            )
+        assert str(excinfo.value) == expected
+
+    @staticmethod
+    def _kind_values(kind: str) -> tuple[DataType, list[Any]]:
+        if kind == "date":
+            return DataType.DATE, [date(2025, 6, 1)]
+        if kind == "timestamp":
+            return DataType.TIMESTAMP_MICROS, [datetime(2025, 6, 1, 9)]
+        return _I, [5]
+
+    def _pair_kind_mismatch(
+        self, adapter: FrameworkAdapter, merge_engine: Any, left_kind: str, right_kind: str
+    ) -> None:
+        (lt, lv), (rt, rv) = self._kind_values(left_kind), self._kind_values(right_kind)
+        left, right = self._typed_pair(lt, lv, rt, rv)
+        cfg = AsOfJoinConfig(left_time_column="lt", right_time_column="rt")
+
+        with pytest.raises(TimeValueError) as excinfo:
+            self._asof(
+                merge_engine,
+                self.frame(adapter, "pair_left", left),
+                self.frame(adapter, "pair_right", right),
+                Index(("k",)),
+                Index(("k",)),
+                cfg,
+            )
+        assert str(excinfo.value) == (
+            f"As-of time columns 'lt' ({left_kind}) and 'rt' ({right_kind}) differ in kind; "
+            f"cast them to the same kind before joining."
+        )
+
+    @pytest.mark.parametrize("kinds", [("date", "timestamp"), ("timestamp", "date")])
+    def test_date_vs_timestamp_raises(
+        self, adapter: FrameworkAdapter, merge_engine: Any, kinds: tuple[str, str]
+    ) -> None:
+        """A date column against a timestamp column raises the same TimeValueError text."""
+        self._pair_kind_mismatch(adapter, merge_engine, *kinds)
+
+    @pytest.mark.parametrize("kinds", [("timestamp", "numeric"), ("numeric", "timestamp")])
+    def test_timestamp_vs_numeric_raises(
+        self, adapter: FrameworkAdapter, merge_engine: Any, kinds: tuple[str, str]
+    ) -> None:
+        """A timestamp column against a numeric column raises the same TimeValueError text."""
+        self._pair_kind_mismatch(adapter, merge_engine, *kinds)
+
+    @pytest.mark.parametrize("side", ["left", "right"])
+    def test_missing_time_column_raises(self, adapter: FrameworkAdapter, merge_engine: Any, side: str) -> None:
+        """A time column the side does not hold raises ValueError naming the side, the column and what is there."""
+        left = self.frame(adapter, "missing_left", TypedTestData({"k": (_I, [1]), "lt": (_I, [5]), "lv": (_I, [1])}))
+        right = self.frame(adapter, "missing_right", TypedTestData({"k": (_I, [1]), "rt": (_I, [3]), "rv": (_I, [9])}))
+        cfg = AsOfJoinConfig(
+            left_time_column="gone" if side == "left" else "lt",
+            right_time_column="gone" if side == "right" else "rt",
+        )
+        available = ["k", "lt", "lv"] if side == "left" else ["k", "rt", "rv"]
+
+        expected = f"As-of {side} time column 'gone' is missing; available columns: {available}"
+        with pytest.raises(ValueError, match=re.escape(expected)):
+            self._asof(merge_engine, left, right, Index(("k",)), Index(("k",)), cfg)
+
     def test_no_sortedness_warning_with_by_groups(self, adapter: FrameworkAdapter, merge_engine: Any) -> None:
         """An ASOF join with `by` groups must not emit a 'Sortedness' warning (polars warns, lazily at collect)."""
         with warnings.catch_warnings(record=True) as recorded:
@@ -614,7 +818,7 @@ class AsofMergeEngineSuite(ComputeFrameworkSuite, suite_base=True):
 
         # The quoted column name rules out pandas' own MergeError ("both sides must have numeric dtype").
         with pytest.raises(ValueError, match=r"'t'.*(datetime|numeric)"):
-            merge_engine.merge_asof(left, right, Index(("k",)), Index(("k",)), cfg)
+            self._asof(merge_engine, left, right, Index(("k",)), Index(("k",)), cfg)
 
     def _iso_frames(self, adapter: FrameworkAdapter, right_t: list[str], right_rv: list[float]) -> tuple[Any, Any]:
         left = TypedTestData({"k": (_S, ["a", "a"]), "t": (_S, ["2025-06-03", "2025-06-05"]), "lv": (_I, [1, 2])})
@@ -631,7 +835,7 @@ class AsofMergeEngineSuite(ComputeFrameworkSuite, suite_base=True):
         """With coerce_time_columns=True, ISO-8601 string time columns are coerced and the join succeeds."""
         left, right = self._iso_frames(adapter, ["2025-06-01", "2025-06-04"], [1.0, 2.0])
 
-        result = merge_engine.merge_asof(left, right, Index(("k",)), Index(("k",)), self._coerce_cfg())
+        result = self._asof(merge_engine, left, right, Index(("k",)), Index(("k",)), self._coerce_cfg())
         rows = self.rows(adapter, result)
         rows.sort(key=lambda row: row["lv"])
 
@@ -639,12 +843,28 @@ class AsofMergeEngineSuite(ComputeFrameworkSuite, suite_base=True):
         actual_rv = [_norm(row["rv"]) for row in rows]
         assert actual_rv == [1.0, 2.0], f"rv mismatch after coercion: got {actual_rv}, expected [1.0, 2.0]"
 
+    def test_coerce_time_columns_with_timedelta_tolerance(self, adapter: FrameworkAdapter, merge_engine: Any) -> None:
+        """Coerced ISO strings are timestamps, so a timedelta tolerance applies: gap 2 days is null, gap 1 day matches."""
+        left, right = self._iso_frames(adapter, ["2025-06-01", "2025-06-04"], [1.0, 2.0])
+        cfg = AsOfJoinConfig(
+            left_time_column="t",
+            right_time_column="t",
+            direction="backward",
+            tolerance=timedelta(days=1),
+            coerce_time_columns=True,
+        )
+
+        rows = self.rows(adapter, self._asof(merge_engine, left, right, Index(("k",)), Index(("k",)), cfg))
+        rows.sort(key=lambda row: row["lv"])
+
+        assert [_norm(row["rv"]) for row in rows] == [None, 2.0]
+
     def test_coerce_unparseable_string_raises(self, adapter: FrameworkAdapter, merge_engine: Any) -> None:
         """Coercion fails HARD: a value that is not ISO-8601 must raise (lazy engines raise on read)."""
         left, right = self._iso_frames(adapter, ["2025-06-01", "not-a-date"], [1.0, 9.0])
 
         with pytest.raises(self.coercion_error_types()):
-            result = merge_engine.merge_asof(left, right, Index(("k",)), Index(("k",)), self._coerce_cfg())
+            result = self._asof(merge_engine, left, right, Index(("k",)), Index(("k",)), self._coerce_cfg())
             self.rows(adapter, result)
 
     def test_coerce_mixed_format_raises(self, adapter: FrameworkAdapter, merge_engine: Any) -> None:
@@ -652,7 +872,7 @@ class AsofMergeEngineSuite(ComputeFrameworkSuite, suite_base=True):
         left, right = self._iso_frames(adapter, ["2025-06-01", "06/03/2025"], [1.0, 2.0])
 
         with pytest.raises(self.coercion_error_types()):
-            result = merge_engine.merge_asof(left, right, Index(("k",)), Index(("k",)), self._coerce_cfg())
+            result = self._asof(merge_engine, left, right, Index(("k",)), Index(("k",)), self._coerce_cfg())
             self.rows(adapter, result)
 
     def test_coerce_preserves_nulls_and_transforms_strings(self, adapter: FrameworkAdapter, merge_engine: Any) -> None:
@@ -678,7 +898,7 @@ class AsofMergeEngineSuite(ComputeFrameworkSuite, suite_base=True):
         left = self.frame(adapter, "noop_left", TypedTestData({"k": (_I, [1]), "t": (_I, [10]), "lv": (_I, [100])}))
         right = self.frame(adapter, "noop_right", TypedTestData({"k": (_I, [1]), "t": (_I, [5]), "rv": (_D, [1.0])}))
 
-        result = merge_engine.merge_asof(left, right, Index(("k",)), Index(("k",)), self._coerce_cfg())
+        result = self._asof(merge_engine, left, right, Index(("k",)), Index(("k",)), self._coerce_cfg())
         rows = self.rows(adapter, result)
 
         assert len(rows) == 1

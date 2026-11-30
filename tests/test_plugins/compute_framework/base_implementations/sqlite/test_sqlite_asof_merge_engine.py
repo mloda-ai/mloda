@@ -12,10 +12,11 @@ import pytest
 
 import pyarrow as pa
 
-from mloda._testing.compute_framework.merge_suite import AsofMergeEngineSuite, _norm
+from mloda._testing.compute_framework.merge_suite import AsofMergeEngineSuite, _norm, make_merge_link
 from mloda._testing.framework_adapter import FrameworkAdapter, SqliteAdapter
+from mloda.provider import Cause
 from mloda.user import Index
-from mloda.core.abstract_plugins.components.link import AsOfJoinConfig
+from mloda.core.abstract_plugins.components.link import AsOfJoinConfig, JoinType
 from mloda_plugins.compute_framework.base_implementations.sqlite import sqlite_instant
 from mloda_plugins.compute_framework.base_implementations.sqlite.sqlite_relation import SqliteRelation
 
@@ -38,6 +39,18 @@ class TestSqliteAsofMergeEngine(AsofMergeEngineSuite):
     """Unit tests for SqliteMergeEngine.merge_asof."""
 
     adapter_class = SqliteAdapter
+    switched_off = {
+        "test_timedelta_tolerance_duration": Cause.BACKEND,
+        "test_coerce_time_columns_with_timedelta_tolerance": Cause.BACKEND,
+    }
+
+    @pytest.mark.skip(reason="SQLite cannot hold a duration column")
+    def test_timedelta_tolerance_duration(self, adapter: FrameworkAdapter, merge_engine: Any) -> None: ...
+
+    @pytest.mark.skip(reason="SQLite coerces ISO text to julianday day numbers, so the tolerance is a number of days")
+    def test_coerce_time_columns_with_timedelta_tolerance(
+        self, adapter: FrameworkAdapter, merge_engine: Any
+    ) -> None: ...
 
     def test_coerce_one_sided_string_vs_numeric_raises(self, adapter: FrameworkAdapter, merge_engine: Any) -> None:
         """sqlite coercion turns ISO TEXT into julianday() day numbers. If only ONE side is a
@@ -57,13 +70,13 @@ class TestSqliteAsofMergeEngine(AsofMergeEngineSuite):
         left_string = _frame(adapter, [{"k": "a", "t": "2025-06-03T00:00:00", "lv": 1}])
         right_numeric = _frame(adapter, [{"k": "a", "t": 1.0, "rv": 1.0}, {"k": "a", "t": 2.0, "rv": 2.0}])
         with pytest.raises(ValueError, match=r"'t'.*cast"):
-            engine.merge_asof(left_string, right_numeric, Index(("k",)), Index(("k",)), cfg)
+            engine.merge(left_string, right_numeric, make_merge_link(JoinType.ASOF, Index(("k",)), Index(("k",)), cfg))
 
         # Symmetric case: left numeric, right string must raise as well.
         left_numeric = _frame(adapter, [{"k": "a", "t": 1.0, "lv": 1}, {"k": "a", "t": 2.0, "lv": 2}])
         right_string = _frame(adapter, [{"k": "a", "t": "2025-06-03T00:00:00", "rv": 1.0}])
         with pytest.raises(ValueError, match=r"'t'.*cast"):
-            engine.merge_asof(left_numeric, right_string, Index(("k",)), Index(("k",)), cfg)
+            engine.merge(left_numeric, right_string, make_merge_link(JoinType.ASOF, Index(("k",)), Index(("k",)), cfg))
 
     def test_nearest_raises_value_error(self, adapter: FrameworkAdapter, merge_engine: Any) -> None:
         """Vector F: SQLite native ASOF cannot express 'nearest' in v1 -> ValueError."""
@@ -73,22 +86,7 @@ class TestSqliteAsofMergeEngine(AsofMergeEngineSuite):
         engine = merge_engine
         cfg = AsOfJoinConfig(left_time_column="t", right_time_column="t", direction="nearest")
         with pytest.raises(ValueError, match="nearest"):
-            engine.merge_asof(left, right, Index(("k",)), Index(("k",)), cfg)
-
-    def test_timedelta_tolerance_raises_value_error(self, adapter: FrameworkAdapter, merge_engine: Any) -> None:
-        """A timedelta tolerance on numeric time columns raises ValueError, not TypeError."""
-        left = _frame(adapter, [{"k": 1, "t": 10, "lv": 100}])
-        right = _frame(adapter, [{"k": 1, "t": 8, "rv": 7}])
-
-        engine = merge_engine
-        cfg = AsOfJoinConfig(
-            left_time_column="t",
-            right_time_column="t",
-            direction="backward",
-            tolerance=timedelta(seconds=5),
-        )
-        with pytest.raises(ValueError, match="timedelta"):
-            engine.merge_asof(left, right, Index(("k",)), Index(("k",)), cfg)
+            engine.merge(left, right, make_merge_link(JoinType.ASOF, Index(("k",)), Index(("k",)), cfg))
 
     def test_tie_yields_single_row(self, adapter: FrameworkAdapter, merge_engine: Any) -> None:
         """Tie contract: when two right rows share the identical boundary time within the same
@@ -101,7 +99,7 @@ class TestSqliteAsofMergeEngine(AsofMergeEngineSuite):
 
         engine = merge_engine
         cfg = AsOfJoinConfig(left_time_column="t", right_time_column="t", direction="backward")
-        result = engine.merge_asof(left, right, Index(("k",)), Index(("k",)), cfg)
+        result = engine.merge(left, right, make_merge_link(JoinType.ASOF, Index(("k",)), Index(("k",)), cfg))
 
         result_dicts = adapter.rows(result)
         assert len(result_dicts) == 1, f"expected 1 row, got {len(result_dicts)}: {result_dicts}"
@@ -135,7 +133,9 @@ class TestSqliteAsofMergeEngine(AsofMergeEngineSuite):
             )
         )
         cfg = AsOfJoinConfig(left_time_column="t", right_time_column="t", direction=direction)
-        result = adapter.rows(merge_engine.merge_asof(left, right, Index(("k",)), Index(("k",)), cfg))
+        result = adapter.rows(
+            merge_engine.merge(left, right, make_merge_link(JoinType.ASOF, Index(("k",)), Index(("k",)), cfg))
+        )
         rows = {r["lv"]: r["rv"] for r in result}
         assert rows == {1: "before" if direction == "backward" else "after", 2: None}
 
@@ -159,7 +159,9 @@ class TestSqliteAsofMergeEngine(AsofMergeEngineSuite):
             )
         )
         cfg = AsOfJoinConfig(left_time_column="t", right_time_column="t", direction="backward")
-        result = adapter.rows(merge_engine.merge_asof(left, right, Index(("k",)), Index(("k",)), cfg))
+        result = adapter.rows(
+            merge_engine.merge(left, right, make_merge_link(JoinType.ASOF, Index(("k",)), Index(("k",)), cfg))
+        )
         assert [_norm(r["rv"]) for r in result] == [None]
 
     @pytest.mark.parametrize("exact", [True, False])
@@ -185,7 +187,9 @@ class TestSqliteAsofMergeEngine(AsofMergeEngineSuite):
             )
         )
         cfg = AsOfJoinConfig(left_time_column="t", right_time_column="t", allow_exact_matches=exact)
-        result = adapter.rows(merge_engine.merge_asof(left, right, Index(("k",)), Index(("k",)), cfg))
+        result = adapter.rows(
+            merge_engine.merge(left, right, make_merge_link(JoinType.ASOF, Index(("k",)), Index(("k",)), cfg))
+        )
         assert [_norm(r["rv"]) for r in result] == [7 if exact else None]
 
     def test_temporal_asof_dst_fall_back_orders_by_instant(self, adapter: FrameworkAdapter, merge_engine: Any) -> None:
@@ -208,9 +212,13 @@ class TestSqliteAsofMergeEngine(AsofMergeEngineSuite):
         )
         backward = AsOfJoinConfig(left_time_column="t", right_time_column="t", direction="backward")
         forward = AsOfJoinConfig(left_time_column="t", right_time_column="t", direction="forward")
-        result = adapter.rows(merge_engine.merge_asof(left, right, Index(("k",)), Index(("k",)), backward))
+        result = adapter.rows(
+            merge_engine.merge(left, right, make_merge_link(JoinType.ASOF, Index(("k",)), Index(("k",)), backward))
+        )
         assert [r["rv"] for r in result] == ["cest"]
-        result = adapter.rows(merge_engine.merge_asof(left, right, Index(("k",)), Index(("k",)), forward))
+        result = adapter.rows(
+            merge_engine.merge(left, right, make_merge_link(JoinType.ASOF, Index(("k",)), Index(("k",)), forward))
+        )
         assert [r["rv"] for r in result] == ["cet"]
 
     @pytest.mark.parametrize("time_kind", ["numeric", "timestamp"])
@@ -233,7 +241,9 @@ class TestSqliteAsofMergeEngine(AsofMergeEngineSuite):
         )
         right = adapter.from_arrow(pa.table({"k": pa.array([winter, summer], _TS_UTC), "t": right_t, "rv": ["w", "s"]}))
         cfg = AsOfJoinConfig(left_time_column="t", right_time_column="t", direction="backward")
-        result = adapter.rows(merge_engine.merge_asof(left, right, Index(("k",)), Index(("k",)), cfg))
+        result = adapter.rows(
+            merge_engine.merge(left, right, make_merge_link(JoinType.ASOF, Index(("k",)), Index(("k",)), cfg))
+        )
         assert {r["lv"]: r["rv"] for r in result} == {1: "w", 2: "s", 3: None}
 
     @pytest.mark.parametrize("time_kind", ["numeric", "timestamp"])
@@ -263,27 +273,8 @@ class TestSqliteAsofMergeEngine(AsofMergeEngineSuite):
         )
         cfg = AsOfJoinConfig(left_time_column="t", right_time_column="t", direction="backward")
         index = Index(("i", "k"))
-        result = adapter.rows(merge_engine.merge_asof(left, right, index, index, cfg))
+        result = adapter.rows(merge_engine.merge(left, right, make_merge_link(JoinType.ASOF, index, index, cfg)))
         assert {r["lv"]: _norm(r["rv"]) for r in result} == {1: 7, 2: None, 3: None}
-
-    @pytest.mark.parametrize("kind", ["timestamp", "date"])
-    def test_numeric_tolerance_on_temporal_columns_raises(
-        self, kind: str, adapter: FrameworkAdapter, merge_engine: Any
-    ) -> None:
-        typ: pa.DataType
-        lt: Any
-        rt: Any
-        if kind == "timestamp":
-            typ = pa.timestamp("us")
-            lt, rt = datetime(2025, 6, 1), datetime(2024, 1, 15)
-        else:
-            typ = pa.date32()
-            lt, rt = date(2025, 6, 1), date(2024, 1, 15)
-        left = adapter.from_arrow(pa.table({"k": [1], "t": pa.array([lt], typ), "lv": [1]}))
-        right = adapter.from_arrow(pa.table({"k": [1], "t": pa.array([rt], typ), "rv": [1]}))
-        cfg = AsOfJoinConfig(left_time_column="t", right_time_column="t", tolerance=5.0)
-        with pytest.raises(ValueError, match="timedelta"):
-            merge_engine.merge_asof(left, right, Index(("k",)), Index(("k",)), cfg)
 
     @pytest.mark.parametrize(("gap_minutes", "matches"), [(4, True), (5, True), (6, False)])
     def test_timedelta_tolerance_on_timestamps_cross_zone(
@@ -294,7 +285,9 @@ class TestSqliteAsofMergeEngine(AsofMergeEngineSuite):
         left = adapter.from_arrow(pa.table({"k": [1], "t": pa.array([left_t], _TS_PLUS2), "lv": [1]}))
         right = adapter.from_arrow(pa.table({"k": [1], "t": pa.array([right_t], _TS_UTC), "rv": [7]}))
         cfg = AsOfJoinConfig(left_time_column="t", right_time_column="t", tolerance=timedelta(minutes=5))
-        result = adapter.rows(merge_engine.merge_asof(left, right, Index(("k",)), Index(("k",)), cfg))
+        result = adapter.rows(
+            merge_engine.merge(left, right, make_merge_link(JoinType.ASOF, Index(("k",)), Index(("k",)), cfg))
+        )
         assert [_norm(r["rv"]) for r in result] == [7 if matches else None]
 
     @pytest.mark.parametrize(
@@ -331,7 +324,7 @@ class TestSqliteAsofMergeEngine(AsofMergeEngineSuite):
         left = adapter.from_arrow(pa.table({"k": left_by, "t": left_t, "lv": list(range(n))}))
         right = adapter.from_arrow(pa.table({"k": right_by, "t": right_t, "rv": list(range(n))}))
         cfg = AsOfJoinConfig(left_time_column="t", right_time_column="t", direction="backward")
-        adapter.rows(merge_engine.merge_asof(left, right, Index(("k",)), Index(("k",)), cfg))
+        adapter.rows(merge_engine.merge(left, right, make_merge_link(JoinType.ASOF, Index(("k",)), Index(("k",)), cfg)))
         instant_columns = (by_kind == "timestamp") + (time_kind == "timestamp")
         assert 0 < calls <= 2 * instant_columns * (n + n), calls
 
@@ -342,21 +335,10 @@ class TestSqliteAsofMergeEngine(AsofMergeEngineSuite):
         left = adapter.from_arrow(pa.table({"k": [1], "t": pa.array([date(2025, 6, 10)], pa.date32()), "lv": [1]}))
         right = adapter.from_arrow(pa.table({"k": [1], "t": pa.array([date(2025, 6, 8)], pa.date32()), "rv": [7]}))
         cfg = AsOfJoinConfig(left_time_column="t", right_time_column="t", tolerance=timedelta(days=tolerance_days))
-        result = adapter.rows(merge_engine.merge_asof(left, right, Index(("k",)), Index(("k",)), cfg))
+        result = adapter.rows(
+            merge_engine.merge(left, right, make_merge_link(JoinType.ASOF, Index(("k",)), Index(("k",)), cfg))
+        )
         assert [_norm(r["rv"]) for r in result] == [7 if matches else None]
-
-    @pytest.mark.parametrize("temporal_side", ["left", "right"])
-    def test_one_sided_temporal_vs_numeric_raises(
-        self, temporal_side: str, adapter: FrameworkAdapter, merge_engine: Any
-    ) -> None:
-        ts = pa.array([datetime(2025, 6, 1)], pa.timestamp("us"))
-        num = pa.array([1.0], pa.float64())
-        left_col, right_col = (ts, num) if temporal_side == "left" else (num, ts)
-        left = adapter.from_arrow(pa.table({"k": [1], "tl_x": left_col, "lv": [1]}))
-        right = adapter.from_arrow(pa.table({"k": [1], "tr_x": right_col, "rv": [1]}))
-        cfg = AsOfJoinConfig(left_time_column="tl_x", right_time_column="tr_x")
-        with pytest.raises(ValueError, match=r"(?s)(?=.*tl_x)(?=.*tr_x)"):
-            merge_engine.merge_asof(left, right, Index(("k",)), Index(("k",)), cfg)
 
     def test_case_only_output_collision_raises(self, adapter: FrameworkAdapter, merge_engine: Any) -> None:
         left = _frame(adapter, [{"id": 1, "ts": 10, "val": 100}])
@@ -364,7 +346,7 @@ class TestSqliteAsofMergeEngine(AsofMergeEngineSuite):
         engine = merge_engine
         cfg = AsOfJoinConfig(left_time_column="ts", right_time_column="ts", direction="backward")
         with pytest.raises(ValueError, match="rename"):
-            engine.merge_asof(left, right, Index(("id",)), Index(("id",)), cfg)
+            engine.merge(left, right, make_merge_link(JoinType.ASOF, Index(("id",)), Index(("id",)), cfg))
 
     @pytest.mark.parametrize("bad_side", ["left", "right"])
     @pytest.mark.parametrize("key_kind", ["by", "time"])
@@ -383,7 +365,7 @@ class TestSqliteAsofMergeEngine(AsofMergeEngineSuite):
             bad = "TS"
         cfg = AsOfJoinConfig(left_time_column=left_t, right_time_column=right_t, direction="backward")
         with pytest.raises(ValueError, match=bad):
-            engine.merge_asof(left, right, Index((left_by,)), Index((right_by,)), cfg)
+            engine.merge(left, right, make_merge_link(JoinType.ASOF, Index((left_by,)), Index((right_by,)), cfg))
 
     @pytest.mark.parametrize("helper", ["_mloda_lid", "_MLODA_RN", "_mloda_rn", "_MLODA_LID"])
     def test_left_column_named_like_helper_is_safe(
@@ -397,7 +379,9 @@ class TestSqliteAsofMergeEngine(AsofMergeEngineSuite):
         right = _frame(adapter, [{"id": 1, "ts": 8, "rv": 100}, {"id": 1, "ts": 15, "rv": 200}])
         engine = merge_engine
         cfg = AsOfJoinConfig(left_time_column="ts", right_time_column="ts", direction="backward")
-        result = adapter.rows(engine.merge_asof(left, right, Index(("id",)), Index(("id",)), cfg))
+        result = adapter.rows(
+            engine.merge(left, right, make_merge_link(JoinType.ASOF, Index(("id",)), Index(("id",)), cfg))
+        )
         rows = sorted(result, key=lambda r: (r["id"], r["ts"]))
         assert [r[helper] for r in rows] == hv
         assert [_norm(r["rv"]) for r in rows] == [100, 200, None]
@@ -445,7 +429,7 @@ class TestSqliteAsofMergeEngine(AsofMergeEngineSuite):
         cfg = AsOfJoinConfig(left_time_column="t", right_time_column="t", direction="backward")
         by = Index(("k",))
 
-        result = merge_engine.merge_asof(left, right, by, by, cfg)
+        result = merge_engine.merge(left, right, make_merge_link(JoinType.ASOF, by, by, cfg))
         table = result.to_arrow_table()
         assert table.schema.field("t").type == t_type
         assert table.schema.field("n").type == pa.int32()
@@ -455,7 +439,7 @@ class TestSqliteAsofMergeEngine(AsofMergeEngineSuite):
         assert [r["n"] for r in rows] == [1, 2]
         assert [r["rt"] for r in rows] == [rt_value, None]
 
-        chained_table = merge_engine.merge_asof(result, third, by, by, cfg).to_arrow_table()
+        chained_table = merge_engine.merge(result, third, make_merge_link(JoinType.ASOF, by, by, cfg)).to_arrow_table()
         assert chained_table.schema.field("t").type == t_type
         chained = sorted(chained_table.to_pylist(), key=lambda r: r["k"])
         assert [r["tv"] for r in chained] == [99, None]
@@ -476,7 +460,7 @@ class TestSqliteAsofMergeEngine(AsofMergeEngineSuite):
         cfg = AsOfJoinConfig(left_time_column="t", right_time_column="t", coerce_time_columns=True)
         by = Index(("k",))
 
-        table = merge_engine.merge_asof(left, right, by, by, cfg).to_arrow_table()
+        table = merge_engine.merge(left, right, make_merge_link(JoinType.ASOF, by, by, cfg)).to_arrow_table()
 
         assert table.schema.field("n").type == pa.int64()
         assert table.schema.field("rv").type == pa.int64()

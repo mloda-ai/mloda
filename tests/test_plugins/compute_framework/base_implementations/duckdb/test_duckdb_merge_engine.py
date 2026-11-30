@@ -393,7 +393,9 @@ class TestDuckDBMergeEngineViewLeak:
         for _ in range(5):
             left = DuckdbRelation.from_arrow(connection, pa.Table.from_pydict({"k": [1], "t": [10], "lv": [100]}))
             right = DuckdbRelation.from_arrow(connection, pa.Table.from_pydict({"k": [1], "t": [8], "rv": [7]}))
-            result_df = engine.merge_asof(left, right, Index(("k",)), Index(("k",)), cfg).df()
+            result_df = engine.merge(
+                left, right, make_merge_link(JoinType.ASOF, Index(("k",)), Index(("k",)), cfg)
+            ).df()
             assert len(result_df) == 1
             assert result_df["rv"].tolist()[0] == 7
 
@@ -525,7 +527,9 @@ class TestDuckDBMergeEngineKeepsTimeZones:
         )
         cfg = AsOfJoinConfig(left_time_column="t", right_time_column="t", direction="backward")
 
-        result = DuckDBMergeEngine(connection).merge_asof(left, right, Index(("k",)), Index(("k",)), cfg)
+        result = DuckDBMergeEngine(connection).merge(
+            left, right, make_merge_link(JoinType.ASOF, Index(("k",)), Index(("k",)), cfg)
+        )
 
         assert result.time_zone("lts") == "+05:00"
         assert result.time_zone("rts") == "-03:30"

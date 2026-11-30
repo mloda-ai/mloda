@@ -6,7 +6,7 @@ and derives :class:`ColumnSemantics` from its lowercased string/id.
 
 from typing import Any
 
-from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnSemantics
+from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnKind, ColumnSemantics
 
 _NUMERIC_TOKENS = ("int", "decimal", "float", "double", "real", "numeric", "hugeint", "bigint", "tinyint", "smallint")
 _TEMPORAL_TOKENS = ("date", "time", "timestamp", "interval")
@@ -30,11 +30,22 @@ def column_semantics(data: Any, column: str) -> ColumnSemantics:
     time_zone = getattr(type(data), "time_zone", None)
     tz = time_zone(data, column) if is_tz_aware and time_zone is not None else None
 
+    kind: ColumnKind | None = None
+    if "interval" in type_id:
+        kind = "duration"
+    elif "timestamp" in type_id:
+        kind = "timestamp"
+    elif type_id == "date":
+        kind = "date"
+    elif not is_temporal and is_ordered:
+        kind = "numeric"
+
     return ColumnSemantics(
         is_ordered=is_ordered,
         is_temporal=is_temporal,
         is_tz_aware=is_tz_aware,
         tz=tz,
+        kind=kind,
     )
 
 

@@ -81,13 +81,6 @@ class PythonDictMergeEngine(BaseMergeEngine):
         right_index: Index,
         asof_config: AsOfJoinConfig,
     ) -> Any:
-        for side, data, column in (
-            ("left", left_data, asof_config.left_time_column),
-            ("right", right_data, asof_config.right_time_column),
-        ):
-            if data and column not in data:
-                raise ValueError(f"As-of {side} time column '{column}' is missing; available columns: {sorted(data)}")
-        left_data, right_data = self.validate_asof_time_columns(left_data, right_data, asof_config)
         left_by = list(left_index.index)
         right_by = list(right_index.index)
         lt, rt = asof_config.left_time_column, asof_config.right_time_column
@@ -147,6 +140,9 @@ class PythonDictMergeEngine(BaseMergeEngine):
         coerced = dict(data)
         coerced[column] = new_column
         return coerced
+
+    def get_column_names(self, data: Any) -> list[str] | None:
+        return list(data) if data else None
 
     def _column_semantics(self, data: Any, column: str) -> ColumnSemantics:
         return python_dict_type_semantics.column_semantics(data, column)

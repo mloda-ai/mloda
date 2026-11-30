@@ -7,7 +7,7 @@ positives on naive filter bounds.
 
 from typing import Any
 
-from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnSemantics
+from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnKind, ColumnSemantics
 
 try:
     from pyspark.sql.types import (
@@ -62,8 +62,17 @@ def column_semantics(sdf: Any, column: str) -> ColumnSemantics:
     is_ordered = is_numeric or is_temporal
     tz = time_zone(sdf, column) if isinstance(data_type, TimestampType) else None
 
+    kind: ColumnKind | None = None
+    if isinstance(data_type, DateType):
+        kind = "date"
+    elif is_temporal:
+        kind = "timestamp"
+    elif is_numeric:
+        kind = "numeric"
+
     return ColumnSemantics(
         is_ordered=is_ordered,
         is_temporal=is_temporal,
         tz=tz,
+        kind=kind,
     )

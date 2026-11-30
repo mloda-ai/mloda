@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone, tzinfo
 from enum import Enum
 from functools import cache
+from typing import Literal
 from zoneinfo import ZoneInfo, available_timezones
 
 
@@ -15,6 +16,9 @@ class SemanticDimension(Enum):
     TEMPORAL = "temporal"
 
 
+ColumnKind = Literal["numeric", "date", "timestamp", "duration"]
+
+
 @dataclass(frozen=True)
 class ColumnSemantics:
     """Observed semantics of a single column.
@@ -23,12 +27,14 @@ class ColumnSemantics:
     quantity type such as a number, a date, a datetime or a duration; bool does not count. Text is
     never ordered, also when every value parses as ISO-8601; such a column can still be
     ``is_temporal``. It does not promise that the engine's as-of join accepts every ordered column.
+    ``kind``: numeric, date, timestamp or duration; None when unknown or not one of these.
     """
 
     is_ordered: bool
     is_temporal: bool
     is_tz_aware: bool = False
     tz: str | None = None
+    kind: ColumnKind | None = None
 
     def __post_init__(self) -> None:
         if self.tz is not None:

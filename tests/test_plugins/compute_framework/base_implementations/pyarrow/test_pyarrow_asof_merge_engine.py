@@ -4,17 +4,17 @@ Tests for PyArrowMergeEngine.merge_asof (point-in-time / as-of join).
 Consumes the shared AsofMergeEngineSuite.
 """
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
 import pytest
 
-from mloda._testing.compute_framework.merge_suite import AsofMergeEngineSuite
+from mloda._testing.compute_framework.merge_suite import AsofMergeEngineSuite, make_merge_link
 from mloda.provider import Cause
 from mloda._testing.framework_adapter import FrameworkAdapter, PyArrowAdapter
 from mloda.user import Index
-from mloda.core.abstract_plugins.components.link import AsOfJoinConfig
+from mloda.core.abstract_plugins.components.link import AsOfJoinConfig, JoinType
 from mloda_plugins.compute_framework.base_implementations.pyarrow.pyarrow_merge_engine import PyArrowMergeEngine
 
 import logging
@@ -32,7 +32,13 @@ class TestPyArrowAsofMergeEngine(AsofMergeEngineSuite):
     """Unit tests for PyArrowMergeEngine.merge_asof."""
 
     adapter_class = PyArrowAdapter
-    switched_off = {"test_allow_exact_matches_false": Cause.BACKEND}
+    switched_off = {
+        "test_allow_exact_matches_false": Cause.BACKEND,
+        "test_timedelta_tolerance_duration": Cause.BACKEND,
+    }
+
+    @pytest.mark.skip(reason="Acero cannot join on a duration key, see test_duration_time_column_raises_clear_error")
+    def test_timedelta_tolerance_duration(self, adapter: FrameworkAdapter, merge_engine: Any) -> None: ...
 
     def test_nearest_direction(self) -> None:
         """Vector F: native PyArrow Acero (Table.join_asof) cannot express 'nearest' -> ValueError.
@@ -46,7 +52,7 @@ class TestPyArrowAsofMergeEngine(AsofMergeEngineSuite):
         engine = PyArrowMergeEngine()
         cfg = AsOfJoinConfig(left_time_column="t", right_time_column="t", direction="nearest")
         with pytest.raises(ValueError, match="PyArrowMergeEngine"):
-            engine.merge_asof(left, right, Index(("k",)), Index(("k",)), cfg)
+            engine.merge(left, right, make_merge_link(JoinType.ASOF, Index(("k",)), Index(("k",)), cfg))
 
     def test_allow_exact_matches_false(self, adapter: FrameworkAdapter, merge_engine: Any) -> None:
         """Override Vector C: Acero's asof match range always includes exact matches.
@@ -66,22 +72,54 @@ class TestPyArrowAsofMergeEngine(AsofMergeEngineSuite):
             allow_exact_matches=False,
         )
         with pytest.raises(ValueError, match="PyArrowMergeEngine"):
-            engine.merge_asof(left, right, Index(("k",)), Index(("k",)), cfg)
+            engine.merge(left, right, make_merge_link(JoinType.ASOF, Index(("k",)), Index(("k",)), cfg))
 
-    def test_tolerance_timedelta_rejected(self) -> None:
-        """Acero requires a numeric (integer) tolerance; a timedelta cannot be expressed -> ValueError."""
-        left = pa.Table.from_pydict({"k": [1], "t": [10], "lv": [100]})
-        right = pa.Table.from_pydict({"k": [1, 1], "t": [8, 15], "rv": ["A", "B"]})
+    @staticmethod
+    def _timedelta_join(arrow_type: Any, right: Any, lefts: list[Any], tolerance: timedelta) -> list[Any]:
+        """rv per left row (ordered by lv) of a backward join with a timedelta tolerance."""
+        left_table = pa.table({"k": [1] * len(lefts), "t": pa.array(lefts, arrow_type), "lv": list(range(len(lefts)))})
+        right_table = pa.table({"k": [1], "t": pa.array([right], arrow_type), "rv": [7]})
+        cfg = AsOfJoinConfig(left_time_column="t", right_time_column="t", tolerance=tolerance)
+        index = Index(("k",))
+        result = PyArrowMergeEngine().merge(left_table, right_table, make_merge_link(JoinType.ASOF, index, index, cfg))
+        return [row["rv"] for row in sorted(result.to_pylist(), key=lambda r: r["lv"])]
 
-        engine = PyArrowMergeEngine()
-        cfg = AsOfJoinConfig(
-            left_time_column="t",
-            right_time_column="t",
-            direction="backward",
-            tolerance=timedelta(seconds=5),
-        )
-        with pytest.raises(ValueError, match="PyArrowMergeEngine"):
-            engine.merge_asof(left, right, Index(("k",)), Index(("k",)), cfg)
+    @pytest.mark.parametrize("unit", ["s", "ms", "us", "ns"])
+    def test_timedelta_tolerance_is_converted_per_timestamp_unit(self, unit: str) -> None:
+        t0 = datetime(2021, 1, 1, 0, 0, 8)
+        lefts = [t0 + timedelta(seconds=2), t0 + timedelta(seconds=92)]
+        assert self._timedelta_join(pa.timestamp(unit), t0, lefts, timedelta(seconds=5)) == [7, None]
+
+    def test_timedelta_tolerance_is_floored_to_the_timestamp_unit(self) -> None:
+        """1500 ms on a seconds column is 1 s: a gap of 1 s matches, a gap of 2 s does not."""
+        t0 = datetime(2021, 1, 1, 0, 0, 8)
+        lefts = [t0 + timedelta(seconds=1), t0 + timedelta(seconds=2)]
+        assert self._timedelta_join(pa.timestamp("s"), t0, lefts, timedelta(milliseconds=1500)) == [7, None]
+
+    def test_timedelta_tolerance_on_aware_timestamps(self) -> None:
+        t0 = datetime(2021, 1, 1, 0, 0, 8, tzinfo=UTC)
+        lefts = [t0 + timedelta(seconds=2), t0 + timedelta(seconds=92)]
+        assert self._timedelta_join(pa.timestamp("us", tz="UTC"), t0, lefts, timedelta(seconds=5)) == [7, None]
+
+    @pytest.mark.parametrize("type_name", ["date32", "date64"])
+    def test_timedelta_tolerance_is_converted_on_dates(self, type_name: str) -> None:
+        lefts = [date(2025, 6, 10), date(2025, 9, 8)]
+        assert self._timedelta_join(getattr(pa, type_name)(), date(2025, 6, 8), lefts, timedelta(days=5)) == [7, None]
+
+    def test_timedelta_tolerance_is_floored_to_whole_days_on_dates(self) -> None:
+        """2.5 days on a date column is 2 days: a gap of 2 days matches, a gap of 3 days does not."""
+        lefts = [date(2025, 6, 10), date(2025, 6, 11)]
+        assert self._timedelta_join(pa.date32(), date(2025, 6, 8), lefts, timedelta(days=2, hours=12)) == [7, None]
+
+    def test_duration_time_column_raises_clear_error(self) -> None:
+        """Acero cannot join on a duration key: raise a ValueError naming it, not Acero's ArrowInvalid."""
+        left = pa.table({"k": [1], "t": pa.array([timedelta(seconds=10)], pa.duration("us")), "lv": [1]})
+        right = pa.table({"k": [1], "t": pa.array([timedelta(seconds=8)], pa.duration("us")), "rv": [7]})
+        cfg = AsOfJoinConfig(left_time_column="t", right_time_column="t", tolerance=timedelta(seconds=5))
+        index = Index(("k",))
+
+        with pytest.raises(ValueError, match="(?i)duration"):
+            PyArrowMergeEngine().merge(left, right, make_merge_link(JoinType.ASOF, index, index, cfg))
 
     def test_tolerance_float_rejected(self) -> None:
         """A non-integer float tolerance cannot be expressed as an Acero integer span -> ValueError."""
@@ -96,7 +134,7 @@ class TestPyArrowAsofMergeEngine(AsofMergeEngineSuite):
             tolerance=5.5,
         )
         with pytest.raises(ValueError, match="PyArrowMergeEngine"):
-            engine.merge_asof(left, right, Index(("k",)), Index(("k",)), cfg)
+            engine.merge(left, right, make_merge_link(JoinType.ASOF, Index(("k",)), Index(("k",)), cfg))
 
     def test_tolerance_float_integer_valued_accepted(self) -> None:
         """An integer-valued float tolerance (5.0) must be accepted and behave like the int."""
@@ -110,25 +148,10 @@ class TestPyArrowAsofMergeEngine(AsofMergeEngineSuite):
             direction="backward",
             tolerance=5.0,
         )
-        result = engine.merge_asof(left, right, Index(("k",)), Index(("k",)), cfg)
+        result = engine.merge(left, right, make_merge_link(JoinType.ASOF, Index(("k",)), Index(("k",)), cfg))
         rows = result.to_pylist()
         assert len(rows) == 1
         assert rows[0]["rv"] == "A"
-
-    def test_tolerance_bool_rejected(self) -> None:
-        """A boolean tolerance must be rejected; bool is an int subclass and must not become 1."""
-        left = pa.Table.from_pydict({"k": [1], "t": [10], "lv": [100]})
-        right = pa.Table.from_pydict({"k": [1, 1], "t": [8, 15], "rv": ["A", "B"]})
-
-        engine = PyArrowMergeEngine()
-        cfg = AsOfJoinConfig(
-            left_time_column="t",
-            right_time_column="t",
-            direction="backward",
-            tolerance=True,
-        )
-        with pytest.raises(ValueError, match="PyArrowMergeEngine"):
-            engine.merge_asof(left, right, Index(("k",)), Index(("k",)), cfg)
 
     def test_unbounded_tolerance_extreme_int64_no_overflow(self) -> None:
         """Unbounded tolerance on extreme int64 on-keys (forward) must not raise OverflowError."""
@@ -137,7 +160,7 @@ class TestPyArrowAsofMergeEngine(AsofMergeEngineSuite):
 
         engine = PyArrowMergeEngine()
         cfg = AsOfJoinConfig(left_time_column="t", right_time_column="t", direction="forward")
-        result = engine.merge_asof(left, right, Index(("k",)), Index(("k",)), cfg)
+        result = engine.merge(left, right, make_merge_link(JoinType.ASOF, Index(("k",)), Index(("k",)), cfg))
         rows = result.to_pylist()
         assert len(rows) == 1
         assert rows[0]["lv"] == 1
@@ -149,7 +172,7 @@ class TestPyArrowAsofMergeEngine(AsofMergeEngineSuite):
 
         engine = PyArrowMergeEngine()
         cfg = AsOfJoinConfig(left_time_column="t", right_time_column="t", direction="forward")
-        result = engine.merge_asof(left, right, Index(("k",)), Index(("k",)), cfg)
+        result = engine.merge(left, right, make_merge_link(JoinType.ASOF, Index(("k",)), Index(("k",)), cfg))
         rows = sorted(result.to_pylist(), key=lambda r: r["t"])
         assert len(rows) == 2
         assert rows[0]["lv"] == 100
@@ -178,7 +201,7 @@ class TestPyArrowAsofMergeEngine(AsofMergeEngineSuite):
 
         engine = PyArrowMergeEngine()
         cfg = AsOfJoinConfig(left_time_column="t", right_time_column="t", direction="backward")
-        result = engine.merge_asof(left, right, Index(("k",)), Index(("k",)), cfg)
+        result = engine.merge(left, right, make_merge_link(JoinType.ASOF, Index(("k",)), Index(("k",)), cfg))
 
         assert set(result.column_names) == {"k", "t", "ls", "rs", "rd", "rc"}
         assert result.schema.field("ls").type == pa.list_(pa.string())
@@ -206,7 +229,7 @@ class TestPyArrowAsofMergeEngine(AsofMergeEngineSuite):
 
         engine = PyArrowMergeEngine()
         cfg = AsOfJoinConfig(left_time_column="t", right_time_column="t", direction="backward")
-        result = engine.merge_asof(left, right, Index(("k",)), Index(("k",)), cfg)
+        result = engine.merge(left, right, make_merge_link(JoinType.ASOF, Index(("k",)), Index(("k",)), cfg))
         rows = result.to_pylist()
         assert len(rows) == 1
         assert result.column_names.count("shared") == 1
@@ -245,7 +268,7 @@ class TestPyArrowAsofMergeEngine(AsofMergeEngineSuite):
         engine = PyArrowMergeEngine()
         cfg = AsOfJoinConfig(left_time_column="t", right_time_column="t", direction="backward")
         with pytest.raises(ValueError, match=r"(?i)time[ -]?zone"):
-            engine.merge_asof(left, right, Index(("k",)), Index(("k",)), cfg)
+            engine.merge(left, right, make_merge_link(JoinType.ASOF, Index(("k",)), Index(("k",)), cfg))
 
     def test_asof_both_tz_aware_succeeds(self) -> None:
         """False-positive guard for the cross-side timezone check: when BOTH sides are
@@ -267,7 +290,7 @@ class TestPyArrowAsofMergeEngine(AsofMergeEngineSuite):
 
         engine = PyArrowMergeEngine()
         cfg = AsOfJoinConfig(left_time_column="t", right_time_column="t", direction="backward")
-        result = engine.merge_asof(left, right, Index(("k",)), Index(("k",)), cfg)
+        result = engine.merge(left, right, make_merge_link(JoinType.ASOF, Index(("k",)), Index(("k",)), cfg))
 
         rows = result.to_pylist()
         assert len(rows) == 1
@@ -281,7 +304,7 @@ class TestPyArrowAsofMergeEngine(AsofMergeEngineSuite):
 
         engine = PyArrowMergeEngine()
         cfg = AsOfJoinConfig(left_time_column="lt", right_time_column="rt", direction="backward")
-        result = engine.merge_asof(left, right, Index(("lk",)), Index(("rk",)), cfg)
+        result = engine.merge(left, right, make_merge_link(JoinType.ASOF, Index(("lk",)), Index(("rk",)), cfg))
         rows = result.to_pylist()
         assert len(rows) == 1
         assert "lk" in result.column_names

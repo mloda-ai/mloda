@@ -65,11 +65,6 @@ class SparkMergeEngine(BaseMergeEngine):
         right_index: Index,
         asof_config: AsOfJoinConfig,
     ) -> Any:
-        if isinstance(asof_config.tolerance, timedelta):
-            raise ValueError(
-                f"{self.__class__.__name__} ASOF does not support a timedelta tolerance; provide a numeric "
-                "tolerance (e.g. epoch seconds matching the time column)."
-            )
         fold = spark_name_fold(left_data)
         left_cols = list(left_data.columns)
         right_cols = list(right_data.columns)
@@ -77,7 +72,6 @@ class SparkMergeEngine(BaseMergeEngine):
         right_keep = [c for c in right_cols if c not in left_cols]
         ensure_distinct_identifiers([*left_cols, *right_keep], "as-of merge", fold)
 
-        left_data, right_data = self.validate_asof_time_columns(left_data, right_data, asof_config)
         self.check_import()
         if asof_config.direction == "nearest":
             raise ValueError("SparkMergeEngine asof does not support direction='nearest'.")
@@ -112,8 +106,17 @@ class SparkMergeEngine(BaseMergeEngine):
             else:
                 conditions.append(F.col(f"{prefix}{rt}") > F.col(lt))
 
-        if asof_config.tolerance is not None:
-            conditions.append(F.abs(F.col(lt) - F.col(f"{prefix}{rt}")) <= float(asof_config.tolerance))
+        tolerance = asof_config.tolerance
+        right_time = F.col(f"{prefix}{rt}")
+        if isinstance(tolerance, timedelta):
+            if self._column_semantics(left_data, lt).kind == "date":
+                conditions.append(F.abs(F.datediff(F.col(lt), right_time)) <= tolerance / timedelta(days=1))
+            elif asof_config.direction == "backward":
+                conditions.append(right_time >= F.col(lt) - F.lit(tolerance))
+            else:
+                conditions.append(right_time <= F.col(lt) + F.lit(tolerance))
+        elif tolerance is not None:
+            conditions.append(F.abs(F.col(lt) - right_time) <= float(tolerance))
 
         condition = reduce(lambda a, b: a & b, conditions)
         joined = left_ids.join(right_renamed, condition, "left")
@@ -151,6 +154,9 @@ class SparkMergeEngine(BaseMergeEngine):
                 f"and cannot be coerced to timestamp."
             )
         return data.withColumn(column, F.to_timestamp(F.col(column)))
+
+    def get_column_names(self, data: Any) -> list[str] | None:
+        return list(data.columns)
 
     def _column_semantics(self, data: Any, column: str) -> ColumnSemantics:
         return spark_type_semantics.column_semantics(data, column)

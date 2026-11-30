@@ -12,16 +12,16 @@ The shared ASOF scenarios run through AsofMergeEngineSuite; the tests below are 
 They use the shared session-scoped SparkSession fixture to avoid Java gateway conflicts.
 """
 
-from datetime import timedelta
 from collections.abc import Iterator
 from types import SimpleNamespace
 from typing import Any
 import pytest
 
-from mloda._testing.compute_framework.merge_suite import AsofMergeEngineSuite
+from mloda._testing.compute_framework.merge_suite import AsofMergeEngineSuite, make_merge_link
 from mloda._testing.framework_adapter import FrameworkAdapter, SparkAdapter
+from mloda.provider import Cause
 from mloda.user import Index
-from mloda.core.abstract_plugins.components.link import AsOfJoinConfig
+from mloda.core.abstract_plugins.components.link import AsOfJoinConfig, JoinType
 from mloda_plugins.compute_framework.base_implementations.spark.spark_merge_engine import (
     SparkMergeEngine,
     spark_name_fold,
@@ -46,12 +46,15 @@ class TestSparkAsofMergeEngine:
 
         engine = SparkMergeEngine(spark_session)
         with pytest.raises(ValueError, match="nearest"):
-            engine.merge_asof(
+            engine.merge(
                 left_data,
                 right_data,
-                Index(("k",)),
-                Index(("k",)),
-                AsOfJoinConfig(left_time_column="t", right_time_column="t", direction="nearest"),
+                make_merge_link(
+                    JoinType.ASOF,
+                    Index(("k",)),
+                    Index(("k",)),
+                    AsOfJoinConfig(left_time_column="t", right_time_column="t", direction="nearest"),
+                ),
             )
 
     @pytest.mark.parametrize(
@@ -74,12 +77,15 @@ class TestSparkAsofMergeEngine:
         )
         right_data = spark_session.createDataFrame([{"k": 1, "t": 5, "rv": 1}, {"k": 1, "t": 15, "rv": 2}])
 
-        result = SparkMergeEngine(spark_session).merge_asof(
+        result = SparkMergeEngine(spark_session).merge(
             left_data,
             right_data,
-            Index(("k",)),
-            Index(("k",)),
-            AsOfJoinConfig(left_time_column="t", right_time_column="t", direction="backward"),
+            make_merge_link(
+                JoinType.ASOF,
+                Index(("k",)),
+                Index(("k",)),
+                AsOfJoinConfig(left_time_column="t", right_time_column="t", direction="backward"),
+            ),
         )
 
         rows = {r["t"]: (r[extra], r["rv"]) for r in result.collect()}
@@ -92,12 +98,15 @@ class TestSparkAsofMergeEngine:
         left_data = spark_session.createDataFrame([{"k": 1, "t": 10, "lv": 100}])
         right_data = spark_session.createDataFrame([(1, 5, 7, 8)], ["k", "t", "rv", extra])
 
-        result = SparkMergeEngine(spark_session).merge_asof(
+        result = SparkMergeEngine(spark_session).merge(
             left_data,
             right_data,
-            Index(("k",)),
-            Index(("k",)),
-            AsOfJoinConfig(left_time_column="t", right_time_column="t", direction="backward"),
+            make_merge_link(
+                JoinType.ASOF,
+                Index(("k",)),
+                Index(("k",)),
+                AsOfJoinConfig(left_time_column="t", right_time_column="t", direction="backward"),
+            ),
         )
 
         rows = result.collect()
@@ -109,12 +118,15 @@ class TestSparkAsofMergeEngine:
         left_data = spark_session.createDataFrame([(1, 10, 100, "left")], ["k", "t", "lv", "_mloda_r0_é"])
         right_data = spark_session.createDataFrame([(1, 5, "right")], ["k", "t", "É"])
 
-        result = SparkMergeEngine(spark_session).merge_asof(
+        result = SparkMergeEngine(spark_session).merge(
             left_data,
             right_data,
-            Index(("k",)),
-            Index(("k",)),
-            AsOfJoinConfig(left_time_column="t", right_time_column="t", direction="backward"),
+            make_merge_link(
+                JoinType.ASOF,
+                Index(("k",)),
+                Index(("k",)),
+                AsOfJoinConfig(left_time_column="t", right_time_column="t", direction="backward"),
+            ),
         )
 
         rows = result.collect()
@@ -128,12 +140,15 @@ class TestSparkAsofMergeEngine:
         right_data = spark_session.createDataFrame([{"k": 1, "t": 5, right_name: 2}])
 
         with pytest.raises(ValueError, match="rename"):
-            SparkMergeEngine(spark_session).merge_asof(
+            SparkMergeEngine(spark_session).merge(
                 left_data,
                 right_data,
-                Index(("k",)),
-                Index(("k",)),
-                AsOfJoinConfig(left_time_column="t", right_time_column="t", direction="backward"),
+                make_merge_link(
+                    JoinType.ASOF,
+                    Index(("k",)),
+                    Index(("k",)),
+                    AsOfJoinConfig(left_time_column="t", right_time_column="t", direction="backward"),
+                ),
             )
 
     def test_case_only_output_collision_kept_when_case_sensitive(self, spark_case_sensitive: Any) -> None:
@@ -141,12 +156,15 @@ class TestSparkAsofMergeEngine:
         left_data = spark.createDataFrame([{"k": 1, "t": 10, "val": 1}])
         right_data = spark.createDataFrame([{"k": 1, "t": 5, "Val": 2}])
 
-        result = SparkMergeEngine(spark).merge_asof(
+        result = SparkMergeEngine(spark).merge(
             left_data,
             right_data,
-            Index(("k",)),
-            Index(("k",)),
-            AsOfJoinConfig(left_time_column="t", right_time_column="t", direction="backward"),
+            make_merge_link(
+                JoinType.ASOF,
+                Index(("k",)),
+                Index(("k",)),
+                AsOfJoinConfig(left_time_column="t", right_time_column="t", direction="backward"),
+            ),
         )
 
         rows = result.collect()
@@ -154,28 +172,6 @@ class TestSparkAsofMergeEngine:
         assert {"val", "Val"} <= set(result.columns)
         assert rows[0]["val"] == 1
         assert rows[0]["Val"] == 2
-
-
-class TestSparkAsofTimedeltaGuard:
-    """Guard test for a timedelta tolerance on the Spark backend.
-
-    Deliberately NOT decorated with @skipif(not PYSPARK_AVAILABLE): the guard must fire
-    BEFORE check_import() and before any DataFrame access, so it is testable without a
-    running SparkSession (and without JAVA_HOME). We construct the engine directly and
-    pass None DataFrames; the timedelta guard at the top of merge_asof must raise a clear
-    ValueError mentioning 'timedelta' before anything touches the (None) data.
-    """
-
-    def test_timedelta_tolerance_raises_value_error_without_session(self) -> None:
-        engine = SparkMergeEngine()
-        cfg = AsOfJoinConfig(
-            left_time_column="t",
-            right_time_column="t",
-            direction="backward",
-            tolerance=timedelta(seconds=5),
-        )
-        with pytest.raises(ValueError, match="timedelta"):
-            engine.merge_asof(None, None, Index(("k",)), Index(("k",)), cfg)
 
 
 class TestSparkNameFold:
@@ -196,6 +192,10 @@ class TestSparkNameFold:
 
 class TestSparkAsofMergeEngineSuite(AsofMergeEngineSuite):
     adapter_class = SparkAdapter
+    switched_off = {"test_timedelta_tolerance_duration": Cause.NOT_IMPLEMENTED}
+
+    @pytest.mark.skip(reason="Spark does not treat a day-time interval column as an ordered as-of time column")
+    def test_timedelta_tolerance_duration(self, adapter: FrameworkAdapter, merge_engine: Any) -> None: ...
 
     @pytest.fixture
     def adapter(self, spark_session: Any) -> Iterator[FrameworkAdapter]:

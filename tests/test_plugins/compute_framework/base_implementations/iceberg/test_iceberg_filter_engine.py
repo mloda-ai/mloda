@@ -861,6 +861,68 @@ class TestScanColumnsProjection:
 
 
 @pytest.mark.skipif(
+    pyiceberg is None or pa is None, reason="PyIceberg or PyArrow is not installed. Skipping this test."
+)
+class TestTemporalGuardBeforeScan:
+    """Tz-awareness mismatches must raise before the Iceberg scan runs."""
+
+    _NAIVE = datetime.datetime(2024, 1, 2)
+    _AWARE = datetime.datetime(2024, 1, 2, tzinfo=datetime.UTC)
+
+    @staticmethod
+    def _source() -> "pa.Table":
+        return pa.table(
+            {
+                "id": pa.array([1, 2, 3], type=pa.int64()),
+                "tz": pa.array(
+                    [datetime.datetime(2024, 1, d, tzinfo=datetime.UTC) for d in (1, 2, 3)],
+                    type=pa.timestamp("us", tz="UTC"),
+                ),
+                "ts": pa.array([datetime.datetime(2024, 1, d) for d in (1, 2, 3)], type=pa.timestamp("us")),
+                "d": pa.array([datetime.date(2024, 1, d) for d in (1, 2, 3)], type=pa.date32()),
+            }
+        )
+
+    @staticmethod
+    def _feature_set(filters: list[SingleFilter]) -> Mock:
+        feature_set = Mock()
+        feature_set.get_all_names.return_value = ["id", "tz", "ts", "d"]
+        feature_set.link_index_columns = frozenset()
+        feature_set.filters = filters
+        return feature_set
+
+    @pytest.mark.parametrize(
+        "column,filter_type,parameter",
+        [
+            pytest.param("tz", FilterType.MIN, {"value": _NAIVE}, id="min_naive_on_aware"),
+            pytest.param("ts", FilterType.RANGE, {"min": _AWARE, "max": _AWARE}, id="range_aware_on_naive"),
+            pytest.param("tz", FilterType.CATEGORICAL_INCLUSION, {"values": [_NAIVE]}, id="inclusion_naive_on_aware"),
+            pytest.param("d", FilterType.EQUAL, {"value": _AWARE}, id="equal_aware_on_date"),
+        ],
+    )
+    def test_tz_mismatch_raises_before_scan(
+        self, iceberg_adapter: Any, column: str, filter_type: FilterType, parameter: dict[str, Any]
+    ) -> None:
+        table = iceberg_adapter.from_arrow(self._source())
+        feature_set = self._feature_set([SingleFilter(Feature(column), filter_type, parameter)])
+
+        with patch.object(table, "scan", wraps=table.scan) as scan_spy:
+            with pytest.raises(ValueError, match="incompatible timezone awareness"):
+                IcebergFilterEngine.apply_filters(table, feature_set)
+        scan_spy.assert_not_called()
+
+    def test_matching_tz_bound_scans_once(self, iceberg_adapter: Any) -> None:
+        table = iceberg_adapter.from_arrow(self._source())
+        feature_set = self._feature_set([SingleFilter(Feature("tz"), FilterType.MIN, {"value": self._AWARE})])
+
+        with patch.object(table, "scan", wraps=table.scan) as scan_spy:
+            result = IcebergFilterEngine.apply_filters(table, feature_set)
+
+        scan_spy.assert_called_once()
+        assert sorted(result.column("id").to_pylist()) == [2, 3]
+
+
+@pytest.mark.skipif(
     pyiceberg is not None and pa is not None, reason="PyIceberg and PyArrow are installed. Skipping unavailable test."
 )
 class TestIcebergFilterEngineUnavailable:

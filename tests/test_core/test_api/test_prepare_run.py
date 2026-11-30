@@ -9,7 +9,7 @@ These tests define the contract for a two-phase execution model:
 import dataclasses
 import threading
 import time
-from collections import OrderedDict
+from collections import OrderedDict, deque
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from types import MappingProxyType
@@ -1181,6 +1181,9 @@ def _writable_reachable(root: Any) -> list[str]:
     import enum
     import inspect
     from mloda.core.abstract_plugins.components.plan_freeze import ReadOnlyDict, ReadOnlySet
+    from mloda.core.abstract_plugins.components.read_only_dict import _ReadOnlyDict
+
+    read_only = (ReadOnlyDict, ReadOnlySet, _ReadOnlyDict)  # _ReadOnlyDict: Options' own read-only dict
 
     found: list[str] = []
     seen: set[int] = set()
@@ -1194,14 +1197,14 @@ def _writable_reachable(root: Any) -> list[str]:
             continue
         if isinstance(obj, (FeatureGroup, ComputeFramework)):
             continue
-        if type(obj) in (list, dict, set, bytearray):
+        if isinstance(obj, (list, dict, set, bytearray, deque)) and not isinstance(obj, read_only):
             found.append(f"writable {type(obj).__name__}")
         if isinstance(obj, dict):
             for key, value in dict.items(obj):
                 stack.extend((key, value))
         elif isinstance(obj, (list, tuple, set, frozenset)):
             stack.extend(list(obj))
-        elif type(obj).__module__.startswith("mloda") and not isinstance(obj, (ReadOnlyDict, ReadOnlySet)):
+        elif type(obj).__module__.startswith("mloda") and not isinstance(obj, read_only):
             attrs = getattr(obj, "__dict__", {})
             if attrs:
                 name = next(iter(attrs))
@@ -1308,6 +1311,7 @@ class TestPreparedPlanIsFrozen:
             plan.execution_plan.append(plan.execution_plan[0])  # type: ignore[attr-defined]
         with pytest.raises((TypeError, AttributeError)):
             plan.execution_plan[0] = plan.execution_plan[0]  # type: ignore[index]
+        plan.freeze()
 
     def test_joinstep_collection_is_frozen_but_still_readable(self) -> None:
         from mloda.core.abstract_plugins.components.plan_freeze import FrozenPlanError
@@ -1409,8 +1413,29 @@ class TestSecondPrepareLeavesFirstPlanUnchanged:
         assert second.global_filter is not first.global_filter
         assert second.global_filter.matched_filter_uuids == matched
         assert set(second.global_filter.collection) == keys
-        for session in (first, second):
+        third = mloda.prepare(
+            [Feature(name="PrepareRunApiFeature")], **{**kwargs, "global_filter": first.global_filter}
+        )
+        assert third.global_filter is not None
+        assert third.global_filter.matched_filter_uuids == matched
+        assert set(third.global_filter.collection) == keys
+        for session in (first, second, third):
             assert session.run(api_data=_API)[0]["PrepareRunApiFeature"].tolist() == ["1_a"]
+
+    def test_a_frozen_feature_from_a_first_plan_can_be_requested_again_with_its_consumer(self) -> None:
+        kwargs: dict[str, Any] = {
+            "compute_frameworks": [PandasDataFrame],
+            "api_data": _API,
+            "plugin_collector": _enabled,
+        }
+        first = mloda.prepare([Feature(name="api_value", index=Index(("api_id",)))], **kwargs)
+        frozen = _plan_features(first)[0]
+
+        second = mloda.prepare([frozen, Feature(name="PrepareRunApiFeature")], **kwargs)
+
+        frames = [f for f in second.run(api_data=_API) if "PrepareRunApiFeature" in f.columns]
+        assert len(frames) == 1
+        assert frames[0]["PrepareRunApiFeature"].tolist() == ["1_a", "2_b"]
 
     def test_session_global_filter_is_an_independent_copy_with_the_same_uuids(self) -> None:
         caller_filter = _api_value_filter()

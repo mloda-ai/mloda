@@ -251,8 +251,8 @@ def _run_reusing(
     del collector, results
 
 
-def test_unmatched_tracking_is_scoped_to_a_single_engine_run(caplog: pytest.LogCaptureFixture) -> None:
-    """Reusing one GlobalFilter: a match in run 1 must not silence run 2's unmatched warning."""
+def test_a_reused_filter_gets_fresh_unmatched_tracking_per_plan(caplog: pytest.LogCaptureFixture) -> None:
+    """Each plan copies the caller's GlobalFilter, so a match in run 1 cannot silence run 2's unmatched warning."""
     global_filter = GlobalFilter()
     global_filter.add_filter(Feature(FDG_RERUN_TARGET, Options()), FilterType.EQUAL, {"value": 1})
     with caplog.at_level(logging.WARNING):
@@ -309,8 +309,8 @@ def test_divergence_dedup_keeps_distinct_messages(caplog: pytest.LogCaptureFixtu
     )
 
 
-def test_divergence_dedup_is_scoped_to_a_single_engine_run(caplog: pytest.LogCaptureFixture) -> None:
-    """Reusing one GlobalFilter: each engine run re-emits an identical divergence message once."""
+def test_a_reused_filter_gets_fresh_divergence_dedup_per_plan(caplog: pytest.LogCaptureFixture) -> None:
+    """Each plan copies the caller's GlobalFilter, so each run re-emits an identical divergence message once."""
     mapping = {FDG_DEDUP_KEY: PropertySpec("A group key the filter feature declares differently.", context=False)}
     host_options = Options(group={FDG_DEDUP_KEY: FDG_HOST_VAL})
     global_filter = GlobalFilter()

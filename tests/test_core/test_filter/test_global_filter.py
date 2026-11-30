@@ -7,6 +7,7 @@ from uuid import uuid4
 import pytest
 
 from mloda.core.abstract_plugins.components.feature_name import FeatureName
+from mloda.core.abstract_plugins.components.plan_freeze import FrozenPlanError
 from mloda.provider import DataCreatorFeatureGroup
 from mloda.user import Feature
 from mloda.user import GlobalFilter
@@ -491,6 +492,14 @@ def test_a_frozen_global_filter_freezes_idempotently_and_copies_back_writable() 
     writable.add_filter("size", FilterType.EQUAL, {"value": 2})
     assert len(writable.filters) == 2
     assert len(frozen.filters) == 1
+
+    deep = copy.deepcopy(frozen)
+    deep.add_filter("weight", FilterType.EQUAL, {"value": 3})
+    setattr(deep, "note", "writable")
+    assert len(deep.filters) == 2
+    assert len(frozen.filters) == 1
+    with pytest.raises(FrozenPlanError):
+        setattr(frozen, "note", "x")
 
     frozen_single = next(iter(frozen.filters))
     for duplicate in (copy.copy(frozen_single), copy.deepcopy(frozen_single)):

@@ -293,7 +293,17 @@ class Link:
 
     @staticmethod
     def _read_only_copy(discriminator: dict[str, Any] | None) -> Any:
-        return None if discriminator is None else ReadOnlyDict(dict(discriminator), "link discriminator")
+        return None if discriminator is None else ReadOnlyDict(deepcopy(dict(discriminator)), "link discriminator")
+
+    def __deepcopy__(self, memo: dict[int, Any]) -> "Link":
+        duplicate = object.__new__(type(self))
+        memo[id(self)] = duplicate
+        for key, value in self.__dict__.items():
+            copied = deepcopy(value, memo)
+            duplicate.__dict__[key] = (
+                ReadOnlyDict(copied, "link discriminator") if isinstance(value, ReadOnlyDict) else copied
+            )
+        return duplicate
 
     def __str__(self) -> str:
         text = f"{self.jointype.value} {self.left_feature_group.get_class_name()} {self.left_index} {self.right_feature_group.get_class_name()} {self.right_index} {self.uuid}"

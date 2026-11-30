@@ -603,6 +603,7 @@ class Feature:
         for key, value in self.__dict__.items():
             if key not in _FROZEN_KEYS:
                 duplicate.__dict__[key] = deepcopy(value, memo)
+        duplicate.consumer_attributions = list(duplicate.consumer_attributions)
         return duplicate
 
     def __hash__(self) -> int:

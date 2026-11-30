@@ -594,9 +594,10 @@ class TestFeatureFreeze:
             feature.consumer_attributions.append(("late", frozenset()))
         with pytest.raises(FrozenPlanError):
             feature.consumer_attributions = []
-        dup = copy.copy(feature)
-        assert isinstance(dup.consumer_attributions, list)
-        dup.consumer_attributions.append(("late", frozenset()))
+        for duplicate in (copy.copy, copy.deepcopy):
+            dup = duplicate(feature)
+            assert isinstance(dup.consumer_attributions, list)
+            dup.consumer_attributions.append(("late", frozenset()))
         assert tuple(feature.consumer_attributions) == (("consumer", frozenset({"x"})),)
 
     def test_copy_is_writable_and_hash_follows_mutation(self) -> None:

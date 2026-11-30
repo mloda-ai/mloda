@@ -184,6 +184,32 @@ class TestLinkDiscriminatorEqHash:
         with pytest.raises(FrozenPlanError):
             link.left_discriminator["r"] = "c.csv"
 
+    def test_nested_discriminator_values_are_detached_from_the_callers(self) -> None:
+        nested = ["a.csv"]
+        link = Link.inner(
+            JoinSpec(DiscriminatorFG, "id"),
+            JoinSpec(DiscriminatorFG, "id"),
+            left_discriminator={"file_paths": nested},
+        )
+        twin = Link.inner(
+            JoinSpec(DiscriminatorFG, "id"),
+            JoinSpec(DiscriminatorFG, "id"),
+            left_discriminator={"file_paths": ["a.csv"]},
+        )
+        before = hash(link)
+        nested.append("b.csv")
+        assert hash(link) == before
+        assert link == twin
+
+    def test_deepcopy_keeps_discriminators_read_only(self) -> None:
+        link = Link.inner(
+            JoinSpec(DiscriminatorFG, "id"), JoinSpec(DiscriminatorFG, "id"), left_discriminator={"r": "a.csv"}
+        )
+        restored = copy.deepcopy(link)
+        assert restored.left_discriminator is not None
+        with pytest.raises(FrozenPlanError):
+            restored.left_discriminator["r"] = "c.csv"
+
     @pytest.mark.parametrize("duplicate", [copy.copy, copy.deepcopy, lambda x: pickle.loads(pickle.dumps(x))])  # nosec B301
     def test_copy_deepcopy_and_pickle_keep_equality_and_hash(self, duplicate: Any) -> None:
         link = Link.inner(

@@ -204,9 +204,12 @@ class ExecutionPlan:
 
     def freeze(self) -> None:
         """Freeze every step (including those only in tfs_collection), then every container."""
+        if self.__dict__.get("_frozen"):
+            return
         for step in (*self.execution_plan, *self.tfs_collection.values()):
             step.freeze()
         self.joinstep_collection.freeze()
+        self.__dict__.update(_feature_set_index_cache={}, _feature_set_index_source=None, _feature_set_index_length=0)
         for name, value in list(self.__dict__.items()):
             self.__dict__[name] = _read_only(value, name)
         self.__dict__["_frozen"] = True

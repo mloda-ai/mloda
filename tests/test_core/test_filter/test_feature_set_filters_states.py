@@ -210,19 +210,18 @@ def _run_two_runs() -> dict[str, int]:
         global_filter=first_filter,
     )
 
-    second_filter = first_filter
     second_collector = PluginCollector.enabled_feature_groups({unrelated})
     second = mloda.run_all(
         [FSS_UNRELATED],
         compute_frameworks=[PythonDictFramework],
         plugin_collector=second_collector,
-        global_filter=second_filter,
+        global_filter=first_filter,
     )
 
     observed = _sentinels(first, (FSS_MATCHING,))
     observed.update(_sentinels(second, (FSS_UNRELATED,)))
 
-    del matching, unrelated, first_filter, second_filter, first_collector, second_collector, first, second
+    del matching, unrelated, first_filter, first_collector, second_collector, first, second
     return observed
 
 

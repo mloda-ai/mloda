@@ -655,9 +655,9 @@ class Planner:
     def _unmatched_filters(
         self, parsed: ParsedRequest, plan_filter: GlobalFilter | None, filters: Sequence[Mapping[str, Any]]
     ) -> dict[str, Any] | None:
-        if parsed.global_filter is None or plan_filter is None:
+        if parsed.global_filter is None:
             return None
-        matched = plan_filter.matched_filter_uuids
+        matched = plan_filter.matched_filter_uuids if plan_filter is not None else set()
         details = [
             {
                 "path": f"/filters/{index}",

@@ -112,6 +112,14 @@ class GlobalFilter:
                 }
         return duplicate
 
+    def __deepcopy__(self, memo: dict[int, Any]) -> "GlobalFilter":
+        duplicate = object.__new__(type(self))
+        memo[id(self)] = duplicate
+        for key, value in self.__dict__.items():
+            if key != "_frozen":
+                duplicate.__dict__[key] = deepcopy(value, memo)
+        return duplicate
+
     def copy_for_plan(self) -> "GlobalFilter":
         """Copy with empty match state, so a plan never writes the caller's object."""
         duplicate = copy(self)

@@ -7,6 +7,7 @@ import pytest
 
 from mloda._testing.time_rule import (
     SHIFT_CASES,
+    ShiftCase,
     Shift,
     assert_time_rule,
     check_time_rule,
@@ -109,6 +110,14 @@ def test_a_shift_that_always_raises_fails_on_raises_where_a_value_is_expected() 
     failures = _failures(_always_raises)
     expecting_a_value = next(c for c in SHIFT_CASES if c.expected is not None)
     assert any(f.startswith(f"raises: {expecting_a_value.id}") for f in failures), failures
+
+
+def test_a_shift_that_raises_a_plain_value_error_fails_on_a_raise_case() -> None:
+    case = ShiftCase("plain_value_error", datetime(2023, 3, 11, 2, 30, tzinfo=UTC), 1, "day", None)
+    failures = check_time_rule(_always_raises, cases=[case]).failures
+    assert len(failures) == 1
+    assert failures[0].startswith("raises: plain_value_error")
+    assert "ValueError" in failures[0]
 
 
 def test_a_shift_that_never_raises_fails_on_raises() -> None:

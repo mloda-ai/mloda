@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo
 
 from mloda._testing.result import CheckResult
 from mloda._testing.suite import assert_passed
+from mloda.core.abstract_plugins.components.contract.comparison_contract import TimeValueError
 from mloda.core.abstract_plugins.components.contract.time_rule import DEFAULT_TIME_RULE, TimeRule
 
 __all__ = [
@@ -29,7 +30,7 @@ class ShiftCase:
     value: datetime
     amount: int
     unit: str
-    expected: str | None  # isoformat of the result; None: the rule raises ValueError
+    expected: str | None  # isoformat of the result; None: the rule raises TimeValueError
     rule: TimeRule = DEFAULT_TIME_RULE
 
 
@@ -174,14 +175,14 @@ def _default_shift(value: datetime, amount: int, unit: str, rule: TimeRule) -> d
 def _case_failures(shift: Shift, case: ShiftCase) -> list[str]:
     try:
         result = shift(case.value, case.amount, case.unit, case.rule)
-    except ValueError as exc:
+    except TimeValueError as exc:
         if case.expected is None:
             return []
-        return [f"raises: {case.id} raised ValueError unexpectedly: {exc}"]
+        return [f"raises: {case.id} raised TimeValueError unexpectedly: {exc}"]
     except Exception as exc:  # the check must observe any failure of the shift under test
         return [f"raises: {case.id} raised {type(exc).__name__}: {exc}"]
     if case.expected is None:
-        return [f"raises: {case.id} expected ValueError, got {result.isoformat()}"]
+        return [f"raises: {case.id} expected TimeValueError, got {result.isoformat()}"]
     failures: list[str] = []
     if result.isoformat() != case.expected:
         failures.append(f"value: {case.id} expected {case.expected}, got {result.isoformat()}")
@@ -221,7 +222,7 @@ class WindowCase:
     instants: tuple[str, ...]  # ascending; UTC instants for a zoned column, wall times for a naive one
     size: int
     unit: str
-    members: tuple[tuple[int, ...], ...] | None  # per row, the row values inside its window; None: ValueError
+    members: tuple[tuple[int, ...], ...] | None  # per row, the row values inside its window; None: TimeValueError
     rule: TimeRule = DEFAULT_TIME_RULE
 
 

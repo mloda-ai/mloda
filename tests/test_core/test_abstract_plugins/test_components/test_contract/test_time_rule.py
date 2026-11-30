@@ -10,7 +10,9 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from mloda._testing.time_rule import SHIFT_CASES, WINDOW_CASES, ShiftCase, WindowCase, assert_time_rule
+from mloda._testing.time_rule import _GAP_WALL, _TWICE_EARLY
 from mloda.core.abstract_plugins.components.contract.time_rule import DEFAULT_TIME_RULE, TimeRule
+from mloda.core.abstract_plugins.components.contract.comparison_contract import TimeValueError
 
 NY = ZoneInfo("America/New_York")
 IST = timezone(timedelta(hours=5, minutes=30))
@@ -54,6 +56,7 @@ def test_the_field_default_is_the_first_value_of_the_knob(knob: str) -> None:
 def test_an_unknown_knob_value_names_the_knob_and_the_allowed_values(knob: str) -> None:
     with pytest.raises(ValueError) as exc_info:
         TimeRule(**{knob: "sideways"})
+    assert not isinstance(exc_info.value, TimeValueError)
     message = str(exc_info.value)
     assert knob in message
     assert all(allowed in message for allowed in TimeRule.KNOBS[knob])
@@ -242,3 +245,18 @@ def test_the_docs_knob_table_equals_the_code() -> None:
         for cells in _table_rows("| Knob | Values (default first) | Meaning |")
     }
     assert documented == TimeRule.KNOBS
+
+
+@pytest.mark.parametrize(
+    ("knob", "value", "amount", "unit"),
+    [
+        ("gap", _GAP_WALL, 1, "day"),
+        ("repeated", _TWICE_EARLY, 1, "day"),
+        ("month_end", datetime(2023, 1, 31, 12), 1, "month"),
+    ],
+)
+def test_the_raise_rules_raise_a_time_value_error_naming_the_knob(
+    knob: str, value: datetime, amount: int, unit: str
+) -> None:
+    with pytest.raises(TimeValueError, match=knob):
+        TimeRule(**{knob: "raise"}).shift(value, amount, unit)

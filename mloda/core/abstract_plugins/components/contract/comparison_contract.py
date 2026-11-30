@@ -40,7 +40,7 @@ _OFFSET_TEXT = re.compile(r"([+-])(\d{2}):?(\d{2})")
 
 
 class TimeValueError(ValueError):
-    """A temporal rule violation; the message names the column and what to change."""
+    """A temporal rule violation; the message names the column (where known) and what to change."""
 
 
 @cache

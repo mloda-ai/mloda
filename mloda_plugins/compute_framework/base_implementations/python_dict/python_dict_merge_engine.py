@@ -1,6 +1,6 @@
 from datetime import datetime, timedelta
 from typing import Any
-from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnSemantics
+from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnSemantics, TimeValueError
 from mloda.core.abstract_plugins.components.link import AsOfJoinConfig, JoinType
 from mloda.core.abstract_plugins.components.merge.base_merge_engine import BaseMergeEngine
 from mloda.core.abstract_plugins.components.index.index import Index
@@ -140,8 +140,9 @@ class PythonDictMergeEngine(BaseMergeEngine):
         has_naive = any(p.tzinfo is None for p in parsed_values)
         has_aware = any(p.tzinfo is not None for p in parsed_values)
         if has_naive and has_aware:
-            raise ValueError(
-                f"Cannot coerce as-of time column '{column}': mixed tz-naive and tz-aware values are not allowed."
+            raise TimeValueError(
+                f"Cannot coerce as-of time column '{column}': mixed tz-naive and tz-aware values; "
+                "make them all naive or all aware."
             )
         coerced = dict(data)
         coerced[column] = new_column

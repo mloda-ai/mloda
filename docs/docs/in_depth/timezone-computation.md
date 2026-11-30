@@ -80,9 +80,9 @@ A feature can pick another rule through the `time_rule` group option, a mapping 
 | Knob | Values (default first) | Meaning |
 |------|------------------------|---------|
 | `calendar_units` | `wall_clock`, `fixed_length` | `fixed_length` makes day 24 hours, week 7 days, month 30 days and year 365 days; the other knobs then never apply |
-| `gap` | `forward`, `raise` | a wall time that does not exist moves forward by the gap, or raises `ValueError` |
-| `repeated` | `source`, `earlier`, `later`, `raise` | a wall time that exists twice keeps the source offset, takes the earlier or the later instant, or raises `ValueError` |
-| `month_end` | `clamp`, `raise` | a day missing from the target month takes the month's last day, or raises `ValueError` |
+| `gap` | `forward`, `raise` | a wall time that does not exist moves forward by the gap, or raises `TimeValueError` |
+| `repeated` | `source`, `earlier`, `later`, `raise` | a wall time that exists twice keeps the source offset, takes the earlier or the later instant, or raises `TimeValueError` |
+| `month_end` | `clamp`, `raise` | a day missing from the target month takes the month's last day, or raises `TimeValueError` |
 
 ```python
 from datetime import datetime
@@ -120,6 +120,8 @@ class TestMyTimeWindowRule(TimeWindowRuleSuite):
     implementation = MyTimeWindow
 ```
 
+Raise cases (`expected=None` in a shift case, `members=None` in a window case) expect a `TimeValueError` from `mloda.provider`.
+
 ## Compute frameworks
 
 A transfer into or out of a compute framework keeps the instant and the zone. A framework does one of:
@@ -144,10 +146,10 @@ mixes zones or has a zone that is neither a ZoneInfo zone nor a whole-minute fix
 naive and aware datetimes (in a datetime column, `None`, `pd.NaT` and NumPy `NaT` count as missing, not naive).
 In the Arrow-based builders, Polars and DuckDB, list columns follow the same rules, and gaps count as missing at any
 list depth and in struct fields. In the Arrow-based builders, Polars and DuckDB, struct fields follow the same rules
-too, with the zone decided per field. DuckDB raises, naming the column, for aware datetimes under any Arrow type other
+too, with the zone decided per field. DuckDB raises a `TimeValueError`, naming the column, for aware datetimes under any Arrow type other
 than a list, large list, struct or map (a fixed-size list, dictionary, list view or union, for example), or in a struct
 field with an empty or repeated name. `DuckdbRelation.df()` returns struct and map fields holding aware datetimes as
-DuckDB converts them, in the session zone, and DuckDB needs pytz for that conversion. Spark raises, naming the column,
+DuckDB converts them, in the session zone, and DuckDB needs pytz for that conversion. Spark raises a `TimeValueError`, naming the column,
 for aware datetimes in list or struct columns, on the dict and the Arrow entry.
 
 Polars keeps a whole-hour fixed offset as an `Etc/GMT-N` zone but reports it as `+05:00`, and raises for

@@ -12,7 +12,9 @@ timezone-aware column (which clock applies, daylight saving lengths, the zone of
 [time zone computation rule](timezone-computation.md).
 
 Zone naming, the builders' zone checks, the comparison contract (a column that must be temporal,
-mixed timezone awareness), SQLite date/timestamp bounds and SQLite duration cells raise
+mixed timezone awareness), SQLite date/timestamp bounds and SQLite duration cells, Spark aware datetimes in
+nested columns, DuckDB zones it cannot keep and `with_time_zone` on a column without a zone, the time rule's
+`gap`, `repeated` and `month_end` set to `raise`, and the python_dict as-of naive/aware mix raise
 `TimeValueError`, a `ValueError` subclass exported from `mloda.provider`.
 
 ## The pieces

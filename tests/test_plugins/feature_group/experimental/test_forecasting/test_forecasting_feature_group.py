@@ -12,7 +12,7 @@ from unittest.mock import Mock
 import pytest
 
 from mloda._testing.time_rule import SHIFT_CASES, ShiftCase, assert_time_rule
-from mloda.provider import DEFAULT_TIME_RULE, TimeRule
+from mloda.provider import DEFAULT_TIME_RULE, TimeRule, TimeValueError
 from mloda_plugins.compute_framework.base_implementations.pandas import pandas_type_semantics
 from mloda_plugins.compute_framework.base_implementations.pandas.dataframe import PandasDataFrame
 
@@ -197,7 +197,7 @@ class TestForecastingFeatureGroup:
 
     def test_month_end_raise_fails_on_a_later_missing_step(self) -> None:
         rule = TimeRule(month_end="raise")
-        with pytest.raises(ValueError):
+        with pytest.raises(TimeValueError):
             PandasForecasting._generate_future_timestamps(pd.Timestamp(datetime(2023, 12, 31)), 2, "month", rule)
 
     @pytest.mark.parametrize(

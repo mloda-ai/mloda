@@ -1,7 +1,7 @@
 from collections.abc import Mapping
 from typing import Any
 
-from mloda.provider import BaseTransformer
+from mloda.provider import BaseTransformer, TimeValueError
 from mloda_plugins.compute_framework.base_implementations.spark.spark_type_semantics import TIME_ZONE_METADATA_KEY
 
 try:
@@ -40,8 +40,9 @@ def with_time_zones(sdf: Any, schema: Any) -> Any:
 
 def nested_zone_message(column: str) -> str:
     return (
-        f"Column {column!r} holds aware datetimes in nested lists or structs; "
-        "Spark keeps the zone of top-level timestamp columns only."
+        f"Column {column!r} holds aware datetimes in nested lists, structs or maps; "
+        "Spark keeps the zone of top-level timestamp columns only; "
+        "move them to top-level timestamp columns or store them as naive UTC."
     )
 
 
@@ -62,7 +63,7 @@ def reject_nested_zones(schema: Any) -> None:
     """Raise if a tz timestamp is not a top-level field; Spark keeps zones of top-level columns only."""
     for field in schema:
         if _has_nested_zone(field.type):
-            raise ValueError(nested_zone_message(field.name))
+            raise TimeValueError(nested_zone_message(field.name))
 
 
 def _spark_type(dtype: Any) -> Any:

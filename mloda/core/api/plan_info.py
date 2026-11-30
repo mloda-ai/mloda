@@ -449,11 +449,7 @@ def build_plan_steps(
                     api_data_set=match[1].access.key
                     if match is not None and isinstance(match[1].access, ApiDataRef)
                     else None,
-                    artifact_inputs=(
-                        tuple(sorted(step.features.get_all_names()))
-                        if step.feature_group.artifact() is not None
-                        else ()
-                    ),
+                    artifact_inputs=feature_names if step.feature_group.artifact() is not None else (),
                     _match_digests=match_digests(options.group) if options else {},
                     _match_key_id=_key_id(),
                     input_feature_edges={

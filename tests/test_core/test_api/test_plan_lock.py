@@ -1092,12 +1092,15 @@ def test_a_real_plan_shows_the_api_data_set_and_artifact_inputs_and_matches_the_
     steps = list(session.resolved_plan())
     compute = [s for s in steps if s.step_kind == "compute"]
 
-    api_steps = [s for s in compute if s.api_data_set is not None]
-    artifact_steps = [s for s in compute if s.artifact_inputs]
-    assert [s.api_data_set for s in api_steps] == ["PrepareExample"]
-    assert [s.artifact_inputs for s in artifact_steps] == [("PrepareRunArtifactFeature",)]
-    assert all(s.api_data_set is None for s in compute if s not in api_steps)
-    assert all(s.artifact_inputs == () for s in compute if s not in artifact_steps)
+    assert [(s.feature_group, s.api_data_set) for s in compute if s.api_data_set is not None] == [
+        (ApiDataFG, "PrepareExample")
+    ]
+    assert [(s.feature_group, s.artifact_inputs) for s in compute if s.artifact_inputs] == [
+        (PrepareRunArtifactFeature, ("PrepareRunArtifactFeature",))
+    ]
+    (consumer,) = [s for s in compute if s.feature_group is PrepareRunApiFeature]
+    assert consumer.api_data_set is None
+    assert consumer.artifact_inputs == ()
 
     records = json.loads(_lock_text(steps))["compute"]
     assert [r["api_data_set"] for r in records if "api_data_set" in r] == ["PrepareExample"]

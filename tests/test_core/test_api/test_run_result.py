@@ -872,6 +872,25 @@ class TestRunResultFrameFor:
             inner = got[0] if isinstance(got, tuple) else got
             assert type(inner).__name__ in ("ReadOnlySet", "ReadOnlyList")
 
+    def test_a_tuple_cycle_group_option_resolves_to_its_own_frame(self) -> None:
+        def make(tag: int) -> Any:
+            inner: list[Any] = [tag]
+            outer = (inner,)
+            inner.append(outer)
+            return outer
+
+        a, b = make(7), make(8)
+        results = mlodaAPI.run_all(
+            [_secret_feature(a), _secret_feature(b)],
+            compute_frameworks=[PandasDataFrame],
+            parallelization_modes={ParallelizationMode.SYNC},
+            plugin_collector=_SECRET_PLUGINS,
+        )
+
+        for tag, value in ((7, a), (8, b)):
+            [got] = results.frame_for(_secret_feature(value))["run_result_secret_value"].tolist()
+            assert got[0][0] == tag
+
     def test_a_str_request_stays_ambiguous_for_masked_mappings(self) -> None:
         with pytest.raises(ValueError, match="ambiguous") as excinfo:
             _run_secret_probe().frame_for("run_result_secret_value")

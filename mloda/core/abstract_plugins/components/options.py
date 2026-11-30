@@ -256,12 +256,18 @@ class Options:
         object.__setattr__(self, name, value)
 
     def freeze(self) -> None:
-        """Make group, context and nested plain list, dict and set values read-only; deepcopy thaws them."""
+        """Make group, context and nested plain list, dict and set values read-only; deepcopy gives plain copies."""
         if self.__dict__.get("_frozen"):
             return
         memo: dict[int, Any] = {}
-        self.group = ReadOnlyDict({k: freeze_value(v, k, memo) for k, v in self.group.items()}, "options")
-        self.context = ReadOnlyDict({k: freeze_value(v, k, memo) for k, v in self.context.items()}, "options")
+        group, context = self.group, self.context
+        frozen_group, frozen_context = ReadOnlyDict(), ReadOnlyDict()
+        memo[id(group)] = frozen_group
+        memo[id(context)] = frozen_context
+        dict.update(frozen_group, ((k, freeze_value(v, k, memo)) for k, v in group.items()))
+        dict.update(frozen_context, ((k, freeze_value(v, k, memo)) for k, v in context.items()))
+        self.group = frozen_group
+        self.context = frozen_context
         self.__dict__["_frozen"] = True
 
     _check_writable = check_options_writable

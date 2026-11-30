@@ -1,6 +1,7 @@
 """plan_freeze primitives: FrozenPlanError, ReadOnlyDict, ReadOnlySet, ReadOnlyList."""
 
 import copy
+import dataclasses
 import pickle  # nosec B403
 from collections.abc import Callable
 from typing import Any
@@ -234,12 +235,20 @@ def test_read_only_list_copy_module_gives_a_writable_plain_list(duplicate: Calla
         assert list(ro[0]) == [1]
 
 
-def test_read_only_list_pickle_keeps_type_and_key() -> None:
-    restored = pickle.loads(pickle.dumps(_ro_list()))  # nosec B301
-    assert type(restored) is ReadOnlyList
-    assert restored == [3, 1, 2]
-    with pytest.raises(FrozenPlanError, match="'k'"):
-        restored.append(4)
+@pytest.mark.parametrize("value", [[3, 1, 2], {"a": 1}], ids=["list", "dict"])
+def test_rebuilding_a_read_only_container_from_its_iterator_keeps_the_type(value: Any) -> None:
+    ro = freeze_value(value, "k", {})
+    rebuilt = type(ro)(ro.items() if isinstance(value, dict) else iter(ro))
+    assert type(rebuilt) is type(ro)
+    assert rebuilt == ro
+
+
+def test_dataclasses_asdict_keeps_the_items_of_a_frozen_list() -> None:
+    @dataclasses.dataclass
+    class Holder:
+        items: Any
+
+    assert dataclasses.asdict(Holder(freeze_value([3, 1, 2], "k", {}))) == {"items": [3, 1, 2]}
 
 
 def _cyclic_list() -> Any:

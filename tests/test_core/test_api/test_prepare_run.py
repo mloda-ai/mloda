@@ -1441,6 +1441,23 @@ class TestSecondPrepareLeavesFirstPlanUnchanged:
         assert not any(f is user_feature for f in _plan_features(first) + _plan_features(second))
         assert first.run(api_data=_API)[0]["PrepareRunApiFeature"].tolist() == ["1_a", "2_b"]
 
+    def test_a_caller_append_to_its_nested_list_option_after_prepare_changes_nothing(self) -> None:
+        nested = [1, 2]
+        session = mloda.prepare(
+            [Feature(name="PrepareRunApiFeature", options={"k": nested})],
+            compute_frameworks=[PandasDataFrame],
+            api_data=_API,
+            plugin_collector=_enabled,
+        )
+        before = _plan_snapshot(session)
+
+        nested.append(3)
+
+        assert type(nested) is list
+        assert _plan_snapshot(session) == before
+        assert [f.options.group["k"] for f in _plan_features(session)][0] == [1, 2]
+        assert session.run(api_data=_API)[0]["PrepareRunApiFeature"].tolist() == ["1_a", "2_b"]
+
     def test_cached_and_nested_input_features_are_not_shared_between_plans(self) -> None:
         nested = Feature(name="api_value", index=Index(("api_id",)))
         kwargs: dict[str, Any] = {

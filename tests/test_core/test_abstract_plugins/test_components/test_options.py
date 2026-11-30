@@ -989,6 +989,37 @@ class TestOptionsFreeze:
         assert plain == frozen
         assert hash(frozen) == hash(plain)
 
+    @staticmethod
+    def _tuple_cycle() -> Options:
+        inner: list[Any] = []
+        outer = (inner,)
+        inner.append(outer)
+        return Options(group={"g": outer})
+
+    @staticmethod
+    def _group_self_cycle() -> Options:
+        options = Options(group={"a": 1})
+        options.group["self"] = options.group
+        return options
+
+    @staticmethod
+    def _context_self_cycle() -> Options:
+        options = Options(group={"a": 1}, context={"c": 1})
+        options.context["self"] = options.context
+        return options
+
+    @pytest.mark.parametrize(
+        "build",
+        [_tuple_cycle, _group_self_cycle, _context_self_cycle],
+        ids=["tuple_cycle", "group_self", "context_self"],
+    )
+    def test_freeze_of_a_cycle_stays_equal_and_hash_equal(self, build: Callable[[], Options]) -> None:
+        plain, frozen = build(), build()
+        frozen.freeze()
+        assert frozen == plain
+        assert plain == frozen
+        assert hash(frozen) == hash(plain)
+
     def test_a_container_shared_by_two_keys_stays_one_shared_frozen_container(self) -> None:
         shared = [1]
         options = Options(group={"a": shared, "b": shared}, context={"c": {"s": shared}})
@@ -1039,9 +1070,14 @@ class TestOptionsFreeze:
 def test_stable_text_renders_read_only_containers_like_plain_ones(value: Any) -> None:
     from mloda.core.prepare.stable_text import stable_text
 
-    frozen = (
-        ReadOnlyDict(value, "options") if isinstance(value, dict) and "b" in value else freeze_value(value, "g", {})
-    )
+    frozen = freeze_value(value, "g", {})
     assert stable_text(frozen) == stable_text(value)
-    if isinstance(value, dict) and "b" in value:
-        assert stable_text(frozen).startswith("{'a': ")
+
+
+def test_stable_text_renders_a_read_only_dict_sorted_like_a_plain_one() -> None:
+    from mloda.core.prepare.stable_text import stable_text
+
+    value = {"b": 0x1, "a": {"z": 1}}
+    frozen = ReadOnlyDict(value, "options")
+    assert stable_text(frozen) == stable_text(value)
+    assert stable_text(frozen).startswith("{'a': ")

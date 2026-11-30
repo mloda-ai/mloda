@@ -59,24 +59,25 @@ def _rebuild(cls: Any, label: str, key: Any) -> Any:
 class ReadOnlyDict(dict[Any, Any]):
     """A dict that raises FrozenPlanError on every write; dict(), {**d} and copy() give plain dicts."""
 
-    def __init__(self, data: Any, label: str, key: Any = _NO_KEY) -> None:
+    def __init__(self, data: Any = (), label: str = "options", key: Any = _NO_KEY) -> None:
         super().__init__(data)
         self.label = label
         self.key = key
 
-    def _blocked_key(self, key: Any, *_: Any) -> NoReturn:
+    def _raise_if_nested(self) -> None:
         if self.key is not _NO_KEY:
             raise nested_option_error(self.key)
+
+    def _blocked_key(self, key: Any, *_: Any) -> NoReturn:
+        self._raise_if_nested()
         raise option_write_error(key, self.label)
 
     def _blocked_many(self, *args: Any, **kwargs: Any) -> NoReturn:
-        if self.key is not _NO_KEY:
-            raise nested_option_error(self.key)
+        self._raise_if_nested()
         raise option_write_error(sorted({*dict(*args), *kwargs}, key=str), self.label)
 
     def _blocked_all(self, *_: Any) -> NoReturn:
-        if self.key is not _NO_KEY:
-            raise nested_option_error(self.key)
+        self._raise_if_nested()
         raise option_write_error("<all>", self.label)
 
     __setitem__ = __delitem__ = pop = setdefault = _blocked_key
@@ -102,8 +103,8 @@ class ReadOnlyDict(dict[Any, Any]):
 class ReadOnlyList(list[Any]):
     """A list that raises FrozenPlanError on every write; list(), x[:] and copy() give plain lists."""
 
-    def __init__(self, key: Any = _NO_KEY) -> None:
-        super().__init__()
+    def __init__(self, iterable: Iterable[Any] = (), key: Any = _NO_KEY) -> None:
+        super().__init__(iterable)
         self.label = "options"
         self.key = key
 
@@ -176,7 +177,7 @@ def freeze_value(value: Any, key: Any, memo: dict[int, Any]) -> Any:
     if id(value) in memo:
         return memo[id(value)]
     if kind is list:
-        frozen_list = ReadOnlyList(key)
+        frozen_list = ReadOnlyList(key=key)
         memo[id(value)] = frozen_list
         list.extend(frozen_list, (freeze_value(v, key, memo) for v in value))
         return frozen_list
@@ -190,6 +191,8 @@ def freeze_value(value: Any, key: Any, memo: dict[int, Any]) -> Any:
         memo[id(value)] = frozen_set
         return frozen_set
     items = [freeze_value(v, key, memo) for v in value]
+    if id(value) in memo:
+        return memo[id(value)]
     result = value if all(a is b for a, b in zip(items, value)) else tuple(items)
     memo[id(value)] = result
     return result

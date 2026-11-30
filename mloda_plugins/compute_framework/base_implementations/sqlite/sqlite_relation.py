@@ -183,7 +183,7 @@ def _numpy_cells_as_python(column: str, values: list[Any]) -> list[Any]:
 def _param_as_bindable(value: Any, index: int) -> Any:
     """Validate and convert a filter parameter into a value sqlite3 can bind."""
     subject = f"Filter parameter {index}"
-    if isinstance(value, datetime.datetime) and getattr(value, "nanosecond", 0) and not is_gap(value):
+    if isinstance(value, datetime.datetime) and getattr(value, "nanosecond", 0) != 0 and not is_gap(value):
         raise _sub_microsecond_error(subject)
     return _bind_value(_numpy_scalar_as_python(value, subject))
 

@@ -982,6 +982,19 @@ class TestSqliteDatetimeAdapter:
         assert "'e'" in str(error.value)
         assert "durations" in str(error.value)
 
+    def test_from_arrow_duration_column_raises_naming_column_and_leaves_no_table(
+        self, connection: sqlite3.Connection
+    ) -> None:
+        table = pa.table({"d": pa.array([datetime.timedelta(seconds=1), None], pa.duration("us"))})
+        with pytest.raises(TimeValueError) as error:
+            SqliteRelation.from_arrow(connection, table)
+        assert "'d'" in str(error.value)
+        assert "durations" in str(error.value)
+        assert connection.execute("SELECT name FROM sqlite_temp_master WHERE type = 'table'").fetchall() == []
+
+        rel = SqliteRelation.from_arrow(connection, pa.table({"d": pa.array([None, None], pa.duration("us"))}))
+        assert rel.to_arrow_table().column("d").to_pylist() == [None, None]
+
     @pytest.mark.parametrize(
         ("cells", "fragment"),
         [

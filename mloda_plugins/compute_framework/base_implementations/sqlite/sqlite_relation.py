@@ -103,6 +103,20 @@ def _assert_arrow_microsecond_precision(arrow_table: pa.Table) -> None:
             raise _sub_microsecond_error(column)
 
 
+def _duration_error(column: str) -> TimeValueError:
+    return TimeValueError(
+        f"Column {column!r} holds durations; SQLite has no duration type, convert them to a number first."
+    )
+
+
+def _assert_arrow_no_durations(arrow_table: pa.Table) -> None:
+    """Reject duration columns holding any non-null value."""
+    for column in arrow_table.column_names:
+        col = arrow_table.column(column)
+        if pa.types.is_duration(col.type) and col.null_count < len(col):
+            raise _duration_error(column)
+
+
 def _assert_dict_microsecond_precision(data: dict[str, list[Any]]) -> None:
     """Reject datetime values with a non-zero nanosecond attribute (pd.Timestamp)."""
     for column, values in data.items():
@@ -114,9 +128,7 @@ def _assert_dict_no_durations(data: dict[str, list[Any]]) -> None:
     """Reject duration cells; SQLite has no duration type."""
     for column, values in data.items():
         if any(not is_gap(v) and (_is_timedelta64(v) or isinstance(v, datetime.timedelta)) for v in values):
-            raise TimeValueError(
-                f"Column {column!r} holds durations; SQLite has no duration type, convert them to a number first."
-            )
+            raise _duration_error(column)
 
 
 def _datetime64_cells_as_datetimes(column: str, values: list[Any]) -> list[Any]:
@@ -817,6 +829,7 @@ class SqliteRelation(SqlBaseRelation):
         cols = arrow_table.column_names
         ensure_distinct_identifiers(cols, "from_arrow")
         _assert_arrow_microsecond_precision(arrow_table)
+        _assert_arrow_no_durations(arrow_table)
         table_name = _next_table_name()
 
         col_defs = ", ".join(

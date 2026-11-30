@@ -2074,13 +2074,35 @@ class TestInlineData:
         assert isinstance(planned, PlannedRequest)
         step = next(s for s in planned.steps if s.feature_group is not None and issubclass(s.feature_group, ApiDataFG))
         foreign = dataclasses.replace(step, feature_group=CsvFG)
-        assert (foreign.data_access_identity or "").startswith("api_data:")
+        assert foreign.api_data_set == "Tokens"
 
         assert _inline_alias(step, planned.parsed.inline_data) == "Tokens"
         assert _inline_alias(foreign, planned.parsed.inline_data) is None
 
-    def test_max_rows_applies_to_inline_rows(self, tmp_path: Path) -> None:
-        result = _explain(tmp_path, INLINE_REQUEST, inline_data=True, max_rows=2)
+    # Requests and core both refuse a column in two sets, so the overlap is built on a planned step.
+    @pytest.mark.parametrize(
+        "api_data_set, expected",
+        [("A", "A"), ("B", "B"), ("C", "C"), ("unknown", None), (None, None)],
+    )
+    def test_inline_alias_reads_the_steps_api_data_set(
+        self, tmp_path: Path, api_data_set: str | None, expected: str | None
+    ) -> None:
+        planned = _planner(_settings(tmp_path, inline_data=True)).plan(INLINE_REQUEST)
+        assert isinstance(planned, PlannedRequest)
+        step = next(s for s in planned.steps if s.feature_group is not None and issubclass(s.feature_group, ApiDataFG))
+        inline = {
+            "A": {"token": ["1"], "a": ["1"]},
+            "B": {"token": ["2"], "b": ["2"]},
+            "C": {"c": ["3"]},
+        }
+
+        assert _inline_alias(dataclasses.replace(step, api_data_set=api_data_set), inline) == expected
+
+    @pytest.mark.parametrize("feature", ["token", "token~0"])
+    def test_max_rows_applies_to_inline_rows(self, tmp_path: Path, feature: str) -> None:
+        request = {**INLINE_REQUEST, "features": [feature]}
+
+        result = _explain(tmp_path, request, inline_data=True, max_rows=2)
 
         error = _error(result, "limit_exceeded")
         assert _has_detail(error, source="Tokens", reason="over_limit", rows=3, max_rows=2)

@@ -33,7 +33,7 @@ verified once. Every run is traceable and auditable, and everything runs on your
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/doctor-comic-dark.gif">
-    <img alt="Comic in three panels. On a ward round, a doctor asks the AI whether to change her patient's insulin and gets &quot;increase it by 2 units&quot; with no reason. With mloda, the answer comes with its data trace: glucose averaged 147.5 from four readings, one missing and filled, computed by the verified calculation glucose__ffill_imputed__avg_aggr. The doctor: the calculation was verified once, for every patient, so she only checks the result and its data trace. Write it once. Verify it once. Reuse it for every patient." src="docs/assets/readme/doctor-comic-light.gif" width="820">
+    <img alt="Comic. On a ward round, a doctor asks: should I change my patient's insulin? Without mloda, the AI says increase it by 2 units, cannot say why, and there is no data trace. With mloda, the AI says glucose averaged 147.5, above target, and shows its data trace: readings 110, 150, missing, 180, the gap filled from 12:00, computed by the verified calculation glucose__ffill_imputed__avg_aggr. The doctor is happy: verified once, for every patient, so she only checks the result and its trace. Write it once. Verify it once. Reuse it for every patient." src="docs/assets/readme/doctor-comic-light.gif" width="820">
   </picture>
 </p>
 
@@ -82,9 +82,11 @@ it. To work with your own data, list your sources in `mloda.toml`, see the
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/layer-dark.png">
-    <img alt="Databases, files, APIs and documents feed mloda inside your infrastructure. Agents, reports and notebooks ask mloda by name and get the answer with where it came from." src="docs/assets/readme/layer-light.png" width="820">
+    <img alt="Inside your infrastructure, databases, files, APIs and documents feed mloda, whose FeatureGroups are verified once and which makes a plan for every run. Agents, reports and notebooks ask for glucose__ffill_imputed__avg_aggr and get 147.5 plus its data trace." src="docs/assets/readme/layer-light.png" width="820">
   </picture>
 </p>
+
+### Example
 
 <a id="30-second-example"></a>
 

@@ -644,25 +644,25 @@ class MissingColumnRunAllSuite(RunAllSuite, suite_base=True):
 
 
 class AsofRunAllSuite(RunAllSuite, suite_base=True):
-    """A backward, single-by-key as-of join end-to-end through run_all."""
+    """A backward, single-by-key as-of join end-to-end through run_all, and a missing time column raises."""
 
     aspect = "asof run all"
 
     def _serves(self, adapter: FrameworkAdapter, framework: type[ComputeFramework]) -> bool:
         return serves_asof_merge(framework)
 
-    def test_backward_single_key(
-        self, adapter: FrameworkAdapter, mode: ParallelizationMode, flight_server: Any
-    ) -> None:
-        """The joined group sees each left row matched to the latest earlier right row."""
+    def _asof_case(
+        self, adapter: FrameworkAdapter, left_time: str, right_time: str
+    ) -> tuple[type[FeatureGroup], type[FeatureGroup], Link, type[FeatureGroup]]:
+        """Return (left root, right root, link, joined consumer) of the backward single-key scenario."""
         scenario = ASOF_SCENARIOS["backward_single_key"]
         left = _root_class({"k", "t", "lv"}, scenario["left"].to_python_dict(), name="AsofLeftFeature")
         right = _root_class({"k", "t", "rv"}, scenario["right"].to_python_dict(), name="AsofRightFeature")
         link = Link.asof(
             JoinSpec(left, Index(("k",))),
             JoinSpec(right, Index(("k",))),
-            left_time_column="t",
-            right_time_column="t",
+            left_time_column=left_time,
+            right_time_column=right_time,
             direction="backward",
         )
 
@@ -678,6 +678,36 @@ class AsofRunAllSuite(RunAllSuite, suite_base=True):
             (FeatureGroup,),
             {"input_features": input_features, "calculate_feature": classmethod(calculate_feature)},
         )
+        return left, right, link, joined
+
+    @pytest.mark.parametrize("side", ["left", "right"])
+    def test_missing_time_column_raises(
+        self, adapter: FrameworkAdapter, mode: ParallelizationMode, flight_server: Any, side: str
+    ) -> None:
+        """A time column the side does not produce raises from the join step, naming side, group and column."""
+        left, right, link, joined = self._asof_case(
+            adapter, "tt" if side == "left" else "t", "tt" if side == "right" else "t"
+        )
+        group = "AsofLeftFeature" if side == "left" else "AsofRightFeature"
+        self.assert_policy_case(
+            adapter,
+            feature_name="AsofJoinedFeature",
+            plugin_collector=PluginCollector.enabled_feature_groups({left, right, joined}),
+            expectation=PolicyRaises(
+                match_substring=f"{side} side ({group})",
+                error_type=ValueError,
+                also_contains=("'tt'", "available columns"),
+            ),
+            mode=mode,
+            flight_server=flight_server,
+            links={link},
+        )
+
+    def test_backward_single_key(
+        self, adapter: FrameworkAdapter, mode: ParallelizationMode, flight_server: Any
+    ) -> None:
+        """The joined group sees each left row matched to the latest earlier right row."""
+        left, right, link, joined = self._asof_case(adapter, "t", "t")
 
         def check(result: RunResult) -> None:
             assert len(result) == 1

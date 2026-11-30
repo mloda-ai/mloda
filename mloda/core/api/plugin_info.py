@@ -50,6 +50,8 @@ class ComputeFrameworkInfo:
     expected_data_framework: str
     has_merge_engine: bool
     has_filter_engine: bool
+    # Stamped records the framework itself declares.
+    divergences: list[Divergence] = field(default_factory=list)
 
 
 @dataclass

@@ -57,7 +57,7 @@ from mloda.core.prepare.accessible_plugins import (
     dedup_feature_group_subclasses,
     registry_for,
 )
-from mloda.core.abstract_plugins.components.divergence import Divergence
+from mloda.core.abstract_plugins.components.divergence import Divergence, framework_divergence_problems
 from mloda.core.abstract_plugins.implementation import (
     Implementation,
     accessible_implementations,
@@ -151,6 +151,19 @@ def _divergence_records(
         return records
 
     return safe_field(read, [], field=f"{fg_class.__name__}.divergence_records")
+
+
+def _framework_divergence_records(cfw_class: type[ComputeFramework]) -> list[Divergence]:
+    """The framework's own stamped records, degraded to none when malformed."""
+
+    def read() -> list[Divergence]:
+        records = cfw_class.divergence_records()
+        problems = framework_divergence_problems(cfw_class.get_class_name(), records)
+        if problems:
+            raise ValueError("; ".join(problems))
+        return list(records)
+
+    return safe_field(read, [], field=f"{cfw_class.__name__}.divergence_records")
 
 
 def get_feature_group_docs(
@@ -327,6 +340,7 @@ def get_compute_framework_docs(
                 expected_data_framework=expected_data_framework,
                 has_merge_engine=has_merge_engine,
                 has_filter_engine=has_filter_engine,
+                divergences=_framework_divergence_records(cfw_class),
             )
         )
 

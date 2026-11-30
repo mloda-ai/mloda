@@ -11,12 +11,19 @@ import pytest
 
 from mloda._testing.compute_framework.relation_suite import SqlRelationWindowSuite
 from mloda._testing.framework_adapter import SqliteAdapter
+from mloda.core.abstract_plugins.components.contract.comparison_contract import TimeValueError
 from mloda.core.abstract_plugins.components.link import AsOfJoinConfig
 from mloda.user import DataType, Index
 from tests.helpers.time_zones import bad_zone_values
 from mloda_plugins.compute_framework.base_implementations.sqlite.sqlite_merge_engine import SqliteMergeEngine
 from mloda_plugins.compute_framework.base_implementations.sql.sql_utils import quote_ident
-from mloda_plugins.compute_framework.base_implementations.sql.sql_window import OrderBy
+from mloda_plugins.compute_framework.base_implementations.sql.sql_window import (
+    CurrentRow,
+    OrderBy,
+    Preceding,
+    Unbounded,
+    WindowFrame,
+)
 from mloda_plugins.compute_framework.base_implementations.sqlite.sqlite_affinity import sqlite_affinity_class
 from mloda_plugins.compute_framework.base_implementations.sqlite.sqlite_relation import (
     _PROBE_ROWS,
@@ -373,7 +380,10 @@ class TestSqliteRelation(SqlRelationWindowSuite):
         assert dict(zip(built.columns, built.types, strict=True))[column] == expected
 
     def test_chained_projections_and_windows_do_not_scan_while_building(self, connection: sqlite3.Connection) -> None:
-        source = SqliteRelation.from_arrow(connection, pa.table({"value": pa.array([], pa.int64())}))
+        source = SqliteRelation.from_arrow(
+            connection,
+            pa.table({"value": pa.array([], pa.int64()), "ts": pa.array([], pa.timestamp("us", tz="Europe/Berlin"))}),
+        )
         statements: list[str] = []
         connection.set_trace_callback(statements.append)
 
@@ -382,6 +392,8 @@ class TestSqliteRelation(SqlRelationWindowSuite):
             .select(_raw_sql="*, doubled * 2 AS quad")
             .with_row_number("rn", order_by=[OrderBy("value")])
             .order("value")
+            .order("ts")
+            .window("ROW_NUMBER()", "by_ts", order_by=[OrderBy("ts")])
         )
 
         assert not [s for s in statements if s.startswith("SELECT *") and "LIMIT 0" not in s]
@@ -408,6 +420,83 @@ class TestSqliteRelation(SqlRelationWindowSuite):
         connection.execute(f"INSERT INTO {quote_ident(rel.table_name)} VALUES ('not a date')")  # nosec
         with pytest.raises(ValueError, match="when_ts"):
             rel.to_arrow_table()
+
+    def test_order_by_invalid_timestamp_text_raises_operational_error(self, connection: sqlite3.Connection) -> None:
+        rel = SqliteRelation.from_arrow(connection, pa.table({"when_ts": pa.array([], pa.timestamp("us"))}))
+        connection.execute(f"INSERT INTO {quote_ident(rel.table_name)} VALUES ('not a date')")  # nosec
+        ordered = rel.order("when_ts")
+        with pytest.raises(sqlite3.OperationalError):
+            ordered.to_arrow_table()
+
+    @staticmethod
+    def _berlin_rows(connection: sqlite3.Connection, rows: list[tuple[int, str | None]]) -> SqliteRelation:
+        table = pa.table({"id": pa.array([], pa.int64()), "t": pa.array([], pa.timestamp("us", tz="Europe/Berlin"))})
+        rel = SqliteRelation.from_arrow(connection, table)
+        connection.executemany(f"INSERT INTO {quote_ident(rel.table_name)} VALUES (?, ?)", rows)  # nosec
+        return rel
+
+    def test_partition_and_rank_group_equal_instants_with_different_offsets(
+        self, connection: sqlite3.Connection
+    ) -> None:
+        rel = self._berlin_rows(
+            connection,
+            [(1, "2025-10-26T02:30:00+02:00"), (2, "2025-10-26T01:30:00+01:00"), (3, "2025-10-26T02:10:00+01:00")],
+        )
+        result = (
+            rel.window("COUNT(*)", "n", partition_by=("t",))
+            .window("RANK()", "rk", order_by=("t",))
+            .order("id")
+            .to_arrow_table()
+        )
+        assert result.column("n").to_pylist() == [2, 2, 1]
+        assert result.column("rk").to_pylist() == [1, 1, 3]
+
+    @pytest.mark.parametrize(
+        "arrow_type, values",
+        [
+            (
+                pa.timestamp("us", tz="Europe/Berlin"),
+                [datetime.datetime(2025, 10, d, tzinfo=datetime.UTC) for d in (24, 25, 26)],
+            ),
+            (pa.date32(), [datetime.date(2025, 10, d) for d in (24, 25, 26)]),
+        ],
+        ids=["timestamp", "date32"],
+    )
+    @pytest.mark.parametrize(
+        "frame, expected",
+        [
+            (WindowFrame("range", Preceding(1), CurrentRow()), {"timestamp": None, "date32": [1, 2, 2]}),
+            (WindowFrame("range", Unbounded(), CurrentRow()), {"timestamp": [1, 2, 3], "date32": [1, 2, 3]}),
+            (WindowFrame("rows", Preceding(1), CurrentRow()), {"timestamp": [1, 2, 2], "date32": [1, 2, 2]}),
+        ],
+        ids=["range_offset", "range_unbounded", "rows_offset"],
+    )
+    def test_window_frame_offset_on_temporal_key(
+        self,
+        connection: sqlite3.Connection,
+        arrow_type: pa.DataType,
+        values: list[Any],
+        frame: WindowFrame,
+        expected: dict[str, list[int] | None],
+    ) -> None:
+        table = pa.table({"id": pa.array([1, 2, 3], pa.int64()), "when_ts": pa.array(values, arrow_type)})
+        rel = SqliteRelation.from_arrow(connection, table)
+        want = expected["timestamp" if pa.types.is_timestamp(arrow_type) else "date32"]
+        if want is None:
+            with pytest.raises(ValueError, match="when_ts"):
+                rel.window("COUNT(*)", "n", order_by=("when_ts",), frame=frame)
+        else:
+            result = rel.window("COUNT(*)", "n", order_by=("when_ts",), frame=frame).order("id").to_arrow_table()
+            assert result.column("n").to_pylist() == want
+
+    def test_window_alias_collision_reported_before_range_offset_rejection(
+        self, connection: sqlite3.Connection
+    ) -> None:
+        table = pa.table({"when_ts": pa.array([datetime.datetime(2025, 10, 26)], pa.timestamp("us"))})
+        rel = SqliteRelation.from_arrow(connection, table)
+        frame = WindowFrame("range", Preceding(1), CurrentRow())
+        with pytest.raises(ValueError, match="already exists"):
+            rel.window("COUNT(*)", "when_ts", order_by=("when_ts",), frame=frame)
 
     def test_utf8_bytes_in_text_column_decode(self, connection: sqlite3.Connection) -> None:
         rel = SqliteRelation.from_arrow(connection, pa.table({"txt": pa.array(["x"], pa.string())}))
@@ -970,6 +1059,30 @@ class TestSqliteDatetimeAdapter:
             datetime.datetime(2024, 1, 5),
         ]
 
+    def test_from_dict_timedelta64_gaps_bind_as_null_and_append_column_rejects_durations(
+        self, connection: sqlite3.Connection
+    ) -> None:
+        rel = SqliteRelation.from_dict(connection, {"d": [np.timedelta64("NaT"), None]})
+        assert rel.types == [pa.string()]
+        assert rel.to_arrow_table().column("d").to_pylist() == [None, None]
+        with pytest.raises(TimeValueError) as error:
+            rel.append_column("e", [np.timedelta64(1, "D"), np.timedelta64(2, "h")])
+        assert "'e'" in str(error.value)
+        assert "durations" in str(error.value)
+
+    def test_from_arrow_duration_column_raises_naming_column_and_leaves_no_table(
+        self, connection: sqlite3.Connection
+    ) -> None:
+        table = pa.table({"d": pa.array([datetime.timedelta(seconds=1), None], pa.duration("us"))})
+        with pytest.raises(TimeValueError) as error:
+            SqliteRelation.from_arrow(connection, table)
+        assert "'d'" in str(error.value)
+        assert "durations" in str(error.value)
+        assert connection.execute("SELECT name FROM sqlite_temp_master WHERE type = 'table'").fetchall() == []
+
+        rel = SqliteRelation.from_arrow(connection, pa.table({"d": pa.array([None, None], pa.duration("us"))}))
+        assert rel.to_arrow_table().column("d").to_pylist() == [None, None]
+
     @pytest.mark.parametrize(
         ("cells", "fragment"),
         [
@@ -983,10 +1096,23 @@ class TestSqliteDatetimeAdapter:
             ),
             ([np.datetime64("10000-01-01T00:00:00", "us")], "outside the supported datetime range"),
             ([np.datetime64(300000, "Y")], "outside the supported datetime range"),
+            ([np.timedelta64(1, "D"), np.timedelta64(2, "h")], "durations"),
+            ([np.timedelta64("NaT"), None, np.timedelta64(1, "D")], "durations"),
+            ([datetime.timedelta(seconds=1, microseconds=5), None], "durations"),
+            ([pd.Timedelta(hours=2), pd.NaT], "durations"),
         ],
-        ids=["datetime64_then_aware", "aware_then_datetime64", "out_of_range", "coarse_out_of_range"],
+        ids=[
+            "datetime64_then_aware",
+            "aware_then_datetime64",
+            "out_of_range",
+            "coarse_out_of_range",
+            "timedelta64",
+            "timedelta64_after_gaps",
+            "datetime_timedelta",
+            "pd_timedelta",
+        ],
     )
-    def test_from_dict_invalid_datetime64_raises_naming_column_and_leaves_no_table(
+    def test_from_dict_invalid_temporal_cells_raises_naming_column_and_leaves_no_table(
         self, connection: sqlite3.Connection, cells: list[Any], fragment: str
     ) -> None:
         with pytest.raises(ValueError) as error:

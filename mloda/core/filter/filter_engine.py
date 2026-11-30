@@ -8,6 +8,8 @@ from mloda.core.abstract_plugins.components.contract.comparison_contract import 
 )
 from mloda.core.filter.single_filter import SingleFilter
 
+TEMPORAL_GUARD_FILTER_TYPES = frozenset({"range", "min", "max", "equal", "categorical_inclusion"})
+
 
 class BaseFilterEngine(ABC):
     provides_column_semantics: bool = False
@@ -55,7 +57,7 @@ class BaseFilterEngine(ABC):
         if filter_feature.filter_type is None:
             raise ValueError(f"Filter type evaluates to None {filter_feature.filter_feature.name}.")
 
-        if filter_feature.filter_type in ("range", "min", "max", "equal", "categorical_inclusion"):
+        if filter_feature.filter_type in TEMPORAL_GUARD_FILTER_TYPES:
             cls._validate_temporal_filter_bounds(data, filter_feature)
 
         if filter_feature.filter_type == "range":

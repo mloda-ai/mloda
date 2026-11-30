@@ -5,7 +5,7 @@ Pure SQL-fragment generators with no engine-specific logic.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Literal
 
@@ -20,6 +20,7 @@ __all__ = [
     "WindowFrame",
     "OrderBy",
     "validate_window",
+    "has_offset_bound",
     "render_over_clause",
     "render_frame_bound",
     "render_order_by_item",
@@ -113,10 +114,10 @@ def render_frame_bound(bound: FrameBound, side: Literal["start", "end"]) -> str:
     raise TypeError(f"Unsupported frame bound: {type(bound).__name__}")
 
 
-def render_order_by_item(item: str | OrderBy) -> str:
+def render_order_by_item(item: str | OrderBy, key: Callable[[str], str] = quote_ident) -> str:
     if isinstance(item, str):
-        return quote_ident(item)
-    parts = [quote_ident(item.column)]
+        return key(item)
+    parts = [key(item.column)]
     if item.descending:
         parts.append("DESC")
     if item.nulls is not None:
@@ -137,14 +138,17 @@ def bound_rank(bound: FrameBound, side: Literal["start", "end"]) -> float:
     raise TypeError(f"Unsupported frame bound: {type(bound).__name__}")
 
 
+def has_offset_bound(frame: WindowFrame) -> bool:
+    return isinstance(frame.start, (Preceding, Following)) or isinstance(frame.end, (Preceding, Following))
+
+
 def validate_window(
     order_by: Sequence[str | OrderBy],
     frame: WindowFrame | None,
 ) -> None:
     if frame is None or frame.kind != "range":
         return
-    has_offset_bound = isinstance(frame.start, (Preceding, Following)) or isinstance(frame.end, (Preceding, Following))
-    if not has_offset_bound:
+    if not has_offset_bound(frame):
         return
     if len(order_by) != 1:
         raise ValueError(
@@ -156,13 +160,14 @@ def render_over_clause(
     partition_by: Sequence[str],
     order_by: Sequence[str | OrderBy],
     frame: WindowFrame | None,
+    key: Callable[[str], str] = quote_ident,
 ) -> str:
-    """Render the body of an ``OVER (...)`` clause."""
+    """Render the body of an ``OVER (...)`` clause; ``key`` renders a column as its partition/sort key."""
     parts: list[str] = []
     if partition_by:
-        parts.append("PARTITION BY " + ", ".join(quote_ident(c) for c in partition_by))
+        parts.append("PARTITION BY " + ", ".join(key(c) for c in partition_by))
     if order_by:
-        parts.append("ORDER BY " + ", ".join(render_order_by_item(c) for c in order_by))
+        parts.append("ORDER BY " + ", ".join(render_order_by_item(c, key) for c in order_by))
     if frame is not None:
         start_sql = render_frame_bound(frame.start, "start")
         end_sql = render_frame_bound(frame.end, "end")

@@ -8,14 +8,23 @@ import uuid
 from collections.abc import Sequence
 from typing import Any
 
+from mloda.core.abstract_plugins.components.contract.comparison_contract import TimeValueError
 from mloda_plugins.compute_framework.base_implementations.pyarrow.arrow_build import aware_zone, is_gap
 from mloda_plugins.compute_framework.base_implementations.sql.sql_base_relation import SqlBaseRelation
 from mloda_plugins.compute_framework.base_implementations.sql.sql_utils import (
     ensure_distinct_identifiers,
     quote_ident,
 )
-from mloda_plugins.compute_framework.base_implementations.sql.sql_window import OrderBy
+from mloda_plugins.compute_framework.base_implementations.sql.sql_window import (
+    OrderBy,
+    WindowFrame,
+    has_offset_bound,
+)
 from mloda_plugins.compute_framework.base_implementations.sqlite.sqlite_affinity import sqlite_affinity_class
+from mloda_plugins.compute_framework.base_implementations.sqlite.sqlite_instant import (
+    INSTANT_FN,
+    register_instant_function,
+)
 
 try:
     import pyarrow as pa
@@ -73,6 +82,10 @@ def _is_datetime64(value: Any) -> bool:
     return type(value).__name__ == "datetime64"
 
 
+def _is_timedelta64(value: Any) -> bool:
+    return type(value).__name__ == "timedelta64"
+
+
 def _bind_value(v: Any) -> Any:
     """None for a gap; datetime subclasses (pd.Timestamp) bind as the isoformat text the sqlite adapter writes."""
     if is_gap(v):
@@ -98,11 +111,32 @@ def _assert_arrow_microsecond_precision(arrow_table: pa.Table) -> None:
             raise _sub_microsecond_error(column)
 
 
+def _duration_error(column: str) -> TimeValueError:
+    return TimeValueError(
+        f"Column {column!r} holds durations; SQLite has no duration type, convert them to a number first."
+    )
+
+
+def _assert_arrow_no_durations(arrow_table: pa.Table) -> None:
+    """Reject duration columns holding any non-null value."""
+    for column in arrow_table.column_names:
+        col = arrow_table.column(column)
+        if pa.types.is_duration(col.type) and col.null_count < len(col):
+            raise _duration_error(column)
+
+
 def _assert_dict_microsecond_precision(data: dict[str, list[Any]]) -> None:
     """Reject datetime values with a non-zero nanosecond attribute (pd.Timestamp)."""
     for column, values in data.items():
         if any(isinstance(v, datetime.datetime) and getattr(v, "nanosecond", 0) and not is_gap(v) for v in values):
             raise _sub_microsecond_error(column)
+
+
+def _assert_dict_no_durations(data: dict[str, list[Any]]) -> None:
+    """Reject duration cells; SQLite has no duration type."""
+    for column, values in data.items():
+        if any(not is_gap(v) and (_is_timedelta64(v) or isinstance(v, datetime.timedelta)) for v in values):
+            raise _duration_error(column)
 
 
 def _datetime64_cells_as_datetimes(column: str, values: list[Any]) -> list[Any]:
@@ -517,11 +551,37 @@ class SqliteRelation(SqlBaseRelation):
             _fallback_types=self._unhinted_types(),
         )
 
+    def _temporal_hint(self, column: str) -> pa.DataType | None:
+        """The propagated date or timestamp hint of a column, else None; never scans rows."""
+        hints = self._type_hints_for_current_columns()
+        if hints is None or column not in self.columns:
+            return None
+        hint = hints[self.columns.index(column)]
+        return hint if hint is not None and (pa.types.is_date(hint) or pa.types.is_timestamp(hint)) else None
+
+    def _sort_key(self, column: str) -> str:
+        hint = self._temporal_hint(column)
+        if hint is None:
+            return quote_ident(column)
+        register_instant_function(self._connection)
+        instant = f"{INSTANT_FN}({quote_ident(column)})"
+        return f"({instant} / 86400000000)" if pa.types.is_date(hint) else instant
+
+    def _assert_frame_supported(self, order_by: Sequence[str | OrderBy], frame: WindowFrame | None) -> None:
+        if frame is None or frame.kind != "range" or not has_offset_bound(frame):
+            return
+        for name in self._order_names(order_by):
+            hint = self._temporal_hint(name)
+            if hint is not None and pa.types.is_timestamp(hint):
+                raise ValueError(
+                    f"RANGE frame with numeric offset bounds is not supported on timestamp column {name!r}"
+                )
+
     def order(self, *columns: str) -> "SqliteRelation":
         """Return a new relation sorted by the given columns."""
         self._require_columns(*columns)
         new_name = _next_table_name()
-        order_clause = ", ".join(quote_ident(c) for c in columns)
+        order_clause = ", ".join(self._sort_key(c) for c in columns)
         sql = (
             f"CREATE TEMP VIEW {quote_ident(new_name)} AS "  # nosec
             f"SELECT * FROM {quote_ident(self._table_name)} ORDER BY {order_clause}"
@@ -803,6 +863,7 @@ class SqliteRelation(SqlBaseRelation):
         cols = arrow_table.column_names
         ensure_distinct_identifiers(cols, "from_arrow")
         _assert_arrow_microsecond_precision(arrow_table)
+        _assert_arrow_no_durations(arrow_table)
         table_name = _next_table_name()
 
         col_defs = ", ".join(
@@ -834,6 +895,7 @@ class SqliteRelation(SqlBaseRelation):
             raise ValueError("Cannot create relation from empty dictionary")
         ensure_distinct_identifiers(cols, "from_dict")
         _assert_dict_microsecond_precision(data)
+        _assert_dict_no_durations(data)
         data = {c: _datetime64_cells_as_datetimes(c, data[c]) for c in cols}
 
         types = [_infer_arrow_type_from_values(data[column], column) for column in cols]

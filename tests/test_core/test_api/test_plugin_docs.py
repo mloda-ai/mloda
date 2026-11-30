@@ -17,6 +17,7 @@ from mloda.core.api.plugin_docs import (
     _safe_version,
 )
 from mloda.core.abstract_plugins.compute_framework import ComputeFramework
+from mloda.core.abstract_plugins.components.divergence import Cause, Divergence, DivergenceKind
 from mloda.core.abstract_plugins.feature_group import FeatureGroup
 from mloda.core.abstract_plugins.function_extender import Extender, ExtenderHook
 from mloda.user import PluginLoader
@@ -87,6 +88,7 @@ class TestComputeFrameworkInfo:
         assert info.expected_data_framework == "pandas"
         assert info.has_merge_engine is True
         assert info.has_filter_engine is True
+        assert info.divergences == []
 
 
 class TestExtenderInfo:
@@ -679,6 +681,7 @@ class TestDegradedReadLogging:
     The compute-framework call sites are deliberately unlabelled, because they degrade by
     design on a healthy system (an uninstalled optional backend, a deliberately
     unimplemented merge engine), and warning on those is log spam.
+    The exception is ``divergence_records``, which only degrades on a plugin bug and therefore warns.
     """
 
     def test_degraded_feature_group_read_logs_warning_naming_class_and_field(
@@ -776,7 +779,7 @@ class TestDegradedReadLogging:
             reclaim_leaked_feature_groups(mark, __name__)
 
     def test_degraded_compute_framework_read_logs_nothing(self, caplog: pytest.LogCaptureFixture) -> None:
-        """Compute-framework field reads are unlabelled by design, so a degraded read is silent."""
+        """The availability read is unlabelled by design, so its degraded read is silent."""
         mark = COMPUTE_FRAMEWORKS.mark()
 
         class _DocsSilentBoomCFW(ComputeFramework):
@@ -794,10 +797,47 @@ class TestDegradedReadLogging:
             assert "_DocsSilentBoomCFW" in by_name, "Degraded framework must still be documented"
             assert by_name["_DocsSilentBoomCFW"].is_available is False
 
-            messages = [record.getMessage() for record in caplog.records if record.name == SAFE_FIELD_LOGGER]
-            assert messages == [], f"Unlabelled compute-framework reads must degrade silently, got {messages}"
+            messages = [
+                msg
+                for msg in (r.getMessage() for r in caplog.records if r.name == SAFE_FIELD_LOGGER)
+                if "_DocsSilentBoomCFW" in msg
+            ]
+            assert messages == [], f"The unlabelled availability read must degrade silently, got {messages}"
         finally:
             del _DocsSilentBoomCFW
+            reclaim_leaked_subclasses(COMPUTE_FRAMEWORKS, mark, __name__)
+
+    @pytest.mark.parametrize("mode", ["raises", "unstamped"])
+    def test_degraded_divergence_records_read_logs_warning_naming_class_and_field(
+        self, caplog: pytest.LogCaptureFixture, mode: str
+    ) -> None:
+        mark = COMPUTE_FRAMEWORKS.mark()
+
+        class _DocsDivergenceWarnCFW(ComputeFramework):
+            """Test double whose divergence_records() raises or returns an unstamped record."""
+
+            @classmethod
+            def divergence_records(cls) -> tuple[Divergence, ...]:
+                if mode == "raises":
+                    raise RuntimeError("boom")
+                return (Divergence(kind=DivergenceKind.GAP, cause=Cause.BACKEND, name="nan_is_null", reason="r"),)
+
+        try:
+            with caplog.at_level(logging.WARNING, logger=SAFE_FIELD_LOGGER):
+                by_name = {cfw.name: cfw for cfw in get_compute_framework_docs()}
+
+            assert "_DocsDivergenceWarnCFW" in by_name, "Degraded framework must still be documented"
+            assert by_name["_DocsDivergenceWarnCFW"].divergences == []
+
+            messages = [
+                record.getMessage()
+                for record in caplog.records
+                if record.levelno == logging.WARNING and record.name == SAFE_FIELD_LOGGER
+            ]
+            matching = [msg for msg in messages if "_DocsDivergenceWarnCFW.divergence_records" in msg]
+            assert len(matching) >= 1, f"Expected a WARNING naming the divergence_records read, got {messages}"
+        finally:
+            del _DocsDivergenceWarnCFW
             reclaim_leaked_subclasses(COMPUTE_FRAMEWORKS, mark, __name__)
 
 
@@ -816,6 +856,24 @@ class TestGetComputeFrameworkDocs:
             assert isinstance(cfw_info.expected_data_framework, str)
             assert isinstance(cfw_info.has_merge_engine, bool)
             assert isinstance(cfw_info.has_filter_engine, bool)
+            assert isinstance(cfw_info.divergences, list)
+
+    @pytest.mark.parametrize(
+        ("name", "expected"),
+        [
+            ("PandasDataFrame", [("compute_framework", "PandasDataFrame", "nan_is_null")]),
+            ("SqliteFramework", [("compute_framework", "SqliteFramework", "nan_is_null")]),
+            ("PyArrowTable", []),
+        ],
+    )
+    def test_get_compute_framework_docs_lists_the_framework_divergence_records(
+        self, name: str, expected: list[tuple[str | None, str | None, str | None]]
+    ) -> None:
+        by_name = {cfw.name: cfw for cfw in get_compute_framework_docs()}
+
+        assert [
+            (r.source.value if r.source else None, r.framework, r.name) for r in by_name[name].divergences
+        ] == expected
 
     def test_get_compute_framework_docs_available_only_true_filters_correctly(self) -> None:
         """Test that available_only=True filters to only available frameworks."""

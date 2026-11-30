@@ -23,6 +23,7 @@ import pytest
 from mloda.core.abstract_plugins.components.input_data.api_data_fg import ApiDataFG
 from mloda.core.abstract_plugins.components.options import RESERVED_READER_OPTION_KEY
 from mloda.core.abstract_plugins.feature_group import FeatureGroup
+from mloda_plugins.compute_framework.base_implementations.pandas.dataframe import PandasDataFrame
 from mloda.interfaces.cli import demo
 from mloda.interfaces.cli.main import NO_USER, build_services, main
 from mloda.interfaces.service.catalog import Catalog
@@ -247,15 +248,28 @@ class TestExplainParity:
         assert outcome.json() == _expected_explain(config)
         assert "plan_id" in outcome.json()
 
-    def test_text_format_prints_one_line_per_step(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-        config = _config(tmp_path)
+    @pytest.mark.parametrize(
+        ("text", "expected"),
+        [
+            (CONFIG, EXPLAIN_TEXT),
+            (
+                CONFIG.replace('mode = "plan"', 'mode = "plan"\ncompute_frameworks = ["PandasDataFrame"]'),
+                EXPLAIN_TEXT + f"PandasDataFrame {PandasDataFrame.divergence_records()[0].reason}  (step 1)\n",
+            ),
+        ],
+        ids=["default", "pandas"],
+    )
+    def test_text_format_prints_the_plan_lines(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, text: str, expected: str
+    ) -> None:
+        config = _config(tmp_path, text)
         _elsewhere(tmp_path, monkeypatch)
 
         outcome = _cli(["explain", str(_request_file(tmp_path)), "--format", "text", "--config", str(config)])
 
         assert outcome.code == 0, outcome.err
         assert outcome.err == ""
-        assert outcome.out == EXPLAIN_TEXT
+        assert outcome.out == expected
         _assert_no_paths(outcome.out, tmp_path)
 
     def test_explain_stdin_prints_exactly_the_service_result(
@@ -1193,6 +1207,38 @@ class TestDemo:
             "step 1  transform  CsvFG -> JsonFG",
             "step 2  transform  CsvFG -> JsonFG  (possible NaN/null loss)",
             "step 3  transform  CsvFG -> JsonFG",
+        ]
+
+    def test_plan_lines_append_one_line_per_compute_framework_record(self) -> None:
+        def record(source: str, framework: str | None, reason: str) -> dict[str, Any]:
+            return {"source": source, "framework": framework, "reason": reason}
+
+        nan = record("compute_framework", "PandasDataFrame", "holds NaN as null")
+        floats = record("compute_framework", "PandasDataFrame", "holds ints as floats")
+        sqlite = record("compute_framework", "SqliteFramework", "holds NaN as null")
+        other = [record("feature_group", None, "fg note"), record("implementation", "PandasDataFrame", "impl note")]
+        idle: dict[str, Any] = {
+            "features": ["income"],
+            "source": "sales",
+            "inputs": [],
+            "source_feature_group": None,
+            "join_type": None,
+            "kind": "compute",
+            "feature_group": "CsvFG",
+        }
+        steps = [
+            {**idle, "step": 1, "divergences": [nan, dict(nan), *other]},
+            {**idle, "step": 2, "divergences": [nan, floats]},
+            {**idle, "step": 3, "divergences": [sqlite]},
+        ]
+
+        assert demo.plan_lines(steps) == [
+            "step 1  CsvFG  income  (source sales)",
+            "step 2  CsvFG  income  (source sales)",
+            "step 3  CsvFG  income  (source sales)",
+            "PandasDataFrame holds NaN as null  (steps 1, 2)",
+            "PandasDataFrame holds ints as floats  (step 2)",
+            "SqliteFramework holds NaN as null  (step 3)",
         ]
 
     @pytest.mark.parametrize(

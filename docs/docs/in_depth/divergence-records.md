@@ -27,6 +27,8 @@ Text fields are credential-scrubbed when stamped. A group may also declare `CONT
 | `HookContext` | `divergences`, `contract_version`, `allowed_variants` ([Reading call facts via HookContext](extenders.md#reading-call-facts-via-hookcontext)) |
 | `FeatureGroupInfo` | `contract_version`, `divergences`, `variants` ([Inspecting Feature Groups](discover-plugins.md#inspecting-feature-groups)) |
 | Service, MCP and CLI explain step record | `contract_version`, `divergences`, `allowed_variants` ([MCP Server and CLI](mcp-server.md#tools)) |
+| `ComputeFrameworkInfo` | `divergences`, the framework's own records ([Inspecting Compute Frameworks](discover-plugins.md#inspecting-compute-frameworks)) |
+| CLI `explain --format text` | each compute framework record once, with the steps it covers ([Command line](mcp-server.md#command-line)) |
 | OpenLineage | the registry's `mlodaStep` facet |
 
 `PlanStep`, the plan lock, and the service and CLI step records also carry `potential_nan_null_loss` ([Frameworks that hold NaN as null](#frameworks-that-hold-nan-as-null)).
@@ -46,6 +48,20 @@ When the group does not list the variant, the line ends `which MyOperationFG.VAR
 ## Frameworks that hold NaN as null
 
 `ComputeFramework.nan_is_null()` declares that a framework cannot tell NaN from null (Pandas and SQLite return `True`, every other shipped framework `False`). The plan marks `potential_nan_null_loss` on a transfer or a requested result conversion onto such a framework. A join step is never marked; the transform into its destination carries it. A source load is not marked either: a load is where the data is born, and the plan cannot tell whether the source held both values. The declaration also puts a `gap` record named `nan_is_null` on every compute step the framework serves, source loads included. The mark and the record are advisory: nothing is rerouted and no `allow_variants` is needed.
+
+### State and event
+
+The `nan_is_null` record is a state: the step runs on a framework where NaN and null are one value. `potential_nan_null_loss` is an event: the step itself drops the distinction by moving data onto such a framework. A plan that stays on Pandas carries the record on every compute step and no mark.
+
+A steward checks a plan for the record by `name`:
+
+```python
+from mloda.user import mloda
+
+steps = mloda.explain(["sales"], compute_frameworks=["PandasDataFrame"], api_data={"SalesData": {"sales": [1.0]}})
+held = [step.compute_framework_name for step in steps if any(r.name == "nan_is_null" for r in step.divergences)]
+assert held == ["PandasDataFrame"]
+```
 
 The declaration replaces the `nan_as_null` operation records that only restate it: NaN and null merging as partition or group keys, tying in `order_by`, or being treated as the same missing value in fill, offset and smoothing operations. Records for what an operation does with a missing value stay, such as skipping NaN in `sum` or not counting it in `count`.
 

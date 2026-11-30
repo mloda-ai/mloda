@@ -122,13 +122,10 @@ def _alias_of(step: PlanStep, sources: Mapping[str, SourceConfig]) -> str | None
 
 
 def _inline_alias(step: PlanStep, inline: Mapping[str, Mapping[str, Any]]) -> str | None:
-    """The inline set owning the columns of an api_data step."""
-    group = step.feature_group
-    if not is_nominal_subclass(group, ApiDataFG):
+    """The inline set an api_data step reads."""
+    if not is_nominal_subclass(step.feature_group, ApiDataFG):
         return None
-    if not (step.data_access_identity or "").startswith("api_data:"):
-        return None
-    return next((name for name in sorted(inline) if set(step.feature_names) & set(inline[name])), None)
+    return step.api_data_set if step.api_data_set in inline else None
 
 
 def _is_plugin_root(step: PlanStep, alias: str | None) -> bool:

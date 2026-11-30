@@ -193,11 +193,11 @@ def _run_split() -> dict[str, int]:
     return observed
 
 
-def _run_two_runs(share_global_filter: bool) -> dict[str, int]:
+def _run_two_runs() -> dict[str, int]:
     """Two separate runs, the second one served by a group that matches no filter.
 
-    With share_global_filter the second run reuses the first run's GlobalFilter, whose collection still
-    holds the first run's match.
+    The second run reuses the caller's GlobalFilter; each plan copies it, so the first run's match stays
+    out of the second plan.
     """
     matching, unrelated = _make_fgs()
 
@@ -210,7 +210,7 @@ def _run_two_runs(share_global_filter: bool) -> dict[str, int]:
         global_filter=first_filter,
     )
 
-    second_filter = first_filter if share_global_filter else _filter_on(FSS_FILTERED)
+    second_filter = first_filter
     second_collector = PluginCollector.enabled_feature_groups({unrelated})
     second = mloda.run_all(
         [FSS_UNRELATED],
@@ -272,18 +272,8 @@ def test_the_matched_feature_set_of_one_group_gets_its_filter() -> None:
 
 def test_a_reused_global_filter_gives_a_later_run_fresh_match_state() -> None:
     """Each plan copies the filter, so a later run matching nothing gets None, not the earlier run's set()."""
-    observed = _run_two_runs(share_global_filter=True)
+    observed = _run_two_runs()
     assert observed[FSS_MATCHING] == 1, f"the first run's group must receive its one filter: {observed!r}"
     assert observed[FSS_UNRELATED] == NO_FILTER_SET, (
         f"a reused GlobalFilter must not carry the first run's matches into the second run: {observed!r}"
-    )
-
-
-def test_a_fresh_global_filter_in_the_later_run_leaves_filters_none() -> None:
-    """Control for the reuse test: the same second run with its own GlobalFilter gets None."""
-    observed = _run_two_runs(share_global_filter=False)
-    # Without this the control would keep passing once the first run stopped matching, controlling nothing.
-    assert observed[FSS_MATCHING] == 1, f"the first run's group must receive its one filter: {observed!r}"
-    assert observed[FSS_UNRELATED] == NO_FILTER_SET, (
-        f"a fresh GlobalFilter has an empty collection, so the second run must get None: {observed!r}"
     )

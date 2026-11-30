@@ -239,8 +239,8 @@ def _run_reusing(
     mapping: dict[str, PropertySpec] | None = None,
     host_options: Options | None = None,
 ) -> None:
-    """One engine run of FDG_HOST reusing the caller's GlobalFilter; the caller deletes its own
-    GlobalFilter reference before asserting, since the collection pins attached probe classes."""
+    """One run of FDG_HOST passing the caller's GlobalFilter, which each plan copies; the caller deletes its
+    own GlobalFilter reference before asserting."""
     collector = PluginCollector.enabled_feature_groups({_engine_probe(served, mapping)})
     results = mloda.run_all(
         [Feature(FDG_HOST, host_options or Options())],

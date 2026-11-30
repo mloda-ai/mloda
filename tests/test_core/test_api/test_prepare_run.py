@@ -1309,6 +1309,25 @@ class TestPreparedPlanIsFrozen:
         with pytest.raises((TypeError, AttributeError)):
             plan.execution_plan[0] = plan.execution_plan[0]  # type: ignore[index]
 
+    def test_joinstep_collection_is_frozen_but_still_readable(self) -> None:
+        from mloda.core.abstract_plugins.components.plan_freeze import FrozenPlanError
+
+        session = mloda.prepare(
+            [Feature(name="PrepareRunJoinedFeature")],
+            compute_frameworks=[PandasDataFrame, PythonDictFramework],
+            api_data=_API,
+            plugin_collector=_joined_enabled,
+        )
+
+        assert session.engine is not None
+        joins = session.engine.execution_planner.joinstep_collection
+        assert joins.collection
+        with pytest.raises(FrozenPlanError):
+            joins.collection.clear()
+        with pytest.raises(FrozenPlanError):
+            joins.collection = {}
+        assert joins.similar_dependent_joins_uuids(PandasDataFrame, PythonDictFramework)
+
     def test_nothing_reachable_from_a_joined_filtered_plan_is_writable(self) -> None:
         session = mloda.prepare(
             [Feature(name="PrepareRunJoinedFeature")],

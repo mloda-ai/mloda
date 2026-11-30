@@ -11,6 +11,7 @@ DOCS_ROOT = REPO_ROOT / "docs" / "docs"
 RUNNABLE_TAG = "python"
 ILLUSTRATIVE_TAG = "py"
 OUTPUT_TAG = "text"
+HIGHLIGHTED_OUTPUT_INFO = f"{RUNNABLE_TAG} output"
 
 PYTHON_LOOKING = re.compile(r"i?py(thon)?[0-9]*(-repl)?|pycon", re.IGNORECASE)
 

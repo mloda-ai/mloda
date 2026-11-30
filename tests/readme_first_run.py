@@ -11,10 +11,10 @@ import tempfile
 import time
 from pathlib import Path
 
-from tests.docs_corpus import OUTPUT_TAG, RUNNABLE_TAG
+from tests.docs_corpus import HIGHLIGHTED_OUTPUT_INFO, OUTPUT_TAG, RUNNABLE_TAG
 
 _FIRST_EXAMPLE = re.compile(
-    rf"```{RUNNABLE_TAG}\n(.*?)```(?:\s*```{OUTPUT_TAG}\n(.*?)```)?",
+    rf"```{RUNNABLE_TAG}\n(.*?)```(?:\s*```(?:{OUTPUT_TAG}|{re.escape(HIGHLIGHTED_OUTPUT_INFO)})\n(.*?)```)?",
     re.DOTALL,
 )
 _ABSENT_MODULES = ("pandas", "pyarrow", "numpy")
@@ -23,7 +23,7 @@ _timings: list[tuple[str, float]] = []
 
 
 def first_example(readme_text: str) -> tuple[str, str | None]:
-    """The first python block and the text block directly after it (None if absent)."""
+    """The first python block and the output block directly after it (None if absent)."""
     match = _FIRST_EXAMPLE.search(readme_text)
     assert match, f"README has no ```{RUNNABLE_TAG} block"
     return match.group(1), match.group(2)
@@ -81,7 +81,7 @@ def main(readme: Path, dist: Path) -> int:
             print(f"first example must run quietly, stderr was:\n{run.stderr}")
             return 1
         if expected is None:
-            print("README has no ```text block after the first example")
+            print(f"README has no ```{OUTPUT_TAG} or ```{HIGHLIGHTED_OUTPUT_INFO} block after the first example")
             return 1
         if run.stdout.strip() != expected.strip():
             print(f"stdout differs from README\nexpected:\n{expected.strip()}\nactual:\n{run.stdout.strip()}")

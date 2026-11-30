@@ -85,7 +85,7 @@ for step in result.plan:
     print(step.feature_group.__name__, step.feature_names)
 ```
 
-```text
+```python output
 [{'glucose': [110, 150, None, 180]}, {'glucose__ffill_imputed': [110, 150, 150, 180]}, {'glucose__ffill_imputed__avg_aggr': [147.5, 147.5, 147.5, 147.5]}]
 ApiDataFG ('glucose',)
 MissingValueFeatureGroup ('glucose__ffill_imputed',)
@@ -135,7 +135,7 @@ print(diagnosis.complete)
 print(diagnosis.message.splitlines()[0])
 ```
 
-```text
+```python output
 False
 No feature groups found for feature name: 'revenue' (needed by revenue__sum_aggr).
 ```
@@ -214,7 +214,7 @@ result = mloda.run_all(
 print(result)
 ```
 
-```text
+```python output
 [{'NetAmount': [1000.0, 500.0]}]
 ```
 
@@ -247,7 +247,7 @@ for step in plan:
     print(step.feature_group.__name__, step.feature_names)
 ```
 
-```text
+```python output
 ApiDataFG ('glucose',)
 MissingValueFeatureGroup ('glucose__ffill_imputed',)
 AggregatedFeatureGroup ('glucose__ffill_imputed__avg_aggr',)

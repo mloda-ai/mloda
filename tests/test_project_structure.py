@@ -519,7 +519,9 @@ class TestToxConfig:
         assert keywords == {"features": REQUEST["features"], "api_data": REQUEST["data"]}, (
             "`mloda demo` must run the README first example"
         )
-        assert output and output.strip(), "the first README example must be followed by its ```text output"
+        assert output and output.strip(), (
+            "the first README example must be followed by its ```text or ```python output block"
+        )
         install_page = _read_text(PROJECT_ROOT / "docs/docs/chapter1/installation.md")
         assert code in install_page and output.strip() in install_page, (
             "the install page Quick Start must mirror the README first example"
@@ -567,6 +569,38 @@ class TestToxConfig:
         assert "pull_request" in group and "run_id" in group, (
             f"concurrency group must be unique per push run (run_id) and shared per PR: {group}"
         )
+
+
+_CODE = 'print("hi")\n'
+_OUT = "hi\n"
+
+
+class TestReadmeFirstExampleParsing:
+    """first_example pairs the first ```python block with the output block right after it."""
+
+    @pytest.mark.parametrize("output_info", ["text", "python output"])
+    @pytest.mark.parametrize("between", ["\n", "\n\n", "\n\n\n"], ids=["adjacent", "one-blank", "two-blanks"])
+    def test_output_block_directly_after_the_first_python_block(self, output_info: str, between: str) -> None:
+        readme = f"# R\n\n```python\n{_CODE}```{between}```{output_info}\n{_OUT}```\n"
+        assert first_example(readme) == (_CODE, _OUT)
+
+    def test_highlighted_output_is_not_taken_as_the_first_python_block(self) -> None:
+        readme = f"# R\n\n```python output\nstale\n```\n\n```python\n{_CODE}```\n\n```python output\n{_OUT}```\n"
+        assert first_example(readme) == (_CODE, _OUT)
+
+    @pytest.mark.parametrize(
+        "tail",
+        [
+            "",
+            f"\nProse.\n\n```python output\n{_OUT}```\n",
+            f"\n```python  output\n{_OUT}```\n",
+            f"\n```python outputs\n{_OUT}```\n",
+            f"\n```py\n{_OUT}```\n",
+        ],
+        ids=["none", "after-prose", "double-space", "outputs", "py"],
+    )
+    def test_no_output_block_directly_after(self, tail: str) -> None:
+        assert first_example(f"# R\n\n```python\n{_CODE}```\n{tail}") == (_CODE, None)
 
 
 class TestReleaseWorkflow:

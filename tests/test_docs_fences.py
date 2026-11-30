@@ -12,6 +12,7 @@ import pytest
 from mktestdocs import grab_code_blocks
 
 from tests.docs_corpus import (
+    HIGHLIGHTED_OUTPUT_INFO,
     ILLUSTRATIVE_TAG,
     OUTPUT_TAG,
     REPO_ROOT,
@@ -23,7 +24,8 @@ from tests.docs_corpus import (
 
 VOCABULARY_HINT = (
     f"Use ```{RUNNABLE_TAG} when the block runs, ```{ILLUSTRATIVE_TAG} when it is an "
-    f"illustrative fragment that must not run, ```{OUTPUT_TAG} when it is output."
+    f"illustrative fragment that must not run, ```{OUTPUT_TAG} when it is output, "
+    f"```{HIGHLIGHTED_OUTPUT_INFO} for output directly after a ```{RUNNABLE_TAG} block."
 )
 
 # Repo-relative doc path -> permitted number of ```py blocks. An absent file permits zero.
@@ -118,11 +120,32 @@ def _suggested_tag(tag: str) -> str:
     return RUNNABLE_TAG
 
 
+def _follows_runnable_block(fence: Fence, previous: Fence | None, lines: list[str], fenced: set[int]) -> bool:
+    """Whether only blank lines separate fence from the closing line of a ```python block before it."""
+    if previous is None or previous.marker != "```" or previous.info != RUNNABLE_TAG:
+        return False
+    lineno = fence.lineno - 1
+    while lineno > previous.lineno and not lines[lineno - 1].strip():
+        lineno -= 1
+    return lineno > previous.lineno and lineno in fenced
+
+
 def _violations_in_file(path: Path) -> list[str]:
     """Report the fence spellings of one markdown file that never reach the doc runner."""
     messages: list[str] = []
     openings, unterminated = _scan_fences(path)
-    for fence in openings:
+    text = path.read_text(encoding="utf-8")
+    _, fenced, _ = scan_fence_lines(text)
+    lines = text.splitlines()
+    for index, fence in enumerate(openings):
+        if fence.marker == "```" and fence.info == HIGHLIGHTED_OUTPUT_INFO:
+            previous = openings[index - 1] if index else None
+            if not _follows_runnable_block(fence, previous, lines, fenced):
+                messages.append(
+                    f"{fence.location}: fence {fence.text!r} is output but does not directly follow a "
+                    f"```{RUNNABLE_TAG} block -> move it there or write ```{OUTPUT_TAG}. {VOCABULARY_HINT}"
+                )
+            continue
         tag = fence.tag
         python_looking = is_python_fence(fence.info)
         if fence.has_leading_space:
@@ -323,6 +346,106 @@ class TestUncollectedPythonFenceSpellings:
         path = _write(tmp_path, f"{tag.replace('-', '_')}.md", text)
         violations = _violations_for(path)
         assert violations, f"```{tag} highlights as Python and is never executed, yet PYTHON_LOOKING misses it"
+
+
+HIGHLIGHTED_OUTPUT_OPEN = "```python output"
+OUTPUT_BODY = "collected"
+
+
+def _doc(*lines: str) -> str:
+    return "\n".join(["# Synthetic", "", *lines]) + "\n"
+
+
+def _runnable_then(between: list[str], opening: str, closing: str = "```") -> str:
+    """A ```python block, the given separator lines, then a block opened with opening."""
+    return _doc("```python", SNIPPET, "```", *between, opening, OUTPUT_BODY, closing)
+
+
+def _line_of(text: str, opening: str, occurrence: int = 1) -> int:
+    hits = [n for n, line in enumerate(text.splitlines(), 1) if line == opening]
+    return hits[occurrence - 1]
+
+
+class TestHighlightedOutputFence:
+    """```python output is output, valid only directly after a runnable ```python block."""
+
+    def test_vocabulary_hint_names_every_tag(self) -> None:
+        for form in (f"```{RUNNABLE_TAG}", f"```{ILLUSTRATIVE_TAG}", f"```{OUTPUT_TAG}", HIGHLIGHTED_OUTPUT_OPEN):
+            assert form in VOCABULARY_HINT, f"VOCABULARY_HINT must name {form!r}: {VOCABULARY_HINT!r}"
+
+    def test_highlighted_output_is_never_collected(self) -> None:
+        text = _runnable_then([""], HIGHLIGHTED_OUTPUT_OPEN)
+        assert grab_code_blocks(text, lang="python") == [f"{SNIPPET}\n"], (
+            f"ground truth changed: mktestdocs now collects {HIGHLIGHTED_OUTPUT_OPEN!r}"
+        )
+
+    @pytest.mark.parametrize(
+        "between",
+        [[], [""], ["", ""], ["   "]],
+        ids=["adjacent", "one-blank", "two-blanks", "whitespace-only"],
+    )
+    def test_highlighted_output_after_a_runnable_block_is_accepted(self, tmp_path: Path, between: list[str]) -> None:
+        path = _write(tmp_path, "accepted.md", _runnable_then(between, HIGHLIGHTED_OUTPUT_OPEN))
+        assert _violations_for(path) == []
+
+    def test_several_runnable_and_output_pairs_are_accepted(self, tmp_path: Path) -> None:
+        pair = ["```python", SNIPPET, "```", "", HIGHLIGHTED_OUTPUT_OPEN, OUTPUT_BODY, "```", ""]
+        text = _doc(*pair, "Prose between the examples.", "", *pair, "```text", OUTPUT_BODY, "```")
+        path = _write(tmp_path, "pairs.md", text)
+        assert _violations_for(path) == []
+
+    def test_text_output_stays_valid_anywhere(self, tmp_path: Path) -> None:
+        path = _write(tmp_path, "text.md", _doc(f"```{OUTPUT_TAG}", OUTPUT_BODY, "```"))
+        assert _violations_for(path) == []
+
+    @pytest.mark.parametrize(
+        ("lines", "occurrence"),
+        [
+            ([HIGHLIGHTED_OUTPUT_OPEN, OUTPUT_BODY, "```"], 1),
+            (["```text", OUTPUT_BODY, "```", "", HIGHLIGHTED_OUTPUT_OPEN, OUTPUT_BODY, "```"], 1),
+            (["```py", SNIPPET, "```", "", HIGHLIGHTED_OUTPUT_OPEN, OUTPUT_BODY, "```"], 1),
+            (["```bash", "echo hi", "```", "", HIGHLIGHTED_OUTPUT_OPEN, OUTPUT_BODY, "```"], 1),
+            (["```python", SNIPPET, "```", "", "Prose.", "", HIGHLIGHTED_OUTPUT_OPEN, OUTPUT_BODY, "```"], 1),
+            (
+                ["```python", SNIPPET, "```", HIGHLIGHTED_OUTPUT_OPEN, OUTPUT_BODY, "```"]
+                + ["", HIGHLIGHTED_OUTPUT_OPEN, OUTPUT_BODY, "```"],
+                2,
+            ),
+        ],
+        ids=["at-start", "after-text", "after-py", "after-bash", "after-prose", "after-output"],
+    )
+    def test_misplaced_highlighted_output_is_reported_with_the_hint(
+        self, tmp_path: Path, lines: list[str], occurrence: int
+    ) -> None:
+        text = _doc(*lines)
+        path = _write(tmp_path, "misplaced.md", text)
+        violations = _violations_for(path)
+        lineno = _line_of(text, HIGHLIGHTED_OUTPUT_OPEN, occurrence)
+        assert len(violations) == 1, f"expected one violation at line {lineno}, got {violations}"
+        (message,) = violations
+        assert message.startswith(f"{path}:{lineno}:"), message
+        assert VOCABULARY_HINT in message, message
+        assert HIGHLIGHTED_OUTPUT_OPEN in VOCABULARY_HINT, f"the hint must name {HIGHLIGHTED_OUTPUT_OPEN!r}"
+
+    @pytest.mark.parametrize(
+        ("opening", "closing"),
+        [
+            ("```python  output", "```"),
+            ("```python output ", "```"),
+            ("```Python output", "```"),
+            ("```python Output", "```"),
+            ("```python outputs", "```"),
+            ("```python output extra", "```"),
+            ("``` python output", "```"),
+            ("````python output", "````"),
+            ("~~~python output", "~~~"),
+        ],
+    )
+    def test_near_miss_spellings_after_a_runnable_block_are_reported(
+        self, tmp_path: Path, opening: str, closing: str
+    ) -> None:
+        path = _write(tmp_path, "near_miss.md", _runnable_then([""], opening, closing))
+        assert _violations_for(path), f"{opening!r} is not the exact info string {HIGHLIGHTED_OUTPUT_OPEN!r}"
 
 
 class TestAllowlistKeysStayCurrent:

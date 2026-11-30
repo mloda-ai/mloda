@@ -33,7 +33,7 @@ verified once. Every run is traceable and auditable, and everything runs on your
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/doctor-comic-dark.gif">
-    <img alt="Comic in four panels. A doctor asks the hospital AI about bed 12 and gets 'increase insulin by 2 units' with no reason. With mloda, the answer comes with the measurement: glucose averaged 147.5 from four ward readings, one missing and filled, computed by glucose__ffill_imputed__avg_aggr. The doctor says the calculation was verified once for every patient, so she only checks the data, and orders a fresh test. Write it once. Verify it once. Reuse it for every patient." src="docs/assets/readme/doctor-comic-light.gif" width="820">
+    <img alt="Comic in three panels. On a ward round, a doctor asks the AI whether to change her patient's insulin and gets &quot;increase it by 2 units&quot; with no reason. With mloda, the answer comes with its data trace: glucose averaged 147.5 from four readings, one missing and filled, computed by the verified calculation glucose__ffill_imputed__avg_aggr. The doctor: the calculation was verified once, for every patient, so she only checks the result and its data trace. Write it once. Verify it once. Reuse it for every patient." src="docs/assets/readme/doctor-comic-light.gif" width="820">
   </picture>
 </p>
 

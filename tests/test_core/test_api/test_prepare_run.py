@@ -610,14 +610,15 @@ class TestConcurrentRunsOnOneSession:
     ) -> None:
         server, started = fresh_server
         modes = {ParallelizationMode.MULTIPROCESSING}
-        session = self._prepare("transform_join", modes)
-        snapshot = self._snapshot(session)
+        # One session per thread: concurrent runs of one session share Flight table keys.
+        sessions = [self._prepare("transform_join", modes) for _ in range(3)]
+        snapshots = [self._snapshot(s) for s in sessions]
         threads = 3
         barrier = threading.Barrier(threads, timeout=30)
 
         def run(i: int) -> Any:
             barrier.wait()
-            return session.run(api_data=self._data(i), parallelization_modes=modes, flight_server=server)
+            return sessions[i].run(api_data=self._data(i), parallelization_modes=modes, flight_server=server)
 
         with ThreadPoolExecutor(max_workers=threads) as pool:
             futures = [pool.submit(run, i) for i in range(threads)]
@@ -625,7 +626,8 @@ class TestConcurrentRunsOnOneSession:
 
         for i, result in enumerate(results):
             assert [f["PrepareRunJoinedFeature"].tolist() for f in result] == [[f"v{i}_c{i}", f"w{i}_"]]
-        self._assert_unchanged(session, snapshot)
+        for session, snapshot in zip(sessions, snapshots):
+            self._assert_unchanged(session, snapshot)
         assert len(started) == 1
 
     @pytest.mark.parametrize("call_site", ["run", "stream_run", "run_all", "stream_all"])

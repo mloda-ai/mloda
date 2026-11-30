@@ -1122,13 +1122,13 @@ class TestSqliteDatetimeAdapter:
         assert connection.execute("SELECT name FROM sqlite_temp_master WHERE type = 'table'").fetchall() == []
 
     @pytest.mark.parametrize(
-        ("condition", "params"),
+        ("condition", "params", "position"),
         [
-            ('"x" > ?', (np.timedelta64(0, "s"),)),
-            ('"x" > ?', (np.timedelta64("NaT"),)),
-            ('"x" > ?', (datetime.timedelta(0),)),
-            ('"x" > ?', (pd.Timedelta(0),)),
-            ('"x" > ? AND "x" < ?', (1, np.timedelta64(1, "D"))),
+            ('"x" > ?', (np.timedelta64(0, "s"),), 0),
+            ('"x" > ?', (np.timedelta64("NaT"),), 0),
+            ('"x" > ?', (datetime.timedelta(0),), 0),
+            ('"x" > ?', (pd.Timedelta(0),), 0),
+            ('"x" > ? AND "x" < ?', (1, np.timedelta64(1, "D")), 1),
         ],
         ids=[
             "timedelta64",
@@ -1139,7 +1139,7 @@ class TestSqliteDatetimeAdapter:
         ],
     )
     def test_filter_duration_param_raises_and_leaves_no_table(
-        self, connection: sqlite3.Connection, condition: str, params: tuple[Any, ...]
+        self, connection: sqlite3.Connection, condition: str, params: tuple[Any, ...], position: int
     ) -> None:
         rel = SqliteRelation.from_dict(connection, {"x": [1, 2, 3]})
         query = "SELECT name FROM sqlite_temp_master WHERE type = 'table'"
@@ -1147,6 +1147,7 @@ class TestSqliteDatetimeAdapter:
         with pytest.raises(TimeValueError) as error:
             rel.filter(condition, params)
         assert "duration" in str(error.value)
+        assert f"Filter parameter {position}" in str(error.value)
         assert connection.execute(query).fetchall() == before
 
     def test_all_null_ns_column_builds_without_raising(self, connection: sqlite3.Connection) -> None:

@@ -180,3 +180,15 @@ class TestPythonDictAsofMergeEngine(AsofMergeEngineSuite):
         )
         with pytest.raises(ValueError, match=r"(?i)mix"):
             engine.merge_asof(left, right, Index(("k",)), Index(("k",)), cfg)
+
+    @pytest.mark.parametrize("side", ["left", "right"])
+    def test_missing_time_column_raises(self, side: str) -> None:
+        """A time column the side does not hold raises ValueError naming the side and column."""
+        left = {"k": ["a"], "t": [5], "lv": [1]}
+        right = {"k": ["a"], "t": [3], "rv": [9.0]}
+        cfg = AsOfJoinConfig(
+            left_time_column="tt" if side == "left" else "t",
+            right_time_column="tt" if side == "right" else "t",
+        )
+        with pytest.raises(ValueError, match=rf"As-of {side} time column 'tt' is missing"):
+            PythonDictMergeEngine().merge_asof(left, right, Index(("k",)), Index(("k",)), cfg)

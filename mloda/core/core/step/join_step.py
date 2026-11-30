@@ -120,8 +120,14 @@ class JoinStep(Step):
             left_data, right_data = cfw.data, from_cfw_data
 
         if self.link.jointype not in (JoinType.APPEND, JoinType.UNION):
-            self._check_link_keys(cfw, "left", left_data, self.link.left_index.index, self.link.left_feature_group)
-            self._check_link_keys(cfw, "right", right_data, self.link.right_index.index, self.link.right_feature_group)
+            left_columns = self.link.left_index.index
+            right_columns = self.link.right_index.index
+            asof = self.link.asof_config
+            if asof:
+                left_columns = (*left_columns, asof.left_time_column)
+                right_columns = (*right_columns, asof.right_time_column)
+            self._check_link_keys(cfw, "left", left_data, left_columns, self.link.left_feature_group)
+            self._check_link_keys(cfw, "right", right_data, right_columns, self.link.right_feature_group)
 
         cfw.data = merge_engine_instance.merge(left_data, right_data, self.link)
         cfw.set_column_names()
@@ -129,7 +135,7 @@ class JoinStep(Step):
     def _check_link_keys(
         self, cfw: ComputeFramework, side: str, data: Any, index: tuple[str, ...], feature_group: type[FeatureGroup]
     ) -> None:
-        """Raise if a schema-bearing side lacks a column of its link index."""
+        """Raise if a schema-bearing side lacks a column of its link index or as-of time column."""
         available = set(cfw._extract_column_names(data))
         if not available:
             return

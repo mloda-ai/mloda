@@ -213,14 +213,21 @@ def arrow_array(values: Any, type: pa.DataType | None = None, column: str | None
 
 
 def arrow_table(data: Mapping[str, Any]) -> pa.Table:
-    """Build a table, converting list columns through ``arrow_array``; build errors name the column."""
+    """Build a table, converting list columns through ``arrow_array``; build and ragged errors name the column."""
     columns = {}
     for name, col in data.items():
-        if not isinstance(col, (list, tuple)):
-            columns[name] = col
-            continue
         try:
-            columns[name] = arrow_array(col, column=name)
-        except (pa.ArrowInvalid, pa.ArrowTypeError, OverflowError) as error:
+            columns[name] = (
+                arrow_array(col, column=name) if isinstance(col, (list, tuple)) else pa.table({name: col}).column(0)
+            )
+        except (pa.ArrowInvalid, pa.ArrowTypeError, pa.ArrowNotImplementedError, OverflowError) as error:
             raise ValueError(f"Column {name!r}: {error}") from error
+    lengths = {name: len(col) for name, col in columns.items()}
+    if lengths:
+        first, first_length = next(iter(lengths.items()))
+        ragged = [f"{name!r} has length {n}" for name, n in lengths.items() if n != first_length]
+        if ragged:
+            raise ValueError(
+                f"Columns differ in length: {first!r} has length {first_length}, " + ", ".join(ragged) + "."
+            )
     return pa.table(columns)

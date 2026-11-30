@@ -347,13 +347,41 @@ class TestArrowBuild:
             pytest.param([1, "x"], (pa.ArrowInvalid, pa.ArrowTypeError), id="int_and_str"),
             pytest.param([{1: "a"}], pa.ArrowTypeError, id="non_str_dict_key"),
             pytest.param([2**63], OverflowError, id="int_past_int64"),
+            pytest.param(np.array([1, "x"], dtype=object), pa.ArrowInvalid, id="np_object_array"),
+            pytest.param(pd.Series([1, "x"]), pa.ArrowInvalid, id="pandas_series"),
+            pytest.param(np.array([1 + 2j]), pa.ArrowNotImplementedError, id="complex_ndarray"),
         ],
     )
-    def test_table_names_the_column_of_a_failed_build(self, values: list[Any], cause: tuple[type, ...]) -> None:
+    def test_table_names_the_column_of_a_failed_build(self, values: Any, cause: tuple[type, ...]) -> None:
         with pytest.raises(ValueError) as err:
             _builders().arrow_table({"n": values})
         assert "Column 'n': " in str(err.value)
         assert isinstance(err.value.__cause__, cause)
+
+    @pytest.mark.parametrize(
+        "columns, message",
+        [
+            pytest.param(
+                {"a": [1, 2, 3], "b": [1, 2]},
+                "Columns differ in length: 'a' has length 3, 'b' has length 2.",
+                id="lists",
+            ),
+            pytest.param(
+                {"a": [1, 2, 3], "b": np.array([1, 2])},
+                "Columns differ in length: 'a' has length 3, 'b' has length 2.",
+                id="numpy_column",
+            ),
+            pytest.param(
+                {"a": [1, 2], "b": [1, 2, 3]},
+                "Columns differ in length: 'a' has length 2, 'b' has length 3.",
+                id="short_first_column",
+            ),
+        ],
+    )
+    def test_table_names_the_ragged_column_and_both_lengths(self, columns: dict[str, Any], message: str) -> None:
+        with pytest.raises(ValueError) as err:
+            _builders().arrow_table(columns)
+        assert str(err.value) == message
 
     def test_table_leaves_zone_errors_unprefixed(self) -> None:
         with pytest.raises(ValueError) as err:
@@ -364,8 +392,19 @@ class TestArrowBuild:
 
     def test_table_passes_arrow_columns_through(self) -> None:
         column = pa.array([1, 2], type=pa.int8())
-        table = _builders().arrow_table({"a": column})
+        table = _builders().arrow_table(
+            {
+                "a": column,
+                "np": np.array([1, 2]),
+                "pd": pd.Series([1.0, np.nan]),
+                "chunked": pa.chunked_array([[1], [2]]),
+            }
+        )
         assert table.schema.field("a").type == pa.int8()
+        assert table.schema.field("np").type == pa.int64()
+        assert table.column("pd").null_count == 1
+        assert table.column("chunked").num_chunks == 2
+        assert _builders().arrow_table({}).num_columns == 0
 
 
 class TestArrowBuildUnchanged:

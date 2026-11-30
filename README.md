@@ -32,8 +32,8 @@ verified once. Every run is traceable and auditable, and everything runs on your
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/layer-dark.png">
-    <img alt="Databases, files, APIs and documents feed mloda inside your infrastructure. Agents, reports and notebooks ask mloda by name and get the answer with where it came from." src="docs/assets/readme/layer-light.png" width="820">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/doctor-comic-dark.gif">
+    <img alt="Comic in four panels. A doctor asks the hospital AI about bed 12 and gets 'increase insulin by 2 units' with no reason. With mloda, the answer comes with the measurement: glucose averaged 147.5 from four ward readings, one missing and filled, computed by glucose__ffill_imputed__avg_aggr. The doctor says the calculation was verified once for every patient, so she only checks the data, and orders a fresh test. Write it once. Verify it once. Reuse it for every patient." src="docs/assets/readme/doctor-comic-light.gif" width="820">
   </picture>
 </p>
 
@@ -47,7 +47,7 @@ Install with pip:
 pip install mloda
 ```
 
-Or try the demo with uv:
+Or try the demo with [uv](https://docs.astral.sh/uv/):
 
 ```bash
 uvx mloda demo
@@ -61,9 +61,30 @@ Agent Skills from https://github.com/mloda-ai/mloda-skills. Run `mloda demo`, ex
 output, then show me how to request one of my own columns by name.
 ```
 
+### Connect your AI assistant (MCP)
+
+```bash
+pip install "mloda[mcp]"
+```
+
+```bash
+claude mcp add mloda -- mloda-mcp
+```
+
+The MCP server starts in plan mode: your agent can find features and plan requests, but nothing runs until you allow
+it. To work with your own data, list your sources in `mloda.toml`, see the
+[MCP docs](https://mloda-ai.github.io/mloda/in_depth/mcp-server/).
+
 ---
 
 ## How it works
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/layer-dark.png">
+    <img alt="Databases, files, APIs and documents feed mloda inside your infrastructure. Agents, reports and notebooks ask mloda by name and get the answer with where it came from." src="docs/assets/readme/layer-light.png" width="820">
+  </picture>
+</p>
 
 <a id="30-second-example"></a>
 
@@ -95,33 +116,19 @@ FeatureGroups ship with mloda. If nothing can produce a name, mloda stops and sa
 
 ### Plugins
 
-Everything in mloda is a plugin:
+Everything in mloda is a plugin, and every plugin is one of three kinds:
 
-| | |
-|---|---|
-| 🧩 **FeatureGroup** | A data source or a calculation |
-| ⚙️ **ComputeFramework** | An engine to run on: Python, pandas, Polars, Spark, … |
-| 🔭 **Extender** | Watches every step: logging, tracing, lineage |
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/plugins-kinds-dark.png">
+    <img alt="A plugin is a FeatureGroup (a data source or a calculation), a ComputeFramework (an engine to run on) or an Extender (watches every step)." src="docs/assets/readme/plugins-kinds-light.png" width="760">
+  </picture>
+</p>
 
-Reuse the [built-in FeatureGroups](https://github.com/mloda-ai/mloda/tree/main/mloda_plugins/feature_group) and the
-[community plugins](https://github.com/mloda-ai/mloda-registry#plugins), or start your own from
-[mloda-plugin-template](https://github.com/mloda-ai/mloda-plugin-template).
+📦 **Reuse what exists:** the [built-in FeatureGroups](https://github.com/mloda-ai/mloda/tree/main/mloda_plugins/feature_group)
+and the [community plugins](https://github.com/mloda-ai/mloda-registry#plugins).
 
----
-
-## Connect your AI assistant
-
-```bash
-pip install "mloda[mcp]"
-```
-
-```bash
-claude mcp add mloda -- mloda-mcp
-```
-
-The MCP server starts in plan mode: your agent can find features and plan requests, but nothing runs until you allow
-it. To work with your own data, list your sources in `mloda.toml`, see the
-[MCP docs](https://mloda-ai.github.io/mloda/in_depth/mcp-server/).
+🛠️ **Create your own plugin:** start from [mloda-plugin-template](https://github.com/mloda-ai/mloda-plugin-template).
 
 ---
 
@@ -129,7 +136,7 @@ it. To work with your own data, list your sources in `mloda.toml`, see the
 
 | ✅ Use mloda when | ❌ Skip it when |
 |---|---|
-| agents need data from several sources<br>results must be traceable<br>several agents or apps share the same logic | one database with simple queries (use an ORM)<br>a one-off script<br>real-time streaming |
+| • agents need data from several sources<br>• results must be traceable<br>• several agents or apps share the same logic | • one database with simple queries (use an ORM)<br>• a one-off script<br>• real-time streaming |
 
 ---
 

@@ -95,18 +95,20 @@ def _run(mapping: dict[str, PropertySpec], host_options: Options, filter_options
     collector = PluginCollector.enabled_feature_groups({_make_probe_fg(mapping)})
     global_filter = GlobalFilter()
     global_filter.add_filter(Feature(UNW_TARGET, filter_options), FilterType.EQUAL, {"value": 1})
-    results = mloda.run_all(
+    session = mloda.prepare(
         [Feature(UNW_HOST, host_options)],
         compute_frameworks=[PythonDictFramework],
         plugin_collector=collector,
         global_filter=global_filter,
     )
+    results = session.run()
 
-    stored = _stored_filter_options(global_filter)
+    assert session.global_filter is not None
+    stored = _stored_filter_options(session.global_filter)
     frames = list(results)
     rows = _payload_rows(frames, UNW_HOST)
     frames_repr = repr(frames)
-    del collector, global_filter, results, frames
+    del collector, global_filter, session, results, frames
 
     assert len(rows) == 1, f"expected exactly one payload row for {UNW_HOST}, got frames: {frames_repr}"
     assert isinstance(rows[0], dict), f"expected a payload dict for {UNW_HOST}, got: {rows[0]!r}"

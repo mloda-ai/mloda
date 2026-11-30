@@ -25,6 +25,8 @@ from mloda.core.abstract_plugins.components.divergence import MAX_DOCS_LENGTH, d
 from mloda.core.abstract_plugins.components.utils import is_nominal_subclass, safe_field
 from mloda.core.abstract_plugins.feature_group import FeatureGroup
 from mloda.core.abstract_plugins.implementation_pin_error import VariantBlockedPinError
+from mloda.core.api.request import _plan_origin
+from mloda.core.filter.global_filter import GlobalFilter
 from mloda.core.prepare.resolution_types import EvaluationResult
 from mloda.interfaces.service.catalog import MAX_DESCRIPTION_LENGTH, Catalog, plugin_collector_for, sanitize_text
 from mloda.interfaces.service.config import ConfigError, Settings, SourceConfig
@@ -292,6 +294,7 @@ class Planner:
         sources = self._sources(parsed.restrict_sources)
         diagnosis: ResolutionDiagnosis | None = None
         steps: list[PlanStep] = []
+        plan_filter: GlobalFilter | None = None
         failure: Exception | None = None
         try:  # plugin boundary: plugin code runs during planning and its exception text may hold data
             with verified_context(principal=self._principal), MLODA_LOCK:
@@ -300,7 +303,10 @@ class Planner:
                 try:
                     diagnosis = mloda.diagnose(parsed.features, **self._plan_kwargs(parsed, collection.copy()))
                     if diagnosis.complete:
-                        steps = mloda.explain(parsed.features, **self._plan_kwargs(parsed, collection.copy()))
+                        with _plan_origin("explain"):
+                            session = mloda.prepare(parsed.features, **self._plan_kwargs(parsed, collection.copy()))
+                        steps = session.resolved_plan()
+                        plan_filter = session.global_filter
                 except Exception as error:
                     if not missing:
                         raise
@@ -347,7 +353,7 @@ class Planner:
             if bound is not None:
                 return bound
         filters = request.get("filters", [])
-        unmatched = self._unmatched_filters(parsed, filters)
+        unmatched = self._unmatched_filters(parsed, plan_filter, filters)
         if unmatched is not None:
             return unmatched
         aliases = tuple(_alias_of(step, sources) or _inline_alias(step, parsed.inline_data) for step in steps)
@@ -646,10 +652,12 @@ class Planner:
             "policy_denied", "A feature name may not bind options a plugin marks as not caller-settable.", details
         )
 
-    def _unmatched_filters(self, parsed: ParsedRequest, filters: Sequence[Mapping[str, Any]]) -> dict[str, Any] | None:
+    def _unmatched_filters(
+        self, parsed: ParsedRequest, plan_filter: GlobalFilter | None, filters: Sequence[Mapping[str, Any]]
+    ) -> dict[str, Any] | None:
         if parsed.global_filter is None:
             return None
-        matched = parsed.global_filter.matched_filter_uuids
+        matched = plan_filter.matched_filter_uuids if plan_filter is not None else set()
         details = [
             {
                 "path": f"/filters/{index}",

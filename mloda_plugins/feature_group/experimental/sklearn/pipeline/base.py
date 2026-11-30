@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import datetime
 from collections.abc import Callable
+from copy import deepcopy
 from typing import Any
 
 from mloda.provider import OperationFeatureGroup
@@ -532,7 +533,7 @@ class SklearnPipelineFeatureGroup(FeatureChainParserMixin, OperationFeatureGroup
             )
 
         # Create pipeline from configuration
-        pipeline = Pipeline(config["steps"])
+        pipeline = Pipeline(deepcopy(config["steps"]))
 
         # Set parameters if provided
         if config.get("params"):

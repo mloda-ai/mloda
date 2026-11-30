@@ -48,7 +48,7 @@ def _planned() -> GlobalFilter:
     global_filter = GlobalFilter()
     global_filter.add_filter(CFA_FILTER_COLUMN, FilterType.MIN, {"value": 2})
 
-    mloda.prepare(
+    session = mloda.prepare(
         [
             Feature(
                 CFA_HOST,
@@ -64,7 +64,8 @@ def _planned() -> GlobalFilter:
         plugin_collector=_CFA_ENABLED,
         global_filter=global_filter,
     )
-    return global_filter
+    assert session.global_filter is not None
+    return session.global_filter
 
 
 def test_the_filter_attaches_to_the_config_created_feature() -> None:

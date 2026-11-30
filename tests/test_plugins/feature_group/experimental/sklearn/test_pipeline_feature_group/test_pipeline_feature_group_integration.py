@@ -290,6 +290,49 @@ class TestSklearnPipelineFeatureGroupIntegration:
         assert transformed_values is not None, "Transformed values should exist"
         assert len(transformed_values) == 5, "Should have 5 transformed values"
 
+    def test_list_pipeline_steps_option_is_not_fitted_in_place_across_runs(self) -> None:
+        """Two runs on one prepared session agree and leave the caller's steps list untouched."""
+        try:
+            from sklearn.preprocessing import MinMaxScaler, StandardScaler
+        except ImportError:
+            pytest.skip("scikit-learn not available")
+
+        plugin_collector = PluginCollector.enabled_feature_groups(
+            {SklearnPipelineTestDataCreator, SklearnPipelineFeatureGroup}
+        )
+        scaler, minmax = StandardScaler(), MinMaxScaler()
+        steps = [("scaler", scaler), ("minmax", minmax)]
+        feature = Feature(
+            "x",
+            Options(
+                {
+                    SklearnPipelineFeatureGroup.PIPELINE_STEPS: steps,
+                    DefaultOptionKeys.in_features: "income",
+                }
+            ),
+        )
+
+        session = mloda.prepare([feature], compute_frameworks=[PandasDataFrame], plugin_collector=plugin_collector)
+        first = session.run()
+        second = session.run()
+
+        assert first[0]["x"].tolist() == second[0]["x"].tolist()
+        assert len(steps) == 2
+        assert steps[0][1] is scaler
+        assert steps[1][1] is minmax
+        assert not hasattr(scaler, "mean_")
+        assert not hasattr(minmax, "scale_")
+        assert session.engine is not None
+        planned = [
+            f.options.get(SklearnPipelineFeatureGroup.PIPELINE_STEPS)
+            for step in session.engine.execution_planner
+            for f in getattr(getattr(step, "features", None), "features", ())
+        ]
+        planned_steps = [value for value in planned if value]
+        assert planned_steps
+        for value in planned_steps:
+            assert not any(hasattr(transformer, "n_features_in_") for _, transformer in value)
+
     def test_integration_artifact_persistence(self) -> None:
         """Test that artifacts are properly persisted and reused."""
         # Skip test if sklearn not available

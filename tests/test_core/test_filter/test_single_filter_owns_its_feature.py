@@ -105,7 +105,10 @@ def _observe(shared: Feature, twin: Feature, feature_group: type[FeatureGroup], 
     # A declared twin of the original request: value-equal to what was added, so it must not grow the set.
     global_filter.add_filter(twin, FilterType.EQUAL, {"value": 1})
     observed["filters_after_readd"] = len(global_filter.filters)
-    observed["collected"] = {str(name): len(entries) for (_group, name), entries in global_filter.collection.items()}
+    assert session.global_filter is not None
+    observed["collected"] = {
+        str(name): len(entries) for (_group, name), entries in session.global_filter.collection.items()
+    }
     observed["delivered"] = [frame[column][0] for frame in frames if column in frame]
 
     del shared, twin, feature_group, global_filter, stored, session, results, frames

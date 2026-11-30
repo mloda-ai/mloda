@@ -1,8 +1,8 @@
-from copy import copy
+from copy import copy, deepcopy
 from typing import Any
 import uuid
 
-
+from mloda.core.abstract_plugins.components.plan_freeze import attribute_write_error
 from mloda.core.filter.filter_type_enum import FilterType
 from mloda.core.filter.filter_parameter import FilterParameterImpl
 
@@ -32,6 +32,33 @@ class SingleFilter:
         self.uuid = uuid.uuid4()
         # Set on a per-match copy when the filter column is a declared output part; not part of identity.
         self.output_part: tuple[str, str] | None = None
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        if self.__dict__.get("_frozen"):
+            raise attribute_write_error("SingleFilter", name)
+        object.__setattr__(self, name, value)
+
+    def freeze(self) -> None:
+        """Freeze the filter feature and block attribute writes; idempotent."""
+        if self.__dict__.get("_frozen"):
+            return
+        self.filter_feature.freeze()
+        self.__dict__["_frozen"] = True
+
+    def __copy__(self) -> "SingleFilter":
+        duplicate = object.__new__(type(self))
+        duplicate.__dict__.update(self.__dict__)
+        duplicate.__dict__.pop("_frozen", None)
+        duplicate.filter_feature = copy(self.filter_feature)
+        return duplicate
+
+    def __deepcopy__(self, memo: dict[int, Any]) -> "SingleFilter":
+        duplicate = object.__new__(type(self))
+        memo[id(self)] = duplicate
+        for key, value in self.__dict__.items():
+            if key != "_frozen":
+                duplicate.__dict__[key] = deepcopy(value, memo)
+        return duplicate
 
     @property
     def name(self) -> str:

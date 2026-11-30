@@ -10,10 +10,10 @@ feature set, which is an EMPTY SET when nothing matched for it.
 - A feature group is planned as one feature set per compute framework, option set, data type and
   dependency level, so "matched for me" is per feature set, not per feature group. One group split into
   two feature sets can have one of them matched and the other one handed an empty set.
-- ``GlobalFilter.collection`` accumulates across every run that shares the object, so a later run whose
-  groups match nothing still sees a non-empty collection and gets empty sets instead of ``None``.
+- Each plan copies the caller's ``GlobalFilter`` and records its matches on the copy, so a reused filter
+  starts every later run with an empty collection and a run whose groups match nothing gets ``None``.
 
-These are characterization tests: they pin behaviour that exists today.
+These are characterization tests: they pin the intended behaviour.
 """
 
 from __future__ import annotations
@@ -172,7 +172,7 @@ def _run_split() -> dict[str, int]:
     collector = PluginCollector.enabled_feature_groups({split})
     global_filter = _filter_on(FSS_SPLIT_FILTERED)
 
-    results = mloda.run_all(
+    session = mloda.prepare(
         [
             Feature(FSS_SPLIT_TENANT_X, Options(group={FSS_TENANT_KEY: "x"})),
             Feature(FSS_SPLIT_TENANT_Y, Options(group={FSS_TENANT_KEY: "y"})),
@@ -181,20 +181,23 @@ def _run_split() -> dict[str, int]:
         plugin_collector=collector,
         global_filter=global_filter,
     )
+    results = session.run()
     observed = _sentinels(results, (FSS_SPLIT_TENANT_X, FSS_SPLIT_TENANT_Y))
-    observed["collection_entries"] = len(global_filter.collection)
+    plan_filter = session.global_filter
+    assert plan_filter is not None
+    observed["collection_entries"] = len(plan_filter.collection)
     # Counted, never bound: a collection key holds the feature group class and would pin it.
-    observed["collection_groups"] = len({group for group, _ in global_filter.collection})
+    observed["collection_groups"] = len({group for group, _ in plan_filter.collection})
 
-    del split, collector, global_filter, results
+    del split, collector, global_filter, plan_filter, session, results
     return observed
 
 
-def _run_two_runs(share_global_filter: bool) -> dict[str, int]:
+def _run_two_runs() -> dict[str, int]:
     """Two separate runs, the second one served by a group that matches no filter.
 
-    With share_global_filter the second run reuses the first run's GlobalFilter, whose collection still
-    holds the first run's match.
+    The second run reuses the caller's GlobalFilter; each plan copies it, so the first run's match stays
+    out of the second plan.
     """
     matching, unrelated = _make_fgs()
 
@@ -207,19 +210,18 @@ def _run_two_runs(share_global_filter: bool) -> dict[str, int]:
         global_filter=first_filter,
     )
 
-    second_filter = first_filter if share_global_filter else _filter_on(FSS_FILTERED)
     second_collector = PluginCollector.enabled_feature_groups({unrelated})
     second = mloda.run_all(
         [FSS_UNRELATED],
         compute_frameworks=[PythonDictFramework],
         plugin_collector=second_collector,
-        global_filter=second_filter,
+        global_filter=first_filter,
     )
 
     observed = _sentinels(first, (FSS_MATCHING,))
     observed.update(_sentinels(second, (FSS_UNRELATED,)))
 
-    del matching, unrelated, first_filter, second_filter, first_collector, second_collector, first, second
+    del matching, unrelated, first_filter, first_collector, second_collector, first, second
     return observed
 
 
@@ -267,20 +269,10 @@ def test_the_matched_feature_set_of_one_group_gets_its_filter() -> None:
     assert observed[FSS_SPLIT_TENANT_X] == 1, f"the matched feature set must receive its one filter: {observed!r}"
 
 
-def test_a_reused_global_filter_keeps_handing_out_empty_sets_in_a_later_run() -> None:
-    """The collection persists across runs, so a later run matching nothing still gets set(), not None."""
-    observed = _run_two_runs(share_global_filter=True)
-    assert observed[FSS_MATCHING] == 1, f"the first run's group must receive its one filter: {observed!r}"
-    assert observed[FSS_UNRELATED] == 0, (
-        f"a reused GlobalFilter keeps its collection non-empty, so the second run gets an empty set: {observed!r}"
-    )
-
-
-def test_a_fresh_global_filter_in_the_later_run_leaves_filters_none() -> None:
-    """Control for the reuse test: the same second run with its own GlobalFilter gets None."""
-    observed = _run_two_runs(share_global_filter=False)
-    # Without this the control would keep passing once the first run stopped matching, controlling nothing.
+def test_a_reused_global_filter_gives_a_later_run_fresh_match_state() -> None:
+    """Each plan copies the filter, so a later run matching nothing gets None, not the earlier run's set()."""
+    observed = _run_two_runs()
     assert observed[FSS_MATCHING] == 1, f"the first run's group must receive its one filter: {observed!r}"
     assert observed[FSS_UNRELATED] == NO_FILTER_SET, (
-        f"a fresh GlobalFilter has an empty collection, so the second run must get None: {observed!r}"
+        f"a reused GlobalFilter must not carry the first run's matches into the second run: {observed!r}"
     )

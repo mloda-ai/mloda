@@ -678,14 +678,16 @@ def _run_filter_twin(
     else:
         global_filter.add_filter(plain(value if layout == "value_only" else key), "equal", {"value": default})
     frameworks = [PythonDictFramework, PyArrowTable] if pinned else [PythonDictFramework]
-    results = mloda.run_all(
+    session = mloda.prepare(
         requests[layout],
         compute_frameworks=frameworks,
         global_filter=global_filter,
         plugin_collector=PluginCollector.enabled_feature_groups({fg}),
     )
+    results = session.run()
     names = sorted({str(f.name) for f in requests[layout]})
-    return list(results), names, global_filter
+    assert session.global_filter is not None
+    return list(results), names, session.global_filter
 
 
 def _run_user_pinned_twin(

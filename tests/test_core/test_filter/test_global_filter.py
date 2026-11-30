@@ -1,8 +1,14 @@
 from datetime import UTC, datetime, timedelta, timezone
 from typing import Any
 
+import copy
+from uuid import uuid4
+
 import pytest
 
+from mloda.core.abstract_plugins.components.feature_name import FeatureName
+from mloda.core.abstract_plugins.components.plan_freeze import FrozenPlanError
+from mloda.provider import DataCreatorFeatureGroup
 from mloda.user import Feature
 from mloda.user import GlobalFilter
 from mloda.user import SingleFilter
@@ -420,3 +426,82 @@ class TestGlobalFilterNonStringParameterKey:
 
         with pytest.raises(ValueError):
             self.global_filter.add_filter(Feature("col"), FilterType.EQUAL, parameter)
+
+
+class _TaggedFilter(GlobalFilter):
+    """A GlobalFilter subclass carrying an instance attribute of its own."""
+
+    def __init__(self, tag: str) -> None:
+        super().__init__()
+        self.tag = tag
+
+
+def test_copy_for_plan_keeps_the_subclass_and_its_instance_attributes() -> None:
+    source = _TaggedFilter("kept")
+    source.add_filter("age", FilterType.EQUAL, {"value": 1})
+
+    plan_copy = source.copy_for_plan()
+
+    assert plan_copy is not source
+    assert type(plan_copy) is _TaggedFilter
+    assert plan_copy.tag == "kept"
+
+
+def test_copy_for_plan_returns_empty_match_state_even_when_the_source_carries_some() -> None:
+    """Match state from direct Engine use must never reach the plan."""
+    source = GlobalFilter()
+    source.add_filter("age", FilterType.EQUAL, {"value": 1})
+    single = next(iter(source.filters))
+    source.collection[(DataCreatorFeatureGroup, FeatureName("host"))] = {single}
+    source.probes[(DataCreatorFeatureGroup, FeatureName("host"), uuid4())] = {single}
+    source.matched_filter_uuids.add(single.uuid)
+
+    plan_copy = source.copy_for_plan()
+
+    assert not plan_copy.collection
+    assert not plan_copy.probes
+    assert not plan_copy.dropped_filters
+    assert not plan_copy.matched_filter_uuids
+    assert source.collection and source.probes and source.matched_filter_uuids
+
+
+def test_copy_for_plan_keeps_declared_uuids_and_gives_each_filter_its_own_feature() -> None:
+    source = GlobalFilter()
+    source.add_filter("age", FilterType.EQUAL, {"value": 1})
+    source.add_filter("size", FilterType.EQUAL, {"value": 2})
+
+    plan_copy = source.copy_for_plan()
+
+    assert {single.uuid for single in plan_copy.filters} == {single.uuid for single in source.filters}
+    by_uuid = {single.uuid: single for single in source.filters}
+    for single in plan_copy.filters:
+        original = by_uuid[single.uuid]
+        assert single is not original
+        assert single.filter_feature is not original.filter_feature
+        assert single.filter_feature == original.filter_feature
+
+
+def test_a_frozen_global_filter_freezes_idempotently_and_copies_back_writable() -> None:
+    source = GlobalFilter()
+    source.add_filter("age", FilterType.EQUAL, {"value": 1})
+    frozen = source.copy_for_plan()
+    frozen.freeze()
+    frozen.freeze()
+
+    writable = copy.copy(frozen)
+    writable.add_filter("size", FilterType.EQUAL, {"value": 2})
+    assert len(writable.filters) == 2
+    assert len(frozen.filters) == 1
+
+    deep = copy.deepcopy(frozen)
+    deep.add_filter("weight", FilterType.EQUAL, {"value": 3})
+    setattr(deep, "note", "writable")
+    assert len(deep.filters) == 2
+    assert len(frozen.filters) == 1
+    with pytest.raises(FrozenPlanError):
+        setattr(frozen, "note", "x")
+
+    frozen_single = next(iter(frozen.filters))
+    for duplicate in (copy.copy(frozen_single), copy.deepcopy(frozen_single)):
+        duplicate.filter_feature.options.add_to_group("k", "v")
+        duplicate.filter_feature = Feature("other")

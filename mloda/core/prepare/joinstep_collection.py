@@ -1,6 +1,8 @@
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
+from typing import Any
 from uuid import UUID
+from mloda.core.abstract_plugins.components.plan_freeze import ReadOnlyDict, attribute_write_error
 from mloda.core.abstract_plugins.compute_framework import ComputeFramework
 from mloda.core.core.step.join_step import JoinStep
 
@@ -10,6 +12,24 @@ class JoinStepCollection:
         self.collection: dict[JoinStep, set[UUID]] = defaultdict(set)
         self._open: defaultdict[type[ComputeFramework], set[UUID]] = defaultdict(set)
         self._tokens_by_link: defaultdict[UUID, set[UUID]] = defaultdict(set)
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        if self.__dict__.get("_frozen"):
+            raise attribute_write_error("JoinStepCollection", name)
+        object.__setattr__(self, name, value)
+
+    def freeze(self) -> None:
+        """Make the planning dicts read-only and block attribute writes."""
+        if self.__dict__.get("_frozen"):
+            return
+        self.collection = ReadOnlyDict({key: frozenset(tokens) for key, tokens in self.collection.items()}, "joins")
+        self.__dict__["_open"] = ReadOnlyDict(
+            {key: frozenset(tokens) for key, tokens in self._open.items()}, "open joins"
+        )
+        self.__dict__["_tokens_by_link"] = ReadOnlyDict(
+            {key: frozenset(tokens) for key, tokens in self._tokens_by_link.items()}, "join tokens"
+        )
+        self.__dict__["_frozen"] = True
 
     def similar_dependent_joins_uuids(
         self, destination_framework: type[ComputeFramework], source_framework: type[ComputeFramework]

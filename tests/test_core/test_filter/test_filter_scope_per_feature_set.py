@@ -158,22 +158,24 @@ def _run(
     collector = PluginCollector.enabled_feature_groups({fg})
 
     with caplog.at_level(logging.WARNING, logger=EP_LOGGER_NAME):
-        results = mloda.run_all(
+        session = mloda.prepare(
             features,
             compute_frameworks=[PythonDictFramework],
             plugin_collector=collector,
             global_filter=global_filter,
         )
+        results = session.run()
 
+    assert session.global_filter is not None
     snapshot = _RunSnapshot(
         sentinels=_sentinels(results, columns),
         warnings=_fsp_warnings(caplog),
-        probe_entries=_probe_entries(global_filter),
+        probe_entries=_probe_entries(session.global_filter),
         set_shapes=_set_shapes(captured),
     )
     # Records carry args that can hold the throwaway class.
     caplog.clear()
-    del fg, collector, results, captured
+    del fg, collector, results, captured, session
     return snapshot
 
 
@@ -217,43 +219,52 @@ def test_two_features_of_one_name_with_differing_context_are_rejected(
         _run(same_name, (FSP_SAME,), _filter_on_fsp(), caplog, declare_mode_key=declare_mode_key)
 
 
-def _cross_run_warnings(caplog: pytest.LogCaptureFixture) -> tuple[tuple[str, ...], tuple[str, ...]]:
-    """Two runs of one name over a shared GlobalFilter: run 1 accepts, run 2 declines."""
+def _cross_run_warnings(caplog: pytest.LogCaptureFixture) -> tuple[tuple[str, ...], tuple[str, ...], int, int]:
+    """Two runs of one name over a reused GlobalFilter: run 1 accepts, run 2 declines.
+
+    Returns both runs' divergence warnings and the match counts of each plan's own filter copy.
+    """
     caplog.clear()
     fg = _make_fg()
     collector = PluginCollector.enabled_feature_groups({fg})
     global_filter = _filter_on_fsp()
 
     with caplog.at_level(logging.WARNING, logger=EP_LOGGER_NAME):
-        mloda.run_all(
+        first_session = mloda.prepare(
             [Feature(FSP_SAME, _options("b"))],
             compute_frameworks=[PythonDictFramework],
             plugin_collector=collector,
             global_filter=global_filter,
         )
+        first_session.run()
         first = _fsp_warnings(caplog)
         caplog.clear()
-        mloda.run_all(
+        second_session = mloda.prepare(
             [Feature(FSP_SAME, _options("a"))],
             compute_frameworks=[PythonDictFramework],
             plugin_collector=collector,
             global_filter=global_filter,
         )
+        second_session.run()
         second = _fsp_warnings(caplog)
 
+    assert first_session.global_filter is not None
+    assert second_session.global_filter is not None
+    first_matches = len(first_session.global_filter.matched_filter_uuids)
+    second_matches = len(second_session.global_filter.matched_filter_uuids)
     caplog.clear()
-    del fg, collector, global_filter
-    return first, second
+    del fg, collector, global_filter, first_session, second_session
+    return first, second, first_matches, second_matches
 
 
-def test_a_stale_probe_of_an_earlier_run_does_not_mask_a_later_decline(caplog: pytest.LogCaptureFixture) -> None:
-    """The second run warns about the stale filter its earlier collection entry still attaches."""
-    first, second = _cross_run_warnings(caplog)
+def test_a_reused_filter_gives_a_later_decline_its_own_fresh_match_state(caplog: pytest.LogCaptureFixture) -> None:
+    """Each plan copies the filter: the later decline attaches no stale filter, so no divergence is reported."""
+    first, second, first_matches, second_matches = _cross_run_warnings(caplog)
 
     assert first == (), f"the accepting run must not warn: {first}"
-    assert len(second) == 1, f"the declining run must report the stale filter it is handed: {second}"
-    assert FSP_SAME in second[0], f"the warning must name the declining feature: {second[0]}"
-    assert FSP_FILTER in second[0], f"the warning must name the filter feature: {second[0]}"
+    assert first_matches == 1, f"the accepting plan must record its match: {first_matches}"
+    assert second_matches == 0, f"the declining plan must not inherit the earlier match: {second_matches}"
+    assert second == (), f"nothing stale is attached to the declining run, so it must not warn: {second}"
 
 
 def test_a_filterless_run_records_no_probes(caplog: pytest.LogCaptureFixture) -> None:
@@ -277,24 +288,26 @@ def _repeated_report_levels(caplog: pytest.LogCaptureFixture) -> tuple[tuple[int
     global_filter = _filter_on_fsp()
 
     with caplog.at_level(logging.DEBUG, logger=EP_LOGGER_NAME):
-        mloda.run_all(
+        session = mloda.prepare(
             _mode_pair(False),
             compute_frameworks=[PythonDictFramework],
             plugin_collector=collector,
             global_filter=global_filter,
         )
+        session.run()
+        assert session.global_filter is not None
 
         diverging = [features for features in captured if any(str(feature.name) == FSP_DECLINE for feature in features)]
         assert len(diverging) == 1, f"the run must plan exactly one set holding the declining feature: {diverging!r}"
 
-        plan = ExecutionPlan(global_filter=global_filter)
+        plan = ExecutionPlan(global_filter=session.global_filter)
         caplog.clear()
         plan.add_single_filters_to_feature_set(fg, FeatureSet(diverging[0]))
         plan.add_single_filters_to_feature_set(fg, FeatureSet(diverging[0]))
         records = _fsp_records(caplog)
 
     caplog.clear()
-    del fg, collector, global_filter, captured, diverging, plan
+    del fg, collector, global_filter, session, captured, diverging, plan
     return records
 
 
@@ -409,3 +422,52 @@ def test_a_scoped_filter_filters_only_the_scope_named_groups_output() -> None:
         f"the group inside the scope must have its rows filtered: {columns}"
     )
     assert columns[FSP_OTHER_TARGET] == FSP_ALL_ROWS, f"the group outside the scope must keep every row: {columns}"
+
+
+# A filter feature pinned to a framework, attached to two FeatureSets: the shared SingleFilter is frozen twice.
+FSP_PIN_FILTER = "fsp_pin_filter_feat"
+FSP_PIN_X = "fsp_pin_x_feat"
+FSP_PIN_Y = "fsp_pin_y_feat"
+FSP_PIN_KEY = "fsp_pin_split"
+
+
+def _make_pin_fg() -> type[FeatureGroup]:
+    """A throwaway root group that accepts the filter feature for every probing feature."""
+
+    class FspPinFG(DataCreatorFeatureGroup):
+        @classmethod
+        def feature_names_supported(cls) -> set[str]:
+            return {FSP_PIN_X, FSP_PIN_Y, FSP_PIN_FILTER}
+
+        @classmethod
+        def final_filters(cls) -> bool:
+            return False
+
+        @classmethod
+        def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+            return _sentinel(features)
+
+    return FspPinFG
+
+
+def test_a_pinned_filter_feature_attached_to_two_feature_sets_still_prepares() -> None:
+    fg = _make_pin_fg()
+    collector = PluginCollector.enabled_feature_groups({fg})
+    global_filter = GlobalFilter()
+    global_filter.add_filter(
+        Feature(name=FSP_PIN_FILTER, compute_framework="PythonDictFramework"), FilterType.EQUAL, {"value": 1}
+    )
+
+    session = mloda.prepare(
+        [
+            Feature(FSP_PIN_X, Options(group={FSP_PIN_KEY: "x"})),
+            Feature(FSP_PIN_Y, Options(group={FSP_PIN_KEY: "y"})),
+        ],
+        compute_frameworks=[PythonDictFramework],
+        plugin_collector=collector,
+        global_filter=global_filter,
+    )
+    results = session.run()
+
+    assert _sentinels(list(results), (FSP_PIN_X, FSP_PIN_Y)) == {FSP_PIN_X: 1, FSP_PIN_Y: 1}
+    del fg, collector, global_filter, session, results

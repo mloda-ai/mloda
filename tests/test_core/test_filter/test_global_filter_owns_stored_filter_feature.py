@@ -53,8 +53,9 @@ def _prepared() -> tuple[set[Feature], GlobalFilter]:
 
     engine = session.engine
     assert engine is not None, "prepare must build an engine"
-    assert engine.global_filter is global_filter, "the session must plan against the caller's GlobalFilter"
-    return engine.feature_group_collection[GfoOwnedRoot], global_filter
+    assert session.global_filter is not None
+    assert engine.global_filter is session.global_filter, "the session must plan against its own GlobalFilter"
+    return engine.feature_group_collection[GfoOwnedRoot], session.global_filter
 
 
 def _stored_filter(global_filter: GlobalFilter) -> SingleFilter:

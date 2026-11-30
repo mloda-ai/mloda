@@ -27,7 +27,6 @@ from mloda.user import (
     mloda,
 )
 from mloda_plugins.compute_framework.base_implementations.python_dict.python_dict_framework import PythonDictFramework
-from tests.test_core.test_tooling import MlodaTestRunner
 
 # The sphr_ prefix (rename vector) and sphn_ prefix (nested option vector) keep these names unique repo-wide.
 SPHR_VALUE = "sphr_value"
@@ -85,18 +84,20 @@ def test_a_renaming_run_keeps_every_probed_filter_findable() -> None:
     global_filter = GlobalFilter()
     global_filter.add_filter(SPHR_EVENT_TIME, FilterType.MIN, {"value": 15})
 
-    MlodaTestRunner.run_api(
+    session = mloda.prepare(
         Features([Feature(SPHR_VALUE)]),
         compute_frameworks=[PythonDictFramework],
-        parallelization_modes={ParallelizationMode.SYNC},
         global_filter=global_filter,
         plugin_collector=_SPHR_ENABLED,
     )
+    session.run(parallelization_modes={ParallelizationMode.SYNC})
+    plan_filter = session.global_filter
+    assert plan_filter is not None
 
-    probed = {single.name for stored in global_filter.probes.values() for single in stored}
+    probed = {single.name for stored in plan_filter.probes.values() for single in stored}
     assert probed == {SPHR_EVENT_TIME_UTC}, f"the rename must reach the recorded filter: {probed!r}"
-    assert _stranded(global_filter.probes.values()) == [], "a probed filter must be findable in its own set"
-    assert _stranded(global_filter.collection.values()) == [], "a collected filter must be findable in its own set"
+    assert _stranded(plan_filter.probes.values()) == [], "a probed filter must be findable in its own set"
+    assert _stranded(plan_filter.collection.values()) == [], "a collected filter must be findable in its own set"
 
 
 class SphnRoot(DataCreatorFeatureGroup):
@@ -143,7 +144,7 @@ def _plan_two_hosts_sharing(key: str, shared: Feature, copy_features: bool = Tru
     global_filter = GlobalFilter()
     global_filter.add_filter(SPHN_FILTER, FilterType.MIN, {"value": 1})
 
-    mloda.prepare(
+    session = mloda.prepare(
         [
             Feature(SPHN_HOST_ONE, Options(group={key: shared, SPHN_VARIANT: 1})),
             Feature(SPHN_HOST_TWO, Options(group={key: shared, SPHN_VARIANT: 2})),
@@ -153,7 +154,8 @@ def _plan_two_hosts_sharing(key: str, shared: Feature, copy_features: bool = Tru
         global_filter=global_filter,
         copy_features=copy_features,
     )
-    return global_filter
+    assert session.global_filter is not None
+    return session.global_filter
 
 
 def _not_carrying(global_filter: GlobalFilter, key: str) -> list[str]:

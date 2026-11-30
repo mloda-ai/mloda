@@ -19,6 +19,10 @@ from pathlib import Path
 from typing import Any, Generic, TypeVar
 
 from mloda.core.abstract_plugins.components.framework_transformer.base_transformer import BaseTransformer
+from mloda.core.abstract_plugins.components.default_options_key import DefaultOptionKeys
+from mloda.core.abstract_plugins.components.feature_chainer.feature_chain_parser import FeatureChainParser
+from mloda.core.abstract_plugins.components.feature_chainer.feature_chain_parser_mixin import FeatureChainParserMixin
+from mloda.core.abstract_plugins.components.property_spec import PropertySpec
 from mloda.core.abstract_plugins.components.utils import get_all_subclasses, is_nominal_subclass
 from mloda.core.abstract_plugins.compute_framework import ComputeFramework
 from mloda.core.abstract_plugins.feature_group import FeatureGroup
@@ -204,6 +208,29 @@ def _ships(cls: type[Any]) -> bool:
     return cls.__module__.split(".")[0] in SHIPPED_ROOTS
 
 
+_MIXIN_MATCHER = inspect.unwrap(FeatureChainParserMixin.match_feature_group_criteria.__func__)  # type: ignore[attr-defined]
+
+
+def _claims_any_configuration_name(cls: type[Any]) -> bool:
+    """A chain group on the mixin's matcher whose configuration path needs no option besides in_features."""
+    if not (is_nominal_subclass(cls, FeatureGroup) and is_nominal_subclass(cls, FeatureChainParserMixin)):
+        return False
+    if cls.NAME_ONLY_MATCH:
+        return False
+    matcher = cls.match_feature_group_criteria
+    resolved = inspect.unwrap(getattr(matcher, "__func__", matcher))
+    if resolved is not _MIXIN_MATCHER:
+        return False
+    mapping = getattr(cls, "PROPERTY_MAPPING", None)
+    if not isinstance(mapping, Mapping):
+        return False
+    return all(
+        spec.required_when is None and FeatureChainParser._can_skip_required_check(spec)
+        for key, spec in mapping.items()
+        if key != DefaultOptionKeys.in_features and isinstance(spec, PropertySpec)
+    )
+
+
 def _is_shipped(cls: type[Any]) -> bool:
     return _ships(cls) and not inspect.isabstract(cls)
 
@@ -213,8 +240,8 @@ def _suffix_rival(shipped_suffixes: dict[str, type[Any]], suffixes: Iterable[str
     return min(hits, key=lambda c: c.__name__, default=None)
 
 
-def unnarrowed_source_claimers(modules: Iterable[types.ModuleType]) -> list[str]:
-    """Module-level test source groups that still claim what a shipped reader claims."""
+def unnarrowed_claimers(modules: Iterable[types.ModuleType]) -> list[str]:
+    """Module-level test groups that still claim what a shipped group claims, or any configuration-path name."""
     for info in pkgutil.walk_packages(input_data.__path__, f"{input_data.__name__}."):
         importlib.import_module(info.name)
     shipped = sorted((c for c in get_all_subclasses(SourceFeatureGroup) if _is_shipped(c)), key=lambda c: c.__name__)
@@ -225,7 +252,12 @@ def unnarrowed_source_claimers(modules: Iterable[types.ModuleType]) -> list[str]
         for name, cls in vars(module).items():
             if not (isinstance(cls, type) and cls.__module__ == module.__name__):
                 continue
-            if not is_nominal_subclass(cls, SourceFeatureGroup) or inspect.isabstract(cls):
+            if inspect.isabstract(cls):
+                continue
+            if _claims_any_configuration_name(cls):
+                flagged.append(f"{module.__name__}.{name} claims any configuration-path name")
+                continue
+            if not is_nominal_subclass(cls, SourceFeatureGroup):
                 continue
             custom = [k for k in cls.__mro__ if not _ships(k)]
             if any("match_feature_group_criteria" in vars(k) for k in custom):

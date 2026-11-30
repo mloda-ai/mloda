@@ -31,7 +31,7 @@ from mloda_plugins.feature_group.input_data.file_formats.csv_fg import CsvFG
 from mloda.core.abstract_plugins.components.utils import get_all_subclasses
 from mloda.core.abstract_plugins.feature_group import FeatureGroup
 from mloda.core.abstract_plugins.implementation import Implementation, _registry, loaded_implementations
-from mloda.provider import SubtypeDeclaration
+from mloda.provider import DefaultOptionKeys, FeatureChainParserMixin, PropertySpec, SubtypeDeclaration
 from mloda_plugins.compute_framework.base_implementations.pyarrow.table import PyArrowTable
 from mloda_plugins.compute_framework.base_implementations.python_dict.python_dict_framework import PythonDictFramework
 from mloda_plugins.feature_group.experimental.dynamic_feature_group_factory.dynamic_feature_group_factory import (
@@ -54,7 +54,7 @@ from tests.registry_isolation import (
     reclaim_leaked_feature_groups,
     reclaim_leaked_subclasses,
     reclaim_leaked_transformers,
-    unnarrowed_source_claimers,
+    unnarrowed_claimers,
 )
 
 
@@ -1315,6 +1315,129 @@ def _api_own_find_sources(m: str) -> dict[str, type[Any]]:
     return {"SourcesApi": SourcesApi}
 
 
+def _chain_in_features_only(m: str) -> dict[str, type[Any]]:
+    class ChainInFeaturesOnly(FeatureChainParserMixin, FeatureGroup):
+        __module__ = m
+        PROPERTY_MAPPING = {
+            DefaultOptionKeys.in_features: PropertySpec("src", context=True),
+            "extra": PropertySpec("x", default="d"),
+        }
+
+    return {"ChainInFeaturesOnly": ChainInFeaturesOnly}
+
+
+def _chain_name_only_match(m: str) -> dict[str, type[Any]]:
+    class ChainNameOnly(FeatureChainParserMixin, FeatureGroup):
+        __module__ = m
+        NAME_ONLY_MATCH = True
+        PROPERTY_MAPPING = {
+            DefaultOptionKeys.in_features: PropertySpec("src", context=True),
+            "extra": PropertySpec("x", default="d"),
+        }
+
+    return {"ChainNameOnly": ChainNameOnly}
+
+
+def _chain_other_required_key(m: str) -> dict[str, type[Any]]:
+    class ChainOtherRequired(FeatureChainParserMixin, FeatureGroup):
+        __module__ = m
+        PROPERTY_MAPPING = {
+            DefaultOptionKeys.in_features: PropertySpec("src", context=True),
+            "extra": PropertySpec("x", default="d"),
+            "operation": PropertySpec("op"),
+        }
+
+    return {"ChainOtherRequired": ChainOtherRequired}
+
+
+def _chain_required_when_key(m: str) -> dict[str, type[Any]]:
+    class ChainRequiredWhen(FeatureChainParserMixin, FeatureGroup):
+        __module__ = m
+        PROPERTY_MAPPING = {
+            DefaultOptionKeys.in_features: PropertySpec("src", context=True),
+            "extra": PropertySpec("x", default="d"),
+            "cond": PropertySpec("c", default="d", required_when=lambda o: True),
+        }
+
+    return {"ChainRequiredWhen": ChainRequiredWhen}
+
+
+def _chain_guarded_inherited_matcher(m: str) -> dict[str, type[Any]]:
+    class ChainGuardedInherited(FeatureChainParserMixin, FeatureGroup):
+        __module__ = m
+        PROPERTY_MAPPING = {
+            DefaultOptionKeys.in_features: PropertySpec("src", context=True, required_when=lambda o: True),
+            "extra": PropertySpec("x", default="d"),
+        }
+
+    return {"ChainGuardedInherited": ChainGuardedInherited}
+
+
+def _chain_guarded_own_matcher(m: str) -> dict[str, type[Any]]:
+    class ChainGuardedOwn(FeatureChainParserMixin, FeatureGroup):
+        __module__ = m
+        PROPERTY_MAPPING = {
+            DefaultOptionKeys.in_features: PropertySpec("src", context=True, required_when=lambda o: True),
+            "extra": PropertySpec("x", default="d"),
+        }
+
+        @classmethod
+        def match_feature_group_criteria(cls, feature_name: Any, options: Any, *args: Any, **kwargs: Any) -> Any:
+            if not str(getattr(feature_name, "name", feature_name)).startswith("chain_guarded_own_probe_"):
+                return False
+            return super().match_feature_group_criteria(feature_name, options, *args, **kwargs)
+
+    return {"ChainGuardedOwn": ChainGuardedOwn}
+
+
+def _chain_child_of_own_matcher(m: str) -> dict[str, type[Any]]:
+    class ChainOwnParent(FeatureChainParserMixin, FeatureGroup):
+        __module__ = m
+        PROPERTY_MAPPING = {
+            DefaultOptionKeys.in_features: PropertySpec("src", context=True),
+            "extra": PropertySpec("x", default="d"),
+        }
+
+        @classmethod
+        def match_feature_group_criteria(cls, feature_name: Any, options: Any, *args: Any, **kwargs: Any) -> Any:
+            if not str(getattr(feature_name, "name", feature_name)).startswith("chain_own_parent_probe_"):
+                return False
+            return super().match_feature_group_criteria(feature_name, options, *args, **kwargs)
+
+    class ChainOwnChild(ChainOwnParent):
+        __module__ = m
+
+    return {"ChainOwnParent": ChainOwnParent, "ChainOwnChild": ChainOwnChild}
+
+
+def _chain_allow_universal(m: str) -> dict[str, type[Any]]:
+    class ChainAllowUniversal(FeatureChainParserMixin, FeatureGroup):
+        __module__ = m
+        ALLOW_UNIVERSAL_MATCHER = True
+        PROPERTY_MAPPING = {
+            DefaultOptionKeys.in_features: PropertySpec("src", context=True, default="s"),
+            "extra": PropertySpec("x", default="d"),
+        }
+
+    return {"ChainAllowUniversal": ChainAllowUniversal}
+
+
+def _chain_no_property_mapping(m: str) -> dict[str, type[Any]]:
+    class ChainNoMapping(FeatureChainParserMixin, FeatureGroup):
+        __module__ = m
+        PROPERTY_MAPPING = None
+
+    return {"ChainNoMapping": ChainNoMapping}
+
+
+def _chain_feature_group_matcher_first(m: str) -> dict[str, type[Any]]:
+    class ChainFeatureGroupFirst(FeatureGroup, FeatureChainParserMixin):
+        __module__ = m
+        PROPERTY_MAPPING = {DefaultOptionKeys.in_features: PropertySpec("src", context=True)}
+
+    return {"ChainFeatureGroupFirst": ChainFeatureGroupFirst}
+
+
 _CLAIMER_CASES: list[Any] = [
     pytest.param(_sqlite_bare, ["BareSqlite"], id="sqlite-bare-produce-rows"),
     pytest.param(_sqlite_own_key, [], id="sqlite-own-credential-key"),
@@ -1331,10 +1454,20 @@ _CLAIMER_CASES: list[Any] = [
     pytest.param(_abstract_group, [], id="abstract-subclass"),
     pytest.param(_api_bare, ["BareApi"], id="api-bare"),
     pytest.param(_api_own_find_sources, [], id="api-own-find-sources"),
+    pytest.param(_chain_in_features_only, ["ChainInFeaturesOnly"], id="chain-in-features-only"),
+    pytest.param(_chain_name_only_match, [], id="chain-name-only-match"),
+    pytest.param(_chain_other_required_key, [], id="chain-other-required-key"),
+    pytest.param(_chain_required_when_key, [], id="chain-required-when-key"),
+    pytest.param(_chain_guarded_inherited_matcher, ["ChainGuardedInherited"], id="chain-guarded-inherited-matcher"),
+    pytest.param(_chain_guarded_own_matcher, [], id="chain-guarded-own-matcher"),
+    pytest.param(_chain_child_of_own_matcher, [], id="chain-child-of-own-matcher"),
+    pytest.param(_chain_allow_universal, ["ChainAllowUniversal"], id="chain-allow-universal"),
+    pytest.param(_chain_no_property_mapping, [], id="chain-no-property-mapping"),
+    pytest.param(_chain_feature_group_matcher_first, [], id="chain-feature-group-matcher-first"),
 ]
 
 
-class TestUnnarrowedSourceClaimers:
+class TestUnnarrowedClaimers:
     @pytest.mark.parametrize(("build", "expected"), _CLAIMER_CASES)
     def test_flags_only_unnarrowed_claimers(
         self, build: Callable[[str], dict[str, type[Any]]], expected: list[str], monkeypatch: pytest.MonkeyPatch
@@ -1343,12 +1476,12 @@ class TestUnnarrowedSourceClaimers:
         for attr, cls in build(__name__).items():
             setattr(module, attr, cls)
 
-        flagged = {entry.split()[0] for entry in unnarrowed_source_claimers([module])}
+        flagged = {entry.split()[0] for entry in unnarrowed_claimers([module])}
 
         assert flagged == {f"{__name__}.{n}" for n in expected}
 
         checks = spy_on_plugin_subclasschecks(monkeypatch)
-        unnarrowed_source_claimers([module])
+        unnarrowed_claimers([module])
         assert checks == []
 
     def test_flags_a_claimer_in_a_bare_stem_module(self) -> None:
@@ -1357,12 +1490,12 @@ class TestUnnarrowedSourceClaimers:
         for attr, cls in _sqlite_bare(name).items():
             setattr(module, attr, cls)
 
-        assert [e.split()[0] for e in unnarrowed_source_claimers([module])] == [f"{name}.BareSqlite"]
+        assert [e.split()[0] for e in unnarrowed_claimers([module])] == [f"{name}.BareSqlite"]
 
-    def test_no_test_module_leaves_an_unnarrowed_source_claimer(self) -> None:
-        flagged = unnarrowed_source_claimers(loaded_test_modules(sys.modules))
+    def test_no_test_module_leaves_an_unnarrowed_claimer(self) -> None:
+        flagged = unnarrowed_claimers(loaded_test_modules(sys.modules))
         assert not flagged, (
-            f"unnarrowed module-level source groups: {flagged}. Narrow each (see tests/README.md) "
+            f"unnarrowed module-level groups: {flagged}. Narrow each (see tests/README.md) "
             "or define it inside the test."
         )
 

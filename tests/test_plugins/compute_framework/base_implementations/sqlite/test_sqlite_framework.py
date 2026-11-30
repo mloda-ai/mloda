@@ -149,14 +149,15 @@ class TestSqliteFrameworkBasics:
         assert not any("pragma_function_list" in s for s in statements)
         conn.close()
 
-    def test_bind_keeps_existing_regexp(self) -> None:
+    def test_first_bind_replaces_foreign_regexp(self) -> None:
         conn = sqlite3.connect(":memory:")
         conn.create_function("REGEXP", 2, lambda pattern, value: 42)
 
         fw = SqliteFramework(mode=ParallelizationMode.SYNC, children_if_root=frozenset())
         fw.set_framework_connection_object(conn)
 
-        assert conn.execute("SELECT 'x' REGEXP 'y'").fetchone() == (42,)
+        assert conn.execute("SELECT 'abc' REGEXP 'b'").fetchone() == (1,)
+        assert conn.execute("SELECT NULL REGEXP 'a'").fetchone() == (0,)
         conn.close()
 
     def test_set_column_names(self, connection: sqlite3.Connection) -> None:

@@ -25,6 +25,7 @@ from mloda_plugins.compute_framework.base_implementations.sqlite.sqlite_relation
 logger = logging.getLogger(__name__)
 
 _SQLITE_MISSING_COLUMN_PREFIX = "no such column"
+_REGEXP_MARKER = "_mloda_regexp"
 
 
 def _regexp(pattern: str, string: str | None) -> bool:
@@ -49,9 +50,10 @@ class SqliteFramework(ComputeFramework):
             if self.framework_connection_object is not framework_connection_object:
                 raise ValueError("A different connection is already set. Cannot replace an existing connection.")
             return  # same connection passed again — safe no-op
-        # Re-registering fails mid-fetch; an existing REGEXP is kept.
-        if not is_function_registered(framework_connection_object, "REGEXP"):
+        # Re-registering fails mid-fetch; the private marker tells mloda's REGEXP from a foreign one.
+        if not is_function_registered(framework_connection_object, _REGEXP_MARKER):
             framework_connection_object.create_function("REGEXP", 2, _regexp, deterministic=True)
+            framework_connection_object.create_function(_REGEXP_MARKER, 2, _regexp, deterministic=True)
         # Quoted unknown columns raise instead of reading as string literals; Connection.setconfig needs 3.12+.
         if sys.version_info >= (3, 12) and hasattr(sqlite3, "SQLITE_DBCONFIG_DQS_DML"):
             framework_connection_object.setconfig(sqlite3.SQLITE_DBCONFIG_DQS_DML, False)

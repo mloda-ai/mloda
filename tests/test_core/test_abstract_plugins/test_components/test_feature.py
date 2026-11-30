@@ -586,6 +586,19 @@ class TestFeatureFreeze:
             feature.compute_frameworks.add(ComputeFramework)
         assert hash(feature) == stored
 
+    def test_consumer_attributions_are_read_only_and_a_copy_gets_a_writable_list(self) -> None:
+        feature = Feature(name="frozen_ca")
+        feature.consumer_attributions.append(("consumer", frozenset({"x"})))
+        feature.freeze()
+        with pytest.raises((AttributeError, TypeError)):
+            feature.consumer_attributions.append(("late", frozenset()))
+        with pytest.raises(FrozenPlanError):
+            feature.consumer_attributions = []
+        dup = copy.copy(feature)
+        assert isinstance(dup.consumer_attributions, list)
+        dup.consumer_attributions.append(("late", frozenset()))
+        assert tuple(feature.consumer_attributions) == (("consumer", frozenset({"x"})),)
+
     def test_copy_is_writable_and_hash_follows_mutation(self) -> None:
         feature = self._frozen()
         for dup in (copy.copy(feature), copy.deepcopy(feature)):

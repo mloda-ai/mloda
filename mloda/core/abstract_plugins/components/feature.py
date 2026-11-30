@@ -571,7 +571,10 @@ class Feature:
 
     def freeze(self) -> None:
         """Make options read-only and store the hash; copies stay writable."""
+        if self.__dict__.get("_frozen"):
+            return
         self.options.freeze()
+        self.consumer_attributions = tuple(self.consumer_attributions)  # type: ignore[assignment]
         if self.child_options is not None:
             self.child_options.freeze()
         if self.compute_frameworks is not None:

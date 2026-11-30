@@ -9,10 +9,14 @@ See Also:
     - GitHub Issue #1235: Link equality/hash ignore discriminators
 """
 
+import copy
+import pickle  # nosec B403
+from dataclasses import FrozenInstanceError
 from typing import Any
 
 import pytest
 
+from mloda.core.abstract_plugins.components.plan_freeze import FrozenPlanError
 from mloda.provider import FeatureGroup
 from mloda.user import AsOfJoinConfig
 from mloda.user import Feature
@@ -157,6 +161,43 @@ class TestLinkDiscriminatorEqHash:
         assert hash(link_1) == hash(link_2)
         assert link_1 != link_3
         assert len({link_1, link_2, link_3}) == 2
+
+    def test_link_rejects_attribute_writes(self) -> None:
+        link = Link.inner(JoinSpec(DiscriminatorFG, "id"), JoinSpec(DiscriminatorFG, "id"))
+        with pytest.raises(FrozenInstanceError):
+            link.jointype = JoinType.LEFT
+        with pytest.raises(FrozenInstanceError):
+            link.left_discriminator = {"r": "a.csv"}
+        with pytest.raises(FrozenInstanceError):
+            link.new_attribute = 1  # type: ignore[attr-defined]
+
+    def test_discriminator_is_a_read_only_copy_detached_from_the_callers_dict(self) -> None:
+        discriminator = {"r": "a.csv"}
+        link = Link.inner(
+            JoinSpec(DiscriminatorFG, "id"), JoinSpec(DiscriminatorFG, "id"), left_discriminator=discriminator
+        )
+        before = hash(link)
+        discriminator["r"] = "b.csv"
+        assert link.left_discriminator == {"r": "a.csv"}
+        assert hash(link) == before
+        assert link.left_discriminator is not discriminator
+        with pytest.raises(FrozenPlanError):
+            link.left_discriminator["r"] = "c.csv"
+
+    @pytest.mark.parametrize("duplicate", [copy.copy, copy.deepcopy, lambda x: pickle.loads(pickle.dumps(x))])  # nosec B301
+    def test_copy_deepcopy_and_pickle_keep_equality_and_hash(self, duplicate: Any) -> None:
+        link = Link.inner(
+            JoinSpec(DiscriminatorFG, "id"),
+            JoinSpec(DiscriminatorFG, "id"),
+            left_discriminator={"file_paths": ["a.csv"]},
+            right_discriminator={"r": "b.csv"},
+        )
+        restored = duplicate(link)
+        assert restored == link
+        assert hash(restored) == hash(link)
+        assert restored.uuid == link.uuid
+        with pytest.raises(FrozenInstanceError):
+            restored.jointype = JoinType.LEFT
 
 
 # ============================================================================

@@ -24,7 +24,6 @@ from mloda.user import (
 )
 from mloda_plugins.compute_framework.base_implementations.pandas.dataframe import PandasDataFrame
 from mloda_plugins.compute_framework.base_implementations.pyarrow.table import PyArrowTable
-from tests.test_core.test_tooling import MlodaTestRunner
 from tests.helpers.shared_compute_frameworks import SecondCfw
 
 
@@ -95,31 +94,33 @@ def test_link_cfw_rewrite_keeps_stored_filters_usable() -> None:
 
     features = Features([Feature("cfwstr_a"), Feature("cfwstr_b")])
 
-    result = MlodaTestRunner.run_api(
+    session = mloda.prepare(
         features,
         compute_frameworks=[PyArrowTable, SecondCfw],
-        parallelization_modes={ParallelizationMode.SYNC},
         global_filter=global_filter,
         links=links,
         plugin_collector=_ENABLED,
     )
+    results = session.run(parallelization_modes={ParallelizationMode.SYNC})
+    plan_filter = session.global_filter
+    assert plan_filter is not None
 
     merged: dict[str, list[Any]] = {}
-    for res in result.results:
+    for res in results:
         merged.update(res.to_pydict())
 
     assert merged["cfwstr_a"] == [2, 3]
     assert merged["cfwstr_b"] == [5, 6]
 
     # Every stored SingleFilter must still be findable in its own hash-keyed set.
-    for stored_set in global_filter.collection.values():
+    for stored_set in plan_filter.collection.values():
         for single_filter in stored_set:
             assert single_filter in stored_set
 
     # Stored filter features are GlobalFilter's own, so the planner's narrowing never reaches them.
     candidate_sets: set[frozenset[type[ComputeFramework]]] = {
         frozenset(single_filter.filter_feature.compute_frameworks or ())
-        for stored_set in global_filter.collection.values()
+        for stored_set in plan_filter.collection.values()
         for single_filter in stored_set
     }
     assert candidate_sets == {frozenset({PyArrowTable, SecondCfw})}, (

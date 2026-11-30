@@ -167,16 +167,18 @@ def _run(
     collector = PluginCollector.enabled_feature_groups({_engine_probe(served, mapping)})
     global_filter = GlobalFilter()
     global_filter.add_filter(Feature(filter_target, filter_options), FilterType.EQUAL, {"value": 1})
-    results = mloda.run_all(
+    session = mloda.prepare(
         [Feature(FDG_HOST, host_options)],
         compute_frameworks=[PythonDictFramework],
         plugin_collector=collector,
         global_filter=global_filter,
     )
+    results = session.run()
 
-    collection_size = len(global_filter.collection)
+    assert session.global_filter is not None
+    collection_size = len(session.global_filter.collection)
     frames_repr = repr(list(results))
-    del collector, global_filter, results
+    del collector, global_filter, results, session
 
     return {"collection_size": collection_size, "frames_repr": frames_repr}
 

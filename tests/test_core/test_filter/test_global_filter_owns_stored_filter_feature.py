@@ -53,8 +53,9 @@ def _prepared() -> tuple[set[Feature], GlobalFilter]:
 
     engine = session.engine
     assert engine is not None, "prepare must build an engine"
-    assert engine.global_filter is global_filter, "the session must plan against the caller's GlobalFilter"
-    return engine.feature_group_collection[GfoOwnedRoot], global_filter
+    assert session.global_filter is not None
+    assert engine.global_filter is session.global_filter, "the session must plan against its own GlobalFilter"
+    return engine.feature_group_collection[GfoOwnedRoot], session.global_filter
 
 
 def _stored_filter(global_filter: GlobalFilter) -> SingleFilter:
@@ -116,3 +117,74 @@ def test_the_filter_still_attaches_to_the_host_feature() -> None:
 
     assert collected == {GFO_FILTER_ONLY}, f"the collection must name the resolved filter feature: {collected!r}"
     assert probed == {GFO_FILTER_ONLY}, f"the probes must name the resolved filter feature: {probed!r}"
+
+
+class _GfoTaggedFilter(GlobalFilter):
+    """A GlobalFilter subclass carrying an instance attribute of its own."""
+
+    def __init__(self, tag: str) -> None:
+        super().__init__()
+        self.tag = tag
+
+
+def test_copy_for_plan_keeps_the_subclass_and_its_instance_attributes() -> None:
+    source = _GfoTaggedFilter("kept")
+    source.add_filter(GFO_FILTER_ONLY, FilterType.EQUAL, {"value": 1})
+
+    copy = source.copy_for_plan()
+
+    assert copy is not source
+    assert type(copy) is _GfoTaggedFilter
+    assert copy.tag == "kept"
+
+
+def test_copy_for_plan_returns_empty_match_state_even_when_the_source_carries_some() -> None:
+    """Match state from direct Engine use must never reach the plan."""
+    session = mloda.prepare(
+        [GFO_HOST],
+        compute_frameworks=[PythonDictFramework],
+        plugin_collector=_ENABLED,
+        global_filter=_filtered(),
+    )
+    carrying = session.global_filter
+    assert carrying is not None
+    assert carrying.collection and carrying.probes and carrying.matched_filter_uuids, "the source must carry state"
+
+    # A writable stand-in for a caller's object that direct Engine use wrote into.
+    source = GlobalFilter()
+    source.add_filter(GFO_FILTER_ONLY, FilterType.EQUAL, {"value": 1})
+    for collection_key, collected in carrying.collection.items():
+        source.collection[collection_key] = set(collected)
+    for probe_key, probed in carrying.probes.items():
+        source.probes[probe_key] = set(probed)
+    source.matched_filter_uuids.update(carrying.matched_filter_uuids)
+    assert source.collection and source.probes and source.matched_filter_uuids
+
+    copy = source.copy_for_plan()
+
+    assert not copy.collection
+    assert not copy.probes
+    assert not copy.dropped_filters
+    assert not copy.matched_filter_uuids
+
+
+def test_copy_for_plan_keeps_declared_uuids_and_gives_each_filter_its_own_feature() -> None:
+    source = GlobalFilter()
+    source.add_filter(GFO_FILTER_ONLY, FilterType.EQUAL, {"value": 1})
+    source.add_filter(GFO_HOST, FilterType.EQUAL, {"value": 2})
+
+    copy = source.copy_for_plan()
+
+    assert {single.uuid for single in copy.filters} == {single.uuid for single in source.filters}
+    by_uuid = {single.uuid: single for single in source.filters}
+    for single in copy.filters:
+        original = by_uuid[single.uuid]
+        assert single is not original
+        assert single.filter_feature is not original.filter_feature
+        assert single.filter_feature == original.filter_feature
+
+
+def _filtered() -> GlobalFilter:
+    global_filter = GlobalFilter()
+    global_filter.add_filter(GFO_FILTER_ONLY, FilterType.EQUAL, {"value": 1})
+    return global_filter

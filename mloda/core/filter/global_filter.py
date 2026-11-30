@@ -16,6 +16,7 @@ from mloda.core.abstract_plugins.components.options import Options, _isolate_for
 from mloda.core.abstract_plugins.components.credential_scrub import redact_option_value
 from mloda.core.abstract_plugins.components.data_access_collection import DataAccessCollection
 from mloda.core.abstract_plugins.components.feature import Feature
+from mloda.core.abstract_plugins.components.plan_freeze import ReadOnlyDict, ReadOnlySet, attribute_write_error
 from mloda.core.abstract_plugins.components.input_data.claim_route import feature_group_scope
 from mloda.core.abstract_plugins.components.input_data.file_source_fg import _FileSourceFG
 from mloda.core.abstract_plugins.components.match_hook import probe_match_criteria
@@ -92,6 +93,49 @@ class GlobalFilter:
         self._reported_falsy_matches: set[str] = set()
         # A WARNING dedupe only. The ledger writes per declaration and never derives its write from this set.
         self._warned_drops: set[str] = set()
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        if self.__dict__.get("_frozen"):
+            raise attribute_write_error("GlobalFilter", name)
+        object.__setattr__(self, name, value)
+
+    def __copy__(self) -> "GlobalFilter":
+        duplicate = object.__new__(type(self))
+        duplicate.__dict__.update(self.__dict__)
+        duplicate.__dict__.pop("_frozen", None)
+        return duplicate
+
+    def copy_for_plan(self) -> "GlobalFilter":
+        """Copy of the declared filters with empty match state, so a plan never writes the caller's object."""
+        duplicate = copy(self)
+        duplicate.filters = {copy(single) for single in self.filters}
+        duplicate.collection = {}
+        duplicate.probes = {}
+        duplicate.dropped_filters = {}
+        duplicate.matched_filter_uuids = set()
+        duplicate._warned_divergences = set()
+        duplicate._reported_falsy_matches = set()
+        duplicate._warned_drops = set()
+        return duplicate
+
+    def freeze(self) -> None:
+        """Make the filters and the match state read-only; idempotent, a copy stays writable."""
+        if self.__dict__.get("_frozen"):
+            return
+        stored = chain(self.filters, *self.collection.values(), *self.probes.values())
+        for single in stored:
+            single.freeze()
+        self.filters = ReadOnlySet(self.filters, "filters")
+        self.collection = ReadOnlyDict(
+            {key: ReadOnlySet(value, "filters") for key, value in self.collection.items()}, "collection"
+        )
+        self.probes = ReadOnlyDict({key: ReadOnlySet(value, "filters") for key, value in self.probes.items()}, "probes")
+        self.dropped_filters = ReadOnlyDict(self.dropped_filters, "dropped_filters")
+        self.matched_filter_uuids = ReadOnlySet(self.matched_filter_uuids, "matched_filter_uuids")
+        self._warned_divergences = ReadOnlySet(self._warned_divergences, "warned_divergences")
+        self._reported_falsy_matches = ReadOnlySet(self._reported_falsy_matches, "reported_falsy_matches")
+        self._warned_drops = ReadOnlySet(self._warned_drops, "warned_drops")
+        self.__dict__["_frozen"] = True
 
     def reset_match_tracking(self) -> None:
         """Every match report is scoped to one engine setup, so a later setup names only what it consulted.

@@ -4,7 +4,7 @@ from copy import deepcopy
 from dataclasses import FrozenInstanceError, dataclass
 from datetime import timedelta
 from enum import Enum
-from uuid import uuid4
+from uuid import UUID, uuid4
 from typing import TYPE_CHECKING, Any, ClassVar, Literal
 
 from mloda.core.abstract_plugins.components.credential_scrub import _mask_secret_keys, redact_option_value
@@ -12,6 +12,7 @@ from mloda.core.abstract_plugins.components.hashable_dict import _deep_equal, _d
 from mloda.core.abstract_plugins.components.utils import is_nominal_subclass, safe_field
 from mloda.core.abstract_plugins.components.index.index import Index
 from mloda.core.abstract_plugins.components.options import Options
+from mloda.core.abstract_plugins.components.plan_freeze import ReadOnlyDict
 from mloda.core.abstract_plugins.components.validators.link_validator import LinkValidator
 
 if TYPE_CHECKING:
@@ -252,6 +253,16 @@ class Link:
     # Join types Link.star supports: the hub anchors every spoke, so only these three apply.
     _STAR_JOIN_TYPES: ClassVar[frozenset[JoinType]] = frozenset({JoinType.INNER, JoinType.LEFT, JoinType.OUTER})
 
+    jointype: JoinType
+    left_feature_group: type[Any]
+    right_feature_group: type[Any]
+    left_index: Index
+    right_index: Index
+    left_discriminator: dict[str, Any] | None
+    right_discriminator: dict[str, Any] | None
+    asof_config: AsOfJoinConfig | None
+    uuid: UUID
+
     def __init__(
         self,
         jointype: JoinType | str,
@@ -261,16 +272,28 @@ class Link:
         right_discriminator: dict[str, Any] | None = None,
         asof_config: AsOfJoinConfig | None = None,
     ) -> None:
-        self.jointype = JoinType(jointype) if isinstance(jointype, str) else jointype
-        self.left_feature_group = left.feature_group
-        self.right_feature_group = right.feature_group
-        self.left_index = left.index
-        self.right_index = right.index
-        self.left_discriminator = left_discriminator
-        self.right_discriminator = right_discriminator
-        self.asof_config = asof_config
+        fields: dict[str, Any] = {
+            "jointype": JoinType(jointype) if isinstance(jointype, str) else jointype,
+            "left_feature_group": left.feature_group,
+            "right_feature_group": right.feature_group,
+            "left_index": left.index,
+            "right_index": right.index,
+            "left_discriminator": self._read_only_copy(left_discriminator),
+            "right_discriminator": self._read_only_copy(right_discriminator),
+            "asof_config": asof_config,
+            "uuid": uuid4(),
+        }
+        for name, value in fields.items():
+            object.__setattr__(self, name, value)
 
-        self.uuid = uuid4()
+    if not TYPE_CHECKING:  # keeps mypy rejecting unknown attributes
+
+        def __setattr__(self, name: str, value: Any) -> None:
+            raise FrozenInstanceError(f"cannot assign to field '{name}'")
+
+    @staticmethod
+    def _read_only_copy(discriminator: dict[str, Any] | None) -> Any:
+        return None if discriminator is None else ReadOnlyDict(dict(discriminator), "link discriminator")
 
     def __str__(self) -> str:
         text = f"{self.jointype.value} {self.left_feature_group.get_class_name()} {self.left_index} {self.right_feature_group.get_class_name()} {self.right_index} {self.uuid}"

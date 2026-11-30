@@ -259,27 +259,29 @@ class TestGlobalFilterFromAnotherSource:
         two.write_text("gf_other_b,gf_other_k2\n10,1\n20,2\n30,3\n")
         return str(one), str(two)
 
-    def _run(self, global_filter: GlobalFilter, feature: str, files: set[str]) -> list[Any]:
-        return list(
-            mloda.run_all(
-                [Feature(feature)],
-                compute_frameworks=["PyArrowTable"],
-                data_access_collection=DataAccessCollection(files=files),
-                plugin_collector=PluginCollector.enabled_feature_groups({CsvFG}),
-                global_filter=global_filter,
-            )
+    def _run(self, global_filter: GlobalFilter, feature: str, files: set[str]) -> tuple[list[Any], GlobalFilter]:
+        """Return the results and the plan's GlobalFilter, which carries the match report."""
+        session = mloda.prepare(
+            [Feature(feature)],
+            compute_frameworks=["PyArrowTable"],
+            data_access_collection=DataAccessCollection(files=files),
+            plugin_collector=PluginCollector.enabled_feature_groups({CsvFG}),
+            global_filter=global_filter,
         )
+        results = list(session.run())
+        assert session.global_filter is not None
+        return results, session.global_filter
 
     def test_filter_on_other_file_is_dropped_and_recorded(self, tmp_path: Path) -> None:
         one, two = self._two_files(tmp_path)
         global_filter = GlobalFilter()
         global_filter.add_filter("gf_other_b", "equal", {"value": 20})
 
-        results = self._run(global_filter, "gf_other_a", {one, two})
+        results, plan_filter = self._run(global_filter, "gf_other_a", {one, two})
 
         assert results[0].to_pydict() == {"gf_other_a": [1, 2, 3]}
-        assert len(global_filter.dropped_filters) == 1
-        reason = " ".join(str(getattr(r, "reason", r)) for r in global_filter.dropped_filters.values())
+        assert len(plan_filter.dropped_filters) == 1
+        reason = " ".join(str(getattr(r, "reason", r)) for r in plan_filter.dropped_filters.values())
         assert one in reason
         assert two in reason
 
@@ -288,10 +290,10 @@ class TestGlobalFilterFromAnotherSource:
         global_filter = GlobalFilter()
         global_filter.add_filter("gf_other_k", "equal", {"value": 2})
 
-        results = self._run(global_filter, "gf_other_a", {one, two})
+        results, plan_filter = self._run(global_filter, "gf_other_a", {one, two})
 
         assert results[0].to_pydict() == {"gf_other_a": [2]}
-        assert global_filter.dropped_filters == {}
+        assert plan_filter.dropped_filters == {}
 
 
 class TestGlobalFilterOnSourceGroupColumn:
@@ -516,16 +518,19 @@ class TestGlobalFilterOnColumnInSeveralFiles:
         global_filter.add_filter("sevfilt_dbpid", "equal", {"value": 1})
 
         with caplog.at_level(logging.WARNING):
-            results = mloda.run_all(
+            session = mloda.prepare(
                 [Feature("sevfilt_dbamount")],
                 compute_frameworks=["PyArrowTable"],
                 data_access_collection=DataAccessCollection(credentials={"sevfilt_h": {"sqlite": str(path)}}),
                 global_filter=global_filter,
             )
+            results = session.run()
+        plan_filter = session.global_filter
+        assert plan_filter is not None
 
         assert results[0].to_pydict() == {"sevfilt_dbamount": [10, 20]}
         assert any(r.levelno == logging.WARNING for r in caplog.records)
-        reasons = [e.reason for (fg, _, _), e in global_filter.dropped_filters.items() if fg is SqliteFG]
+        reasons = [e.reason for (fg, _, _), e in plan_filter.dropped_filters.items() if fg is SqliteFG]
         assert len(reasons) == 1
         assert "several sources" in reasons[0]
         assert "credential mapping" not in reasons[0]

@@ -15,6 +15,7 @@ from concurrent.futures import ThreadPoolExecutor
 from types import MappingProxyType
 from unittest.mock import patch
 from typing import Any
+from uuid import uuid4
 
 import numpy as np
 import pytest
@@ -28,7 +29,18 @@ from mloda.core.runtime import mp_context
 from mloda.core.runtime.flight.runner_flight_server import ParallelRunnerFlightServer
 from mloda.core.runtime.run import ExecutionOrchestrator
 from mloda.core.runtime.worker_manager import WorkerManager
-from mloda.user import mloda, mlodaAPI, Feature, JoinSpec, Link, ParallelizationMode, PluginCollector
+
+from mloda.user import (
+    mloda,
+    mlodaAPI,
+    Feature,
+    FilterType,
+    GlobalFilter,
+    JoinSpec,
+    Link,
+    ParallelizationMode,
+    PluginCollector,
+)
 from mloda.provider import (
     ApiDataFG,
     ComputeFramework,
@@ -1132,6 +1144,13 @@ def _plan_features(session: Any) -> list[Feature]:
     ]
 
 
+def _api_value_filter() -> GlobalFilter:
+    """A GlobalFilter that matches: api_value equals "a"."""
+    global_filter = GlobalFilter()
+    global_filter.add_filter(Feature("api_value"), FilterType.EQUAL, {"value": "a"})
+    return global_filter
+
+
 _CACHED_ID = Feature(name="api_id", index=Index(("api_id",)))
 _CACHED_VALUE = Feature(name="api_value", index=Index(("api_id",)))
 
@@ -1155,6 +1174,45 @@ class PrepareRunCachedInputsFG(FeatureGroup):
 
 _cached_enabled = PluginCollector.enabled_feature_groups({ApiDataFG, PrepareRunCachedInputsFG})
 _API = {"PrepareExample": {"api_id": [1, 2], "api_value": ["a", "b"]}}
+
+
+def _writable_reachable(root: Any) -> list[str]:
+    """Bounded walk over mloda objects and containers from root; names every one still writable."""
+    import enum
+    import inspect
+    from mloda.core.abstract_plugins.components.plan_freeze import ReadOnlyDict, ReadOnlySet
+
+    found: list[str] = []
+    seen: set[int] = set()
+    stack: list[Any] = [root]
+    while stack:
+        obj = stack.pop()
+        if id(obj) in seen or obj is None or isinstance(obj, (str, bytes, int, float, bool, enum.Enum)):
+            continue
+        seen.add(id(obj))
+        if inspect.isclass(obj) or inspect.ismodule(obj) or callable(obj):
+            continue
+        if isinstance(obj, (FeatureGroup, ComputeFramework)):
+            continue
+        if type(obj) in (list, dict, set, bytearray):
+            found.append(f"writable {type(obj).__name__}")
+        if isinstance(obj, dict):
+            for key, value in dict.items(obj):
+                stack.extend((key, value))
+        elif isinstance(obj, (list, tuple, set, frozenset)):
+            stack.extend(list(obj))
+        elif type(obj).__module__.startswith("mloda") and not isinstance(obj, (ReadOnlyDict, ReadOnlySet)):
+            attrs = getattr(obj, "__dict__", {})
+            if attrs:
+                name = next(iter(attrs))
+                try:
+                    setattr(obj, name, attrs[name])
+                    found.append(f"writable {type(obj).__name__}.{name}")
+                except (TypeError, AttributeError):
+                    pass
+            if not isinstance(obj, Options):
+                stack.extend(list(attrs.values()))
+    return found
 
 
 class TestPreparedPlanIsFrozen:
@@ -1186,6 +1244,85 @@ class TestPreparedPlanIsFrozen:
                     feature.options.add_to_context("late", 1)
                 with pytest.raises(FrozenPlanError):
                     feature.options.group["late"] = 1
+
+    def test_plan_global_filter_and_its_filters_reject_writes(self) -> None:
+        from mloda.core.abstract_plugins.components.plan_freeze import FrozenPlanError
+        from mloda.core.core.step.feature_group_step import FeatureGroupStep
+
+        session = mloda.prepare(
+            [Feature(name="PrepareRunApiFeature")],
+            compute_frameworks=[PandasDataFrame],
+            api_data=_API,
+            plugin_collector=_enabled,
+            global_filter=_api_value_filter(),
+        )
+
+        plan_filter = session.global_filter
+        assert plan_filter is not None
+        assert plan_filter.collection
+        assert plan_filter.matched_filter_uuids
+        with pytest.raises(FrozenPlanError):
+            plan_filter.add_filter(Feature("api_id"), FilterType.EQUAL, {"value": 1})
+        with pytest.raises(FrozenPlanError):
+            plan_filter.matched_filter_uuids.add(uuid4())
+        with pytest.raises(FrozenPlanError):
+            plan_filter.collection.clear()
+        with pytest.raises(FrozenPlanError):
+            plan_filter.filters = set()
+        for single in plan_filter.filters:
+            with pytest.raises(FrozenPlanError):
+                single.filter_type = "late"
+            with pytest.raises(FrozenPlanError):
+                single.filter_feature.domain = None
+        assert session.engine is not None
+        step_filters = [
+            f
+            for step in session.engine.execution_planner
+            if isinstance(step, FeatureGroupStep)
+            for f in (step.features.filters or ())
+        ]
+        assert step_filters
+        for single in step_filters:
+            with pytest.raises(FrozenPlanError):
+                single.filter_type = "late"
+            with pytest.raises(FrozenPlanError):
+                single.filter_feature.domain = None
+
+    def test_execution_plan_object_rejects_writes(self) -> None:
+        from mloda.core.abstract_plugins.components.plan_freeze import FrozenPlanError
+
+        session = mloda.prepare(
+            [Feature(name="PrepareRunApiFeature")],
+            compute_frameworks=[PandasDataFrame],
+            api_data=_API,
+            plugin_collector=_enabled,
+        )
+
+        assert session.engine is not None
+        plan = session.engine.execution_planner
+        with pytest.raises(FrozenPlanError):
+            plan.global_filter = None
+        with pytest.raises(FrozenPlanError):
+            plan.execution_plan = []
+        with pytest.raises((TypeError, AttributeError)):
+            plan.execution_plan.append(plan.execution_plan[0])  # type: ignore[attr-defined]
+        with pytest.raises((TypeError, AttributeError)):
+            plan.execution_plan[0] = plan.execution_plan[0]  # type: ignore[index]
+
+    def test_nothing_reachable_from_a_joined_filtered_plan_is_writable(self) -> None:
+        session = mloda.prepare(
+            [Feature(name="PrepareRunJoinedFeature")],
+            compute_frameworks=[PandasDataFrame, PythonDictFramework],
+            api_data=_API,
+            plugin_collector=_joined_enabled,
+            global_filter=_api_value_filter(),
+        )
+
+        assert session.engine is not None
+        plan = session.engine.execution_planner
+        assert any(isinstance(step, JoinStep) for step in plan.execution_plan)
+        assert session.global_filter is not None and session.global_filter.collection
+        assert sorted(set(_writable_reachable(plan))) == []
 
 
 class TestSecondPrepareLeavesFirstPlanUnchanged:
@@ -1227,6 +1364,58 @@ class TestSecondPrepareLeavesFirstPlanUnchanged:
         shared = {id(_CACHED_ID), id(_CACHED_VALUE), id(nested)}
         assert not shared & {id(f) for f in _plan_features(first) + _plan_features(second)}
         assert first.run(api_data=_API)[0]["PrepareRunCachedInputsFG"].tolist() == [1, 2]
+
+    def test_reused_global_filter_gives_each_plan_its_own_match_state(self) -> None:
+        caller_filter = _api_value_filter()
+        kwargs: dict[str, Any] = {
+            "compute_frameworks": [PandasDataFrame],
+            "api_data": _API,
+            "plugin_collector": _enabled,
+            "global_filter": caller_filter,
+        }
+        first = mloda.prepare([Feature(name="PrepareRunApiFeature")], **kwargs)
+        assert first.global_filter is not None
+        matched = set(first.global_filter.matched_filter_uuids)
+        keys = set(first.global_filter.collection)
+        assert matched
+        assert keys
+
+        second = mloda.prepare([Feature(name="PrepareRunApiFeature")], **kwargs)
+
+        assert not caller_filter.matched_filter_uuids
+        assert not caller_filter.collection
+        assert set(first.global_filter.matched_filter_uuids) == matched
+        assert set(first.global_filter.collection) == keys
+        assert second.global_filter is not None
+        assert second.global_filter is not first.global_filter
+        assert second.global_filter.matched_filter_uuids == matched
+        assert set(second.global_filter.collection) == keys
+        for session in (first, second):
+            assert session.run(api_data=_API)[0]["PrepareRunApiFeature"].tolist() == ["1_a"]
+
+    def test_session_global_filter_is_an_independent_copy_with_the_same_uuids(self) -> None:
+        caller_filter = _api_value_filter()
+        session = mloda.prepare(
+            [Feature(name="PrepareRunApiFeature")],
+            compute_frameworks=[PandasDataFrame],
+            api_data=_API,
+            plugin_collector=_enabled,
+            global_filter=caller_filter,
+        )
+
+        plan_filter = session.global_filter
+        assert plan_filter is not None
+        assert plan_filter is not caller_filter
+        assert {f.uuid for f in plan_filter.filters} == {f.uuid for f in caller_filter.filters}
+        (caller_single,) = caller_filter.filters
+        (plan_single,) = plan_filter.filters
+        assert plan_single.filter_feature is not caller_single.filter_feature
+        before = dict(plan_single.filter_feature.options.context)
+
+        caller_single.filter_feature.options.add_to_context("late", 1)
+
+        assert dict(plan_single.filter_feature.options.context) == before
+        assert session.run(api_data=_API)[0]["PrepareRunApiFeature"].tolist() == ["1_a"]
 
 
 class _TaggedOptions(Options):

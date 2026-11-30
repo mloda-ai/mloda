@@ -6,6 +6,7 @@ from uuid import UUID, uuid4
 
 from mloda.core.abstract_plugins.components.connection_requirement import ConnectionRequirement
 from mloda.core.abstract_plugins.components.credential_handle import declared_credential_handles
+from mloda.core.abstract_plugins.components.plan_freeze import ReadOnlyDict, ReadOnlySet, attribute_write_error
 from mloda.core.abstract_plugins.components.property_spec import runtime_parameter_keys
 from mloda.core.abstract_plugins.components.options import Options
 from mloda.core.abstract_plugins.components.data_access_collection import (
@@ -102,6 +103,17 @@ def _describe_step(step: Step) -> str:
     return f"{type(step).__name__}(uuid={step.uuid})"
 
 
+def _read_only(value: Any, label: str) -> Any:
+    """Read-only form of a plain container, recursively; any other object is returned as is."""
+    if isinstance(value, dict) and not isinstance(value, ReadOnlyDict):
+        return ReadOnlyDict({key: _read_only(item, label) for key, item in value.items()}, label)
+    if type(value) in (list, tuple):
+        return tuple(_read_only(item, label) for item in value)
+    if isinstance(value, set) and not isinstance(value, ReadOnlySet):
+        return frozenset(value)
+    return value
+
+
 class _JoinServedParent(NamedTuple):
     """Stand-in for a parent delivered by a JoinStep (no TransformFrameworkStep is built for it), so it
     can still be named in the missing-Links conflict error."""
@@ -185,10 +197,19 @@ class ExecutionPlan:
     def __len__(self) -> int:
         return len(self.execution_plan)
 
+    def __setattr__(self, name: str, value: Any) -> None:
+        if self.__dict__.get("_frozen"):
+            raise attribute_write_error("ExecutionPlan", name)
+        object.__setattr__(self, name, value)
+
     def freeze(self) -> None:
-        """Freeze every step, including those held only in tfs_collection."""
+        """Freeze every step, including those held only in tfs_collection, then every container in place."""
         for step in (*self.execution_plan, *self.tfs_collection.values()):
             step.freeze()
+        self.joinstep_collection.freeze()
+        for name, value in list(self.__dict__.items()):
+            self.__dict__[name] = _read_only(value, name)
+        self.__dict__["_frozen"] = True
 
     def create_execution_plan(
         self,
@@ -237,7 +258,9 @@ class ExecutionPlan:
             raise_on_consumer_missing_a_star_join(self.resolved_join_plan, graph)
             raise_on_orphaned_join_source(self.resolved_join_plan)
 
-        self.execution_plan = self.add_tfs(fw_execution_plan, graph)
+        self.execution_plan: Sequence[TransformFrameworkStep | JoinStep | FeatureGroupStep] = self.add_tfs(
+            fw_execution_plan, graph
+        )
         self._anchor_join_consumers_on_destination(self.execution_plan)
         self.raise_on_step_cycle(self.execution_plan)
 

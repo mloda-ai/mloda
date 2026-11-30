@@ -195,18 +195,20 @@ def _run(probe: _Probe, via_derived: bool, second_host: bool = False) -> dict[st
     collector = PluginCollector.enabled_feature_groups(feature_groups)
     global_filter = GlobalFilter()
     global_filter.add_filter(Feature(probe.target, _explicit_none_options(probe)), FilterType.EQUAL, {"value": 1})
-    results = mloda.run_all(
+    session = mloda.prepare(
         requested,
         compute_frameworks=[PythonDictFramework],
         plugin_collector=collector,
         global_filter=global_filter,
     )
+    results = session.run()
 
     frames = list(results)
-    summary = _summarize(global_filter, probe.key)
+    assert session.global_filter is not None
+    summary = _summarize(session.global_filter, probe.key)
     rows = _payload_rows(frames, column)
     frames_repr = repr(frames)
-    del feature_groups, collector, global_filter, results, frames, requested
+    del feature_groups, collector, global_filter, session, results, frames, requested
 
     assert len(rows) == 1, f"expected exactly one payload row for {column}, got frames: {frames_repr}"
     payload = rows[0]

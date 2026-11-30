@@ -116,6 +116,8 @@ class FeatureSet:
             self.options.freeze()
         self.features = ReadOnlySet(self.features)
         if self.filters is not None:
+            for single_filter in self.filters:
+                single_filter.freeze()
             self.filters = ReadOnlySet(self.filters, "filters")
         if self.declared_input_feature_edges is not None:
             self.declared_input_feature_edges = _frozen_dict(self.declared_input_feature_edges)

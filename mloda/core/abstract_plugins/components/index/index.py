@@ -1,5 +1,6 @@
 from __future__ import annotations
-from typing import Any
+from dataclasses import FrozenInstanceError
+from typing import TYPE_CHECKING, Any
 
 
 class Index:
@@ -12,8 +13,15 @@ class Index:
     The tuples represent the multi index. (e.g. ("a", "b") is a multi index with two columns)
     """
 
+    index: tuple[str, ...]
+
     def __init__(self, index: tuple[str, ...]) -> None:
-        self.index = index
+        object.__setattr__(self, "index", index)
+
+    if not TYPE_CHECKING:  # keeps mypy rejecting unknown attributes
+
+        def __setattr__(self, name: str, value: Any) -> None:
+            raise FrozenInstanceError(f"cannot assign to field '{name}'")
 
     def __eq__(self, other: Any) -> bool:
         if not isinstance(other, Index):

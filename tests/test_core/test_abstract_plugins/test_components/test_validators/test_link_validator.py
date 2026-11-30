@@ -436,7 +436,7 @@ class TestValidateLinks:
         # Test 1: Invalid join type should be caught
         link_invalid_join = Link.inner(left=JoinSpec(MockFeatureGroupA, "id"), right=JoinSpec(MockFeatureGroupB, "id"))
         # Manually corrupt the join type to test validation
-        link_invalid_join.jointype = "invalid_type"  # type: ignore[assignment]
+        object.__setattr__(link_invalid_join, "jointype", "invalid_type")
         links_invalid = {link_invalid_join}
 
         with pytest.raises(ValueError):

@@ -313,7 +313,7 @@ class mlodaAPI:
             self.data_access_collection = (
                 None if data_access_collection is None else data_access_collection.with_copied_credentials()
             )
-            self.global_filter = global_filter
+            self.global_filter = None if global_filter is None else global_filter.copy_for_plan()
             self.api_data = api_data
             self.output_framework = setup_compute_framework.output_framework
         except SetupConfigurationError:
@@ -323,6 +323,8 @@ class mlodaAPI:
 
         with self._credential_redaction():
             self.engine = self._create_engine(aliases)
+        if self.global_filter is not None:
+            self.global_filter.freeze()
         self._api_data_types = self._native_api_data_types()
 
     @staticmethod

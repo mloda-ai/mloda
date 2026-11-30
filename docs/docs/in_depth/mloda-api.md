@@ -92,7 +92,7 @@ save and load modes across calls; keys must be artifact inputs of the plan (`ses
 
 `run(api_data=...)` needs the same set keys and the same column names per set as `prepare()` (order may differ); otherwise it raises a `ValueError` before the run starts. Each set must be a mapping of column to values. A set whose step loads natively as a dict must stay a dict of lists.
 
-One prepared session may be shared by threads. Concurrent MULTIPROCESSING runs may share one `flight_server`; the first run starts it and the others wait for it. Each `run()` returns its own results, `artifacts`, `failed_rows` and `step_durations`
+One prepared session may be shared by threads. Each `run()` returns its own results, `artifacts`, `failed_rows` and `step_durations`
 (`stream.artifacts`, `stream.failed_rows` and `stream.step_durations` are complete once the stream is exhausted), and the session keeps no
 per-run state. Extender hooks of concurrent runs may run concurrently. Connection objects in the `DataAccessCollection` are shared by concurrent runs. A run that raises returns nothing, so its
 artifacts are not readable. The prepared plan is shared by every run and frozen: a write to its steps, FeatureSets, Features or Options from `calculate_feature` raises `FrozenPlanError`; per-run values go through `api_data` or `run(artifacts=...)`. The plan holds its own copies of the requested Features, so planning never writes into the caller's Feature objects.

@@ -39,6 +39,8 @@ class ParallelRunnerFlightServer:
 
     def start_flight_server_process(self) -> None:
         _require_pyarrow_flight()
+        if self.location is not None:  # location is set last, so this skips the lock once started
+            return
         with self._start_lock:
             if not self.flight_server_process:
                 location = create_location()
@@ -50,7 +52,7 @@ class ParallelRunnerFlightServer:
                 self.flight_server_process.start()
                 try:
                     self.location = self.wait_for_flight_server_location(location_queue)
-                except Exception:
+                except BaseException:
                     self.end_flight_server_process()
                     raise
 

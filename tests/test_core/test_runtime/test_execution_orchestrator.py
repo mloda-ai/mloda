@@ -7,7 +7,7 @@ This test file defines the requirements for the ExecutionOrchestrator class.
 from __future__ import annotations
 
 import logging
-import multiprocessing
+import queue
 import os
 import threading
 import time
@@ -686,6 +686,7 @@ class TestEnterPrestartsStandbyWorkers:
         published_location = "grpc://127.0.0.1:39125"
         created: list[Any] = []
         start_began = threading.Event()
+        entering = threading.Semaphore(0)
 
         class BoundFlightServer:
             def __init__(self, location: str) -> None:
@@ -702,6 +703,8 @@ class TestEnterPrestartsStandbyWorkers:
 
             def start(self) -> None:
                 start_began.set()
+                for _ in range(threads - 1 if staggered else 0):
+                    assert entering.acquire(timeout=5)
                 time.sleep(0.2)
                 self.target(*self.args)
 
@@ -710,7 +713,7 @@ class TestEnterPrestartsStandbyWorkers:
 
         class FakeCtx:
             Process = InlineProcess
-            Queue: Any = staticmethod(multiprocessing.Queue)
+            Queue: Any = staticmethod(queue.Queue)
 
         module = "mloda.core.runtime.flight.runner_flight_server"
         monkeypatch.setattr(f"{module}.create_location", lambda: "grpc://127.0.0.1:0")
@@ -730,6 +733,7 @@ class TestEnterPrestartsStandbyWorkers:
                 barrier.wait()
             elif index:
                 assert start_began.wait(timeout=5)
+                entering.release()
             orchestrator.__enter__(modes)
 
         with (

@@ -1,6 +1,7 @@
 """Tests for improved error messages in ParallelRunnerFlightServer."""
 
 import multiprocessing
+import queue
 import os
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -65,7 +66,7 @@ class TestFlightServerProcessLocation:
 
         class FakeCtx:
             Process = InlineProcess
-            Queue: Any = staticmethod(multiprocessing.Queue)
+            Queue: Any = staticmethod(queue.Queue)
 
         monkeypatch.setattr(
             "mloda.core.runtime.flight.runner_flight_server.mp_start_context",
@@ -86,7 +87,7 @@ class TestFlightServerProcessLocation:
 
         class FakeCtx:
             Process = DeadProcess
-            Queue: Any = staticmethod(multiprocessing.Queue)
+            Queue: Any = staticmethod(queue.Queue)
 
         monkeypatch.setattr(
             "mloda.core.runtime.flight.runner_flight_server.mp_start_context",
@@ -100,6 +101,34 @@ class TestFlightServerProcessLocation:
 
         assert "exitcode" in str(exc_info.value)
         assert "1" in str(exc_info.value)
+        assert server.flight_server_process is None
+        assert server.location is None
+
+    def test_interrupt_during_location_wait_propagates_and_resets_the_server(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        class IdleProcess(DeadProcess):
+            def is_alive(self) -> bool:
+                return True
+
+        class FakeCtx:
+            Process = IdleProcess
+            Queue: Any = staticmethod(queue.Queue)
+
+        monkeypatch.setattr(
+            "mloda.core.runtime.flight.runner_flight_server.create_location", lambda: "grpc://127.0.0.1:0"
+        )
+        monkeypatch.setattr("mloda.core.runtime.flight.runner_flight_server.mp_start_context", lambda: FakeCtx())
+
+        def interrupted(location_queue: Any) -> Any:
+            raise KeyboardInterrupt
+
+        server = ParallelRunnerFlightServer()
+        monkeypatch.setattr(server, "wait_for_flight_server_location", interrupted)
+
+        with pytest.raises(KeyboardInterrupt):
+            server.start_flight_server_process()
+
         assert server.flight_server_process is None
         assert server.location is None
 
@@ -119,7 +148,7 @@ class TestFlightServerProcessLocation:
 
         class FakeCtx:
             Process = RecordedDeadProcess
-            Queue: Any = staticmethod(multiprocessing.Queue)
+            Queue: Any = staticmethod(queue.Queue)
 
         monkeypatch.setattr("mloda.core.runtime.flight.runner_flight_server.mp_start_context", lambda: FakeCtx())
 
@@ -176,7 +205,7 @@ class TestFlightServerProcessDaemon:
 
         class FakeCtx:
             Process = RecordingProcess
-            Queue: Any = staticmethod(multiprocessing.Queue)
+            Queue: Any = staticmethod(queue.Queue)
 
         monkeypatch.setattr(
             "mloda.core.runtime.flight.runner_flight_server.mp_start_context",

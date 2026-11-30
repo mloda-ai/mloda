@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from datetime import date
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any, ClassVar
 
@@ -19,7 +20,15 @@ from mloda.core.optional_dependency import require
 if TYPE_CHECKING:
     import pyarrow as pa
 
-__all__ = ["DECIMAL_DATA", "EMPTY_DATA", "MaskEngineSuite", "NULL_DATA", "SAMPLE_DATA", "SqlMaskEngineSuite"]
+__all__ = [
+    "DATE_DATA",
+    "DECIMAL_DATA",
+    "EMPTY_DATA",
+    "MaskEngineSuite",
+    "NULL_DATA",
+    "SAMPLE_DATA",
+    "SqlMaskEngineSuite",
+]
 
 SAMPLE_DATA = TypedTestData(
     {
@@ -40,6 +49,8 @@ NULL_DATA = TypedTestData(
 )
 
 DECIMAL_DATA = TypedTestData({"d": (DataType.DECIMAL, [Decimal("12.34"), Decimal("5.50"), None])})
+
+DATE_DATA = TypedTestData({"d": (DataType.DATE, [date(2023, 1, 1), date(2023, 1, 2), date(2023, 1, 3)])})
 
 
 def _float32_nan() -> Any:
@@ -71,6 +82,10 @@ class MaskEngineSuite(ComputeFrameworkSuite, suite_base=True):
     @pytest.fixture
     def decimal_data(self, adapter: FrameworkAdapter) -> Any:
         return self.frame(adapter, "decimal", DECIMAL_DATA)
+
+    @pytest.fixture
+    def date_data(self, adapter: FrameworkAdapter) -> Any:
+        return self.frame(adapter, "date", DATE_DATA)
 
     def arrow_types(self, name: str) -> Mapping[str, pa.DataType] | None:
         if name == "decimal":
@@ -325,6 +340,14 @@ class MaskEngineSuite(ComputeFrameworkSuite, suite_base=True):
         mask = getattr(engine, method)(decimal_data, "d", Decimal("5.50"))
         assert self.is_boolean_mask(adapter, mask, decimal_data)
         assert self.evaluate_mask(adapter, mask, decimal_data) == expected_mask
+
+    def test_greater_equal_date_bound(self, engine: Any, adapter: FrameworkAdapter, date_data: Any) -> None:
+        mask = engine.greater_equal(date_data, "d", date(2023, 1, 2))
+        assert self.evaluate_mask(adapter, mask, date_data) == [False, True, True]
+
+    def test_equal_date_bound(self, engine: Any, adapter: FrameworkAdapter, date_data: Any) -> None:
+        mask = engine.equal(date_data, "d", date(2023, 1, 2))
+        assert self.evaluate_mask(adapter, mask, date_data) == [False, True, False]
 
 
 class SqlMaskEngineSuite(MaskEngineSuite, suite_base=True):

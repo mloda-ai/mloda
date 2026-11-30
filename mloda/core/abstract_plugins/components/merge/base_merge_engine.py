@@ -155,7 +155,7 @@ class BaseMergeEngine(ABC):
         this when the engine sets ``provides_column_semantics = True``. An engine that
         opts in promises to expose its framework-native ColumnSemantics; the base raises
         NotImplementedError so a forgotten override fails loudly. Without the override,
-        the as-of checks (including ``coerce_time_columns``) are skipped.
+        the as-of checks are skipped and ``coerce_time_columns`` raises.
         ``is_ordered`` follows the definition on ``ColumnSemantics``: quantity types only, never text.
         """
         raise NotImplementedError(
@@ -250,7 +250,13 @@ class BaseMergeEngine(ABC):
             if type(self).merge_asof is BaseMergeEngine.merge_asof:
                 return self.merge_asof(left_data, right_data, left_index, right_index, link.asof_config)
             self._check_asof_columns_present(left_data, right_data, link.asof_config)
-            if type(self)._column_semantics is not BaseMergeEngine._column_semantics:
+            if type(self)._column_semantics is BaseMergeEngine._column_semantics:
+                if link.asof_config.coerce_time_columns:
+                    raise ValueError(
+                        f"{self.__class__.__name__} does not support coerce_time_columns; "
+                        f"cannot coerce as-of time column '{link.asof_config.left_time_column}'."
+                    )
+            else:
                 left_data, right_data = self.validate_asof_time_columns(left_data, right_data, link.asof_config)
             return self.merge_asof(left_data, right_data, left_index, right_index, link.asof_config)
         else:

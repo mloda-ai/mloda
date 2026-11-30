@@ -1,6 +1,7 @@
 # Annotations stay strings so the pa.Table signatures below do not dereference pa at import time.
 from __future__ import annotations
 
+import numbers
 from datetime import timedelta
 from typing import Any
 
@@ -211,7 +212,7 @@ class PyArrowMergeEngine(BaseMergeEngine):
 
         tol = asof_config.tolerance
         if tol is not None and not isinstance(tol, timedelta):
-            if not float(tol).is_integer():
+            if not (isinstance(tol, numbers.Integral) or float(tol).is_integer()):
                 raise ValueError(
                     f"{self.__class__.__name__} asof requires an integer number tolerance; "
                     "non-integer numbers are not supported."

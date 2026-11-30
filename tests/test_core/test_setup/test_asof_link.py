@@ -135,7 +135,7 @@ class TestAsOfJoinConfig:
             AsOfJoinConfig(left_time_column="t", right_time_column="t", tolerance=tolerance)
         assert str(excinfo.value) == f"As-of tolerance must not be negative, got {tolerance!r}."
 
-    @pytest.mark.parametrize("tolerance", [0, 0.0, timedelta(0), 5, 2.5, timedelta(seconds=5), None])
+    @pytest.mark.parametrize("tolerance", [0, 0.0, timedelta(0), 5, 2.5, timedelta(seconds=5), 10**400, None])
     def test_zero_and_positive_tolerance_accepted(self, tolerance: Any) -> None:
         assert AsOfJoinConfig(left_time_column="t", right_time_column="t", tolerance=tolerance).tolerance == tolerance
 

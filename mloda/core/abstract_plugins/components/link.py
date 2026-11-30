@@ -73,10 +73,11 @@ class AsOfJoinConfig:
         tolerance = self.tolerance
         if tolerance is not None:
             is_np_timedelta = getattr(getattr(tolerance, "dtype", None), "kind", None) == "m"
-            if is_np_timedelta or (
-                not isinstance(tolerance, timedelta)
-                and not (isinstance(tolerance, numbers.Real) and math.isfinite(tolerance))
-            ):
+            # numpy registers timedelta64 as Integral, so it is rejected above before the Integral shortcut.
+            is_finite_number = isinstance(tolerance, numbers.Integral) or (
+                isinstance(tolerance, numbers.Real) and math.isfinite(tolerance)
+            )
+            if is_np_timedelta or (not isinstance(tolerance, timedelta) and not is_finite_number):
                 raise TimeValueError(f"As-of tolerance must be a timedelta or a finite number, got {tolerance!r}.")
             negative = tolerance < timedelta(0) if isinstance(tolerance, timedelta) else tolerance < 0
             if negative:

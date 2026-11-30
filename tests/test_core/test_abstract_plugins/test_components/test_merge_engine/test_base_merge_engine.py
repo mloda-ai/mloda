@@ -249,6 +249,30 @@ class TestBaseMergeEngine:
         with pytest.raises(ValueError, match="As-of left time column 'lt' is missing"):
             NoSemanticsEngine().merge({"x": 1}, {"rt": 1}, link)
 
+    def test_merge_asof_override_without_column_semantics_rejects_coerce(self) -> None:
+        reached: list[Any] = []
+
+        class NoSemanticsEngine(BaseMergeEngine):
+            def get_column_names(self, data: Any) -> list[str] | None:
+                return list(data)
+
+            def merge_asof(
+                self, left_data: Any, right_data: Any, left_index: Index, right_index: Index, asof_config: Any
+            ) -> Any:
+                reached.append(1)
+                return "joined"
+
+        idx = Index(("k",))
+        cfg = AsOfJoinConfig(left_time_column="lt", right_time_column="rt", coerce_time_columns=True)
+        link = make_merge_link(JoinType.ASOF, idx, idx, cfg)
+
+        with pytest.raises(ValueError) as excinfo:
+            NoSemanticsEngine().merge({"lt": 1}, {"rt": 1}, link)
+        assert str(excinfo.value) == (
+            "NoSemanticsEngine does not support coerce_time_columns; cannot coerce as-of time column 'lt'."
+        )
+        assert reached == []
+
     def test_merge_asof_link_without_config_raises_value_error(self) -> None:
         """An ASOF-jointype Link whose asof_config is None must raise ValueError mentioning 'asof_config'."""
         from mloda.user import JoinType
@@ -553,11 +577,11 @@ class TestAsofGate:
         assert engine.reached == []
 
     @pytest.mark.parametrize("tolerance", [None, timedelta(seconds=5)])
-    @pytest.mark.parametrize("bad_side", ["left", "right"])
+    @pytest.mark.parametrize("bad_side", ["left", "right", "both"])
     def test_temporal_side_without_kind_passes(self, bad_side: str, tolerance: Any) -> None:
         temporal_unknown = ColumnSemantics(is_ordered=True, is_temporal=True, kind=None)
-        left = {"lt": temporal_unknown if bad_side == "left" else _sem("timestamp")}
-        right = {"rt": temporal_unknown if bad_side == "right" else _sem("timestamp")}
+        left = {"lt": temporal_unknown if bad_side in ("left", "both") else _sem("timestamp")}
+        right = {"rt": temporal_unknown if bad_side in ("right", "both") else _sem("timestamp")}
         idx = Index(("k",))
         cfg = AsOfJoinConfig(left_time_column="lt", right_time_column="rt", tolerance=tolerance)
         assert _GateEngine().merge(left, right, make_merge_link(JoinType.ASOF, idx, idx, cfg)) is _SENTINEL

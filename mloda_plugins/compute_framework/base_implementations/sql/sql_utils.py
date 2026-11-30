@@ -25,10 +25,15 @@ _ASCII_FOLD = str.maketrans(string.ascii_uppercase, string.ascii_lowercase)
 
 
 def is_ordered_arrow_type(t: "pa.DataType") -> bool:
-    """Return True if a pyarrow DataType is ordered (integer/float/decimal/temporal)."""
+    """Return True if a pyarrow DataType is ordered (integer/float/decimal/temporal, excluding interval)."""
     import pyarrow as pa
 
-    return bool(pa.types.is_integer(t) or pa.types.is_floating(t) or pa.types.is_decimal(t) or pa.types.is_temporal(t))
+    return bool(
+        pa.types.is_integer(t)
+        or pa.types.is_floating(t)
+        or pa.types.is_decimal(t)
+        or (pa.types.is_temporal(t) and not pa.types.is_interval(t))
+    )
 
 
 def null_or_nan_condition(quoted_column: str, nan_condition: str | None) -> str:

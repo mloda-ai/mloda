@@ -6,6 +6,7 @@ import re
 import tomllib
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import pytest
 import yaml
@@ -14,7 +15,8 @@ from packaging.specifiers import SpecifierSet
 from packaging.utils import canonicalize_name
 from packaging.version import Version
 
-from mloda.interfaces.cli.demo import REQUEST
+from mloda.interfaces.cli.demo import README_URL, REQUEST
+from tests.docs_corpus import RUNNABLE_TAG
 from tests.readme_first_run import first_example
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -509,7 +511,11 @@ class TestToxConfig:
         readme = _read_text(PROJECT_ROOT / "README.md")
         code, output = first_example(readme)
         assert "PythonDictFramework" in code, "the first README example must run on a bare install"
-        assert "## 30-Second Example" in readme, "`mloda demo` links the #30-second-example anchor"
+        fragment = urlsplit(README_URL).fragment
+        assert fragment, f"demo.README_URL must link a README anchor: {README_URL}"
+        assert _anchor_precedes_first_example(readme, fragment), (
+            f"`mloda demo` links #{fragment}: README needs that anchor before the first ```{RUNNABLE_TAG} block"
+        )
         (run_all,) = [
             node
             for node in ast.walk(ast.parse(code))
@@ -573,6 +579,23 @@ class TestToxConfig:
 
 _CODE = 'print("hi")\n'
 _OUT = "hi\n"
+_HEADING = re.compile(r"^#{1,6}[ \t]+(.+?)[ \t#]*$", re.MULTILINE)
+_FIRST_RUNNABLE_FENCE = re.compile(rf"```{RUNNABLE_TAG}\n")
+
+
+def _github_slug(heading: str) -> str:
+    """GitHub's heading anchor: lowercase, drop punctuation, spaces to hyphens."""
+    return re.sub(r"[^\w\- ]", "", heading.strip().lower()).replace(" ", "-")
+
+
+def _anchor_precedes_first_example(readme: str, fragment: str) -> bool:
+    """True if an HTML anchor or heading slug named fragment sits before the first runnable python block."""
+    fence = _FIRST_RUNNABLE_FENCE.search(readme)
+    if fence is None:
+        return False
+    head = readme[: fence.start()]
+    html = re.compile(rf"""<a\s+(?:[^>]*\s)?(?:id|name)\s*=\s*["']{re.escape(fragment)}["']""", re.IGNORECASE)
+    return bool(html.search(head)) or any(_github_slug(m.group(1)) == fragment for m in _HEADING.finditer(head))
 
 
 class TestReadmeFirstExampleParsing:
@@ -601,6 +624,34 @@ class TestReadmeFirstExampleParsing:
     )
     def test_no_output_block_directly_after(self, tail: str) -> None:
         assert first_example(f"# R\n\n```python\n{_CODE}```\n{tail}") == (_CODE, None)
+
+    @pytest.mark.parametrize(
+        ("readme", "expected"),
+        [
+            (f"# R\n\n## 30-Second Example\n\n```python\n{_CODE}```\n", True),
+            (f'# R\n\n## How it works\n\n<a id="30-second-example"></a>\n\n```python\n{_CODE}```\n', True),
+            (f"# R\n\n<a name='30-second-example'></a>\n\n```python\n{_CODE}```\n", True),
+            (f"# R\n\n```python output\nstale\n```\n\n## 30-Second Example\n\n```python\n{_CODE}```\n", True),
+            (f"# R\n\n## How it works\n\n```python\n{_CODE}```\n", False),
+            (f"# R\n\n## 30-Second Examples\n\n```python\n{_CODE}```\n", False),
+            (f"# R\n\n```python\n{_CODE}```\n\n## 30-Second Example\n", False),
+            (f'# R\n\n```python\n{_CODE}```\n\n<a id="30-second-example"></a>\n', False),
+            ('# R\n\n<a id="30-second-example"></a>\n', False),
+        ],
+        ids=[
+            "heading-slug",
+            "html-id",
+            "html-name",
+            "heading-after-python-output",
+            "missing",
+            "other-heading",
+            "heading-after-first-python-block",
+            "html-after-first-python-block",
+            "no-python-block",
+        ],
+    )
+    def test_demo_anchor_precedes_first_python_block(self, readme: str, expected: bool) -> None:
+        assert _anchor_precedes_first_example(readme, "30-second-example") is expected
 
 
 class TestReleaseWorkflow:

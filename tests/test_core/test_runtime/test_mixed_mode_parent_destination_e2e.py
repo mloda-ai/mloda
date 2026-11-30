@@ -723,7 +723,7 @@ class TestCrossFrameworkJoinHopDropTiming:
         original_execute = TransformFrameworkStep.execute
 
         def _spy_execute(self: Any, cfw_register: Any, cfw: Any, from_cfw: Any = None, data: Any = None) -> Any:
-            hop_uuids.append(str(cfw.uuid))
+            hop_uuids.append(cfw.flight_table_key(cfw.uuid))
             return original_execute(self, cfw_register, cfw, from_cfw=from_cfw, data=data)
 
         monkeypatch.setattr(TransformFrameworkStep, "execute", _spy_execute)
@@ -733,7 +733,9 @@ class TestCrossFrameworkJoinHopDropTiming:
 
         def _spy_upload(self: Any, location: str) -> Any:
             if type(self).get_class_name() == _ThreadingOnlyPythonDictFramework.get_class_name():
-                source_root_uuids.append(str(self.uuid))
+                key = original_upload(self, location)
+                source_root_uuids.append(key)
+                return key
             return original_upload(self, location)
 
         monkeypatch.setattr(ComputeFramework, "upload_finished_data", _spy_upload)
@@ -812,7 +814,9 @@ class TestCrossFrameworkJoinHopDropTiming:
 
         def _spy_upload(self: Any, location: str) -> Any:
             if type(self).get_class_name() == _ThreadingOnlyPythonDictFramework.get_class_name():
-                source_root_uuids.append(str(self.uuid))
+                key = original_upload(self, location)
+                source_root_uuids.append(key)
+                return key
             return original_upload(self, location)
 
         monkeypatch.setattr(ComputeFramework, "upload_finished_data", _spy_upload)
@@ -1280,7 +1284,7 @@ class TestTransformFrameworkStepSourceRootDropTiming:
         ) -> Any:
             result_uuid = original_add_cfw(self, step, parallelization_mode, feature_uuid, children_if_root)
             if step.feature_group is _MpTransformSourceFG:
-                source_root_uuids.append(str(result_uuid))
+                source_root_uuids.append(self.cfw_collection[result_uuid].flight_table_key(result_uuid))
             return result_uuid
 
         monkeypatch.setattr(ComputeFrameworkExecutor, "add_compute_framework", _spy_add_cfw)
@@ -1353,7 +1357,7 @@ class TestTransformFrameworkStepSourceRootDropTiming:
         ) -> Any:
             result_uuid = original_add_cfw(self, step, parallelization_mode, feature_uuid, children_if_root)
             if step.feature_group is _MpTransformSourceFG:
-                source_root_uuids.append(str(result_uuid))
+                source_root_uuids.append(self.cfw_collection[result_uuid].flight_table_key(result_uuid))
             return result_uuid
 
         monkeypatch.setattr(ComputeFrameworkExecutor, "add_compute_framework", _spy_add_cfw)
@@ -1431,7 +1435,9 @@ class TestTransformFrameworkStepSourceRootDropTiming:
 
         def _spy_upload(self: Any, location: str) -> Any:
             if type(self).get_class_name() == _ThreadingOnlyPythonDictFramework.get_class_name():
-                shared_root_uuids.append(str(self.uuid))
+                key = original_upload(self, location)
+                shared_root_uuids.append(key)
+                return key
             return original_upload(self, location)
 
         monkeypatch.setattr(ComputeFramework, "upload_finished_data", _spy_upload)
@@ -1535,7 +1541,7 @@ class TestTransformFrameworkStepSourceRootDropTiming:
         ) -> Any:
             result_uuid = original_add_cfw(self, step, parallelization_mode, feature_uuid, children_if_root)
             if step.feature_group is _ChainHopRootFG:
-                source_root_uuids.append(str(result_uuid))
+                source_root_uuids.append(self.cfw_collection[result_uuid].flight_table_key(result_uuid))
             return result_uuid
 
         monkeypatch.setattr(ComputeFrameworkExecutor, "add_compute_framework", _spy_add_cfw)

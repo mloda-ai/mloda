@@ -7,6 +7,7 @@ import pandas as pd
 import pytest
 import pyarrow as pa
 import pyarrow.flight as flight
+from mloda.core.abstract_plugins.run_context import RunContext
 from mloda.core.runtime.flight.flight_server import FlightServer, create_location
 from mloda_plugins.compute_framework.base_implementations.pandas.dataframe import PandasDataFrame
 
@@ -129,6 +130,25 @@ class TestFlightServerIntegration:
 
         assert isinstance(frame, pd.DataFrame)
         assert frame.equals(table.to_pandas())
+
+    def test_same_uuid_under_different_run_ids_keeps_separate_flight_tables(self) -> None:
+        object_id = uuid4()
+        first, second = PandasDataFrame(), PandasDataFrame()
+        first.run_context = RunContext(run_id="run-a")
+        second.run_context = RunContext(run_id="run-b")
+        first.data = pd.DataFrame({"a": [1, 2, 3]})
+        second.data = pd.DataFrame({"a": [7, 8, 9]})
+
+        key = first.upload_table(self.location, object_id)
+        second.upload_table(self.location, object_id)
+        assert key == f"run-a:{object_id}"
+        assert first.download_frame(self.location, key)["a"].tolist() == [1, 2, 3]
+        assert first.download_frame(self.location, object_id)["a"].tolist() == [1, 2, 3]
+        assert second.download_frame(self.location, object_id)["a"].tolist() == [7, 8, 9]
+
+        first.drop_last_data(self.location)
+        assert second.download_frame(self.location, object_id)["a"].tolist() == [7, 8, 9]
+        second.drop_last_data(self.location)
 
     def test_upload_table_leaves_the_native_frame_data_untouched(self) -> None:
         frame = pd.DataFrame({"a": [1, 2, 3]})

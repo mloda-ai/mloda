@@ -1,6 +1,6 @@
 """The flight server hands transform a pa.Table whatever the source framework is, so transform must accept it."""
 
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 from uuid import uuid4
 
 import pandas as pd
@@ -11,6 +11,7 @@ from mloda.core.abstract_plugins.components.feature import Feature
 from mloda.core.abstract_plugins.components.feature_name import FeatureName
 from mloda.core.abstract_plugins.components.options import Options
 from mloda.core.abstract_plugins.components.parallelization_modes import ParallelizationMode
+from mloda.core.abstract_plugins.run_context import RunContext
 from mloda.core.abstract_plugins.compute_framework import ComputeFramework
 from mloda.core.abstract_plugins.feature_group import FeatureGroup
 from mloda.core.core.step.transform_frame_work_step import TransformFrameworkStep
@@ -162,3 +163,17 @@ def test_same_framework_pass_through_of_an_unpinned_source_stays_unpinned() -> N
 
     assert target.data is source.data
     assert target._pinned_frame is None
+
+
+def test_get_data_downloads_a_uuid_source_under_the_destination_run_scoped_key() -> None:
+    source_uuid = uuid4()
+    target = _cfw(PandasDataFrame, ParallelizationMode.MULTIPROCESSING)
+    target.run_context = RunContext(run_id="run-a")
+    step = _step(PandasDataFrame, PandasDataFrame)
+
+    with patch(
+        "mloda.core.core.step.transform_frame_work_step.FlightServer.download_table", return_value=_flight_table()
+    ) as download:
+        step.get_data(source_uuid, target, "flight-location")
+
+    download.assert_called_once_with("flight-location", f"run-a:{source_uuid}")

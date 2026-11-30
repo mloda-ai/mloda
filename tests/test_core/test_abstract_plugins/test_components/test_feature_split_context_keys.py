@@ -88,7 +88,8 @@ def test_marking_owns_options_but_keeps_the_subclass_and_leaf_identity(frozen: b
     assert isinstance(feature.options, TaggedSplitOptions)
     assert feature.options is not source
     assert feature.options.context is not source.context
-    assert feature.options.context["payload"] is leaf
+    assert feature.options.context["payload"] is source.context["payload"]
+    assert feature.options.context["payload"] == leaf
     assert feature.options.tag is tag
     assert source.split_context_keys == frozenset()
     assert source.context == {"top_k": 2, "payload": [1, 2]}

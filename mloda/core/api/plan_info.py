@@ -285,7 +285,9 @@ def _canonical(value: Any, ancestors: frozenset[int] = frozenset()) -> Any:
         inner = ancestors | {id(value)}
         if isinstance(value, Mapping):
             return {key: _canonical(item, inner) for key, item in value.items()}
-        return type(value)(_canonical(item, inner) for item in value) if type(value) in (list, tuple) else value
+        if isinstance(value, list):
+            return [_canonical(item, inner) for item in value]
+        return tuple(_canonical(item, inner) for item in value) if type(value) is tuple else value
     return value
 
 

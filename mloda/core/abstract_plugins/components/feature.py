@@ -570,7 +570,7 @@ class Feature:
         object.__setattr__(self, name, value)
 
     def freeze(self) -> None:
-        """Make options read-only and store the hash; copies stay writable."""
+        """Make options read-only and store the hash; the top level of copies is writable."""
         if self.__dict__.get("_frozen"):
             return
         self.options.freeze()

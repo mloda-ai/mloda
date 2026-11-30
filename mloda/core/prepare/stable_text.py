@@ -3,7 +3,7 @@
 import re
 
 from mloda.core.abstract_plugins.components.options import Options, _str_option_dict
-from mloda.core.abstract_plugins.components.plan_freeze import ReadOnlyDict
+from mloda.core.abstract_plugins.components.plan_freeze import ReadOnlyDict, ReadOnlyList, ReadOnlySet
 
 
 _ADDRESS = re.compile(r" at 0x[0-9a-fA-F]+")
@@ -34,7 +34,7 @@ def _stable_text(value: object, path: frozenset[int]) -> str:
         inner = path | {id(value)}
         items = sorted((_stable_text(k, inner), _stable_text(v, inner)) for k, v in value.items())
         return "{" + ", ".join(f"{k}: {v}" for k, v in items) + "}"
-    if type(value) is list:
+    if type(value) is list or type(value) is ReadOnlyList:
         if id(value) in path:
             return "[...]"
         inner = path | {id(value)}
@@ -44,6 +44,6 @@ def _stable_text(value: object, path: frozenset[int]) -> str:
             return "(...)"
         inner = path | {id(value)}
         return "(" + ", ".join(_stable_text(v, inner) for v in value) + ("," if len(value) == 1 else "") + ")"
-    if type(value) is set or type(value) is frozenset:
+    if type(value) is set or type(value) is frozenset or type(value) is ReadOnlySet:
         return "{" + ", ".join(sorted(_stable_text(v, path) for v in value)) + "}"
     return _ADDRESS.sub("", repr(value))

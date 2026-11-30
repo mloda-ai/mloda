@@ -4,6 +4,7 @@ from functools import reduce
 from typing import Any
 from mloda.core.abstract_plugins.components.mask.null_or_nan import is_null_or_nan, split_null_or_nan
 from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnSemantics
+from mloda.core.filter.filter_engine import TEMPORAL_GUARD_FILTER_TYPES
 from mloda.user import SingleFilter
 from mloda_plugins.compute_framework.base_implementations.sql.sql_type_semantics import column_semantics_from_arrow
 from mloda_plugins.compute_framework.base_implementations.pyarrow.pyarrow_filter_engine import PyArrowFilterEngine
@@ -94,9 +95,9 @@ class IcebergFilterEngine(PyArrowFilterEngine):
         if not applicable:
             return data
 
-        # Guard before the scan so a tz mismatch raises without I/O; the set matches the do_filter guard set.
+        # Guard before the scan so a tz mismatch raises without I/O.
         for f in applicable:
-            if f.filter_type in _PUSHDOWN_FILTER_TYPES:
+            if f.filter_type in TEMPORAL_GUARD_FILTER_TYPES:
                 cls._validate_temporal_filter_bounds(data, f)
 
         schema = data.schema()

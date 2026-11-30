@@ -10,7 +10,9 @@ from mloda.user import SingleFilter
 from mloda.user import FilterType
 from mloda_plugins.compute_framework.base_implementations.iceberg.iceberg_filter_engine import IcebergFilterEngine
 from mloda_plugins.compute_framework.base_implementations.iceberg.iceberg_filter_engine import scan_columns
-from mloda._testing.compute_framework.filter_suite import FilterEngineSuite
+from mloda._testing.compute_framework.filter_suite import EXPECTED_IDS_MIN, FilterEngineSuite
+from mloda._testing.typed_data import TypedTestData
+from mloda.core.abstract_plugins.components.data_types import DataType
 from mloda._testing.framework_adapter import FrameworkAdapter, IcebergAdapter
 
 import logging
@@ -561,6 +563,57 @@ class TestIcebergFilterEngine(FilterEngineSuite):
         # An unfiltered scan would indicate the filter was silently dropped instead of raising.
         mock_iceberg_table.scan.assert_not_called()
 
+    @staticmethod
+    def _ts_feature_set(filters: list[SingleFilter], names: list[str]) -> Mock:
+        feature_set = Mock()
+        feature_set.get_all_names.return_value = names
+        feature_set.link_index_columns = frozenset()
+        feature_set.filters = filters
+        return feature_set
+
+    @pytest.mark.parametrize("kind", ["range", "min", "max", "equal", "categorical_inclusion"])
+    @pytest.mark.parametrize(
+        "column_aware", [True, False], ids=["aware_column_naive_bound", "naive_column_aware_bound"]
+    )
+    def test_apply_filters_rejects_mismatched_timezone_before_scan(
+        self, time_data: Any, naive_time_data: Any, kind: str, column_aware: bool
+    ) -> None:
+        frame = time_data if column_aware else naive_time_data
+        feature_set = self._ts_feature_set([self._temporal_filter(kind, aware=not column_aware)], ["id", "ts"])
+
+        with patch.object(frame, "scan", wraps=frame.scan) as scan_spy:
+            with pytest.raises(ValueError, match="incompatible timezone awareness"):
+                IcebergFilterEngine.apply_filters(frame, feature_set)
+
+        scan_spy.assert_not_called()
+
+    def test_apply_filters_matching_timezone_scans(self, time_data: Any) -> None:
+        feature_set = self._ts_feature_set([self._temporal_filter("min", aware=True)], ["id", "ts"])
+
+        with patch.object(time_data, "scan", wraps=time_data.scan) as scan_spy:
+            result = IcebergFilterEngine.apply_filters(time_data, feature_set)
+
+        scan_spy.assert_called_once()
+        assert sorted(result["id"].to_pylist()) == EXPECTED_IDS_MIN
+
+    def test_apply_filters_rejects_unpushed_datetime_bound_on_date_column_before_scan(
+        self, adapter: FrameworkAdapter
+    ) -> None:
+        dates = [datetime.date(2024, 1, day) for day in (1, 2, 3)]
+        frame = self.frame(
+            adapter, "date", TypedTestData({"id": (DataType.INT64, [1, 2, 3]), "d": (DataType.DATE, dates)})
+        )
+        aware = datetime.datetime(2024, 1, 2, tzinfo=datetime.UTC)
+        feature_set = self._ts_feature_set(
+            [SingleFilter(Feature("d"), FilterType.EQUAL, {"value": aware})], ["id", "d"]
+        )
+
+        with patch.object(frame, "scan", wraps=frame.scan) as scan_spy:
+            with pytest.raises(ValueError, match="incompatible timezone awareness"):
+                IcebergFilterEngine.apply_filters(frame, feature_set)
+
+        scan_spy.assert_not_called()
+
     def test_unsupported_filter_methods(self) -> None:
         """Test that unsupported filter methods raise NotImplementedError."""
         mock_data = Mock()
@@ -858,68 +911,6 @@ class TestScanColumnsProjection:
         full = iceberg_adapter.from_arrow(self._typed_table(1))
         empty = iceberg_adapter.from_arrow(self._typed_table(0))
         assert scan_columns(empty, self._COLS).schema == scan_columns(full, self._COLS).schema
-
-
-@pytest.mark.skipif(
-    pyiceberg is None or pa is None, reason="PyIceberg or PyArrow is not installed. Skipping this test."
-)
-class TestTemporalGuardBeforeScan:
-    """Tz-awareness mismatches must raise before the Iceberg scan runs."""
-
-    _NAIVE = datetime.datetime(2024, 1, 2)
-    _AWARE = datetime.datetime(2024, 1, 2, tzinfo=datetime.UTC)
-
-    @staticmethod
-    def _source() -> "pa.Table":
-        return pa.table(
-            {
-                "id": pa.array([1, 2, 3], type=pa.int64()),
-                "tz": pa.array(
-                    [datetime.datetime(2024, 1, d, tzinfo=datetime.UTC) for d in (1, 2, 3)],
-                    type=pa.timestamp("us", tz="UTC"),
-                ),
-                "ts": pa.array([datetime.datetime(2024, 1, d) for d in (1, 2, 3)], type=pa.timestamp("us")),
-                "d": pa.array([datetime.date(2024, 1, d) for d in (1, 2, 3)], type=pa.date32()),
-            }
-        )
-
-    @staticmethod
-    def _feature_set(filters: list[SingleFilter]) -> Mock:
-        feature_set = Mock()
-        feature_set.get_all_names.return_value = ["id", "tz", "ts", "d"]
-        feature_set.link_index_columns = frozenset()
-        feature_set.filters = filters
-        return feature_set
-
-    @pytest.mark.parametrize(
-        "column,filter_type,parameter",
-        [
-            pytest.param("tz", FilterType.MIN, {"value": _NAIVE}, id="min_naive_on_aware"),
-            pytest.param("ts", FilterType.RANGE, {"min": _AWARE, "max": _AWARE}, id="range_aware_on_naive"),
-            pytest.param("tz", FilterType.CATEGORICAL_INCLUSION, {"values": [_NAIVE]}, id="inclusion_naive_on_aware"),
-            pytest.param("d", FilterType.EQUAL, {"value": _AWARE}, id="equal_aware_on_date"),
-        ],
-    )
-    def test_tz_mismatch_raises_before_scan(
-        self, iceberg_adapter: Any, column: str, filter_type: FilterType, parameter: dict[str, Any]
-    ) -> None:
-        table = iceberg_adapter.from_arrow(self._source())
-        feature_set = self._feature_set([SingleFilter(Feature(column), filter_type, parameter)])
-
-        with patch.object(table, "scan", wraps=table.scan) as scan_spy:
-            with pytest.raises(ValueError, match="incompatible timezone awareness"):
-                IcebergFilterEngine.apply_filters(table, feature_set)
-        scan_spy.assert_not_called()
-
-    def test_matching_tz_bound_scans_once(self, iceberg_adapter: Any) -> None:
-        table = iceberg_adapter.from_arrow(self._source())
-        feature_set = self._feature_set([SingleFilter(Feature("tz"), FilterType.MIN, {"value": self._AWARE})])
-
-        with patch.object(table, "scan", wraps=table.scan) as scan_spy:
-            result = IcebergFilterEngine.apply_filters(table, feature_set)
-
-        scan_spy.assert_called_once()
-        assert sorted(result.column("id").to_pylist()) == [2, 3]
 
 
 @pytest.mark.skipif(

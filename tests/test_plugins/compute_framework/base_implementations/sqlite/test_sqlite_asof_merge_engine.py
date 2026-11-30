@@ -444,6 +444,21 @@ class TestSqliteAsofMergeEngine(AsofMergeEngineSuite):
         chained = sorted(chained_table.to_pylist(), key=lambda r: r["k"])
         assert [r["tv"] for r in chained] == [99, None]
 
+    def test_coerced_iso_text_is_julianday_so_number_tolerance_is_days(
+        self, adapter: FrameworkAdapter, merge_engine: Any
+    ) -> None:
+        """Coerced ISO text becomes julianday numbers: tolerance=1 matches a gap of 1 day, not 2 days."""
+        left = _frame(adapter, [{"k": "a", "t": "2025-06-03", "lv": 1}, {"k": "a", "t": "2025-06-04", "lv": 2}])
+        right = _frame(adapter, [{"k": "a", "t": "2025-06-02", "rv": 7}])
+        cfg = AsOfJoinConfig(
+            left_time_column="t", right_time_column="t", direction="backward", tolerance=1, coerce_time_columns=True
+        )
+        by = Index(("k",))
+
+        rows = merge_engine.merge(left, right, make_merge_link(JoinType.ASOF, by, by, cfg)).to_arrow_table().to_pylist()
+
+        assert [r["rv"] for r in sorted(rows, key=lambda r: r["lv"])] == [7, None]
+
     def test_coerce_on_unhinted_views_keeps_value_inferred_types(
         self, adapter: FrameworkAdapter, merge_engine: Any
     ) -> None:

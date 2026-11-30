@@ -358,6 +358,8 @@ def _timedelta_scenario(
     time_type: DataType,
     tolerance: timedelta,
     arrow_types: dict[str, str] | None = None,
+    direction: str = "backward",
+    expected_rv: list[Any] | None = None,
 ) -> AsofScenario:
     """Two left rows, one near (gap 2) and one far (gap 92) from the single right row; only the near one matches."""
     scenario: AsofScenario = {
@@ -368,11 +370,11 @@ def _timedelta_scenario(
         "right_index": ("k",),
         "left_time_column": "t",
         "right_time_column": "t",
-        "cfg_kwargs": {"direction": "backward", "tolerance": tolerance},
+        "cfg_kwargs": {"direction": direction, "tolerance": tolerance},
         "sort_columns": ["k", "t"],
         "expected_rows": 2,
         "expected_columns": _ASOF_COLUMNS,
-        "expected_rv": [7, None],
+        "expected_rv": expected_rv if expected_rv is not None else [7, None],
     }
     if arrow_types:
         scenario["arrow_types"] = arrow_types
@@ -387,6 +389,15 @@ ASOF_SCENARIOS.update(
             [_T0],
             DataType.TIMESTAMP_MICROS,
             timedelta(seconds=5),
+        ),
+        "timedelta_forward": _timedelta_scenario(
+            "A timedelta tolerance, forward: next right row 92 s ahead is null, 2 s ahead matches.",
+            [_T0 - timedelta(seconds=92), _T0 - timedelta(seconds=2)],
+            [_T0],
+            DataType.TIMESTAMP_MICROS,
+            timedelta(seconds=5),
+            direction="forward",
+            expected_rv=[None, 7],
         ),
         "timedelta_aware": _timedelta_scenario(
             "A timedelta tolerance on UTC timestamps: gap 2 s matches, gap 92 s is null.",
@@ -680,6 +691,10 @@ class AsofMergeEngineSuite(ComputeFrameworkSuite, suite_base=True):
         """A timedelta tolerance on naive timestamps: gap 2 s matches, gap 92 s is null."""
         self._run_asof_test(adapter, merge_engine, "timedelta_naive")
 
+    def test_timedelta_tolerance_forward(self, adapter: FrameworkAdapter, merge_engine: Any) -> None:
+        """A timedelta tolerance with direction forward: next row 2 s ahead matches, 92 s ahead is null."""
+        self._run_asof_test(adapter, merge_engine, "timedelta_forward")
+
     def test_timedelta_tolerance_aware_timestamp(self, adapter: FrameworkAdapter, merge_engine: Any) -> None:
         """A timedelta tolerance on UTC timestamps: gap 2 s matches, gap 92 s is null."""
         self._run_asof_test(adapter, merge_engine, "timedelta_aware")
@@ -701,27 +716,41 @@ class AsofMergeEngineSuite(ComputeFrameworkSuite, suite_base=True):
         return left, right
 
     @pytest.mark.parametrize(
-        "case",
-        ["number_on_timestamp", "timedelta_on_numeric"],
-    )
-    def test_tolerance_type_violation_raises(self, adapter: FrameworkAdapter, merge_engine: Any, case: str) -> None:
-        """A number on a temporal column and a timedelta on a numeric one raise the same TimeValueError text."""
-        if case == "number_on_timestamp":
-            left, right = self._typed_pair(
+        ("left_type", "left_values", "right_type", "right_values", "tolerance", "expected"),
+        [
+            (
                 DataType.TIMESTAMP_MICROS,
                 [datetime(2025, 6, 1, 10)],
                 DataType.TIMESTAMP_MICROS,
                 [datetime(2025, 6, 1, 9)],
-            )
-            tolerance: Any = 5
-            expected = "As-of time columns 'lt' and 'rt' are timestamp columns; pass the tolerance as a timedelta, not a number."
-        else:
-            left, right = self._typed_pair(_I, [10], _I, [8])
-            tolerance = timedelta(seconds=5)
-            expected = (
+                5,
+                "As-of time columns 'lt' and 'rt' are timestamp columns; pass the tolerance as a timedelta, not a number.",
+            ),
+            (
+                _I,
+                [10],
+                _I,
+                [8],
+                timedelta(seconds=5),
                 "As-of time columns 'lt' and 'rt' are numeric; pass the tolerance as a number in the columns' unit, "
-                "not a timedelta."
-            )
+                "not a timedelta.",
+            ),
+        ],
+        ids=["number_on_timestamp", "timedelta_on_numeric"],
+    )
+    def test_tolerance_type_violation_raises(
+        self,
+        adapter: FrameworkAdapter,
+        merge_engine: Any,
+        left_type: DataType,
+        left_values: list[Any],
+        right_type: DataType,
+        right_values: list[Any],
+        tolerance: Any,
+        expected: str,
+    ) -> None:
+        """A number on a temporal column and a timedelta on a numeric one raise the same TimeValueError text."""
+        left, right = self._typed_pair(left_type, left_values, right_type, right_values)
         cfg = AsOfJoinConfig(left_time_column="lt", right_time_column="rt", tolerance=tolerance)
 
         with pytest.raises(TimeValueError) as excinfo:

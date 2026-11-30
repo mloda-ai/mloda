@@ -207,7 +207,7 @@ Not yet: approvals, cancellation, and remote HTTP with OAuth.
 ```bash
 mloda demo                                # a bundled example, its result and plan
 mloda explain request.json                # the same JSON as mloda_explain_request
-mloda explain request.json --format text  # one line per step; errors stay JSON
+mloda explain request.json --format text  # step lines and framework records; errors stay JSON
 mloda run request.json --max-rows 100000 --format jsonl
 cat request.json | mloda explain -
 mloda run request.json --full --format csv
@@ -216,7 +216,7 @@ mloda run income segment -o model=small -c timeout:=30
 
 `mloda --version` prints the installed mloda version.
 
-`--format text` ends a step line with `(possible NaN/null loss)` when the step record's `potential_nan_null_loss` is true.
+`--format text` ends a step line with `(possible NaN/null loss)` when the step record's `potential_nan_null_loss` is true. After the step lines it prints each compute framework record once with the steps it covers, for example `PandasDataFrame holds NaN as null: a float column that holds both reads them as one  (steps 1, 2)`. The text is for reading; parse the JSON output.
 
 `mloda run FEATURE ... -o KEY=VALUE -c KEY=VALUE` builds the request from feature names: `-o` sets group options and
 `-c` context options on every feature, and both repeat. A value is `KEY=VALUE` (string), `KEY:=JSON` (parsed JSON) or

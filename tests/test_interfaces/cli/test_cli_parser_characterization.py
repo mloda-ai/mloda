@@ -52,7 +52,7 @@ positional arguments:
 
 options:
   -h, --help            show this help message and exit
-  --format {json,text}  Output format of the plan; text shows only the steps.
+  --format {json,text}  Output format of the plan; text shows the steps and framework records.
   -o, --option KEY=VALUE
                         Group option for every feature; KEY:=JSON parses JSON, KEY=@FILE reads a
                         file.

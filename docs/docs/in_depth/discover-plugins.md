@@ -153,6 +153,8 @@ frameworks = get_compute_framework_docs()
 available_frameworks = get_compute_framework_docs(available_only=True)
 ```
 
+Each `ComputeFrameworkInfo` also carries `divergences`, the stamped records the framework declares about how it holds data, such as `nan_is_null` on Pandas and SQLite. See [Divergence Records](divergence-records.md#frameworks-that-hold-nan-as-null).
+
 ## Inspecting Extenders
 
 Get documentation for extenders:
@@ -183,7 +185,8 @@ Every failure a plugin can cause falls into one of three tiers:
   when source introspection fails; `get_compute_framework_docs`
   reports `expected_data_framework="unavailable"`, `has_merge_engine=False`,
   `has_filter_engine=False`, and `is_available=False` when the corresponding call
-  raises; `get_extender_docs` reports `wraps=[]` when the extender cannot be
+  raises, and `divergences=[]` when `divergence_records()` raises or returns a
+  malformed record; `get_extender_docs` reports `wraps=[]` when the extender cannot be
   instantiated. A framework that degrades to `is_available=False` is excluded by
   `available_only=True`, exactly as a genuinely unavailable one would be.
 - **Skip.** An entry that is not meant to be documented is dropped silently:
@@ -242,7 +245,7 @@ The annotate tier is per field, not per class: a degraded entry is listed, not h
 base-class-derived: a broken `description()` falls back to the class docstring (or
 `__name__`) and stays findable via `search=`, and a broken `prefix()` falls back to `"<__name__>_"`. The
 reads that feed a filter (`get_class_name()`, `description()`, `version()`) also degrade on a non-str return.
-The labelled `get_feature_group_docs` reads log a warning when they swallow a failure (the version read warns once per broken class, the others on each swallow);
+The labelled `get_feature_group_docs` reads and the `divergences` read of `get_compute_framework_docs` log a warning when they swallow a failure (the version read warns once per broken class, the others on each swallow);
 the unlabelled guards stay silent because degrading there is by design.
 
 ## Related Documentation

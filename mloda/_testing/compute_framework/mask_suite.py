@@ -343,10 +343,12 @@ class MaskEngineSuite(ComputeFrameworkSuite, suite_base=True):
 
     def test_greater_equal_date_bound(self, engine: Any, adapter: FrameworkAdapter, date_data: Any) -> None:
         mask = engine.greater_equal(date_data, "d", date(2023, 1, 2))
+        assert self.is_boolean_mask(adapter, mask, date_data)
         assert self.evaluate_mask(adapter, mask, date_data) == [False, True, True]
 
     def test_equal_date_bound(self, engine: Any, adapter: FrameworkAdapter, date_data: Any) -> None:
         mask = engine.equal(date_data, "d", date(2023, 1, 2))
+        assert self.is_boolean_mask(adapter, mask, date_data)
         assert self.evaluate_mask(adapter, mask, date_data) == [False, True, False]
 
 

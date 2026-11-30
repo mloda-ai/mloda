@@ -644,18 +644,24 @@ class FilterEngineSuite(ComputeFrameworkSuite, suite_base=True):
 
         assert sorted(self.column_values(adapter, result, "id")) == expected_ids
 
-    def test_do_min_filter_date_bound(self, filter_engine: Any, adapter: FrameworkAdapter, date_data: Any) -> None:
-        """Min filter with a date bound against a date column."""
-        single_filter = SingleFilter(Feature("d"), FilterType.MIN, {"value": date(2023, 1, 4)})
+    @pytest.mark.parametrize(
+        ("filter_type", "bound", "expected_ids"),
+        [
+            pytest.param(FilterType.MIN, date(2023, 1, 4), [4, 5, 6], id="min"),
+            pytest.param(FilterType.EQUAL, date(2023, 1, 3), [3], id="equal"),
+        ],
+    )
+    def test_do_filter_date_bound(
+        self,
+        filter_engine: Any,
+        adapter: FrameworkAdapter,
+        date_data: Any,
+        filter_type: FilterType,
+        bound: date,
+        expected_ids: list[int],
+    ) -> None:
+        single_filter = SingleFilter(Feature("d"), filter_type, {"value": bound})
 
-        result = filter_engine.do_min_filter(self.per_filter_frame(adapter, date_data), single_filter)
+        result = filter_engine.do_filter(self.per_filter_frame(adapter, date_data), single_filter)
 
-        assert sorted(self.column_values(adapter, result, "id")) == [4, 5, 6]
-
-    def test_do_equal_filter_date_bound(self, filter_engine: Any, adapter: FrameworkAdapter, date_data: Any) -> None:
-        """Equal filter with a date value against a date column."""
-        single_filter = SingleFilter(Feature("d"), FilterType.EQUAL, {"value": date(2023, 1, 3)})
-
-        result = filter_engine.do_equal_filter(self.per_filter_frame(adapter, date_data), single_filter)
-
-        assert self.column_values(adapter, result, "id") == [3]
+        assert sorted(self.column_values(adapter, result, "id")) == expected_ids

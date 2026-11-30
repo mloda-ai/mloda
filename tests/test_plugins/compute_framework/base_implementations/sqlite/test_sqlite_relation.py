@@ -11,6 +11,7 @@ import pytest
 
 from mloda._testing.compute_framework.relation_suite import SqlRelationWindowSuite
 from mloda._testing.framework_adapter import SqliteAdapter
+from mloda.core.abstract_plugins.components.contract.comparison_contract import TimeValueError
 from mloda.core.abstract_plugins.components.link import AsOfJoinConfig
 from mloda.user import DataType, Index
 from tests.helpers.time_zones import bad_zone_values
@@ -1058,6 +1059,30 @@ class TestSqliteDatetimeAdapter:
             datetime.datetime(2024, 1, 5),
         ]
 
+    def test_from_dict_timedelta64_gaps_bind_as_null_and_append_column_rejects_durations(
+        self, connection: sqlite3.Connection
+    ) -> None:
+        rel = SqliteRelation.from_dict(connection, {"d": [np.timedelta64("NaT"), None]})
+        assert rel.types == [pa.string()]
+        assert rel.to_arrow_table().column("d").to_pylist() == [None, None]
+        with pytest.raises(TimeValueError) as error:
+            rel.append_column("e", [np.timedelta64(1, "D"), np.timedelta64(2, "h")])
+        assert "'e'" in str(error.value)
+        assert "durations" in str(error.value)
+
+    def test_from_arrow_duration_column_raises_naming_column_and_leaves_no_table(
+        self, connection: sqlite3.Connection
+    ) -> None:
+        table = pa.table({"d": pa.array([datetime.timedelta(seconds=1), None], pa.duration("us"))})
+        with pytest.raises(TimeValueError) as error:
+            SqliteRelation.from_arrow(connection, table)
+        assert "'d'" in str(error.value)
+        assert "durations" in str(error.value)
+        assert connection.execute("SELECT name FROM sqlite_temp_master WHERE type = 'table'").fetchall() == []
+
+        rel = SqliteRelation.from_arrow(connection, pa.table({"d": pa.array([None, None], pa.duration("us"))}))
+        assert rel.to_arrow_table().column("d").to_pylist() == [None, None]
+
     @pytest.mark.parametrize(
         ("cells", "fragment"),
         [
@@ -1071,10 +1096,23 @@ class TestSqliteDatetimeAdapter:
             ),
             ([np.datetime64("10000-01-01T00:00:00", "us")], "outside the supported datetime range"),
             ([np.datetime64(300000, "Y")], "outside the supported datetime range"),
+            ([np.timedelta64(1, "D"), np.timedelta64(2, "h")], "durations"),
+            ([np.timedelta64("NaT"), None, np.timedelta64(1, "D")], "durations"),
+            ([datetime.timedelta(seconds=1, microseconds=5), None], "durations"),
+            ([pd.Timedelta(hours=2), pd.NaT], "durations"),
         ],
-        ids=["datetime64_then_aware", "aware_then_datetime64", "out_of_range", "coarse_out_of_range"],
+        ids=[
+            "datetime64_then_aware",
+            "aware_then_datetime64",
+            "out_of_range",
+            "coarse_out_of_range",
+            "timedelta64",
+            "timedelta64_after_gaps",
+            "datetime_timedelta",
+            "pd_timedelta",
+        ],
     )
-    def test_from_dict_invalid_datetime64_raises_naming_column_and_leaves_no_table(
+    def test_from_dict_invalid_temporal_cells_raises_naming_column_and_leaves_no_table(
         self, connection: sqlite3.Connection, cells: list[Any], fragment: str
     ) -> None:
         with pytest.raises(ValueError) as error:

@@ -1226,11 +1226,12 @@ class TestSqliteDatetimeAdapter:
             (np.datetime64("2024-01-01T00:00:00.000000001"), "sub-microsecond"),
             (np.datetime64("10000-01-01T00:00:00", "us"), "outside the supported datetime range"),
             (np.datetime64(300000, "Y"), "outside the supported datetime range"),
+            (pd.Timestamp("2024-01-01 00:00:00.000000001"), "sub-microsecond"),
         ],
-        ids=["sub_microsecond", "out_of_range", "coarse_out_of_range"],
+        ids=["sub_microsecond", "out_of_range", "coarse_out_of_range", "pd_timestamp_sub_microsecond"],
     )
-    def test_filter_invalid_datetime64_param_raises_naming_param_and_leaves_no_table(
-        self, connection: sqlite3.Connection, param: np.datetime64, fragment: str
+    def test_filter_invalid_timestamp_param_raises_naming_param_and_leaves_no_table(
+        self, connection: sqlite3.Connection, param: Any, fragment: str
     ) -> None:
         rel = SqliteRelation.from_dict(connection, {"id": [1, 2], "ts": [datetime.datetime(2024, 1, 1), None]})
         tables_before = connection.execute("SELECT name FROM sqlite_temp_master WHERE type = 'table'").fetchall()

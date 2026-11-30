@@ -176,7 +176,16 @@ def _numpy_scalar_as_python(value: Any, subject: str) -> Any:
 
 
 def _numpy_cells_as_python(column: str, values: list[Any]) -> list[Any]:
-    return [_numpy_scalar_as_python(v, f"Column {column!r}") for v in values]
+    subject = f"Column {column!r}"
+    return [_numpy_scalar_as_python(v, subject) for v in values]
+
+
+def _param_as_bindable(value: Any, index: int) -> Any:
+    """Validate and convert a filter parameter into a value sqlite3 can bind."""
+    subject = f"Filter parameter {index}"
+    if isinstance(value, datetime.datetime) and getattr(value, "nanosecond", 0) and not is_gap(value):
+        raise _sub_microsecond_error(subject)
+    return _bind_value(_numpy_scalar_as_python(value, subject))
 
 
 def _assert_nulls_supported(order_by: Sequence[str | OrderBy]) -> None:
@@ -501,7 +510,7 @@ class SqliteRelation(SqlBaseRelation):
     def filter(self, condition: str, params: tuple[Any, ...] = ()) -> "SqliteRelation":
         """Apply a filter condition using PEP 249 parameterized queries."""
         _assert_params_no_durations(params)
-        params = tuple(_bind_value(_numpy_scalar_as_python(v, f"Filter parameter {i}")) for i, v in enumerate(params))
+        params = tuple(_param_as_bindable(v, i) for i, v in enumerate(params))
         new_name = _next_table_name()
         types = self._types_for_current_columns()
         sql = (

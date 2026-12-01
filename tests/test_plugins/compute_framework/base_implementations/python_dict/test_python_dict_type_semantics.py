@@ -167,3 +167,22 @@ def test_kind(
     entry_point: Callable[[dict[str, list[Any]], str], ColumnSemantics], values: list[Any], kind: str | None
 ) -> None:
     assert entry_point({"c": values}, "c").kind == kind
+
+
+@pytest.mark.parametrize("entry_point", SEMANTICS_ENTRY_POINTS)
+@pytest.mark.parametrize(
+    "values, expected",
+    [
+        pytest.param([1, 2], True, id="int"),
+        pytest.param([1, None], True, id="int_with_null"),
+        pytest.param([1.5, 2.5], False, id="float"),
+        pytest.param([1, 1.5], False, id="mixed_int_float"),
+        pytest.param([True, False], False, id="bool"),
+        pytest.param([], False, id="empty"),
+        pytest.param([None, None], False, id="all_none"),
+    ],
+)
+def test_is_integer(
+    entry_point: Callable[[dict[str, list[Any]], str], ColumnSemantics], values: list[Any], expected: bool
+) -> None:
+    assert entry_point({"c": values}, "c").is_integer is expected

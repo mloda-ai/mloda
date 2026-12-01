@@ -73,4 +73,5 @@ def column_semantics_from_arrow(
         is_temporal=is_temporal,
         tz=tz,
         kind=kind,
+        is_integer=bool(pa.types.is_integer(arrow_type)),
     )

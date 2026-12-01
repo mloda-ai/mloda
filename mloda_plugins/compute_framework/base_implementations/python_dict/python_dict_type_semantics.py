@@ -20,6 +20,8 @@ def column_semantics(data: dict[str, list[Any]], column: str) -> ColumnSemantics
     values = data.get(column, [])
     value = None
     is_ordered = True
+    is_integer = False
+    all_int = True
     for candidate in values:
         if candidate is None:
             continue
@@ -28,6 +30,9 @@ def column_semantics(data: dict[str, list[Any]], column: str) -> ColumnSemantics
         if isinstance(candidate, bool) or not isinstance(candidate, (int, float, datetime, date, timedelta)):
             is_ordered = False
             break
+        all_int = all_int and isinstance(candidate, int)
+        is_integer = all_int and value is not None
+    is_integer = is_integer and is_ordered
 
     if isinstance(value, str):
         inspected = iso8601_string_semantics(values)
@@ -62,4 +67,5 @@ def column_semantics(data: dict[str, list[Any]], column: str) -> ColumnSemantics
         is_tz_aware=aware,
         tz=tz,
         kind=kind,
+        is_integer=is_integer,
     )

@@ -5,6 +5,7 @@ Consumes the shared AsofMergeEngineSuite. Preserves the DuckDB-specific
 test that 'nearest' direction raises ValueError.
 """
 
+from datetime import date, timedelta
 from typing import Any
 
 import pytest
@@ -81,6 +82,18 @@ class TestDuckDBAsofMergeEngine(AsofMergeEngineSuite):
         cfg = AsOfJoinConfig(left_time_column="t", right_time_column="t", direction="nearest")
         with pytest.raises(ValueError):
             engine.merge(left, right, make_merge_link(JoinType.ASOF, Index(("k",)), Index(("k",)), cfg))
+
+    def test_date_tolerance_is_whole_days(self, adapter: FrameworkAdapter, merge_engine: Any) -> None:
+        """1.5 days on date columns acts as 1 day: a 1-day gap matches, a 2-day gap does not."""
+        left = adapter.from_arrow(
+            pa.table({"id": [1, 1], "ts": pa.array([date(2025, 6, 9), date(2025, 6, 10)], pa.date32()), "lv": [1, 2]})
+        )
+        right = adapter.from_arrow(pa.table({"id": [1], "ts": pa.array([date(2025, 6, 8)], pa.date32()), "rv": [7]}))
+        cfg = AsOfJoinConfig(left_time_column="ts", right_time_column="ts", tolerance=timedelta(days=1, hours=12))
+        link = make_merge_link(JoinType.ASOF, Index(("id",)), Index(("id",)), cfg)
+
+        rows = sorted(adapter.rows(merge_engine.merge(left, right, link)), key=lambda r: r["lv"])
+        assert [_norm(r["rv"]) for r in rows] == [7, None]
 
     def test_case_only_output_collision_raises(self, adapter: FrameworkAdapter, merge_engine: Any) -> None:
         left = _frame(adapter, [{"id": 1, "ts": 10, "val": 100}])

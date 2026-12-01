@@ -26,7 +26,7 @@ These raise `TimeValueError`, a `ValueError` subclass exported from `mloda.provi
 - `ComparisonContract` declares the semantics an operation requires: a set of
   `SemanticDimension` values (`ORDERED`, `TEMPORAL`).
 - `ColumnSemantics` is the framework-neutral view of one column: `is_ordered`, `is_temporal`,
-  `is_tz_aware`, `tz`, `kind` (`numeric`, `date`, `timestamp`, `duration` or `time` (time of day); `None` when unknown, and the as-of checks skip an unknown kind). `tz` is the canonical zone name (`UTC`, `+HH:MM` or an IANA key, so `Etc/UTC` is `UTC` and
+  `is_tz_aware`, `tz`, `kind` (`numeric`, `date`, `timestamp`, `duration` or `time` (time of day); `None` when unknown, and the as-of checks skip an unknown kind), `is_integer` (integer type, never bool or interval; two integer as-of columns floor a number tolerance). `tz` is the canonical zone name (`UTC`, `+HH:MM` or an IANA key, so `Etc/UTC` is `UTC` and
   `Etc/GMT-2` is `+02:00`); giving it makes the column aware, and `is_tz_aware=True` with `tz=None` means aware in an unknown zone. Each merge and filter engine
   (`BaseMergeEngine` / `BaseFilterEngine` subclass) derives it through the
   `_column_semantics(data, column)` hook from its framework's native schema; sqlite and python_dict

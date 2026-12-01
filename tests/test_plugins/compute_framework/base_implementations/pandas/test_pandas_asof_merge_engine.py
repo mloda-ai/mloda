@@ -47,6 +47,7 @@ class TestPandasAsofMergeEngine(AsofMergeEngineSuite):
     adapter_class = PandasAdapter
     switched_off = {
         "test_timedelta_tolerance_date": Cause.NOT_IMPLEMENTED,
+        "test_timedelta_max_date": Cause.NOT_IMPLEMENTED,
         "test_date_vs_timestamp_raises": Cause.NOT_IMPLEMENTED,
         "test_number_tolerance_on_date_raises": Cause.NOT_IMPLEMENTED,
     }
@@ -56,6 +57,9 @@ class TestPandasAsofMergeEngine(AsofMergeEngineSuite):
 
     @pytest.mark.skip(reason="A date column is object dtype in pandas, which is not an ordered as-of time column")
     def test_timedelta_tolerance_date(self, adapter: FrameworkAdapter, merge_engine: Any) -> None: ...
+
+    @pytest.mark.skip(reason="A date column is object dtype in pandas, which is not an ordered as-of time column")
+    def test_timedelta_max_date(self, adapter: FrameworkAdapter, merge_engine: Any) -> None: ...
 
     @pytest.mark.skip(reason="A date column is object dtype in pandas, which is not an ordered as-of time column")
     def test_date_vs_timestamp_raises(self, *args: Any, **kwargs: Any) -> None: ...

@@ -63,14 +63,16 @@ Support per backend (`yes`: works; `raises`: `ValueError`):
 | sqlite | raises | yes | numeric, date, timestamp (no durations) |
 | spark | raises | yes | numeric, date, timestamp (no durations) |
 
-One tolerance rule on every backend, checked once in `merge()` before the engine runs: on a date,
+One tolerance rule on every backend, checked once before the engine's `_merge_asof` runs, by `merge()` and by a direct `merge_asof()`: on a date,
 timestamp or duration time column `tolerance` is a `timedelta`; on a numeric one it is a number in the
 column's unit. A `bool`, a negative value (both at `Link.asof(...)` construction), a number on a temporal
 column, a `timedelta` on a numeric column and mismatched kinds (date vs timestamp, timestamp vs numeric)
 raise `TimeValueError` with the same message on every backend. Each engine converts a `timedelta` to its own
-form; `pyarrow` floors it to a whole number of the column's unit (a day on date columns). `pyarrow` (Acero
-`Table.join_asof`) and the SQL/Spark backends express only a directional match. `pyarrow` also needs an
-integer number tolerance (`5.0` is accepted, `5.5` is not). The remaining errors come from the merge engine
+form; `pyarrow` floors it to a whole number of the column's unit (a day on date columns). On two integer
+columns a number tolerance is floored, so `2.5` acts as `2`. A `timedelta` beyond the int64 microsecond range
+(about 292,000 years) is clamped to it, so `timedelta.max` means no limit. `pyarrow` (Acero `Table.join_asof`)
+and the SQL/Spark backends express only a directional match. `pyarrow` still needs a whole number on
+non-integer numeric columns (`5.0` is accepted, `5.5` is not). The remaining errors come from the merge engine
 at run time.
 
 Migration: a number tolerance on a date, timestamp or duration column, a `timedelta` on a numeric column,
@@ -79,7 +81,9 @@ numeric pair on `duckdb` now raise `TimeValueError` (`sqlite` already raised on 
 A `Decimal` or numpy `timedelta64` tolerance is rejected too. A third-party as-of merge engine that does not
 implement `_column_semantics` skips the as-of checks and raises on `coerce_time_columns`; with it (and its `kind`, where
 time-of-day columns report `time`) and `get_column_names` (enables the missing-time-column check) the checks run.
-The shipped `AsofMergeEngineSuite` checks kinds, tolerance and missing columns.
+A third-party engine renames its `merge_asof` to `_merge_asof` (a leftover `merge_asof` override raises
+`TypeError` on an as-of join), and its `validate_asof_time_columns` returns the config as a third item. The
+shipped `AsofMergeEngineSuite` checks kinds, tolerance and missing columns, and applies to third-party hosts.
 
 Other cross-backend caveats:
 
@@ -380,9 +384,9 @@ The merge can implement:
 -   **merge_full_outer**
 -   **merge_append**
 -   **merge_union**
--   **merge_asof**
+-   **_merge_asof**
 
-`BaseMergeEngine.merge` dispatches on `link.jointype`; `merge_asof` receives `link.asof_config` as a fifth argument, after `merge` has checked the time columns and tolerance.
+`BaseMergeEngine.merge` dispatches on `link.jointype`; `_merge_asof` receives `link.asof_config` as a fifth argument, after `merge()` and `merge_asof()` have checked the time columns and tolerance.
 
 A simplified MergeEngine implementation looks like this:
 ```py

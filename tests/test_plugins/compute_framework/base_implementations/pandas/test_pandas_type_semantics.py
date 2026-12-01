@@ -147,3 +147,19 @@ class TestPandasColumnKind:
     def test_kind(self, series: Any, kind: str | None) -> None:
         df = pd.DataFrame({"c": series()})
         assert column_semantics(df, "c").kind == kind
+
+    @pytest.mark.parametrize(
+        "series, expected",
+        [
+            pytest.param(lambda: pd.Series([1, 2]), True, id="int"),
+            pytest.param(lambda: pd.Series(pd.array([1, None], dtype="Int64")), True, id="nullable_int"),
+            pytest.param(lambda: pd.Series([1.5, 2.5]), False, id="float"),
+            pytest.param(lambda: pd.Series([True, False]), False, id="bool"),
+            pytest.param(lambda: pd.Series(pd.array([0], dtype=pd.ArrowDtype(pa.int64()))), True, id="arrow_int"),
+            pytest.param(
+                lambda: pd.Series(pd.array([0.5], dtype=pd.ArrowDtype(pa.float64()))), False, id="arrow_float"
+            ),
+        ],
+    )
+    def test_is_integer(self, series: Any, expected: bool) -> None:
+        assert column_semantics(pd.DataFrame({"c": series()}), "c").is_integer is expected

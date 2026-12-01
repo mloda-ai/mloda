@@ -321,7 +321,7 @@ def _framework_with_merge(engine: type[BaseMergeEngine] | None, available: bool 
 
 
 class _EngineWithAsof(BaseMergeEngine):
-    def merge_asof(self, *args: Any, **kwargs: Any) -> Any:
+    def _merge_asof(self, *args: Any, **kwargs: Any) -> Any:
         raise NotImplementedError
 
 
@@ -329,7 +329,7 @@ class _EngineWithoutAsof(BaseMergeEngine):
     pass
 
 
-def test_serves_asof_merge_requires_an_overridden_merge_asof() -> None:
+def test_serves_asof_merge_requires_an_overridden_underscore_merge_asof() -> None:
     assert serves_asof_merge(_framework_with_merge(_EngineWithAsof)) is True
     assert serves_asof_merge(_framework_with_merge(_EngineWithoutAsof)) is False
 

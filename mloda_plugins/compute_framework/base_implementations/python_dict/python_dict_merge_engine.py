@@ -73,7 +73,7 @@ class PythonDictMergeEngine(BaseMergeEngine):
     def merge_union(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
         return self.join_logic("union", left_data, right_data, left_index, right_index, JoinType.UNION)
 
-    def merge_asof(
+    def _merge_asof(
         self,
         left_data: Any,
         right_data: Any,

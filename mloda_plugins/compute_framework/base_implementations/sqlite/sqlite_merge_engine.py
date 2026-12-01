@@ -158,7 +158,7 @@ class SqliteMergeEngine(SqlBaseMergeEngine):
         hidden = {*left_helpers, *right_helpers}
         return result.select(*[c for c in result.columns if c not in hidden])
 
-    def merge_asof(
+    def _merge_asof(
         self,
         left_data: Any,
         right_data: Any,
@@ -282,7 +282,7 @@ class SqliteMergeEngine(SqlBaseMergeEngine):
 
     def validate_asof_time_columns(
         self, left_data: Any, right_data: Any, asof_config: AsOfJoinConfig
-    ) -> tuple[Any, Any]:
+    ) -> tuple[Any, Any, AsOfJoinConfig]:
         # One-sided coercion is unsafe: julianday day numbers cannot be assumed compatible
         # with an already-numeric column of unknown unit (e.g. epoch seconds).
         if asof_config.coerce_time_columns:

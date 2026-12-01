@@ -66,6 +66,20 @@ class TestDuckdbColumnKind:
     def test_kind(self, connection: Any, expr: str, kind: str | None) -> None:
         assert column_semantics(connection.sql(f"SELECT {expr} AS c"), "c").kind == kind
 
+    @pytest.mark.parametrize(
+        "expr, expected",
+        [
+            ("42::INTEGER", True),
+            ("42::HUGEINT", True),
+            ("1.5::DOUBLE", False),
+            ("1.5::DECIMAL(10,2)", False),
+            ("TRUE", False),
+            ("INTERVAL 1 HOUR", False),
+        ],
+    )
+    def test_is_integer(self, connection: Any, expr: str, expected: bool) -> None:
+        assert column_semantics(connection.sql(f"SELECT {expr} AS c"), "c").is_integer is expected
+
 
 @pytest.mark.skipif(duckdb is None, reason="DuckDB is not installed. Skipping this test.")
 class TestDuckdbNanConditionExactLookup:

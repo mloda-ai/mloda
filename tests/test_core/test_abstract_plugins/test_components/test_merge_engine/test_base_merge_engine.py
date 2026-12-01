@@ -2,6 +2,7 @@ from datetime import timedelta
 from uuid import UUID
 import uuid
 import pytest
+import numpy as np
 import pandas as pd
 import pandas.testing as pdt
 from typing import Any
@@ -236,7 +237,7 @@ class TestBaseMergeEngine:
             def get_column_names(self, data: Any) -> list[str] | None:
                 return list(data)
 
-            def merge_asof(
+            def _merge_asof(
                 self, left_data: Any, right_data: Any, left_index: Index, right_index: Index, asof_config: Any
             ) -> Any:
                 return "joined"
@@ -256,7 +257,7 @@ class TestBaseMergeEngine:
             def get_column_names(self, data: Any) -> list[str] | None:
                 return list(data)
 
-            def merge_asof(
+            def _merge_asof(
                 self, left_data: Any, right_data: Any, left_index: Index, right_index: Index, asof_config: Any
             ) -> Any:
                 reached.append(1)
@@ -309,15 +310,15 @@ class TestBaseMergeEngine:
         result = engine.merge(None, None, make_merge_link(JoinType.INNER, idx, idx))
         assert result is sentinel
 
-    def test_merge_asof_dispatches_to_merge_asof(self) -> None:
-        """merge() with a real ASOF Link (carrying asof_config) dispatches to merge_asof."""
+    def test_merge_asof_dispatches_to_underscore_merge_asof(self) -> None:
+        """merge() with a real ASOF Link (carrying asof_config) dispatches to _merge_asof."""
         sentinel = object()
 
         class DispatchMergeEngine(BaseMergeEngine):
             def _column_semantics(self, data: Any, column: str) -> ColumnSemantics:
                 return ColumnSemantics(is_ordered=True, is_temporal=False, kind="numeric")
 
-            def merge_asof(
+            def _merge_asof(
                 self, left_data: Any, right_data: Any, left_index: Index, right_index: Index, asof_config: Any
             ) -> Any:
                 return sentinel
@@ -332,6 +333,27 @@ class TestBaseMergeEngine:
 
         result = engine.merge(None, None, link)
         assert result is sentinel
+
+    @pytest.mark.parametrize("where", ["class", "ancestor"])
+    def test_merge_asof_override_raises_type_error_on_asof_merge(self, where: str) -> None:
+        """An engine defining merge_asof (itself or an ancestor below the base) is rejected at join time."""
+
+        class OverridingEngine(BaseMergeEngine):
+            def merge_asof(  # type: ignore[misc]
+                self, left_data: Any, right_data: Any, left_index: Index, right_index: Index, asof_config: Any
+            ) -> Any:
+                return "joined"
+
+        class ChildEngine(OverridingEngine):
+            pass
+
+        engine_cls = OverridingEngine if where == "class" else ChildEngine
+        idx = Index(("k",))
+        cfg = AsOfJoinConfig(left_time_column="lt", right_time_column="rt")
+        link = make_merge_link(JoinType.ASOF, idx, idx, cfg)
+
+        with pytest.raises(TypeError, match=r"OverridingEngine overrides merge_asof; implement _merge_asof instead"):
+            engine_cls().merge({"lt": 1}, {"rt": 1}, link)
 
     def test_equi_join_guard_skipped_without_opt_in(self) -> None:
         """Burden reduction (Option B, epic #518): a subclass overriding ONLY merge_inner,
@@ -454,18 +476,20 @@ _TIMEDELTA_ON_NUMERIC = (
 _SENTINEL = object()
 
 
-def _sem(kind: Any, ordered: bool = True) -> ColumnSemantics:
+def _sem(kind: Any, ordered: bool = True, is_integer: bool = False) -> ColumnSemantics:
     temporal = kind in ("date", "timestamp", "time")
-    return ColumnSemantics(is_ordered=ordered, is_temporal=temporal, kind=kind)
+    extra: dict[str, Any] = {"is_integer": True} if is_integer else {}
+    return ColumnSemantics(is_ordered=ordered, is_temporal=temporal, kind=kind, **extra)
 
 
 class _GateEngine(BaseMergeEngine):
-    """Data is a dict of column name to ColumnSemantics; records every read and every merge_asof call."""
+    """Data is a dict of column name to ColumnSemantics; records every read and every _merge_asof call."""
 
     def __init__(self) -> None:
         super().__init__()
         self.reads: list[str] = []
         self.reached: list[tuple[Any, Any]] = []
+        self.configs: list[AsOfJoinConfig] = []
 
     def get_column_names(self, data: Any) -> list[str] | None:
         return list(data)
@@ -478,10 +502,11 @@ class _GateEngine(BaseMergeEngine):
     def _coerce_asof_time_column(self, data: Any, column: str) -> Any:
         return {**data, column: _sem("timestamp")}
 
-    def merge_asof(
+    def _merge_asof(
         self, left_data: Any, right_data: Any, left_index: Index, right_index: Index, asof_config: Any
     ) -> Any:
         self.reached.append((left_data, right_data))
+        self.configs.append(asof_config)
         return _SENTINEL
 
 
@@ -637,6 +662,43 @@ class TestAsofGate:
         assert str(excinfo.value) == f"As-of {side} time column 'gone' is missing; available columns: {available}"
         assert engine.reads == []
         assert engine.reached == []
+
+    @pytest.mark.parametrize(
+        "left_int, right_int, tolerance, expected",
+        [
+            (True, True, 2.5, 2),
+            (True, True, 5.0, 5),
+            (True, True, np.float32(5.0), 5),
+            (True, True, 1e20, 2**63 - 1),
+            (True, False, 2.5, 2.5),
+            (False, True, 2.5, 2.5),
+            (False, False, 2.5, 2.5),
+        ],
+    )
+    def test_number_tolerance_is_normalized_for_the_engine(
+        self, left_int: bool, right_int: bool, tolerance: Any, expected: Any
+    ) -> None:
+        engine = _GateEngine()
+        idx = Index(("k",))
+        cfg = AsOfJoinConfig(left_time_column="lt", right_time_column="rt", tolerance=tolerance)
+        left = {"lt": _sem("numeric", is_integer=left_int)}
+        right = {"rt": _sem("numeric", is_integer=right_int)}
+        assert engine.merge(left, right, make_merge_link(JoinType.ASOF, idx, idx, cfg)) is _SENTINEL
+        received = engine.configs[0].tolerance
+        assert received == expected
+        assert type(received) is type(expected)
+
+    @pytest.mark.parametrize(
+        "tolerance, expected",
+        [
+            (timedelta.max, timedelta(microseconds=2**63 - 1)),
+            (timedelta(seconds=5), timedelta(seconds=5)),
+        ],
+    )
+    def test_timedelta_tolerance_is_clamped_for_the_engine(self, tolerance: timedelta, expected: timedelta) -> None:
+        engine = _GateEngine()
+        assert _run(engine, "timestamp", "timestamp", tolerance) is _SENTINEL
+        assert engine.configs[0].tolerance == expected
 
     def test_unknown_column_names_skip_the_missing_check(self) -> None:
         class NoNamesEngine(_GateEngine):

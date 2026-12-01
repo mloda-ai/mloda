@@ -57,7 +57,7 @@ class SparkMergeEngine(BaseMergeEngine):
         """Union two DataFrames (removes duplicates), aligning columns by name."""
         return left_data.unionByName(right_data, allowMissingColumns=True).distinct()
 
-    def merge_asof(
+    def _merge_asof(
         self,
         left_data: Any,
         right_data: Any,
@@ -112,9 +112,9 @@ class SparkMergeEngine(BaseMergeEngine):
             if self._column_semantics(left_data, lt).kind == "date":
                 conditions.append(F.abs(F.datediff(F.col(lt), right_time)) <= tolerance / timedelta(days=1))
             elif asof_config.direction == "backward":
-                conditions.append(right_time >= F.col(lt) - F.lit(tolerance))
+                conditions.append(F.col(lt) - right_time <= F.lit(tolerance))
             else:
-                conditions.append(right_time <= F.col(lt) + F.lit(tolerance))
+                conditions.append(right_time - F.col(lt) <= F.lit(tolerance))
         elif tolerance is not None:
             conditions.append(F.abs(F.col(lt) - right_time) <= float(tolerance))
 

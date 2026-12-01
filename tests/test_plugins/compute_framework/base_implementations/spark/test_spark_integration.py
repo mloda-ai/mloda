@@ -460,3 +460,38 @@ class TestSparkIntegrationWithMlodaAPI:
                 compute_frameworks=[SparkFramework],
                 plugin_collector=plugin_collector,
             )
+
+
+class SparkBareColumnFeatureGroup(ATestSparkFeatureGroup):
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"spark_bare_column_out"}
+
+    @classmethod
+    def replaces_rows(cls) -> bool:
+        return True
+
+    def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
+        return {Feature("value")}
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        return [1, 2, 3, 4, 5]
+
+
+@pytest.mark.skipif(not PYSPARK_AVAILABLE, reason="PySpark is not installed. Skipping this test.")
+class TestSparkBareColumnOwnFrame:
+    def test_spark_bare_column_succeeds(self, flight_server: Any, spark_session: Any) -> None:
+        result = mloda.run_all(
+            [Feature("spark_bare_column_out")],
+            flight_server=flight_server,
+            compute_frameworks=[SparkFramework],
+            plugin_collector=PluginCollector.enabled_feature_groups(
+                {SparkTestDataCreator, SparkBareColumnFeatureGroup}
+            ),
+            data_access_collection=DataAccessCollection(connections={spark_session}),
+            parallelization_modes={ParallelizationMode.SYNC},
+        )
+
+        assert len(result) == 1
+        assert [row["spark_bare_column_out"] for row in result[0].collect()] == [1, 2, 3, 4, 5]

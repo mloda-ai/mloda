@@ -116,6 +116,11 @@ class IcebergFramework(ComputeFramework):
             return False
         return hasattr(conn, "load_table") or (IcebergTable is not None and isinstance(conn, IcebergTable))
 
+    @classmethod
+    def seed_frame(cls, data: Any) -> Any | None:
+        """Arrow tables are immutable; a native Iceberg table changes in place on commit, so it gets no seed."""
+        return data if pa is not None and isinstance(data, pa.Table) else None
+
     @staticmethod
     def is_available() -> bool:
         """Check if PyIceberg is installed and available."""

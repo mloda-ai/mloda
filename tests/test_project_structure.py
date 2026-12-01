@@ -2,6 +2,7 @@ import ast
 import configparser
 import fnmatch
 import ntpath
+import os
 import re
 import tomllib
 from pathlib import Path
@@ -17,6 +18,7 @@ from packaging.version import Version
 
 from mloda.interfaces.cli.demo import README_URL, REQUEST
 from tests.docs_corpus import RUNNABLE_TAG
+from tests.readme_badge import badge_floor_problem, readme_badge_floor, suggested_badge_floor
 from tests.readme_first_run import first_example
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -575,6 +577,34 @@ class TestToxConfig:
         assert "pull_request" in group and "run_id" in group, (
             f"concurrency group must be unique per push run (run_id) and shared per PR: {group}"
         )
+
+
+class TestReadmeTestCountBadge:
+    @pytest.mark.parametrize("floor, count", [(28_847, 28_847), (24_000, 30_000), (27_000, 28_847)])
+    def test_badge_floor_problem_accepts_floor_in_band(self, floor: int, count: int) -> None:
+        assert badge_floor_problem(floor, count) is None
+
+    @pytest.mark.parametrize(
+        "floor, count",
+        [(28_848, 28_847), (23_999, 30_000), (2_800, 28_847), (1, 11_111), (20_000, 10_999)],
+    )
+    def test_badge_floor_problem_rejects_floor_outside_band(self, floor: int, count: int) -> None:
+        problem = badge_floor_problem(floor, count)
+        suggested = suggested_badge_floor(count)
+        assert problem is not None
+        assert f"{suggested:,}" in problem
+        assert f"{suggested:,}".replace(",", "%2C") + "%2B" in problem
+        assert badge_floor_problem(suggested, count) is None
+
+    def test_readme_badge_matches_collected_test_count(self, request: pytest.FixtureRequest) -> None:
+        """The badge floor must stay within 20% below the collected count."""
+        if os.environ.get("CHECK_SKIP_COUNT") != "1":
+            pytest.skip("only the full pinned tox run collects every test")
+        floor = readme_badge_floor(_read_text(PROJECT_ROOT / "README.md"))
+        count = request.session.testscollected
+        assert count > 0
+        problem = badge_floor_problem(floor, count)
+        assert problem is None, problem
 
 
 _CODE = 'print("hi")\n'

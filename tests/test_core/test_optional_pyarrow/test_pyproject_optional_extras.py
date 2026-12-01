@@ -92,9 +92,16 @@ def test_python_dict_framework_has_no_install_hint() -> None:
     assert PythonDictFramework.INSTALL_HINT is None
 
 
-def test_core_dependencies_stay_empty() -> None:
-    """Core installs without pyarrow, so project.dependencies must stay empty."""
-    assert _load_project()["dependencies"] == []
+def test_core_dependencies_are_only_tzdata_on_windows() -> None:
+    """Core stays free of pyarrow; only Windows needs tzdata."""
+    dependencies = _load_project()["dependencies"]
+    assert len(dependencies) == 1
+    requirement = Requirement(dependencies[0])
+    assert requirement.name == "tzdata"
+    marker = requirement.marker
+    assert marker is not None
+    assert marker.evaluate({"sys_platform": "win32"}) is True
+    assert marker.evaluate({"sys_platform": "linux"}) is False
 
 
 def test_every_pyarrow_requirement_has_floor() -> None:

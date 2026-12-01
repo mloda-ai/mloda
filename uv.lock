@@ -1356,6 +1356,9 @@ wheels = [
 name = "mloda"
 version = "0.22.0"
 source = { editable = "." }
+dependencies = [
+    { name = "tzdata", marker = "sys_platform == 'win32'" },
+]
 
 [package.optional-dependencies]
 all = [
@@ -1532,6 +1535,7 @@ requires-dist = [
     { name = "types-pyyaml", marker = "extra == 'test'" },
     { name = "types-requests", marker = "extra == 'test'" },
     { name = "types-toml", marker = "extra == 'test'" },
+    { name = "tzdata", marker = "sys_platform == 'win32'" },
 ]
 provides-extras = ["test", "pyarrow", "pandas", "polars", "numpy", "yaml", "duckdb", "sqlite", "iceberg", "spark", "sklearn", "text-cleaning", "mcp", "nopyarrow-test", "docs", "all"]
 

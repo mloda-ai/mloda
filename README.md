@@ -5,7 +5,7 @@
   </picture>
 </p>
 
-<h1 align="center">Answers you can trace. Numbers you can trust.</h1>
+<h1 align="center">Empower AI agents to access the data they actually need.</h1>
 
 <p align="center">
 mloda is an open-source, deterministic data layer between your AI agents and your data sources. Instead of writing SQL and

@@ -55,12 +55,17 @@ class Case:
     requests: tuple[str, ...]
     data: Callable[[], TypedTestData]
     needs: tuple[str, ...] = ()
+    twin: Options | None = None
 
 
 CASES = {
     "aggregation": Case(("x__sum_aggr", "x__count_aggr", "x__median_aggr"), _numbers),
     "missing_value": Case(("x__mean_imputed", "x__median_imputed", "x__ffill_imputed"), _numbers_with_gap),
-    "time_window": Case(("x__sum_2_day_window", "x__avg_2_day_window"), _timed),
+    "time_window": Case(
+        ("x__sum_2_day_window", "x__avg_2_day_window"),
+        _timed,
+        twin=Options(group={"time_rule": {"calendar_units": "fixed_length"}}),
+    ),
     "text_cleaning": Case(("t__cleaned_text",), _text),
     "scaling": Case(
         ("x__standard_scaled", "x__minmax_scaled", "x__robust_scaled", "x__normalizer_scaled"),
@@ -104,14 +109,28 @@ def test_shipped_group_passes_shape_check_for_requested_names(name: str, impl: t
     assert group.select_implementation(impl.compute_framework, list(current_implementations())) is impl
     shape_options = copy.deepcopy(options) if options.keys() else None
     adapter = ADAPTERS[impl.compute_framework]
+    twin = copy.deepcopy(case.twin)
     pinned = KNOWN_FAILURES.get(f"{name}-{impl.__name__}-{_variant_label(options)}")
+    if pinned is None and name == "time_window":
+        result = check_feature_group_shape(
+            group, shape_options, requests=case.requests, input_data=case.data(), adapter=adapter, twin_options=twin
+        )
+        assert result.failures == (), result.failures
+        assert not any(n.startswith("twins: not checked") for n in result.notes), result.notes
+        return
     if pinned is None:
         assert_feature_group_shape(
-            group, shape_options, requests=case.requests, input_data=case.data(), adapter=adapter
+            group, shape_options, requests=case.requests, input_data=case.data(), adapter=adapter, twin_options=twin
         )
         return
     failures = check_feature_group_shape(
-        group, shape_options, requests=case.requests, input_data=case.data(), adapter=adapter, require_run=True
+        group,
+        shape_options,
+        requests=case.requests,
+        input_data=case.data(),
+        adapter=adapter,
+        require_run=True,
+        twin_options=twin,
     ).failures
     unexpected = [f for f in failures if not any(re.match(p, f) for p in pinned)]
     assert not unexpected, f"unexpected failures: {unexpected}"

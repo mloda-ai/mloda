@@ -148,13 +148,25 @@ def make_run_group(
     rule: set[type[ComputeFramework]] | None = None,
     output_parts: tuple[str, ...] | None = None,
     names: frozenset[str] = frozenset({"rg_out"}),
+    modes: bool = False,
 ) -> type[FeatureGroup]:
-    """A group over input rg_src (INT64) and rg_label (STRING) that writes rg_out; kind injects one defect."""
+    """A group over input rg_src (INT64) and rg_label (STRING) that writes rg_out; kind injects one defect.
+
+    With modes, option rg_mode ("a" default, or "b") makes kind ok write rg_src * 2 or * 3.
+    """
     counter = [0]
+    cache: list[tuple[list[Any], list[Any]]] = []
+    filters = kind in ("filters_in_place", "filters_copy")
 
     class RunGroup(FeatureGroup):
         if output_parts is not None:
             OUTPUT_PARTS = output_parts
+        if modes:
+            PROPERTY_MAPPING = {"rg_mode": PropertySpec("Mode.", allowed_values=("a", "b"), default="a")}
+
+        @classmethod
+        def replaces_rows(cls) -> bool:
+            return filters
 
         @classmethod
         def compute_framework_rule(cls) -> set[type[ComputeFramework]] | None:
@@ -187,6 +199,73 @@ def make_run_group(
         def calculate_feature(cls, data: Any, features: Any) -> Any:
             if kind in _PART_KINDS:
                 return _write_parts(kind, data, counter)
+            mode = next(iter(features.features)).options.get("rg_mode") or "a"
+            factor = 3 if mode == "b" else 2
+            if kind == "filters_in_place":
+                if hasattr(data, "iloc"):
+                    if len(data):
+                        data.drop(data.index[-1], inplace=True)
+                    data["rg_out"] = data["rg_src"] * 2
+                    return data
+                if data["rg_src"]:
+                    for column in data:
+                        data[column].pop()
+                data["rg_out"] = [v * 2 for v in data["rg_src"]]
+                return data
+            if kind == "filters_copy":
+                filtered = {column: values[:-1] for column, values in data.items()}
+                filtered["rg_out"] = [v * 2 for v in filtered["rg_src"]]
+                return filtered
+            if kind == "overwrites_input_returns_copy":
+                fresh = {column: list(values) for column, values in data.items()}
+                fresh["rg_out"] = [v * 2 for v in data["rg_src"]]
+                data["rg_src"] = [0 for _ in data["rg_src"]]
+                return fresh
+            if kind == "overwrites_input_new_dict":
+                doubled = [v * 2 for v in data["rg_src"]]
+                data["rg_src"] = [0 for _ in data["rg_src"]]
+                return {**data, "rg_out": doubled}
+            if kind == "shrinks_input_returns_copy":
+                fresh = {column: list(values) for column, values in data.items()}
+                fresh["rg_out"] = [v * 2 for v in data["rg_src"]]
+                if data["rg_src"]:
+                    for values in data.values():
+                        values.pop()
+                return fresh
+            if kind == "reassigns_input_in_mode_b":
+                data["rg_out"] = [v * factor for v in data["rg_src"]]
+                if mode == "b":
+                    data["rg_src"] = [0 for _ in data["rg_src"]]
+                return data
+            if kind == "removes_input_in_place":
+                restored = {**data, "rg_out": [v * 2 for v in data["rg_src"]]}
+                del data["rg_label"]
+                return restored
+            if kind == "caches_by_input":
+                src = data["rg_src"]
+                hit = next((out for key, out in cache if key is src), None)
+                if hit is None:
+                    hit = [v * factor for v in src]
+                    cache.append((src, hit))
+                data["rg_out"] = hit
+                return data
+            if kind == "overwrites_input_in_mode_b":
+                if hasattr(data, "iloc"):
+                    data["rg_out"] = data["rg_src"] * factor
+                    if mode == "b":
+                        data.loc[:, "rg_src"] = 0
+                    return data
+                data["rg_out"] = [v * factor for v in data["rg_src"]]
+                if mode == "b":
+                    data["rg_src"][:] = [0 for _ in data["rg_src"]]
+                return data
+            if kind == "raises_in_mode_b":
+                if mode == "b":
+                    raise RuntimeError("mode b broke")
+                return _double_into(data, "rg_out", "rg_src")
+            if modes and kind == "ok":
+                data["rg_out"] = [v * factor for v in data["rg_src"]]
+                return data
             if kind == "drops_output":
                 return data
             if kind in ("grows_rows", "shrinks_rows"):
@@ -1069,6 +1148,7 @@ def test_toy_group_passes_run_checks(adapter_cls: type[Any]) -> None:
     _require_backend(adapter_cls)
     result = check_feature_group_shape(make_toy_group(), input_data=_toy_data(), adapter=adapter_cls())
     assert result.failures == ()
+    assert not any(n.startswith("twins: not checked") for n in result.notes), result.notes
 
 
 def test_static_calculate_feature_run_group_passes() -> None:
@@ -1258,6 +1338,15 @@ def test_assert_forwards_run_keywords() -> None:
     with pytest.raises(pytest.fail.Exception) as excinfo:
         assert_feature_group_shape(make_run_group("drops_output"), input_data=_run_data(), adapter=PythonDictAdapter())
     assert "outputs:" in str(excinfo.value)
+    twin = Options(group={"rg_mode": "b"})
+    with pytest.raises(pytest.fail.Exception) as twin_excinfo:
+        assert_feature_group_shape(
+            make_run_group("overwrites_input_in_mode_b", modes=True),
+            input_data=_run_data(),
+            adapter=PythonDictAdapter(),
+            twin_options=twin,
+        )
+    assert "twins:" in str(twin_excinfo.value)
 
 
 def test_no_input_data_notes_run_checks_not_run() -> None:
@@ -1266,9 +1355,260 @@ def test_no_input_data_notes_run_checks_not_run() -> None:
     assert any("not run" in n for n in result.notes), result.notes
 
 
-def test_run_group_conforms() -> None:
-    result = check_feature_group_shape(make_run_group(), input_data=_run_data(), adapter=PythonDictAdapter())
+_NO_TWIN_NOTE = "twins: not checked: no second option set; pass twin_options"
+
+
+@pytest.mark.parametrize(
+    ("kind", "modes"), [("ok", False), ("filters_copy", False), ("ok", True)], ids=["plain", "filters_copy", "modes"]
+)
+def test_run_group_conforms(kind: str, modes: bool) -> None:
+    result = check_feature_group_shape(
+        make_run_group(kind, modes=modes), input_data=_run_data(), adapter=PythonDictAdapter()
+    )
     assert result.failures == (), result.failures
+    twin_notes = [n for n in result.notes if n.startswith("twins:")]
+    assert twin_notes == ([] if modes else [_NO_TWIN_NOTE]), result.notes
+
+
+def test_nondeterministic_group_suppresses_twins_with_a_note() -> None:
+    group = make_run_group("nondeterministic", modes=True)
+    result = check_feature_group_shape(group, input_data=_run_data(), adapter=PythonDictAdapter())
+    assert result.failures
+    assert all(f.startswith("determinism:") for f in result.failures), result.failures
+    assert "twins: not checked: the determinism check failed" in result.notes, result.notes
+
+
+def test_failed_first_run_skips_the_twin_check() -> None:
+    group = make_run_group("filters_in_place", modes=True)
+    result = check_feature_group_shape(group, input_data=_run_data(), adapter=PythonDictAdapter())
+    assert result.failures
+    assert all(f.startswith("outputs:") for f in result.failures), result.failures
+    assert "twins: not checked: the first run failed" in result.notes, result.notes
+
+
+def test_twin_whose_run_alone_raises_is_noted_not_failed() -> None:
+    group = make_run_group("raises_in_mode_b", modes=True)
+    result = check_feature_group_shape(group, input_data=_run_data(), adapter=PythonDictAdapter())
+    assert result.failures == (), result.failures
+    assert "twins: not checked: the run alone under the twin options raised" in result.notes, result.notes
+
+
+def test_caller_twin_options_whose_run_alone_raises_fail_twins() -> None:
+    result = check_feature_group_shape(
+        make_run_group("raises_in_mode_b", modes=True),
+        input_data=_run_data(),
+        adapter=PythonDictAdapter(),
+        twin_options=Options(group={"rg_mode": "b"}),
+    )
+    assert result.failures, result.notes
+    assert all(f.startswith("twins:") for f in result.failures), result.failures
+    assert any(f.startswith("twins: the run alone under twin_options raised:") for f in result.failures), (
+        result.failures
+    )
+
+
+def test_framework_without_seed_frame_notes_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(PythonDictFramework, "seed_frame", classmethod(lambda cls, data: None))
+    result = check_feature_group_shape(
+        make_run_group("ok", modes=True), input_data=_run_data(), adapter=PythonDictAdapter()
+    )
+    assert result.failures == (), result.failures
+    assert "twins: not checked: PythonDictFramework has no seed_frame" in result.notes, result.notes
+
+
+@pytest.mark.parametrize(
+    ("kind", "twin_mode", "needle", "adapter_cls"),
+    [
+        (
+            "caches_by_input",
+            None,
+            "twins: 'rg_out' under the twin options differs from its run alone",
+            PythonDictAdapter,
+        ),
+        (
+            "overwrites_input_in_mode_b",
+            "b",
+            "twins: input column 'rg_src' was changed in place under the twin options",
+            PythonDictAdapter,
+        ),
+        (
+            "overwrites_input_in_mode_b",
+            "b",
+            "twins: input column 'rg_src' was changed in place under the twin options",
+            PandasAdapter,
+        ),
+        (
+            "reassigns_input_in_mode_b",
+            "b",
+            "twins: input column 'rg_src' was changed in place under the twin options",
+            PythonDictAdapter,
+        ),
+    ],
+    ids=["caches", "overwrites_dict", "overwrites_pandas", "reassigns_dict"],
+)
+def test_twin_defect_fails_only_twins(kind: str, twin_mode: str | None, needle: str, adapter_cls: type[Any]) -> None:
+    _require_backend(adapter_cls)
+    twin = None if twin_mode is None else Options(group={"rg_mode": twin_mode})
+    result = check_feature_group_shape(
+        make_run_group(kind, modes=True), input_data=_run_data(), adapter=adapter_cls(), twin_options=twin
+    )
+    assert result.failures
+    assert all(f.startswith("twins:") for f in result.failures), result.failures
+    assert needle in result.failures, result.failures
+
+
+@pytest.mark.parametrize("seed", [True, False], ids=["seed", "no_seed"])
+def test_twin_options_that_match_no_name_fail_twins(seed: bool, monkeypatch: pytest.MonkeyPatch) -> None:
+    if not seed:
+        monkeypatch.setattr(PythonDictFramework, "seed_frame", classmethod(lambda cls, data: None))
+    result = check_feature_group_shape(
+        make_toy_group(),
+        input_data=_toy_data(),
+        adapter=PythonDictAdapter(),
+        twin_options=Options(group={"mode": "unknown"}),
+    )
+    assert result.failures
+    assert all(f.startswith("twins:") for f in result.failures), result.failures
+    assert "twins: twin_options do not match 'toy_a'" in result.failures, result.failures
+
+
+def _make_selection_group(
+    blocked: str | None = None,
+    single: bool = False,
+    in_features: bool = False,
+    as_set: bool = False,
+    context: bool = False,
+) -> type[Any]:
+    """A group with options tw_a (x, y, z), tw_b (p, q) and optionally in_features; y under tw_a is blocked."""
+    in_key = DefaultOptionKeys.in_features.value
+
+    class SelectionGroup(FeatureGroup):
+        PROPERTY_MAPPING = {
+            **({in_key: PropertySpec("Inputs.", allowed_values=("in1", "in2"), default="in1")} if in_features else {}),
+            "tw_a": PropertySpec(
+                "A.",
+                allowed_values=("x",) if single else ({"z", "y", "x"} if as_set else ("x", "y", "z")),
+                default="x",
+                context=context,
+            ),
+            "tw_b": PropertySpec("B.", allowed_values=("p",) if single else ("p", "q"), default="p"),
+        }
+
+        @classmethod
+        def feature_names_supported(cls) -> set[str]:
+            return {"tw_out"}
+
+        @classmethod
+        def match_feature_group_criteria(
+            cls, feature_name: Any, options: Options, data_access_collection: Any = None
+        ) -> bool:
+            if blocked == "match" and options.get("tw_a") == "y":
+                return False
+            return bool(super().match_feature_group_criteria(feature_name, options, data_access_collection))
+
+        @classmethod
+        def supports_compute_framework(
+            cls, feature_name: Any, options: Options, compute_framework: Any, *, part: str | None = None
+        ) -> bool:
+            if blocked == "route" and options.get("tw_a") == "y":
+                return False
+            return bool(super().supports_compute_framework(feature_name, options, compute_framework, part=part))
+
+        def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
+            extra = {Feature("tw_missing")} if blocked == "input" and options.get("tw_a") == "y" else set()
+            return {Feature("tw_src"), *extra}
+
+        @classmethod
+        def calculate_feature(cls, data: Any, features: Any) -> Any:
+            return _double_into(data, "tw_out", "tw_src")
+
+    return SelectionGroup
+
+
+_SELECTION_BASE = {"tw_a": "x", "tw_b": "p"}
+
+
+@pytest.mark.parametrize(
+    ("group_kwargs", "bound", "caller", "expected", "source"),
+    [
+        ({}, {}, None, {"tw_a": "y", "tw_b": "p"}, "auto"),
+        ({}, {"tw_out": frozenset({"tw_a"})}, None, {"tw_a": "x", "tw_b": "q"}, "auto"),
+        (
+            {"in_features": True},
+            {},
+            None,
+            {"in_features": "in1", "tw_a": "y", "tw_b": "p"},
+            "auto",
+        ),
+        ({"blocked": "match"}, {}, None, {"tw_a": "z", "tw_b": "p"}, "auto"),
+        ({"blocked": "route"}, {}, None, {"tw_a": "z", "tw_b": "p"}, "auto"),
+        ({"blocked": "input"}, {}, None, {"tw_a": "z", "tw_b": "p"}, "auto"),
+        ({"single": True}, {}, None, None, None),
+        ({}, {}, Options(group={"tw_a": "zzz"}), {"tw_a": "zzz", "tw_b": "p"}, "caller"),
+        ({"as_set": True}, {}, None, {"tw_a": "y", "tw_b": "p"}, "auto"),
+        ({"held": "tuple"}, {}, None, {"tw_a": ("y",), "tw_b": "p"}, "auto"),
+        ({"context": True}, {}, None, {"tw_a": "y", "tw_b": "p"}, "auto"),
+    ],
+    ids=[
+        "base_value",
+        "bound_key",
+        "in_features",
+        "no_match",
+        "no_route",
+        "input_problem",
+        "no_candidate",
+        "caller",
+        "set_values",
+        "sequence_values",
+        "context_held",
+    ],
+)
+def test_twin_selection(
+    group_kwargs: dict[str, Any],
+    bound: dict[str, frozenset[str]],
+    caller: Options | None,
+    expected: dict[str, Any] | None,
+    source: str | None,
+) -> None:
+    """_twin_options returns (twin, source): source is "caller", "auto" or None when there is no twin."""
+    kwargs = {k: v for k, v in group_kwargs.items() if k != "held"}
+    group = _make_selection_group(**kwargs)
+    base = Options(group=dict(_SELECTION_BASE))
+    if group_kwargs.get("held") == "tuple":
+        base = Options(group={**_SELECTION_BASE, "tw_a": ("x",)})
+    if group_kwargs.get("context"):
+        base = Options(group={"tw_b": "p"}, context={"tw_a": "x"})
+    if group_kwargs.get("in_features"):
+        base = Options(group={**_SELECTION_BASE, DefaultOptionKeys.in_features.value: "in1"})
+    data = TypedTestData({"tw_src": (DataType.INT64, [1, 2, 3])})
+    twin, found = fgs._twin_options(group, base, ["tw_out"], bound, caller, PythonDictAdapter(), data, None)
+    assert found == source
+    if expected is None:
+        assert twin is None
+        return
+    assert twin is not None
+    assert {key: twin.get(key) for key in expected} == expected
+    if group_kwargs.get("context"):
+        assert twin.context["tw_a"] == "y"
+        assert "tw_a" not in twin.group
+
+
+def test_caller_overlay_context_key_replaces_base_and_keeps_other_keys() -> None:
+    base = Options(group={"tw_a": "x"}, context={"ctx": "base", "keep": "kept"})
+    twin, source = fgs._twin_options(
+        _make_selection_group(),
+        base,
+        ["tw_out"],
+        {},
+        Options(context={"ctx": "over"}),
+        PythonDictAdapter(),
+        TypedTestData({"tw_src": (DataType.INT64, [1])}),
+        None,
+    )
+    assert source == "caller"
+    assert twin is not None
+    assert twin.context == {"ctx": "over", "keep": "kept"}
+    assert twin.group == {"tw_a": "x"}
 
 
 def test_missing_declared_input_fails_outputs_and_skips_run_checks() -> None:
@@ -1297,6 +1637,9 @@ def test_requested_name_already_in_input_data_fails_outputs() -> None:
     [
         ("drops_output", "outputs:", PythonDictAdapter),
         ("overwrites_input", "outputs:", PythonDictAdapter),
+        ("overwrites_input_returns_copy", "outputs:", PythonDictAdapter),
+        ("filters_in_place", "outputs:", PythonDictAdapter),
+        ("filters_in_place", "outputs:", PandasAdapter),
         ("grows_rows", "outputs:", PythonDictAdapter),
         ("shrinks_rows", "outputs:", PythonDictAdapter),
         ("wrong_type", "type:", PythonDictAdapter),
@@ -1329,13 +1672,54 @@ def test_broken_run_group_fails_only_its_sub_check(kind: str, prefix: str, adapt
     assert all(f.startswith(prefix) for f in result.failures), result.failures
 
 
-@pytest.mark.parametrize("kind", ["grows_rows", "shrinks_rows"])
-def test_undeclared_row_count_change_is_named_once(kind: str) -> None:
+@pytest.mark.parametrize(
+    ("kind", "needle"),
+    [
+        ("grows_rows", "replaces_rows()"),
+        ("shrinks_rows", "replaces_rows()"),
+        ("filters_in_place", "the group changed the frame it received from 3 to 2 rows; return a new frame instead"),
+        (
+            "shrinks_input_returns_copy",
+            "the group changed the frame it received from 3 to 2 rows; return a new frame instead",
+        ),
+    ],
+)
+def test_undeclared_row_count_change_is_named_once(kind: str, needle: str) -> None:
     result = check_feature_group_shape(make_run_group(kind), input_data=_run_data(), adapter=PythonDictAdapter())
     outputs = [f for f in result.failures if f.startswith("outputs:")]
     assert len(outputs) == 1, result.failures
-    assert "replaces_rows()" in outputs[0]
+    assert needle in outputs[0]
+    assert len(result.failures) == 1, result.failures
     assert not any("was changed" in f for f in result.failures), result.failures
+
+
+def test_in_place_change_carried_into_the_result_is_reported_once() -> None:
+    result = check_feature_group_shape(
+        make_run_group("overwrites_input_new_dict"), input_data=_run_data(), adapter=PythonDictAdapter()
+    )
+    changed = [f for f in result.failures if "input column 'rg_src' was changed" in f]
+    assert len(changed) == 1, result.failures
+    assert all(f.startswith("outputs:") for f in result.failures), result.failures
+
+
+def test_removed_input_column_is_named_and_fails_only_outputs() -> None:
+    result = check_feature_group_shape(
+        make_run_group("removes_input_in_place"), input_data=_run_data(), adapter=PythonDictAdapter()
+    )
+    assert all(f.startswith("outputs:") for f in result.failures), result.failures
+    assert "outputs: input column 'rg_label' was removed in place" in result.failures, result.failures
+
+
+class _UnframeableAdapter(PythonDictAdapter):
+    def from_typed(self, data: TypedTestData, arrow_types: Mapping[str, Any] | None = None) -> Any:
+        raise RuntimeError("cannot frame")
+
+
+@pytest.mark.parametrize("which", ["shape", "result_types"])
+def test_frame_that_cannot_be_built_is_reported_not_raised(which: str) -> None:
+    result = _checker(which)(make_run_group(), input_data=_run_data(), adapter=_UnframeableAdapter())
+    assert result.failures, result.notes
+    assert result.failures[0].startswith("outputs: run raised:"), result.failures
 
 
 class _IsoTextAdapter(PythonDictAdapter):
@@ -1816,6 +2200,7 @@ def test_zero_rows_only_type_record_excuses_and_is_not_stale(
         ("wrong_type", "type:", PythonDictAdapter),
         ("wrong_type", "type:", PyArrowAdapter),
         ("drops_output", "outputs:", PythonDictAdapter),
+        ("overwrites_input_returns_copy", "outputs:", PythonDictAdapter),
         ("loses_schema_on_zero_rows", None, PyArrowAdapter),
         ("leaks_cell_in_error", None, PythonDictAdapter),
         ("nondeterministic", None, PythonDictAdapter),

@@ -97,6 +97,12 @@ class TestSeparatorlessFormsRejected:
     def test_ordinal_date_returns_none(self) -> None:
         assert iso8601_string_semantics(["2024001"]) is None
 
+    def test_hour_only_time_returns_none(self) -> None:
+        assert iso8601_string_semantics(["2024-01-01T08"]) is None
+
+    def test_offset_without_colon_returns_none(self) -> None:
+        assert iso8601_string_semantics(["2024-01-01T08:00:00+0200"]) is None
+
     def test_extended_calendar_forms_still_accepted(self) -> None:
         for value, aware in [
             ("2024-01-01", False),

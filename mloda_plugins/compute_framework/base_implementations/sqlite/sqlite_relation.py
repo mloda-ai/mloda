@@ -9,6 +9,7 @@ from collections.abc import Sequence
 from typing import Any
 
 from mloda.core.abstract_plugins.components.contract.comparison_contract import TimeValueError
+from mloda.core.abstract_plugins.components.contract.time_value import normalize_time_value, parse_iso, time_kind
 from mloda_plugins.compute_framework.base_implementations.pyarrow.arrow_build import aware_zone, is_gap
 from mloda_plugins.compute_framework.base_implementations.sql.sql_base_relation import SqlBaseRelation
 from mloda_plugins.compute_framework.base_implementations.sql.sql_utils import (
@@ -163,13 +164,7 @@ def _numpy_scalar_as_python(value: Any, subject: str) -> Any:
     if not _is_numpy_scalar(value) or is_gap(value):
         return value
     if _is_datetime64(value):
-        year = int(value.astype("datetime64[Y]").astype("int64")) + 1970
-        if not 1 <= year <= 9999:
-            raise ValueError(f"{subject} has a datetime64 value outside the supported datetime range")
-        us = value.astype("datetime64[us]")
-        if us.astype(value.dtype) != value:
-            raise _sub_microsecond_error(subject)
-        return us.item()
+        return normalize_time_value(value, subject)
     if _is_timedelta64(value):
         return value
     return value.item()
@@ -183,8 +178,8 @@ def _numpy_cells_as_python(column: str, values: list[Any]) -> list[Any]:
 def _param_as_bindable(value: Any, index: int) -> Any:
     """Validate and convert a filter parameter into a value sqlite3 can bind."""
     subject = f"Filter parameter {index}"
-    if isinstance(value, datetime.datetime) and getattr(value, "nanosecond", 0) != 0 and not is_gap(value):
-        raise _sub_microsecond_error(subject)
+    if not is_gap(value) and time_kind(value) is not None:
+        normalize_time_value(value, subject)
     return _bind_value(_numpy_scalar_as_python(value, subject))
 
 
@@ -239,11 +234,25 @@ def _raw_sql_projection_starts_with_star(projection: str) -> bool:
     return re.match(r"^\*\s*(?:,|$)", projection.lstrip()) is not None
 
 
+def _text_as_datetime(text: str) -> datetime.datetime:
+    parsed = parse_iso(text)
+    if isinstance(parsed, datetime.datetime):
+        return parsed
+    return datetime.datetime.combine(parsed, datetime.time())
+
+
+def _text_as_date(text: str) -> datetime.date:
+    parsed = parse_iso(text)
+    if isinstance(parsed, datetime.datetime):
+        raise TimeValueError(f"{text!r} is a datetime, not a date.")
+    return parsed
+
+
 def _values_for_arrow_type(values: list[Any], arrow_type: pa.DataType) -> list[Any]:
     if pa.types.is_boolean(arrow_type):
         return [None if value is None else bool(value) for value in values]
     if pa.types.is_timestamp(arrow_type):
-        parsed = [datetime.datetime.fromisoformat(value) if isinstance(value, str) else value for value in values]
+        parsed = [_text_as_datetime(value) if isinstance(value, str) else value for value in values]
         if arrow_type.tz is None:
             return parsed
         return [
@@ -251,7 +260,7 @@ def _values_for_arrow_type(values: list[Any], arrow_type: pa.DataType) -> list[A
             for value in parsed
         ]
     if pa.types.is_date(arrow_type):
-        return [datetime.date.fromisoformat(value) if isinstance(value, str) else value for value in values]
+        return [_text_as_date(value) if isinstance(value, str) else value for value in values]
     return values
 
 

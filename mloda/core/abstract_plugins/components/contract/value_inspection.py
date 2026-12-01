@@ -11,37 +11,15 @@ from datetime import date, datetime
 from typing import Any
 
 from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnSemantics
-
-
-def _parse_iso(value: str) -> date | datetime | None:
-    # fromisoformat is lenient (accepts separator-less/basic and week/ordinal forms). Require a
-    # dash-bearing extended calendar date and reject week dates so bare-digit codes
-    # (zip/product codes) and week dates never classify as temporal.
-    date_part = value.split("T", 1)[0].split(" ", 1)[0]
-    if "-" not in date_part or "w" in value.lower():
-        return None
-    # fromisoformat is lenient and accepts an arbitrary single character between the
-    # extended date (YYYY-MM-DD, 10 chars) and the time. Only 'T' or a single space are valid
-    # ISO-8601 separators, so reject anything else before trusting fromisoformat.
-    if len(value) > 10 and value[10] not in ("T", " "):
-        return None
-    try:
-        return datetime.fromisoformat(value)
-    except ValueError:
-        pass
-    try:
-        return date.fromisoformat(value)
-    except ValueError:
-        return None
+from mloda.core.abstract_plugins.components.contract.time_value import parse_iso_or_none
 
 
 def is_iso8601_string(value: Any) -> bool:
-    """True iff ``value`` is a str parseable as an ISO-8601 date/datetime via ``_parse_iso``.
+    """True iff ``value`` is a str parseable as an ISO-8601 date/datetime via ``parse_iso_or_none``.
 
-    Shares the ISO shape rules with the private classifier (dashes required, week/bare-digit
-    rejected), so a single non-str or non-ISO probe value can fast-reject a column.
+    Uses the strict ISO profile of ``time_value`` (extended form only), so a single non-str or non-ISO probe value can fast-reject a column.
     """
-    return isinstance(value, str) and _parse_iso(value) is not None
+    return isinstance(value, str) and parse_iso_or_none(value) is not None
 
 
 def iso8601_string_semantics(values: Iterable[Any], sample_size: int = 100) -> ColumnSemantics | None:
@@ -56,7 +34,7 @@ def iso8601_string_semantics(values: Iterable[Any], sample_size: int = 100) -> C
             continue
         if not isinstance(value, str):
             return None
-        result = _parse_iso(value)
+        result = parse_iso_or_none(value)
         if result is None:
             return None
         parsed.append(result)

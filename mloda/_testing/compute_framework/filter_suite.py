@@ -616,6 +616,28 @@ class FilterEngineSuite(ComputeFrameworkSuite, suite_base=True):
         with pytest.raises(ValueError, match="incompatible timezone awareness"):
             filter_engine.do_filter(self.per_filter_frame(adapter, time_data), single_filter)
 
+    @pytest.mark.parametrize("kind", ["range", "min", "max", "equal", "categorical_inclusion"])
+    def test_do_filter_rejects_naive_numpy_bound_on_aware_column(
+        self, filter_engine: Any, adapter: FrameworkAdapter, time_data: Any, kind: str
+    ) -> None:
+        np = pytest.importorskip("numpy")
+        if not filter_engine.provides_column_semantics:
+            pytest.skip("the temporal bound guard is opt-in via provides_column_semantics")
+        day2, day3, day4 = (np.datetime64(f"2023-01-0{day}T00:00:00", "us") for day in (2, 3, 4))
+        parameters: dict[str, tuple[FilterType, dict[str, Any]]] = {
+            "range": (FilterType.RANGE, {"min": day2, "max": day4, "max_exclusive": True}),
+            "min": (FilterType.MIN, {"value": day3}),
+            "max": (FilterType.MAX, {"value": day3}),
+            "equal": (FilterType.EQUAL, {"value": day3}),
+            "categorical_inclusion": (FilterType.CATEGORICAL_INCLUSION, {"values": [day2, day4]}),
+        }
+        filter_type, parameter = parameters[kind]
+
+        with pytest.raises(ValueError, match="incompatible timezone awareness"):
+            filter_engine.do_filter(
+                self.per_filter_frame(adapter, time_data), SingleFilter(Feature("ts"), filter_type, parameter)
+            )
+
     @pytest.mark.parametrize(
         ("kind", "expected_ids"),
         [

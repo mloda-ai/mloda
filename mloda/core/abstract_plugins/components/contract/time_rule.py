@@ -8,7 +8,15 @@ from dataclasses import dataclass, fields
 from datetime import UTC, datetime, timedelta, tzinfo
 from typing import ClassVar
 
-from .comparison_contract import TimeValueError
+from .time_value import (
+    TimeUnit,
+    TimeValueError,
+    instant_from_micros,
+    instant_micros,
+    localize,
+    wall_from_micros,
+    wall_micros,
+)
 
 _SECONDS = {
     "second": 1,
@@ -21,8 +29,6 @@ _SECONDS = {
 }
 _ELAPSED = ("second", "minute", "hour")
 _DAYS = {"day": 1, "week": 7}
-_EPOCH = datetime(1970, 1, 1)
-_MICRO = timedelta(microseconds=1)
 
 
 @dataclass(frozen=True)
@@ -67,7 +73,7 @@ class TimeRule:
     def fixed_ns(self, size: int, unit: str, zone: tzinfo | None) -> int | None:
         """The span as constant nanoseconds, or None when it depends on the calendar."""
         if self.clock(unit) == "elapsed" or (unit in _DAYS and (zone is None or zone.utcoffset(None) is not None)):
-            return size * _SECONDS[unit] * 1_000_000_000
+            return size * _SECONDS[unit] * TimeUnit.NANOSECOND.per_second
         return None
 
     def shift(self, value: datetime, amount: int, unit: str) -> datetime:
@@ -92,46 +98,16 @@ class TimeRule:
             wall = wall.replace(year=year, month=month0 + 1, day=min(wall.day, last))
         if value.tzinfo is None:
             return wall
-        return self._resolve(wall, value.tzinfo, value.utcoffset())
-
-    def _resolve(self, wall: datetime, zone: tzinfo, prefer: timedelta | None) -> datetime:
-        """Turn a wall time in zone into an instant under the gap and repeated knobs."""
-        guess = wall.replace(tzinfo=UTC)
-        day = timedelta(days=1)
-        before_offset = (guess - day).astimezone(zone).utcoffset()
-        after_offset = (guess + day).astimezone(zone).utcoffset()
-        assert before_offset is not None and after_offset is not None
-        before = guess - before_offset
-        after = guess - after_offset
-        before_valid = before.astimezone(zone).utcoffset() == before_offset
-        after_valid = after.astimezone(zone).utcoffset() == after_offset
-        if not before_valid and not after_valid and self.gap == "raise":
-            raise TimeValueError(
-                f"The wall time {wall.isoformat()} does not exist in {zone}; "
-                "set gap to 'forward' to move it forward by the gap."
-            )
-        if before_valid and after_valid and before_offset != after_offset:
-            if self.repeated == "raise":
-                raise TimeValueError(
-                    f"The wall time {wall.isoformat()} occurs twice in {zone}; "
-                    "set repeated to 'source', 'earlier' or 'later' to pick one instant."
-                )
-            use_after = self.repeated == "later" or (self.repeated == "source" and prefer == after_offset)
-        else:
-            use_after = after_valid and not before_valid
-        return (after if use_after else before).astimezone(zone)
+        return localize(wall, value.tzinfo, self, source_offset=value.utcoffset())
 
     def shift_ns(self, instant_ns: int, amount: int, unit: str, zone: tzinfo | None) -> int:
         """shift on integer nanoseconds since the epoch; UTC instants for a zone, wall clock when zone is None."""
         micros, remainder = divmod(instant_ns, 1000)
-        base = _EPOCH if zone is None else _EPOCH.replace(tzinfo=UTC)
-        value = base + timedelta(microseconds=micros)
-        if zone is not None:
-            value = value.astimezone(zone)
-        shifted = self.shift(value, amount, unit)
-        if zone is not None:
-            shifted = shifted.astimezone(UTC)
-        return (shifted - base) // _MICRO * 1000 + remainder
+        if zone is None:
+            shifted = wall_micros(self.shift(wall_from_micros(micros), amount, unit))
+        else:
+            shifted = instant_micros(self.shift(instant_from_micros(micros).astimezone(zone), amount, unit))
+        return shifted * 1000 + remainder
 
     def as_option(self) -> dict[str, str]:
         """The non-default knobs as a plain dict."""

@@ -425,6 +425,25 @@ class TestSqliteRelation(SqlRelationWindowSuite):
         with pytest.raises(ValueError, match="when_ts"):
             rel.to_arrow_table()
 
+    def test_stored_offset_with_seconds_raises_value_error_naming_column(self, connection: sqlite3.Connection) -> None:
+        rel = SqliteRelation.from_arrow(
+            connection, pa.table({"when_ts": pa.array([], pa.timestamp("us", tz="Europe/Berlin"))})
+        )
+        connection.execute(f"INSERT INTO {quote_ident(rel.table_name)} VALUES ('1850-01-01T00:00:00+00:53:28')")  # nosec
+        with pytest.raises(ValueError, match="when_ts"):
+            rel.to_arrow_table()
+
+    def test_date_only_text_in_timestamp_column_reads_as_midnight(self, connection: sqlite3.Connection) -> None:
+        rel = SqliteRelation.from_arrow(connection, pa.table({"when_ts": pa.array([], pa.timestamp("us"))}))
+        connection.execute(f"INSERT INTO {quote_ident(rel.table_name)} VALUES ('2025-06-01')")  # nosec
+        assert rel.to_arrow_table().column("when_ts").to_pylist() == [datetime.datetime(2025, 6, 1)]
+
+    def test_filter_aware_datetime_param_keeps_its_offset_text(self, connection: sqlite3.Connection) -> None:
+        texts = pa.array(["2025-06-01T09:00:00+02:00", "2025-06-01T07:00:00+00:00"], pa.string())
+        rel = SqliteRelation.from_arrow(connection, pa.table({"id": [1, 2], "s": texts}))
+        param = datetime.datetime(2025, 6, 1, 9, tzinfo=datetime.timezone(datetime.timedelta(hours=2)))
+        assert rel.filter('"s" = ?', (param,)).to_arrow_table().column("id").to_pylist() == [1]
+
     def test_order_by_invalid_timestamp_text_raises_operational_error(self, connection: sqlite3.Connection) -> None:
         rel = SqliteRelation.from_arrow(connection, pa.table({"when_ts": pa.array([], pa.timestamp("us"))}))
         connection.execute(f"INSERT INTO {quote_ident(rel.table_name)} VALUES ('not a date')")  # nosec

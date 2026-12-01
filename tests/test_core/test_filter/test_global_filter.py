@@ -214,6 +214,14 @@ class TestGlobalFilterTimeTravel:
         with pytest.raises(ValueError):
             self.global_filter._normalize_to_utc(time_without_tz)
 
+    def test_normalize_to_utc_sub_microsecond_timestamp_raises(self) -> None:
+        """A pandas Timestamp bound with nanosecond digits cannot be held exactly and must raise."""
+        pd = pytest.importorskip("pandas")
+        stamp = pd.Timestamp("2023-01-01 00:00:00.000000001", tz="UTC")
+
+        with pytest.raises(ValueError, match="sub-microsecond"):
+            self.global_filter._normalize_to_utc(stamp)
+
     def test_add_time_filters_with_event_time_column(self) -> None:
         """Test adding time filters with the new event_time_column parameter name."""
         event_from = datetime(2023, 1, 1, tzinfo=UTC)

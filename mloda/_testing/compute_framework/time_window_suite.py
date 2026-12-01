@@ -17,6 +17,7 @@ from mloda._testing.time_rule import WINDOW_CASES, WINDOW_FUNCTIONS, WindowCase
 from mloda._testing.typed_data import TypedTestData
 from mloda.core.abstract_plugins.compute_framework import ComputeFramework
 from mloda.core.abstract_plugins.components.contract.comparison_contract import TimeValueError
+from mloda.core.abstract_plugins.components.contract.time_value import parse_iso
 from mloda.provider import DefaultOptionKeys, FeatureSet, TimeRule
 from mloda.user import DataType, Feature, Options
 
@@ -33,6 +34,12 @@ def _zone_of(name: str) -> tzinfo:
         hours, minutes = name[1:].split(":")
         return timezone(sign * timedelta(hours=int(hours), minutes=int(minutes)))
     return ZoneInfo(name)
+
+
+def _wall(text: str) -> datetime:
+    parsed = parse_iso(text)
+    assert isinstance(parsed, datetime)
+    return parsed
 
 
 def _expected(function: str, members: tuple[int, ...]) -> float | None:
@@ -73,11 +80,11 @@ class TimeWindowRuleSuite(ComputeFrameworkSuite, suite_base=True):
     @staticmethod
     def _data(case: WindowCase) -> TypedTestData:
         if case.zone is None:
-            times = [datetime.fromisoformat(i) for i in case.instants]
+            times = [_wall(i) for i in case.instants]
             time_type = DataType.TIMESTAMP_MICROS
         else:
             zone = _zone_of(case.zone)
-            times = [datetime.fromisoformat(i).replace(tzinfo=UTC).astimezone(zone) for i in case.instants]
+            times = [_wall(i).replace(tzinfo=UTC).astimezone(zone) for i in case.instants]
             time_type = DataType.TIMESTAMP_MICROS_TZ
         values = [10**i for i in range(len(times))]
         return TypedTestData({"value": (DataType.INT64, values), _REFERENCE_TIME: (time_type, times)})

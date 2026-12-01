@@ -122,6 +122,26 @@ class TestMyTimeWindowRule(TimeWindowRuleSuite):
 
 Raise cases (`expected=None` in a shift case, `members=None` in a window case) expect a `TimeValueError`.
 
+## Time-value primitives
+
+`mloda.provider` exports the standard-library time primitives that the rule and the frameworks share, so a
+plugin does not re-implement parsing, epoch math or zone lookup.
+
+| Primitive | What it does |
+| --- | --- |
+| `time_kind(value)` | The `TimeKind` (instant, wall time, date, time of day, duration) of a scalar, or `None` |
+| `normalize_time_value(value, where)` | The plain normal form: UTC `datetime`, naive `datetime`, `date`, `time` or `timedelta`; raises on sub-microsecond digits, NaT or out-of-range values |
+| `instant_micros`, `wall_micros`, `epoch_days`, `duration_micros` | Exact integer coordinates since the epoch; the `*_from_*` functions invert them |
+| `parse_iso`, `parse_iso_or_none`, `format_iso` | Read and write the strict ISO profile below |
+| `ISO_TIME_PATTERN` | The same profile as an anchored regular expression for engine dialects |
+| `zone_name`, `zone_info` | A zone to its canonical name (`UTC`, `+HH:MM` or an IANA key) and back |
+| `localize(wall, zone, rule)` | A wall time in a zone to an instant under the gap and repeated knobs |
+| `elapsed(later, earlier)` | The true elapsed time, correct across a repeated hour |
+
+The strict ISO profile is `YYYY-MM-DD[(T| )HH:MM[:SS[.f]][Z|(+|-)HH:MM]]`, with one to nine fraction digits (the
+digits below the microsecond must be zero) and ASCII digits only. Basic form, week and ordinal dates, lowercase `t` or
+`z`, comma fractions, hour-only times, offsets without a colon, `24:00` and second `60` raise `TimeValueError`.
+
 ## Compute frameworks
 
 A transfer into or out of a compute framework keeps the instant and the zone. A framework does one of:

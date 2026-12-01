@@ -1,5 +1,6 @@
 import datetime
 import sqlite3
+from collections.abc import Callable
 from typing import Any
 
 import numpy as np
@@ -203,6 +204,38 @@ def _ids(result: SqliteRelation) -> list[int]:
     return sorted(result.to_arrow_table().column("id").to_pylist())
 
 
+def _naive_datetime_bound(hour: int) -> datetime.datetime:
+    return datetime.datetime(2025, 6, 1, hour)
+
+
+def _numpy_datetime_bound(hour: int) -> Any:
+    return np.datetime64(f"2025-06-01T{hour:02d}:00:00", "us")
+
+
+def _date_bound(day: int) -> datetime.date:
+    return datetime.date(2025, 6, day)
+
+
+def _numpy_date_bound(day: int) -> Any:
+    return np.datetime64(f"2025-06-{day:02d}", "D")
+
+
+def _numpy_nat_bound(_: int) -> Any:
+    return np.datetime64("NaT")
+
+
+def _pandas_nat_bound(_: int) -> Any:
+    return pytest.importorskip("pandas").NaT
+
+
+def _bound_parameters(filter_type: FilterType, make_bound: Callable[[int], Any], low: int, high: int) -> dict[str, Any]:
+    if filter_type == FilterType.RANGE:
+        return {"min": make_bound(low), "max": make_bound(high), "max_exclusive": True}
+    if filter_type == FilterType.CATEGORICAL_INCLUSION:
+        return {"values": [make_bound(low), make_bound(high)]}
+    return {"value": make_bound(low)}
+
+
 class TestSqliteTemporalFilters:
     @staticmethod
     def _berlin(connection: sqlite3.Connection) -> SqliteRelation:
@@ -221,7 +254,6 @@ class TestSqliteTemporalFilters:
         [
             (FilterType.MIN, {"value": _utc(6, 1, 9)}, [3, 4]),
             (FilterType.MIN, {"value": "2025-06-01T09:00:00+00:00"}, [3, 4]),
-            (FilterType.MIN, {"value": "20250601T090000+0000"}, [3, 4]),
             (FilterType.MAX, {"value": _utc(6, 1, 9)}, [1, 2, 4]),
             (FilterType.MAX, {"max": _utc(6, 1, 9), "max_exclusive": True}, [1, 2]),
             (FilterType.RANGE, {"min": _utc(6, 1, 8, 30), "max": _utc(6, 1, 9, 30), "max_exclusive": False}, [3, 4]),
@@ -232,7 +264,6 @@ class TestSqliteTemporalFilters:
         ids=[
             "min",
             "min_iso_text",
-            "min_basic_form_text",
             "max_value",
             "max_exclusive",
             "range_inclusive",
@@ -249,17 +280,65 @@ class TestSqliteTemporalFilters:
         assert _ids(_apply(rel, f)) == expected
 
     @pytest.mark.parametrize(
-        ("filter_type", "expected"), [(FilterType.MIN, [2, 3]), (FilterType.EQUAL, [2])], ids=["min", "equal"]
+        "make_bound", [_naive_datetime_bound, _numpy_datetime_bound], ids=["datetime", "datetime64"]
+    )
+    @pytest.mark.parametrize(
+        ("filter_type", "expected"),
+        [
+            (FilterType.MIN, [2, 3]),
+            (FilterType.MAX, [1, 2]),
+            (FilterType.RANGE, [2]),
+            (FilterType.EQUAL, [2]),
+            (FilterType.CATEGORICAL_INCLUSION, [2, 3]),
+        ],
+        ids=["min", "max", "range", "equal", "categorical"],
     )
     def test_naive_timestamp_column_with_naive_bound(
-        self, connection: sqlite3.Connection, filter_type: FilterType, expected: list[int]
+        self,
+        connection: sqlite3.Connection,
+        filter_type: FilterType,
+        expected: list[int],
+        make_bound: Callable[[int], Any],
     ) -> None:
         stamps = [datetime.datetime(2025, 6, 1, 8), datetime.datetime(2025, 6, 1, 9), datetime.datetime(2025, 6, 1, 10)]
         rel = SqliteRelation.from_arrow(
             connection, pa.table({"id": [1, 2, 3], "t": pa.array(stamps, pa.timestamp("us"))})
         )
-        bound = datetime.datetime(2025, 6, 1, 9)
-        assert _ids(_apply(rel, SingleFilter(Feature("t"), filter_type, {"value": bound}))) == expected
+        parameters = _bound_parameters(filter_type, make_bound, 9, 10)
+        assert _ids(_apply(rel, SingleFilter(Feature("t"), filter_type, parameters))) == expected
+
+    @pytest.mark.parametrize("make_bound", [_date_bound, _numpy_date_bound], ids=["date", "datetime64"])
+    @pytest.mark.parametrize(
+        ("filter_type", "expected"),
+        [
+            (FilterType.MIN, [2, 3]),
+            (FilterType.MAX, [1, 2]),
+            (FilterType.RANGE, [2]),
+            (FilterType.EQUAL, [2]),
+            (FilterType.CATEGORICAL_INCLUSION, [2, 3]),
+        ],
+        ids=["min", "max", "range", "equal", "categorical"],
+    )
+    def test_date_column_with_date_bound(
+        self,
+        connection: sqlite3.Connection,
+        filter_type: FilterType,
+        expected: list[int],
+        make_bound: Callable[[int], Any],
+    ) -> None:
+        days = pa.array([datetime.date(2025, 6, 1), datetime.date(2025, 6, 2), datetime.date(2025, 6, 3)], pa.date32())
+        rel = SqliteRelation.from_arrow(connection, pa.table({"id": [1, 2, 3], "t": days}))
+        parameters = _bound_parameters(filter_type, make_bound, 2, 3)
+        assert _ids(_apply(rel, SingleFilter(Feature("t"), filter_type, parameters))) == expected
+
+    @pytest.mark.parametrize("make_bound", [_numpy_nat_bound, _pandas_nat_bound], ids=["np_nat", "pd_nat"])
+    @pytest.mark.parametrize("filter_type", [FilterType.MIN, FilterType.MAX, FilterType.EQUAL])
+    def test_nat_bound_binds_null_and_matches_no_row(
+        self, connection: sqlite3.Connection, filter_type: FilterType, make_bound: Callable[[int], Any]
+    ) -> None:
+        rel = self._berlin(connection)
+        f = SingleFilter(Feature("t"), filter_type, {"value": make_bound(0)})
+        assert _ids(_apply(rel, f)) == []
 
     def test_null_rows_min_excludes_and_categorical_keeps(self, connection: sqlite3.Connection) -> None:
         t = pa.array([_utc(6, 1, 9), None, _utc(6, 1, 7)], pa.timestamp("us", tz="Europe/Berlin"))
@@ -277,8 +356,18 @@ class TestSqliteTemporalFilters:
         assert _ids(_apply(rel, f)) == [4]
         assert cursor.fetchall() == [(2,), (3,)]
 
-    @pytest.mark.parametrize("column", ["timestamp", "date"])
-    @pytest.mark.parametrize("bad", [5, "yesterday"], ids=["int", "non_iso_text"])
+    @pytest.mark.parametrize("column", ["timestamp", "naive_timestamp", "date"])
+    @pytest.mark.parametrize(
+        "bad",
+        [
+            5,
+            "yesterday",
+            "20250601T090000+0000",
+            np.datetime64("2025-06-01T09:00:00.000000001", "ns"),
+            np.datetime64("10000-01-01", "D"),
+        ],
+        ids=["int", "non_iso_text", "basic_form_text", "np_sub_microsecond", "np_out_of_range"],
+    )
     @pytest.mark.parametrize(
         "filter_type",
         [FilterType.MIN, FilterType.MAX, FilterType.RANGE, FilterType.EQUAL, FilterType.CATEGORICAL_INCLUSION],
@@ -288,6 +377,9 @@ class TestSqliteTemporalFilters:
     ) -> None:
         if column == "timestamp":
             rel = self._berlin(connection)
+        elif column == "naive_timestamp":
+            stamps = pa.array([datetime.datetime(2025, 6, 1, 8), datetime.datetime(2025, 6, 1, 9)], pa.timestamp("us"))
+            rel = SqliteRelation.from_arrow(connection, pa.table({"id": [1, 2], "t": stamps}))
         else:
             days = pa.array([datetime.date(2025, 6, 1), datetime.date(2025, 6, 2)], pa.date32())
             rel = SqliteRelation.from_arrow(connection, pa.table({"id": [1, 2], "t": days}))

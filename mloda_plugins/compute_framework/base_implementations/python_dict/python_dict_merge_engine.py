@@ -1,6 +1,7 @@
-from datetime import datetime, timedelta
+from datetime import datetime, time, timedelta
 from typing import Any
 from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnSemantics, TimeValueError
+from mloda.core.abstract_plugins.components.contract.time_value import parse_iso
 from mloda.core.abstract_plugins.components.link import AsOfJoinConfig, JoinType
 from mloda.core.abstract_plugins.components.merge.base_merge_engine import BaseMergeEngine
 from mloda.core.abstract_plugins.components.index.index import Index
@@ -127,7 +128,8 @@ class PythonDictMergeEngine(BaseMergeEngine):
                     f"Cannot coerce as-of time column '{column}': expected ISO-8601 string or None, "
                     f"got {type(v).__name__}."
                 )
-            parsed = datetime.fromisoformat(v)
+            read = parse_iso(v)
+            parsed = read if isinstance(read, datetime) else datetime.combine(read, time())
             new_column.append(parsed)
             parsed_values.append(parsed)
         has_naive = any(p.tzinfo is None for p in parsed_values)

@@ -200,15 +200,16 @@ class TestPandasTwins:
 
 class TestBareColumnOwnFrame:
     def test_duckdb_bare_column_succeeds(self) -> None:
-        result = mloda.run_all(
-            [Feature("seed_duck_out")],
-            compute_frameworks=[DuckDBFramework],
-            plugin_collector=PluginCollector.enabled_feature_groups({SeedDuckDBSource, SeedDuckDBBareColumn}),
-            data_access_collection=DataAccessCollection({"conn": duckdb.connect()}),
-            parallelization_modes={ParallelizationMode.SYNC},
-        )
+        with duckdb.connect() as conn:
+            result = mloda.run_all(
+                [Feature("seed_duck_out")],
+                compute_frameworks=[DuckDBFramework],
+                plugin_collector=PluginCollector.enabled_feature_groups({SeedDuckDBSource, SeedDuckDBBareColumn}),
+                data_access_collection=DataAccessCollection({"conn": conn}),
+                parallelization_modes={ParallelizationMode.SYNC},
+            )
 
-        assert [_values(frame, "seed_duck_out") for frame in result] == [[10, 20, 30]]
+            assert [_values(frame, "seed_duck_out") for frame in result] == [[10, 20, 30]]
 
     def test_lazy_polars_bare_column_succeeds(self) -> None:
         result = mloda.run_all(

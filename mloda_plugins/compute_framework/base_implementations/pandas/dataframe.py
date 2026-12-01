@@ -55,7 +55,7 @@ def _copy_on_write() -> bool:
     if major >= 3:
         return True
     if major == 2:
-        return bool(pd.get_option("mode.copy_on_write") is True)
+        return pd.get_option("mode.copy_on_write") is True
     return False
 
 

@@ -201,6 +201,7 @@ class TestPandasSeedSuite(SeedSuite):
 
     def change_in_place(self, data: Any, column: str, values: list[Any]) -> Any:
         data[column] = values
+        data.loc[data.index[0], "a"] = 99
         return data
 
 

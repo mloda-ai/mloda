@@ -530,6 +530,7 @@ class ComputeFramework(ABC):
     def seed_frame(cls, data: Any) -> Any | None:
         """Return a frame sharing data with `data`, isolated from later changes on either side, or None for no seed.
 
+        The seed keeps the source's rows and their order.
         Mutable objects held in cells (Python dict column lists, pandas object cells) stay shared.
         """
         return None

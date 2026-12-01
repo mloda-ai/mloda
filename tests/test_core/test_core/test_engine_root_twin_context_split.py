@@ -11,7 +11,7 @@ import pyarrow as pa
 import pytest
 
 from mloda.provider import DataCreatorFeatureGroup, FeatureGroup, FeatureSet
-from mloda.user import Feature, FeatureName, Options, PluginCollector, mloda
+from mloda.user import ColumnCollisionError, Feature, FeatureName, Options, PluginCollector, mloda
 from mloda_plugins.compute_framework.base_implementations.pyarrow.table import PyArrowTable
 from mloda_plugins.compute_framework.base_implementations.python_dict.python_dict_framework import PythonDictFramework
 from tests.test_core.test_abstract_plugins.name_bound_fixtures import make_root_fg
@@ -169,12 +169,15 @@ def test_one_consumer_reading_both_contexts_raises() -> None:
 def test_two_direct_root_twins_with_differing_context_raise() -> None:
     root = make_root_fg("TwinSplitDirect", __name__, ROOT, [1, 2], append_columns=True)
 
-    with pytest.raises(ValueError, match="reached twice"):
+    with pytest.raises(ValueError, match="reached twice") as raised:
         mloda.run_all(
             [Feature(ROOT, Options(context={"k": 1})), Feature(ROOT, Options(context={"k": 2}))],
             compute_frameworks=[PyArrowTable],
             plugin_collector=PluginCollector.enabled_feature_groups({root}),
         )
+
+    assert isinstance(raised.value, ColumnCollisionError)
+    assert raised.value.reason == "context"
 
 
 @pytest.mark.parametrize("framework", [PythonDictFramework, PyArrowTable], ids=["python_dict", "pyarrow"])

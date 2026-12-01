@@ -1,18 +1,39 @@
 """Own-frame steps start from an isolated seed of their source frame, end to end.
 
-Twins are one replaces_rows() group under two group option sets over the same source.
+Twins are one group under two group option sets over the same source: replaces_rows() twins already
+sit on own frames, appending twins whose input does not take the option are forked onto own frames.
 """
 
+import sqlite3
+from collections.abc import Iterator
+from contextlib import closing, contextmanager
 from typing import Any
 
 import pytest
 
+from mloda.core.core.step.feature_group_step import FeatureGroupStep
 from mloda.provider import ComputeFramework, DataCreatorFeatureGroup, FeatureGroup, FeatureSet
 from mloda.user import DataAccessCollection, Feature, FeatureName, Features, Options, ParallelizationMode
 from mloda.user import PluginCollector, mloda
 from mloda_plugins.compute_framework.base_implementations.duckdb.duckdb_framework import DuckDBFramework
 from mloda_plugins.compute_framework.base_implementations.pandas.dataframe import PandasDataFrame
+from mloda_plugins.compute_framework.base_implementations.polars.dataframe import PolarsDataFrame
 from mloda_plugins.compute_framework.base_implementations.polars.lazy_dataframe import PolarsLazyDataFrame
+from mloda_plugins.compute_framework.base_implementations.pyarrow.table import PyArrowTable
+from mloda_plugins.compute_framework.base_implementations.python_dict.python_dict_framework import PythonDictFramework
+from mloda_plugins.compute_framework.base_implementations.sqlite.sqlite_framework import SqliteFramework, _regexp
+from tests.helpers import column_twin_groups as twins
+from tests.helpers.column_twin_groups import (
+    TwinAppend,
+    TwinAppendExclude,
+    TwinAppendSpec,
+    TwinPartsGroup,
+    TwinSource,
+    expected as twin_values,
+    twin,
+)
+from tests.helpers.frame_records import records_from_frame
+from tests.test_core.test_runtime.forced_step_order import force_step_order
 from tests.test_core.test_tooling.mloda_test_runner import PARALLELIZATION_MODES_SYNC_THREADING, MlodaTestRunner
 
 duckdb = pytest.importorskip("duckdb")
@@ -220,3 +241,188 @@ class TestBareColumnOwnFrame:
         )
 
         assert [_values(frame, "seed_lazy_out") for frame in result] == [[10, 20, 30]]
+
+
+_TWIN_GROUPS: set[type[FeatureGroup]] = {TwinSource, TwinAppend, TwinAppendExclude, TwinAppendSpec, TwinPartsGroup}
+_SYNC = ParallelizationMode.SYNC
+_FORK_CASES = [
+    pytest.param(framework, mode, id=f"{framework.__name__}-{mode.name}")
+    for framework in (PyArrowTable, PandasDataFrame, PolarsDataFrame, PolarsLazyDataFrame, PythonDictFramework)
+    for mode in (_SYNC, ParallelizationMode.THREADING)
+] + [
+    pytest.param(DuckDBFramework, _SYNC, id="DuckDBFramework-SYNC"),
+    pytest.param(SqliteFramework, _SYNC, id="SqliteFramework-SYNC"),
+]
+_FORK_FRAMEWORKS = [
+    PyArrowTable,
+    PandasDataFrame,
+    PolarsDataFrame,
+    PolarsLazyDataFrame,
+    PythonDictFramework,
+    DuckDBFramework,
+    SqliteFramework,
+]
+
+
+@pytest.fixture(autouse=True)
+def _reset_source_calls() -> None:
+    twins.CALLS.clear()
+
+
+@contextmanager
+def _access(framework: type[ComputeFramework]) -> Iterator[DataAccessCollection | None]:
+    if framework is DuckDBFramework:
+        with duckdb.connect() as conn:
+            yield DataAccessCollection({"conn": conn})
+    elif framework is SqliteFramework:
+        with closing(sqlite3.connect(":memory:")) as conn:
+            conn.create_function("REGEXP", 2, _regexp)
+            yield DataAccessCollection({"conn": conn})
+    else:
+        yield None
+
+
+def _columns(frame: Any) -> dict[str, list[Any]]:
+    records = records_from_frame(frame)
+    names = list(records[0]) if records else []
+    return {name: [record[name] for record in records] for name in names}
+
+
+def _run_twins(
+    framework: type[ComputeFramework],
+    features: list[Feature],
+    modes: set[ParallelizationMode],
+    flight_server: Any = None,
+) -> tuple[int, list[dict[str, list[Any]]]]:
+    """Run the features, return the result count and the columns of the frame of each request."""
+    with _access(framework) as dac:
+        results = mloda.run_all(
+            features,
+            compute_frameworks=[framework],
+            plugin_collector=PluginCollector.enabled_feature_groups(_TWIN_GROUPS),
+            data_access_collection=dac,
+            parallelization_modes=modes,
+            flight_server=flight_server,
+        )
+        return len(results), [_columns(results.frame_for(feature)) for feature in features]
+
+
+def _twin_steps(
+    framework: type[ComputeFramework], features: list[Feature], group: type[FeatureGroup]
+) -> list[FeatureGroupStep]:
+    """Prepare and explain the request, return the steps of group."""
+    with _access(framework) as dac:
+        arguments: dict[str, Any] = {
+            "compute_frameworks": [framework],
+            "plugin_collector": PluginCollector.enabled_feature_groups(_TWIN_GROUPS),
+            "data_access_collection": dac,
+            "parallelization_modes": {_SYNC},
+        }
+        session = mloda.prepare(features, **arguments)
+        assert mloda.explain(features, **arguments)
+    assert session.engine is not None
+    return [s for s in session.engine.execution_planner if isinstance(s, FeatureGroupStep) and s.feature_group is group]
+
+
+def _mode_step(mode: str) -> Any:
+    return lambda step: (
+        "twin_x" in step.features.get_all_names() and any(f.options.get("mode") == mode for f in step.features.features)
+    )
+
+
+class TestForkedTwins:
+    @pytest.mark.parametrize(("framework", "mode"), _FORK_CASES)
+    def test_two_twins_return_the_frames_a_single_request_returns(
+        self, framework: type[ComputeFramework], mode: ParallelizationMode
+    ) -> None:
+        modes = {mode}
+        _, (alone_a,) = _run_twins(framework, [twin("twin_x", "a")], modes)
+        _, (alone_b,) = _run_twins(framework, [twin("twin_x", "b")], modes)
+        twins.CALLS.clear()
+
+        count, (frame_a, frame_b) = _run_twins(framework, [twin("twin_x", "a"), twin("twin_x", "b")], modes)
+
+        assert count == 2
+        assert frame_a == alone_a
+        assert frame_b == alone_b
+        assert frame_a["twin_x"] == twin_values("a")
+        assert frame_b["twin_x"] == twin_values("b")
+        assert len(twins.CALLS) == 1
+
+    @pytest.mark.parametrize("framework", _FORK_FRAMEWORKS)
+    def test_twin_steps_are_own_frame_steps(self, framework: type[ComputeFramework]) -> None:
+        steps = _twin_steps(framework, [twin("twin_x", "a"), twin("twin_x", "b")], TwinAppend)
+
+        assert len(steps) == 2
+        assert all(step.own_frame for step in steps)
+
+    @pytest.mark.parametrize(
+        "framework", [PyArrowTable, PandasDataFrame, PolarsDataFrame, PythonDictFramework], ids=lambda f: f.__name__
+    )
+    def test_forced_failing_order_keeps_the_values_under_multiprocessing(
+        self, framework: type[ComputeFramework], flight_server: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        modes = {ParallelizationMode.MULTIPROCESSING}
+
+        with force_step_order(monkeypatch, _mode_step("b"), _mode_step("a")):
+            count, (frame_a, frame_b) = _run_twins(
+                framework, [twin("twin_x", "a"), twin("twin_x", "b")], modes, flight_server
+            )
+
+        assert count == 2
+        assert frame_a["twin_x"] == twin_values("a")
+        assert frame_b["twin_x"] == twin_values("b")
+        MlodaTestRunner.assert_flight_server_clean(modes, flight_server)
+
+    @pytest.mark.parametrize(
+        ("group", "name"),
+        [(TwinAppend, "twin_x"), (TwinAppendExclude, "twin_xe"), (TwinAppendSpec, "twin_xs")],
+        ids=["forward_group_false", "forward_group_exclude", "forward_to_inputs_false"],
+    )
+    def test_every_non_forwarding_directive_forks(self, group: type[FeatureGroup], name: str) -> None:
+        features = [twin(name, "a"), twin(name, "b")]
+
+        steps = _twin_steps(PyArrowTable, features, group)
+        count, (frame_a, frame_b) = _run_twins(PyArrowTable, features, {_SYNC})
+
+        assert len(steps) == 2
+        assert all(step.own_frame for step in steps)
+        assert count == 2
+        assert frame_a[name] == twin_values("a")
+        assert frame_b[name] == twin_values("b")
+        assert len(twins.CALLS) == 1
+
+    def test_whole_next_to_part_forks_with_right_values(self) -> None:
+        whole = Feature("twin_w", Options(group={"policy": "raise"}))
+        part = Feature("twin_w~part", Options(group={"policy": "flag"}))
+
+        steps = _twin_steps(PyArrowTable, [whole, part], TwinPartsGroup)
+        count, (whole_frame, part_frame) = _run_twins(PyArrowTable, [whole, part], {_SYNC})
+
+        assert len(steps) == 2
+        assert all(step.own_frame for step in steps)
+        assert count == 2
+        assert whole_frame["twin_w"] == [f"whole[raise]{v}" for v in twins.SOURCE_VALUES]
+        assert part_frame["twin_w~part"] == [f"part[flag]{v}" for v in twins.SOURCE_VALUES]
+        assert len(twins.CALLS) == 1
+
+    def test_a_hundred_twins_fork_with_one_source_call(self) -> None:
+        features = [twin("twin_x", f"m{i}") for i in range(100)]
+
+        count, frames = _run_twins(PyArrowTable, features, {_SYNC})
+
+        assert count == 100
+        assert [frame["twin_x"] for frame in frames] == [twin_values(f"m{i}") for i in range(100)]
+        assert len(twins.CALLS) == 1
+
+    def test_forked_step_holding_a_non_twin_feature_returns_it_right(self) -> None:
+        _, (alone,) = _run_twins(PyArrowTable, [twin("twin_x", "a")], {_SYNC})
+        features = [twin("twin_x", "a"), twin("twin_y", "a"), twin("twin_x", "b")]
+
+        count, (x_a, y_a, x_b) = _run_twins(PyArrowTable, features, {_SYNC})
+
+        assert count == 2
+        assert x_a["twin_x"] == twin_values("a")
+        assert y_a["twin_y"] == twin_values("a")
+        assert x_b["twin_x"] == twin_values("b")
+        assert list(x_b) == list(alone)

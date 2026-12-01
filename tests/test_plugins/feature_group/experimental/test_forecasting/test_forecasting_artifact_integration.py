@@ -11,6 +11,7 @@ from datetime import datetime, timedelta
 
 import pytest
 
+from mloda.user import ColumnCollisionError
 from mloda.user import Feature
 from mloda.user import Options
 from mloda.user import PluginCollector
@@ -266,3 +267,66 @@ class TestForecastingArtifactIntegration:
         # The forecasts might not be identical due to randomness in the data,
         # but they should have the same length
         assert len(results1[0]) == len(results2[0]), "Results have different lengths"
+
+
+_TWIN_NAME = "sales__linear_forecast_7day"
+_TWIN_RULES = ("fixed_length", "wall_clock")
+
+
+def _twin_feature(rule: str, artifact: str | None = None) -> Feature:
+    options = Options(group={DefaultOptionKeys.reference_time: "time_filter", "time_rule": {"calendar_units": rule}})
+    if artifact is not None:
+        options.add_to_group(_TWIN_NAME, artifact)
+    return Feature(_TWIN_NAME, options)
+
+
+def _twin_plugins() -> PluginCollector:
+    return PluginCollector.enabled_feature_groups({ForecastingArtifactTestDataCreator, ForecastingFeatureGroup})
+
+
+def _saved_artifact(rule: str) -> str:
+    results = mloda.run_all(
+        [_twin_feature(rule)], compute_frameworks=[PandasDataFrame], plugin_collector=_twin_plugins()
+    )
+    artifact = results.artifacts[_TWIN_NAME]
+    assert isinstance(artifact, str)
+    return artifact
+
+
+class TestForecastingTwinsUnderTwoTimeRules:
+    def test_two_requests_that_both_save_are_refused_at_plan_time(self) -> None:
+        features = [_twin_feature(rule) for rule in _TWIN_RULES]
+
+        with pytest.raises(ColumnCollisionError, match="artifact") as raised:
+            mloda.prepare(features, compute_frameworks=[PandasDataFrame], plugin_collector=_twin_plugins())
+
+        assert raised.value.reason == "artifact"
+        assert raised.value.feature == _TWIN_NAME
+
+    def test_run_all_refuses_the_same_pair(self) -> None:
+        features = [_twin_feature(rule) for rule in _TWIN_RULES]
+
+        with pytest.raises(ColumnCollisionError):
+            mloda.run_all(features, compute_frameworks=[PandasDataFrame], plugin_collector=_twin_plugins())
+
+    def test_prepare_then_run_with_artifacts_is_refused_at_prepare(self) -> None:
+        features = [_twin_feature(rule) for rule in _TWIN_RULES]
+        saved = {_TWIN_NAME: _saved_artifact(_TWIN_RULES[0])}
+
+        with pytest.raises(ColumnCollisionError, match="artifact"):
+            session = mloda.prepare(features, compute_frameworks=[PandasDataFrame], plugin_collector=_twin_plugins())
+            session.run(artifacts=saved)
+
+    def test_a_pair_that_loads_through_options_is_not_refused(self) -> None:
+        features = [_twin_feature(rule, _saved_artifact(rule)) for rule in _TWIN_RULES]
+
+        session = mloda.prepare(features, compute_frameworks=[PandasDataFrame], plugin_collector=_twin_plugins())
+
+        assert session.engine is not None
+
+    def test_a_pair_where_only_one_saves_is_not_refused(self) -> None:
+        features = [_twin_feature(_TWIN_RULES[0], _saved_artifact(_TWIN_RULES[0])), _twin_feature(_TWIN_RULES[1])]
+
+        session = mloda.prepare(features, compute_frameworks=[PandasDataFrame], plugin_collector=_twin_plugins())
+
+        assert session.engine is not None

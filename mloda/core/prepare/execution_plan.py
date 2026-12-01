@@ -34,6 +34,8 @@ from mloda.core.prepare.declared_sides import (
 )
 from mloda.core.prepare.join_decision import AppendOrUnionSides, DeclinedJoin, JoinDecision
 from mloda.core.prepare.joinstep_collection import JoinStepCollection
+from mloda.core.prepare.column_collision import resolve_column_collisions
+from mloda.core.prepare.frame_map import root_frames_of
 from mloda.core.prepare.graph.graph import Graph
 from mloda.core.prepare.graph.properties import NodeProperties
 from mloda.core.prepare.stable_text import stable_text
@@ -236,6 +238,7 @@ class ExecutionPlan:
             queue, graph.parent_to_children_mapping, child_links, graph.get_nodes()
         )
         fw_execution_plan = self.add_joinstep(pre_execution_plan, link_trekker, graph)
+        self._resolve_column_collisions(fw_execution_plan, graph)
 
         # Run after add_joinstep, not inside add_feature_group_step: self.planned_records (which
         # records already-resolved Links) is only populated by add_joinstep's join builds, and a
@@ -279,6 +282,10 @@ class ExecutionPlan:
         self._feature_set_index_cache = {}
         self._feature_set_index_source = None
         self._feature_set_index_length = 0
+
+    def _resolve_column_collisions(self, steps: Sequence[Step], graph: Graph) -> None:
+        """Fork or refuse twin steps that would write one column into one frame (before add_tfs reads own_frame)."""
+        resolve_column_collisions(steps, graph)
 
     def _connection_for(
         self, framework: type[ComputeFramework], options: Any, hop: bool = False
@@ -1661,11 +1668,9 @@ Available join types:
             return consumers_by_token[j.uuid]
 
         def frames_of(uuids: set[UUID]) -> set[UUID]:
-            found: set[UUID] = set()
-            for uuid in uuids:
-                lineage = {owning_step_of.get(u, u) for u in self._same_framework_lineage(uuid, graph, memo)}
-                found |= (lineage & root_steps) or {owning_step_of.get(uuid, uuid)}
-            return found
+            return root_frames_of(
+                uuids, owning_step_of, root_steps, lambda u: self._same_framework_lineage(u, graph, memo)
+            )
 
         side_frames = {
             j.uuid: frames_of(j.destination_framework_uuids | j.source_framework_uuids) for j in planned_joins

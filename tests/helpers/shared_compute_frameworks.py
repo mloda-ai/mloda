@@ -4,6 +4,7 @@ These classes are used by multiple test files for testing compute framework
 switching and join operations across different frameworks.
 """
 
+from mloda.core.abstract_plugins.compute_framework import ComputeFramework
 from mloda_plugins.compute_framework.base_implementations.pyarrow.table import PyArrowTable
 
 
@@ -23,3 +24,9 @@ class FourthCfw(PyArrowTable):
     """Fourth custom compute framework for multi-CFW testing."""
 
     pass
+
+
+class NoSeedPyArrowTable(PyArrowTable):
+    """PyArrow framework restoring the base ComputeFramework.seed_frame, so it cannot seed a forked frame."""
+
+    seed_frame = ComputeFramework.__dict__["seed_frame"]

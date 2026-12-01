@@ -1,0 +1,133 @@
+"""Which working frame each FeatureGroupStep writes into, and which steps write one column name into one frame.
+
+A frame is ("step", uuid) for a root or own-frame step, or ("hop", frame, framework) for a framework change.
+"""
+
+from collections import defaultdict
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass
+from typing import Any
+from uuid import UUID
+
+from mloda.core.core.step.feature_group_step import FeatureGroupStep
+from mloda.core.core.step.join_step import JoinStep
+from mloda.core.prepare.graph.graph import Graph
+
+Frame = tuple[Any, ...]
+
+
+def root_frames_of(
+    uuids: Iterable[UUID],
+    owning_step_of: dict[UUID, UUID],
+    root_steps: set[UUID],
+    lineage_of: Callable[[UUID], set[UUID]],
+) -> set[UUID]:
+    """The root steps whose frame holds each uuid, or the uuid's own step when no root step is in its lineage."""
+    found: set[UUID] = set()
+    for uuid in uuids:
+        lineage = {owning_step_of.get(u, u) for u in lineage_of(uuid)}
+        found |= (lineage & root_steps) or {owning_step_of.get(uuid, uuid)}
+    return found
+
+
+@dataclass(frozen=True)
+class Collision:
+    name: str
+    steps: tuple[FeatureGroupStep, ...]
+    feature: str = ""
+
+
+def _closure(frame: Frame) -> set[Frame]:
+    found = {frame}
+    while frame[0] == "hop":
+        frame = frame[1]
+        found.add(frame)
+    return found
+
+
+class FrameMap:
+    def __init__(self, steps: Iterable[Any], graph: Graph) -> None:
+        steps = list(steps)
+        self._steps = [s for s in steps if isinstance(s, FeatureGroupStep)]
+        self._joins = [s for s in steps if isinstance(s, JoinStep)]
+        self._ancestors = graph.parent_to_children_mapping
+        self._owner = {uuid: step for step in self._steps for uuid in step.get_uuids()}
+        self._frames: dict[UUID, frozenset[Frame]] = {}
+
+    def direct_parents(self, uuid: UUID) -> set[UUID]:
+        ancestors = self._ancestors.get(uuid, set())
+        covered: set[UUID] = set()
+        direct: set[UUID] = set()
+        for ancestor in sorted(ancestors, key=lambda a: len(self._ancestors.get(a, ())), reverse=True):
+            if ancestor not in covered:
+                direct.add(ancestor)
+                covered |= self._ancestors.get(ancestor, set())
+        return direct
+
+    def _is_root(self, step: FeatureGroupStep) -> bool:
+        return not any(self._ancestors.get(uuid) for uuid in step.get_uuids())
+
+    def frames_of(self, step: FeatureGroupStep) -> frozenset[Frame]:
+        cached = self._frames.get(step.uuid)
+        if cached is not None:
+            return cached
+        frames: set[Frame] = set()
+        # A forked appending step keeps the frame it was planned on; only a replaces_rows step owns its frame.
+        if not (step.own_frame and step.feature_group.replaces_rows() or self._is_root(step)):
+            serving = frozenset(j.uuid for j in self._joins if j.reads_join_frame(step.required_uuids))
+            if serving:
+                frames.add(("join", serving))
+            parents = {p for uuid in step.get_uuids() for p in self.direct_parents(uuid)}
+            for parent in {self._owner[p] for p in parents if p in self._owner} - {step}:
+                if serving:
+                    break
+                inner = self.frames_of(parent)
+                if parent.compute_framework is step.compute_framework:
+                    frames |= inner
+                else:
+                    frames |= {("hop", f, step.compute_framework) for f in inner}
+        result = frozenset(frames) or frozenset({("step", step.uuid)})
+        self._frames[step.uuid] = result
+        return result
+
+    def _meet(self, a: FeatureGroupStep, b: FeatureGroupStep) -> bool:
+        for fa in self.frames_of(a):
+            for fb in self.frames_of(b):
+                if fa in _closure(fb) or fb in _closure(fa):
+                    return True
+        return False
+
+    @staticmethod
+    def _parts(step: FeatureGroupStep, name: str) -> frozenset[str] | None:
+        """The parts of `name` the step writes, or None when it writes the whole feature."""
+        parts: set[str] = set()
+        for feature in step.features.features:
+            if str(feature.name) == name:
+                if not feature.parts_only:
+                    return None
+                parts |= feature.requested_parts
+        return frozenset(parts)
+
+    def _overlap(self, a: FeatureGroupStep, b: FeatureGroupStep, name: str) -> bool:
+        parts_a, parts_b = self._parts(a, name), self._parts(b, name)
+        return parts_a is None or parts_b is None or bool(parts_a & parts_b)
+
+    def collisions(self) -> list[Collision]:
+        by_name: dict[str, list[FeatureGroupStep]] = defaultdict(list)
+        for step in self._steps:
+            for name in {str(f.name) for f in step.features.features}:
+                by_name[name].append(step)
+        found: list[Collision] = []
+        for name, group in by_name.items():
+            involved = [
+                s for s in group if any(o is not s and self._meet(s, o) and self._overlap(s, o, name) for o in group)
+            ]
+            if len(involved) < 2:
+                continue
+            parts = sorted({p for s in involved for p in (self._parts(s, name) or ())})
+            found.append(Collision(f"{name}~{parts[0]}" if parts else name, tuple(involved), name))
+        return sorted(found, key=lambda c: c.name)
+
+
+def build_frame_map(steps: Iterable[Any], graph: Graph) -> FrameMap:
+    return FrameMap(steps, graph)

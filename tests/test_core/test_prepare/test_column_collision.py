@@ -1,0 +1,202 @@
+"""Plan-time refusals of a column collision that is not forked: raised by prepare and explain, before any read."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from datetime import timedelta
+from typing import Any
+
+import pytest
+
+from mloda.provider import ComputeFramework
+from mloda.user import ColumnCollisionError, DataType, Feature, Index, JoinSpec, Link, Options, PluginCollector, mloda
+from mloda_plugins.compute_framework.base_implementations.pandas.dataframe import PandasDataFrame
+from mloda_plugins.compute_framework.base_implementations.pyarrow.table import PyArrowTable
+from tests.helpers import column_twin_groups as groups
+from tests.helpers.column_twin_groups import (
+    TwinAppend,
+    TwinArrowSource,
+    TwinConsumer,
+    TwinConsumerBoth,
+    TwinHop,
+    TwinJoinConsumer,
+    TwinJoinedInput,
+    TwinLeft,
+    TwinLeftAppend,
+    TwinRight,
+    TwinSource,
+    twin,
+)
+from tests.helpers.shared_compute_frameworks import NoSeedPyArrowTable
+
+_ALL = {
+    TwinSource,
+    TwinAppend,
+    TwinConsumer,
+    TwinConsumerBoth,
+    TwinArrowSource,
+    TwinHop,
+    TwinLeft,
+    TwinRight,
+    TwinLeftAppend,
+    TwinJoinConsumer,
+    TwinJoinedInput,
+}
+_INDEX = Index(("idx",))
+
+
+def _inner_link() -> set[Link]:
+    return {Link.inner(JoinSpec(TwinLeft, _INDEX), JoinSpec(TwinRight, _INDEX))}
+
+
+def _asof_link() -> set[Link]:
+    return {
+        Link.asof(
+            JoinSpec(TwinLeft, _INDEX),
+            JoinSpec(TwinRight, _INDEX),
+            left_time_column="t",
+            right_time_column="t",
+            tolerance=timedelta(hours=2),
+        )
+    }
+
+
+def _hop_twin(mode: str) -> Feature:
+    return Feature("twin_h", Options(group={"mode": mode}), compute_framework="PandasDataFrame")
+
+
+def _request(
+    features: list[Feature],
+    frameworks: list[type[ComputeFramework]],
+    links: Callable[[], set[Link]] | None = None,
+) -> dict[str, Any]:
+    return {
+        "features": features,
+        "compute_frameworks": frameworks,
+        "plugin_collector": PluginCollector.enabled_feature_groups(_ALL),
+        "links": None if links is None else links(),
+    }
+
+
+SHAPES: dict[str, Callable[[], dict[str, Any]]] = {
+    "consumer_of_a_plus_direct_b": lambda: _request([twin("twin_c", "a"), twin("twin_x", "b")], [PyArrowTable]),
+    "one_consumer_of_both": lambda: _request([Feature("twin_both")], [PyArrowTable]),
+    "join_consumer": lambda: _request([twin("twin_j", "a"), twin("twin_lx", "b")], [PyArrowTable], _inner_link),
+    "asof_join_consumer": lambda: _request([twin("twin_j", "a"), twin("twin_lx", "b")], [PyArrowTable], _asof_link),
+    "twin_on_another_framework": lambda: _request([_hop_twin("a"), _hop_twin("b")], [PyArrowTable, PandasDataFrame]),
+    "twins_across_a_hop": lambda: _request(
+        [
+            Feature("twin_h", Options(group={"mode": "a"}), compute_framework="PyArrowTable"),
+            Feature("twin_h", Options(group={"mode": "b"}), compute_framework="PandasDataFrame"),
+        ],
+        [PyArrowTable, PandasDataFrame],
+    ),
+    "twins_over_a_joined_input": lambda: _request(
+        [twin("twin_jx", "a"), twin("twin_jx", "b")], [PyArrowTable], _inner_link
+    ),
+}
+
+
+@pytest.fixture(autouse=True)
+def _reset_source_calls() -> None:
+    groups.CALLS.clear()
+
+
+@pytest.mark.parametrize("entry", ["prepare", "explain"])
+@pytest.mark.parametrize("shape", list(SHAPES))
+def test_shape_not_on_the_fork_list_is_refused_before_any_read(shape: str, entry: str) -> None:
+    request = SHAPES[shape]()
+    call = mloda.prepare if entry == "prepare" else mloda.explain
+
+    with pytest.raises(ColumnCollisionError) as raised:
+        call(**request)
+
+    assert raised.value.reason == "options"
+    assert groups.CALLS == []
+
+
+@pytest.mark.parametrize("entry", ["prepare", "explain"])
+def test_framework_without_a_seed_is_refused_before_any_read(entry: str) -> None:
+    request = _request([twin("twin_x", "a"), twin("twin_x", "b")], [NoSeedPyArrowTable])
+    call = mloda.prepare if entry == "prepare" else mloda.explain
+
+    with pytest.raises(ColumnCollisionError, match=r"ComputeFramework\.seed_frame") as raised:
+        call(**request)
+
+    assert raised.value.reason == "options"
+    assert groups.CALLS == []
+
+
+def test_run_all_refuses_before_the_source_is_read() -> None:
+    request = _request([twin("twin_x", "a"), twin("twin_x", "b")], [NoSeedPyArrowTable])
+
+    with pytest.raises(ColumnCollisionError):
+        mloda.run_all(**request)
+
+    assert groups.CALLS == []
+
+
+@pytest.mark.parametrize("entry", ["prepare", "explain"])
+@pytest.mark.parametrize("second_mode", ["a", "b"], ids=["same_options", "differing_options"])
+def test_two_explicit_data_types_are_refused_with_the_one_type_message(entry: str, second_mode: str) -> None:
+    first = Feature("twin_x", Options(group={"mode": "a"}), data_type=DataType.INT64)
+    second = Feature("twin_x", Options(group={"mode": second_mode}), data_type=DataType.DOUBLE)
+    request = _request([first, second], [PyArrowTable])
+    call = mloda.prepare if entry == "prepare" else mloda.explain
+
+    with pytest.raises(ColumnCollisionError, match="request one type") as raised:
+        call(**request)
+
+    assert raised.value.reason == "data_types"
+    assert groups.CALLS == []
+
+
+def test_diagnose_propagates_the_error() -> None:
+    request = _request([twin("twin_x", "a"), twin("twin_x", "b")], [NoSeedPyArrowTable])
+    request.pop("links")
+
+    with pytest.raises(ColumnCollisionError):
+        mloda.diagnose(**request)
+
+
+def test_error_carries_its_fields_and_no_option_value() -> None:
+    alpha, beta = "zq_alpha_91", "zq_beta_73"
+    request = _request([twin("twin_c", alpha), twin("twin_x", beta)], [PyArrowTable])
+
+    with pytest.raises(ColumnCollisionError) as raised:
+        mloda.prepare(**request)
+
+    error = raised.value
+    assert isinstance(error, ValueError)
+    assert error.feature == "twin_x"
+    assert error.feature_group == "TwinAppend"
+    assert error.option_keys == ("mode",)
+    assert error.compute_framework == "PyArrowTable"
+    assert error.inputs == ("twin_src",)
+    assert len(error.resolving_paths) == 2
+    assert all(isinstance(path, tuple) for path in error.resolving_paths)
+    assert "twin_x" in error.planned_names
+    assert error.reason == "options"
+    assert alpha not in str(error)
+    assert beta not in str(error)
+    assert "mode" in str(error)
+
+
+def test_error_constructor_keeps_message_and_fields() -> None:
+    error = ColumnCollisionError(
+        "text",
+        feature="f",
+        feature_group="G",
+        option_keys=("k",),
+        compute_framework="C",
+        inputs=("i",),
+        resolving_paths=((), ()),
+        planned_names=("f",),
+        reason="options",
+    )
+
+    assert isinstance(error, ValueError)
+    assert str(error) == "text"
+    assert (error.feature, error.feature_group, error.option_keys) == ("f", "G", ("k",))
+    assert (error.compute_framework, error.inputs, error.resolving_paths) == ("C", ("i",), ((), ()))
+    assert (error.planned_names, error.reason) == (("f",), "options")

@@ -639,6 +639,7 @@ class TestSparkEmptyResultSuite(EmptyResultSuite):
 class TestSparkAppendColumnsSuite(AppendColumnsSuite):
     adapter_class = SparkAdapter
     holds_nanoseconds = False
+    holds_nested_aware = False
     needs_pinned_frame = True
     case_folds_names = True
 

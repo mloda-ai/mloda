@@ -113,6 +113,8 @@ class AppendColumnsSuite(ComputeFrameworkSuite, suite_base=True):
     """The backend keeps digits below the microsecond on aware columns too; otherwise it raises naming the column."""
     holds_sub_hour_offsets: ClassVar[bool] = True
     """The backend keeps a UTC offset with minutes; otherwise it raises naming the column and zone."""
+    holds_nested_aware: ClassVar[bool] = True
+    """The backend keeps aware datetimes inside list and struct cells; otherwise it raises naming the column."""
     list_columns_only: ClassVar[bool] = False
     """The backend accepts only list columns; other containers raise a ValueError naming the column."""
 
@@ -506,6 +508,13 @@ class AppendColumnsSuite(ComputeFrameworkSuite, suite_base=True):
             with pytest.raises(ValueError) as rejected:
                 framework_instance._append_columns(appendable, {"ts": built})
             assert "ts" in str(rejected.value)
+            return
+
+        if zone is not None and not self.holds_nested_aware:
+            with pytest.raises(TimeValueError) as raised:
+                framework_instance._append_columns(appendable, {"ts": built})
+            assert "ts" in str(raised.value)
+            assert "aware" in str(raised.value)
             return
 
         if not self.holds_nanoseconds or (zone is not None and not self.holds_aware_nanoseconds):

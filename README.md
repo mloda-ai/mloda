@@ -8,7 +8,7 @@
 <h1 align="center">Answers you can trace. Numbers you can trust.</h1>
 
 <p align="center">
-mloda is an open-source, deterministic data layer between your AI agents and your data. Instead of writing SQL and
+mloda is an open-source, deterministic data layer between your AI agents and your data sources. Instead of writing SQL and
 glue code on the fly, your agent asks for what it needs, and mloda reads and transforms the data with logic your team
 verified once. Every run is traceable and auditable, and everything runs on your own infrastructure.
 </p>
@@ -74,15 +74,18 @@ claude mcp add mloda -- mloda-mcp
 Or let your coding agent set it up with this prompt:
 
 ```text
-Add the mloda MCP server to my AI assistant. Install it with `pip install "mloda[mcp]"` in this
-project's environment, register `mloda-mcp` as an MCP server in my client (for Claude Code:
-`claude mcp add mloda -- mloda-mcp`, using the absolute path of `mloda-mcp` if it is not on the
-PATH), then search the mloda features to check that it works.
+Set up the mloda MCP server by following https://mloda-ai.github.io/mloda/in_depth/mcp-server/.
+Add mloda with its `mcp` extra to this project using the project's package manager, then register
+`mloda-mcp` by its absolute path in my MCP client, for this project only. Ask me which client I use
+if you can't tell, and ask before editing any config outside this project. Keep the default plan
+mode; do not enable execute mode. Done when the client shows the server connected and the
+`mloda_search_features` tool lists features; if that needs a restart, tell me what to check.
 ```
 
-The MCP server starts in plan mode: your agent can find features and plan requests, but nothing runs until you allow
-it. To work with your own data, list your sources in `mloda.toml`, see the
-[MCP docs](https://mloda-ai.github.io/mloda/in_depth/mcp-server/).
+The MCP server starts in plan mode: your agent can find features and plan requests, but nothing runs until you set
+`mode = "execute"`. To work with your own data, list your sources in `mloda.toml` and pass it with `--config`; see the
+[MCP docs](https://mloda-ai.github.io/mloda/in_depth/mcp-server/). If `mloda-mcp` is not on your PATH, use its full
+path in the command above.
 
 ---
 
@@ -94,7 +97,7 @@ it. To work with your own data, list your sources in `mloda.toml`, see the
     <img alt="Inside your infrastructure, databases, files, APIs and documents feed mloda, whose FeatureGroups are verified once and which makes a plan for every run. Agents, reports and notebooks ask for glucose__ffill_imputed__avg_aggr and get 147.5 plus its data trace." src="docs/assets/readme/layer-light.png" width="820">
   </picture>
   <br>
-  <em>mloda sits between your data and your agents: they ask for a feature and get the answer with its data trace.</em>
+  <em>mloda sits between your data sources and your agents: they ask for a feature and get the answer with its data trace.</em>
 </p>
 
 ### Example
@@ -134,7 +137,7 @@ Everything in mloda is a plugin, and every plugin is one of three kinds:
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/plugins-kinds-dark.png">
-    <img alt="A plugin is a FeatureGroup (a data source or an operation), a ComputeFramework (an engine to run on) or an Extender (watches every step)." src="docs/assets/readme/plugins-kinds-light.png" width="760">
+    <img alt="A plugin is a FeatureGroup (a data source or an operation), a ComputeFramework (an engine to run on) or an Extender (adds behavior around steps, such as logging, audit or access gates)." src="docs/assets/readme/plugins-kinds-light.png" width="760">
   </picture>
 </p>
 
@@ -149,7 +152,7 @@ and the [community plugins](https://github.com/mloda-ai/mloda-registry#plugins).
 
 | ✅ Use mloda when | ❌ Skip it when |
 |---|---|
-| • agents need data from several sources<br>• results must be traceable<br>• several agents or apps share the same logic | • one database with simple queries (use an ORM)<br>• a one-off script<br>• real-time streaming |
+| • agents need data from several sources<br>• results must be traceable<br>• several agents or apps share the same logic | • one database with simple queries (use an ORM)<br>• a one-off script |
 
 ---
 

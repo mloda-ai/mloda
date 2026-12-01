@@ -200,6 +200,7 @@ for step in mloda.explain(["sales__mean_aggr"], compute_frameworks=["PandasDataF
 - **runtime_parameters** (`tuple[str, ...]`): the runtime parameter keys a compute step declares, sorted, `()` otherwise. Excluded from equality.
 - **api_data_set** (`str | None`): the api_data set a compute step reads, None otherwise. Excluded from equality.
 - **artifact_inputs** (`tuple[str, ...]`): the sorted feature names of a compute step whose group declares an artifact (the names that accept a `run(artifacts=...)` value), `()` otherwise. Excluded from equality.
+- **twin_key** (`str | None`): a compute step's 12 hex digit key of its feature names, options, split-context values and input data match, scrubbed like the content hash and holding no feature group or framework, `None` otherwise. A pseudonym, not an address: twins that differ only in a scrubbed value share a key. Excluded from equality.
 - **bound_credential_handle** (`str | None`): the handle a compute step's source binds (`<unnamed>`, `<pointer>` for placeholders), `None` otherwise. Excluded from equality.
 - **step_uuid** (`UUID | None`): the compute step's uuid, the key `RunResult.frames()` and `ResultStream.frames()` pair by; None otherwise. Excluded from equality (fresh per planning run).
 - **feature_group_name** / **compute_framework_name** / **source_feature_group_name** / **source_compute_framework_name** / **result_framework_name** (`str | None`): Class names of the above, None when unset.

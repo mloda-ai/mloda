@@ -94,6 +94,7 @@ def collect() -> dict[str, str]:
         ),
         Feature("lock_probe_any_value", compute_framework="PandasDataFrame"),
         Feature("lock_probe_any_value", compute_framework="PyArrowTable"),
+        Feature("lock_probe_any_value", compute_framework="PandasDataFrame", options={"lock_probe_twin": "b"}),
     ]
     plan = mloda.explain(
         features,
@@ -104,6 +105,17 @@ def collect() -> dict[str, str]:
     order = [
         [step.step_kind, step.feature_group_name, step.compute_framework_name, step.compute_framework_reason]
         for step in plan
+    ]
+
+    twin_keys = [
+        [
+            step.feature_group_name,
+            step.compute_framework_name,
+            sorted(step.feature_names),
+            step.twin_key,
+        ]
+        for step in plan
+        if step.step_kind == "compute"
     ]
 
     class NoOp(Extender):
@@ -123,6 +135,7 @@ def collect() -> dict[str, str]:
     return {
         "lock": _lock_text(plan),
         "order": json.dumps(order),
+        "twin_keys": json.dumps(twin_keys),
         "structure_hash": str(session.plan_context.structure_hash),
         "expected_structure_hash": plan_structure_hash(session.resolved_plan()),
         "plan_content_hash": plan_content_hash(plan),

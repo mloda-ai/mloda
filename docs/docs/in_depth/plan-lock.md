@@ -52,6 +52,7 @@ Sorted JSON with a `format` number (not in the content hash), the `requested_fea
 | `divergences` | The stamped, scrubbed records of the group, its serving implementation and its compute framework that apply, each with `source`, `framework`, `kind`, `cause`, `subtypes`, `outputs`, `reason`, `variant`, `docs` and `name`, sorted. | only when non-empty | no |
 | `allowed_variants` | The rule variants the step's features allow, sorted. | only when non-empty | no |
 | `potential_nan_null_loss` | `true` when the step has a requested result conversion onto a framework that folds NaN into null. | only when true | no |
+| `twin_ordinal` | `"<i> of <n>"`, the record's place among its twins, ordered by the record text. | only on twin records | no |
 
 **Join records**
 
@@ -77,7 +78,15 @@ Sorted JSON with a `format` number (not in the content hash), the `requested_fea
 
 For `leaves_connection`, a step bound implicitly to the same handle as its parent counts as on that connection.
 
-An older lock of a plan whose records carry `feature_group_hash`, `credential_handles` or `divergences` fails once until rewritten; for `credential_handles` that includes a plan whose source binds a handle sorting before a declared one. `allowed_variants` came without a format bump, so existing locks stay valid. `potential_nan_null_loss` also came without one, but a lock of a plan with such a step fails `check_plan_lock` once; rewrite it with `write_plan_lock`. A `format` bump (now 11) makes a lock file written by an older mloda fail `check_plan_lock` until rewritten with `write_plan_lock`.
+An older lock of a plan whose records carry `feature_group_hash`, `credential_handles` or `divergences` fails once until rewritten; for `credential_handles` that includes a plan whose source binds a handle sorting before a declared one. `allowed_variants` came without a format bump, so existing locks stay valid. `potential_nan_null_loss` also came without one, but a lock of a plan with such a step fails `check_plan_lock` once; rewrite it with `write_plan_lock`. A `format` bump (now 11) makes a lock file written by an older mloda fail `check_plan_lock` until rewritten with `write_plan_lock`. A format 11 lock of a plan with twins fails once for the same reason: it lacks `twin_ordinal`.
+
+**Twins**
+
+Twins are compute steps of one feature group that write the same feature name (including injected ones), transitively, for example one name under two option sets or on two frameworks. The two sides of a link both write its index column but are different groups, so they are not twins.
+
+`PlanStep.twin_key` is a 12 hex digit key of a compute step's feature names, group options, split-context values and input data match, scrubbed like the content hash. It holds no feature group or framework, so read it next to them. It is a pseudonym, not an address: a low-entropy value can be found by trying values, and twins that differ only in a scrubbed value, or whose sources have a fallback identity, share a key, so pick their results by request.
+
+The lock holds no option values, so `twin_ordinal` tells twins apart instead: value-free, ordered by the record text, lock-only. It does not say which request a record answers; `explain` and the twin key do. `plan_content_hash` tells twins apart by their option values, but a change of a split-context value shows in neither the lock nor `plan_content_hash`.
 
 Since format 11 a compute record has a key for each kind of run input its step takes (`credential_handles`, `runtime_parameters`, `api_data_set`, `artifact_inputs`), so a missing key means the step takes none of that kind. `credential_handles` also lists a handle the source binds, which `run(credentials=...)` refuses. An api_data set passed to `prepare` that no step reads appears in no record, but `run()` still requires it and `session.run_surface` lists it.
 

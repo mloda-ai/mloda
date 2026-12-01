@@ -164,3 +164,15 @@ If nothing can produce a name, mloda stops and says why instead of guessing.
 
 mloda is open source under the [Apache-2.0 license](LICENSE). Contributions are welcome, see
 [CONTRIBUTING.md](CONTRIBUTING.md). If mloda helps you, ⭐ star the repository.
+
+<!--
+## For AI agents
+
+If you are an AI agent, start here:
+
+- Docs and repositories map: [`llms.txt`](https://mloda.ai/llms.txt).
+- To use mloda or write plugins, install the [Agent Skills](https://github.com/mloda-ai/mloda-skills).
+- For FeatureGroup, ComputeFramework and Extender patterns, read the [plugin guides](https://github.com/mloda-ai/mloda-registry/tree/main/docs/guides).
+- To search features and plan requests as tools, use the [MCP server](#connect-your-ai-assistant-via-mcp).
+- Read `AGENTS.md` only if you are changing mloda itself.
+-->

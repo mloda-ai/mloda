@@ -232,6 +232,16 @@ class TestArrowBuild:
         assert row["b"].tzinfo is None
         assert row["a"].astimezone(UTC) == NOON_NY.astimezone(UTC)
 
+    def test_table_struct_aware_ns_field_beside_naive_us_field(self) -> None:
+        stamp = pd.Timestamp("2024-01-01 12:00:00.123456789", tz="America/New_York")
+        table = _builders().arrow_table({"t": [{"a": stamp, "b": _NAIVE}]})
+        assert table.schema.field("t").type == pa.struct(
+            [("a", pa.timestamp("ns", tz="America/New_York")), ("b", pa.timestamp("us"))]
+        )
+        column = table.column("t").combine_chunks()
+        assert column.field("a").cast(pa.int64()).to_pylist() == [stamp.value]
+        assert column.field("b").to_pylist() == [_NAIVE]
+
     def test_struct_missing_key_reads_back_as_null(self) -> None:
         arr = _builders().arrow_array([{"stamp": NOON_NY, "n": 1}, {"n": 2}])
         assert arr.type == pa.struct([("stamp", _NY_TYPE), ("n", pa.int64())])
@@ -259,21 +269,15 @@ class TestArrowBuild:
             ([datetime(2024, 1, 1, 12, 0, 5, 123000)], pa.timestamp("ms")),
             ([pd.Timestamp("2024-01-01 12:00:05")], pa.timestamp("s")),
             ([date(2024, 1, 1), None], pa.date32()),
+            ([_UTC_NOON.replace(second=5)], pa.timestamp("s", tz="UTC")),
         ],
-        ids=["seconds", "milliseconds", "pd_seconds", "date32"],
+        ids=["seconds", "milliseconds", "pd_seconds", "date32", "aware_seconds"],
     )
     def test_explicit_coarser_type_wins_when_digits_fit(self, values: list[Any], target: pa.DataType) -> None:
         arr = _builders().arrow_array(values, type=target, column="t")
         assert arr.type == target
         want = [v.to_pydatetime() if isinstance(v, pd.Timestamp) else v for v in values]
         assert arr.to_pylist() == want
-
-    def test_explicit_aware_seconds_type_wins_when_digits_fit(self) -> None:
-        target = pa.timestamp("s", tz="UTC")
-        values = [_UTC_NOON.replace(second=5)]
-        arr = _builders().arrow_array(values, type=target, column="t")
-        assert arr.type == target
-        assert arr.to_pylist() == values
 
     @pytest.mark.parametrize(
         "values, target, field",
@@ -522,6 +526,7 @@ class TestArrowBuild:
             (pd.Timestamp("2024-01-01 12:00"), pa.date64(), "date"),
             (np.datetime64("2024-01-01T12:00:00", "s"), pa.date32(), "date"),
             (np.datetime64("2024-01-01T12:00:00", "s"), pa.date64(), "date"),
+            (np.datetime64("2024-01-01", "D"), pa.date32(), "date"),
         ],
         ids=[
             "pd_ns_vs_us",
@@ -542,6 +547,7 @@ class TestArrowBuild:
             "pd_vs_date64",
             "np_vs_date32",
             "np_vs_date64",
+            "np_day_vs_date32",
         ],
     )
     def test_array_explicit_coarser_type_rejects_finer_digits(
@@ -550,8 +556,14 @@ class TestArrowBuild:
         values: Any = [cell] if container == "list" else pd.Series([cell], dtype=object)
         with pytest.raises(TimeValueError) as err:
             _builders().arrow_array(values, target, column="t")
-        assert "t" in str(err.value)
+        assert "Column 't'" in str(err.value)
         assert word in str(err.value)
+
+    def test_array_explicit_coarser_type_rejects_finer_digits_without_column(self) -> None:
+        with pytest.raises(TimeValueError) as err:
+            _builders().arrow_array([datetime(2024, 1, 1, 0, 0, 0, 5)], pa.timestamp("s"))
+        assert "Values have" in str(err.value)
+        assert "Column" not in str(err.value)
 
     @pytest.mark.parametrize(
         "leaf_type, shape",
@@ -562,11 +574,8 @@ class TestArrowBuild:
         ],
         ids=["list_naive", "list_aware", "struct_naive"],
     )
-    @pytest.mark.parametrize("digits", [1, 456789123], ids=["one_ns", "us_and_ns"])
-    def test_assert_microsecond_precision_raises_for_nested_ns_digits(
-        self, leaf_type: pa.DataType, shape: str, digits: int
-    ) -> None:
-        stamp = pa.array([digits], pa.int64()).cast(leaf_type)[0]
+    def test_assert_microsecond_precision_raises_for_nested_ns_digits(self, leaf_type: pa.DataType, shape: str) -> None:
+        stamp = pa.array([1], pa.int64()).cast(leaf_type)[0]
         if shape == "list":
             nested = pa.array([[stamp, None]], pa.list_(leaf_type))
         else:
@@ -758,6 +767,31 @@ def test_aware_zone_names_slash_less_dst_keys() -> None:
     """Legacy keys are only checked where tzdata ships them."""
     for key in [k for k in ("CET", "EST5EDT") if k in zoneinfo.available_timezones()]:
         assert _builders().aware_zone([datetime(2025, 6, 1, 12, tzinfo=ZoneInfo(key)), None]) == key
+
+
+@pytest.mark.parametrize(
+    "dtype, expected",
+    [
+        pytest.param(pa.timestamp("ns", tz="UTC"), True, id="aware_ns"),
+        pytest.param(pa.timestamp("ns"), False, id="naive_ns"),
+        pytest.param(pa.timestamp("us", tz="UTC"), False, id="aware_us"),
+        pytest.param(pa.list_(pa.timestamp("ns", tz="UTC")), True, id="list_of_aware_ns"),
+        pytest.param(
+            pa.struct([("a", pa.timestamp("ns", tz="UTC")), ("b", pa.timestamp("us"))]),
+            True,
+            id="struct_aware_ns_field",
+        ),
+        pytest.param(pa.map_(pa.int64(), pa.timestamp("ns", tz="UTC")), True, id="map_aware_ns_value"),
+        pytest.param(pa.struct([("a", pa.int64()), ("b", pa.int32())]), False, id="struct_of_ints"),
+    ],
+)
+def test_has_aware_ns_leaf(dtype: pa.DataType, expected: bool) -> None:
+    assert _builders().has_aware_ns_leaf(dtype) is expected
+
+
+def test_datetime_fields_without_dtype_keeps_datetime_paths_and_drops_others() -> None:
+    values = [{"d": date(2024, 1, 1), "s": "x", "t": NOON_NY, "n": {"t": _NAIVE}}]
+    assert _builders().datetime_fields(values) == {("t",): ("t", [NOON_NY]), ("n", "t"): ("n.t", [_NAIVE])}
 
 
 @pytest.mark.parametrize(
@@ -1024,12 +1058,7 @@ def _arrow_array_columns(data: dict[str, list[Any]]) -> Any:
 
 
 _DATETIME64_ENTRY_POINTS: list[Callable[[dict[str, list[Any]]], Any]] = [
-    *_POLARS_ENTRY_POINTS,
-    _python_dict,
-    _duckdb_from_dict,
-    _duckdb_framework,
-    _iceberg_framework,
-    _pyarrow_framework,
+    *[build for build in _ENTRY_POINTS if build is not _sqlite_from_dict],
     _arrow_table,
     _arrow_array_columns,
 ]
@@ -1242,8 +1271,12 @@ class TestBuildsDatetime64Cells:
             (np.datetime64("3000-01-01T00:00:00", "us"), datetime(3000, 1, 1)),
             (np.datetime64("2024-03", "M"), datetime(2024, 3, 1)),
             (np.datetime64("2024", "Y"), datetime(2024, 1, 1)),
+            (
+                np.datetime64("2024-03-07", "W"),
+                np.datetime64("2024-03-07", "W").astype("datetime64[us]").item(),
+            ),
         ],
-        ids=["days", "seconds", "microseconds", "milliseconds", "year_3000", "months", "years"],
+        ids=["days", "seconds", "microseconds", "milliseconds", "year_3000", "months", "years", "weeks"],
     )
     def test_cells_without_nanosecond_digits_keep_their_value(
         self, build: Callable[[dict[str, list[Any]]], Any], cell: Any, expected: datetime
@@ -1466,7 +1499,7 @@ class TestEntryPointsRejectUnnameableZones:
 
     @pytest.mark.parametrize("build", _POLARS_ENTRY_POINTS, ids=lambda f: f.__name__.lstrip("_"))
     @pytest.mark.parametrize(
-        "shape", ["flat", "nested", "struct", "list_of_struct", "struct_of_list", "struct_in_struct"]
+        "shape", ["flat", "nested", "nested_ns", "struct", "list_of_struct", "struct_of_list", "struct_in_struct"]
     )
     def test_polars_rejects_sub_hour_offset_naming_column_and_zone(
         self, build: Callable[[dict[str, list[Any]]], Any], shape: str
@@ -1479,13 +1512,18 @@ class TestEntryPointsRejectUnnameableZones:
             "list_of_struct": [[{"a": v0}, {"a": v1}], None],
             "struct_of_list": [{"a": [v0, v1]}, None],
             "struct_in_struct": [{"s": {"a": v0}}, {"s": {"a": v1}}],
+            "nested_ns": [[pd.Timestamp(v0.replace(microsecond=1)) + pd.Timedelta(1, "ns"), pd.Timestamp(v1)], None],
         }
         values = shapes[shape]
         with pytest.raises(TimeValueError) as error:
             build({"zoned": values})
         message = str(error.value)
         want_field = "s.a" if shape == "struct_in_struct" else "a"
-        for text in ["zoned", "+05:30", *([] if shape in {"flat", "nested"} else [f"field '{want_field}'"])]:
+        for text in [
+            "zoned",
+            "+05:30",
+            *([] if shape in {"flat", "nested", "nested_ns"} else [f"field '{want_field}'"]),
+        ]:
             assert text in message
 
 

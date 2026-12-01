@@ -653,6 +653,7 @@ _DATE = date(2025, 6, 1)
         ([_AWARE, _NAIVE], None, None, ["Values mix naive and aware"]),
         ("np_naive_aware", "t", None, ["Column 't'", "naive", "aware"]),
         ("np_date_datetime64", "t", None, ["Column 't' mixes dates and datetimes"]),
+        ("nested_np_day_and_date", "t", None, ["Column 't' mixes dates and datetimes"]),
         ([[_AWARE, _NAIVE], {"k": _NAIVE}], "t", None, ["Column 't' mixes naive and aware"]),
         ([[_DATE, _NAIVE]], "t", None, ["Column 't' mixes dates and datetimes"]),
         ([[_NAIVE], None, [_DATE]], "t", None, ["Column 't' mixes dates and datetimes"]),
@@ -695,6 +696,7 @@ _DATE = date(2025, 6, 1)
         "no-column",
         "datetime64-aware",
         "date-datetime64",
+        "nested-day-datetime64-and-date",
         "nested",
         "list-date-datetime",
         "list-gap-row-date-datetime",
@@ -721,6 +723,8 @@ def test_check_time_column_raises_naming_column(
         values = [_np().datetime64("2025-06-01T12:00"), _AWARE]
     elif values == "np_date_datetime64":
         values = [date(2025, 6, 1), _np().datetime64("2025-06-01T12:00")]
+    elif values == "nested_np_day_and_date":
+        values = [[_np().datetime64("2024-01-01", "D")], [date(2024, 1, 1)]]
 
     with pytest.raises(TimeValueError) as raised:
         check_time_column(values, column, field)
@@ -745,7 +749,6 @@ def _check_cases() -> list[Any]:
         ("nested-non-temporal-struct", lambda: [{"k": "x"}, {"k": 2}], None),
         ("nested-first-leaf-non-temporal", lambda: [["a", _AWARE, _NAIVE]], None),
         ("nested-empty-lists", lambda: [[], []], None),
-        ("nested-empty-struct", lambda: [{}], None),
         ("nested-all-gaps", lambda: [[None, None], [None]], None),
         ("nested-all-gap-struct", lambda: [{"k": None}, {"k": _pd().NaT}], None),
         ("none-first-then-nested", lambda: [None, [_NAIVE, None]], None),

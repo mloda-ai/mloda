@@ -52,6 +52,21 @@ class TestPyArrowValueSet:
         found = pc.is_in(column, value_set=value_set(column, [value]))
         assert found.to_pylist() == [matches]
 
+    @pytest.mark.parametrize(
+        "unit, value, matches",
+        [
+            ("ns", pd.Timestamp("2023-03-11 12:00:05.000000001", tz="UTC"), True),
+            ("us", pd.Timestamp("2023-03-11 12:00:05.000000001", tz="UTC"), False),
+            ("us", pd.Timestamp("2023-03-11 12:00:05.000001", tz="UTC"), True),
+        ],
+        ids=["ns_column_ns_value", "us_column_ns_value", "us_column_whole_microsecond_value"],
+    )
+    def test_aware_column_matches_by_unit(self, unit: str, value: Any, matches: bool) -> None:
+        column = pa.array([value.value], type=pa.int64()).cast(pa.timestamp("ns", tz="UTC"))
+        column = column.cast(pa.timestamp(unit, tz="UTC"), safe=False)
+        found = pc.is_in(column, value_set=value_set(column, [value]))
+        assert found.to_pylist() == [matches]
+
     @pytest.mark.parametrize("values", [["a", "b"], [None, None]], ids=["values", "all_none"])
     def test_single_pass_iterable_is_consumed_once(self, values: list[Any]) -> None:
         pulled: list[Any] = []

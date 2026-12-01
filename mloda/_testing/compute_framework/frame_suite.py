@@ -361,6 +361,7 @@ class AppendColumnsSuite(ComputeFrameworkSuite, suite_base=True):
             ("date_datetime", ["date"]),
             ("list_date_datetime", ["date"]),
             ("struct_naive_and_aware", ["naive", "aware"]),
+            ("datetime64_day_and_date", ["date"]),
         ],
     )
     def test_append_mixed_time_column_raises(
@@ -378,6 +379,8 @@ class AppendColumnsSuite(ComputeFrameworkSuite, suite_base=True):
             values = [[start.date()], None, [start]]
         elif kind == "struct_naive_and_aware":
             values = [{"a": start}, None, {"a": new_york}]
+        elif kind == "datetime64_day_and_date":
+            values = [pytest.importorskip("numpy").datetime64("2024-03-05", "D"), None, start.date()]
         else:
             values = [start.date(), None, start]
         built: Any = values
@@ -397,21 +400,14 @@ class AppendColumnsSuite(ComputeFrameworkSuite, suite_base=True):
         for word in words:
             assert word in str(raised.value)
 
-    @pytest.mark.parametrize("unit", ["D", "M", "Y", "D_and_date"])
+    @pytest.mark.parametrize("unit", ["D", "M", "Y"])
     def test_append_coarse_datetime64_column(
         self, adapter: FrameworkAdapter, framework_instance: Any, unit: str
     ) -> None:
-        """Day, month and year datetime64 cells are naive wall-time datetimes; a date beside one raises."""
+        """Day, month and year datetime64 cells are naive wall-time datetimes."""
         np = pytest.importorskip("numpy")
         pd = pytest.importorskip("pandas")
         appendable = self._appendable(adapter)
-        if unit == "D_and_date":
-            mixed = [np.datetime64("2024-03-05", "D"), None, datetime(2024, 3, 6).date()]
-            with pytest.raises(TimeValueError) as raised:
-                framework_instance._append_columns(appendable, {"day": mixed})
-            assert "day" in str(raised.value)
-            assert "date" in str(raised.value)
-            return
         texts = {"D": ("2024-03-05", "2025-12-31"), "M": ("2024-03", "2025-12"), "Y": ("2024", "2025")}[unit]
         wanted = {
             "D": [datetime(2024, 3, 5), None, datetime(2025, 12, 31)],

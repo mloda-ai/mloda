@@ -313,6 +313,7 @@ class TestSqliteEmptyResultSuite(EmptyResultSuite):
 
 class TestSqliteAppendColumnsSuite(AppendColumnsSuite):
     adapter_class = SqliteAdapter
+    holds_nanoseconds = False
     case_folds_names = True
 
     def single_column(self, values: list[Any]) -> Any | None:

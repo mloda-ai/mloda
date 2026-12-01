@@ -2,6 +2,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from mloda.provider import BaseTransformer, TimeValueError
+from mloda_plugins.compute_framework.base_implementations.pyarrow.arrow_build import assert_arrow_microsecond_precision
 from mloda_plugins.compute_framework.base_implementations.spark.spark_type_semantics import TIME_ZONE_METADATA_KEY
 
 try:
@@ -125,6 +126,7 @@ def _has_wide_decimal(dtype: Any) -> bool:
 def spark_table(table: Any) -> Any:
     """Reject nested zones and wide decimals, cast types Spark cannot take, name failed casts; needs no JVM."""
     reject_nested_zones(table.schema)
+    assert_arrow_microsecond_precision(table, "Spark")
     for field in table.schema:
         if _has_wide_decimal(field.type):
             raise ValueError(f"Column {field.name!r} has a decimal with precision beyond 38; use float or str.")

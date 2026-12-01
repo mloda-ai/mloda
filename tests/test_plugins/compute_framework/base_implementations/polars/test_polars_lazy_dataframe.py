@@ -262,6 +262,12 @@ class TestPolarsLazyAppendColumnsSuite(AppendColumnsSuite):
     adapter_class = PolarsLazyAdapter
     needs_pinned_frame = True
 
+    holds_sub_hour_offsets = False
+
+    def time_values(self, adapter: FrameworkAdapter, result: Any, column: str) -> list[Any]:
+        """Read through Arrow, since polars to_list drops nanoseconds."""
+        return list(adapter._eager(result)[column].to_arrow().to_pylist())  # type: ignore[attr-defined]
+
     def single_column(self, values: list[Any]) -> Any | None:
         return pl.Series(values)
 

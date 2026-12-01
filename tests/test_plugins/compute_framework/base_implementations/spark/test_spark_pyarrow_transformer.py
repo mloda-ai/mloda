@@ -467,6 +467,7 @@ _AWARE = datetime(2023, 3, 12, 6, 30, tzinfo=ZoneInfo("America/New_York"))
             ["decimal"],
             id="dictionary_decimal256_past_38",
         ),
+        pytest.param(pa.array([1], pa.timestamp("ns")), ["sub-microsecond", "Spark"], id="timestamp_ns_digits"),
     ],
 )
 def test_spark_table_rejects_columns_naming_column_jvm_free(values: Any, words: list[str]) -> None:
@@ -479,6 +480,15 @@ def test_spark_table_rejects_columns_naming_column_jvm_free(values: Any, words: 
         assert text in str(error.value)
     if "nested" in words:
         assert isinstance(error.value, TimeValueError)
+
+
+def test_spark_table_passes_whole_microsecond_timestamp_ns_jvm_free() -> None:
+    from mloda_plugins.compute_framework.base_implementations.spark.spark_pyarrow_transformer import spark_table
+
+    table = pa.table({"n": pa.array([1000, None, 2000000], pa.timestamp("ns"))})
+
+    got = spark_table(table).column("n").cast(pa.timestamp("us")).to_pylist()
+    assert got == [datetime(1970, 1, 1, 0, 0, 0, 1), None, datetime(1970, 1, 1, 0, 0, 0, 2000)]
 
 
 def test_reject_nested_zones_passes_naive_lists_and_flat_zones_jvm_free() -> None:

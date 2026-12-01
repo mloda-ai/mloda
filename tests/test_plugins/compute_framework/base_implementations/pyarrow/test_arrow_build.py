@@ -406,6 +406,62 @@ class TestArrowBuild:
         assert table.column("chunked").num_chunks == 2
         assert _builders().arrow_table({}).num_columns == 0
 
+    @pytest.mark.parametrize("container", ["ndarray", "series"])
+    @pytest.mark.parametrize(
+        "values, words",
+        [
+            (
+                [NOON_NY, datetime(2023, 3, 11, 12, 0, tzinfo=ZoneInfo("Asia/Kolkata"))],
+                ["America/New_York", "Asia/Kolkata"],
+            ),
+            ([NOON_NY, _NAIVE], ["naive", "aware"]),
+            ([NOON_NY.date(), _NAIVE], ["date"]),
+        ],
+        ids=["two_zones", "naive_and_aware", "date_and_datetime"],
+    )
+    def test_table_object_container_follows_list_rules(
+        self, container: str, values: list[Any], words: list[str]
+    ) -> None:
+        column = np.array(values, dtype=object) if container == "ndarray" else pd.Series(values, dtype=object)
+        with pytest.raises(TimeValueError) as err:
+            _builders().arrow_table({"zoned": column})
+        for text in ["zoned", *words]:
+            assert text in str(err.value)
+
+    @pytest.mark.parametrize("container", ["list", "tuple", "ndarray", "series"])
+    @pytest.mark.parametrize("zone", [None, "America/New_York"])
+    def test_table_keeps_nanosecond_digits_as_timestamp_ns(self, container: str, zone: str | None) -> None:
+        stamps = [pd.Timestamp("2024-01-01 12:00:00.123456789", tz=zone), None, pd.Timestamp("2024-06-01", tz=zone)]
+        column: Any = {
+            "list": stamps,
+            "tuple": tuple(stamps),
+            "ndarray": np.array(stamps, dtype=object),
+            "series": pd.Series(stamps, dtype=object),
+        }[container]
+
+        table = _builders().arrow_table({"t": column})
+
+        assert table.schema.field("t").type == pa.timestamp("ns", tz=zone)
+        assert table.column("t").cast(pa.int64()).to_pylist() == [
+            stamps[0].value,
+            None,
+            stamps[2].value,
+        ]
+
+    @pytest.mark.parametrize(
+        "series",
+        [pd.Series(["a", np.nan, "b"], dtype=object), pd.Series([1, np.nan, 3], dtype=object)],
+        ids=["strings_and_nan", "ints_and_nan"],
+    )
+    def test_table_object_series_without_times_builds_as_pa_table(self, series: Any) -> None:
+        assert _builders().arrow_table({"c": series}).equals(pa.table({"c": series}))
+
+    def test_array_explicit_microsecond_type_rejects_nanosecond_digits(self) -> None:
+        with pytest.raises(TimeValueError) as err:
+            _builders().arrow_array([pd.Timestamp("2024-01-01 00:00:00.000000001")], pa.timestamp("us"), column="t")
+        assert "t" in str(err.value)
+        assert "sub-microsecond" in str(err.value)
+
 
 class TestArrowBuildUnchanged:
     """Naive, non-datetime, empty and all-null columns behave exactly like pa.array."""
@@ -741,6 +797,20 @@ def _append_columns(data: dict[str, list[Any]]) -> Any:
     return arrow_append_columns(pa.table({"id": pa.array([1, 2], type=pa.int64())}), data)
 
 
+def _pandas_transform(data: dict[str, list[Any]]) -> Any:
+    from mloda_plugins.compute_framework.base_implementations.pandas.dataframe import PandasDataFrame
+
+    return PandasDataFrame(mode=ParallelizationMode.SYNC, children_if_root=frozenset()).transform(data, list(data))
+
+
+def _python_dict_validate(data: dict[str, list[Any]]) -> Any:
+    from mloda_plugins.compute_framework.base_implementations.python_dict.python_dict_framework import (
+        PythonDictFramework,
+    )
+
+    return PythonDictFramework(mode=ParallelizationMode.SYNC, children_if_root=frozenset()).validate_native_data(data)
+
+
 def _sqlite_from_dict(data: dict[str, list[Any]]) -> Any:
     return SqliteRelation.from_dict(sqlite3.connect(":memory:"), data)
 
@@ -985,6 +1055,36 @@ def test_dict_build_nested_nat_matches_none(
     assert got.column("t").to_pylist() == want.column("t").to_pylist()
 
 
+class TestPolarsBuildsDatetime64Cells:
+    @pytest.mark.parametrize("build", _POLARS_ENTRY_POINTS, ids=lambda f: f.__name__.lstrip("_"))
+    @pytest.mark.parametrize(
+        "cell, expected",
+        [
+            (np.datetime64("2024-03-05", "D"), datetime(2024, 3, 5)),
+            (np.datetime64("2024-03-05T01:02:03", "s"), datetime(2024, 3, 5, 1, 2, 3)),
+            (np.datetime64("2024-03-05T01:02:03.123456", "us"), datetime(2024, 3, 5, 1, 2, 3, 123456)),
+            (np.datetime64("2024-03-05T01:02:03.123", "ms"), datetime(2024, 3, 5, 1, 2, 3, 123000)),
+            (np.datetime64("3000-01-01T00:00:00", "us"), datetime(3000, 1, 1)),
+        ],
+        ids=["days", "seconds", "microseconds", "milliseconds", "year_3000"],
+    )
+    def test_cells_without_nanosecond_digits_keep_their_value(
+        self, build: Callable[[dict[str, list[Any]]], Any], cell: Any, expected: datetime
+    ) -> None:
+        table = build({"t": [cell, None]})
+
+        assert table.column("t").to_pylist() == [expected, None]
+
+    @pytest.mark.parametrize("build", _POLARS_ENTRY_POINTS, ids=lambda f: f.__name__.lstrip("_"))
+    def test_cells_with_nanosecond_digits_are_held_exactly(self, build: Callable[[dict[str, list[Any]]], Any]) -> None:
+        cell = np.datetime64("2024-03-05T01:02:03.123456789", "ns")
+
+        table = build({"t": [cell, None]})
+
+        assert table.schema.field("t").type == pa.timestamp("ns")
+        assert table.column("t").cast(pa.int64()).to_pylist() == [cell.astype("int64"), None]
+
+
 class TestEntryPointsRejectUnnameableZones:
     @pytest.mark.parametrize(
         "shape", ["cell", "rows", "struct", "list_of_struct", "struct_of_list", "struct_in_struct"]
@@ -1018,6 +1118,29 @@ class TestEntryPointsRejectUnnameableZones:
         self, build: Callable[[dict[str, list[Any]]], Any], kind: str
     ) -> None:
         values, texts = bad_zone_values(kind)
+        with pytest.raises(TimeValueError) as error:
+            build({"zoned": values})
+        for text in ["zoned", *texts]:
+            assert text in str(error.value)
+
+    @pytest.mark.parametrize("build", _ENTRY_POINTS, ids=lambda f: f.__name__.lstrip("_"))
+    def test_dict_build_raises_naming_column_for_date_datetime_mix(
+        self, build: Callable[[dict[str, list[Any]]], Any]
+    ) -> None:
+        with pytest.raises(TimeValueError) as error:
+            build({"zoned": [NOON_NY.date(), _NAIVE]})
+        assert "zoned" in str(error.value)
+        assert "date" in str(error.value)
+
+    @pytest.mark.parametrize("kind", ["mixed", "aware_naive", "naive_aware", "date_datetime"])
+    @pytest.mark.parametrize("build", [_pandas_transform, _python_dict_validate], ids=lambda f: f.__name__.lstrip("_"))
+    def test_pandas_and_python_dict_dict_entries_raise_naming_column(
+        self, build: Callable[[dict[str, list[Any]]], Any], kind: str
+    ) -> None:
+        if kind == "date_datetime":
+            values, texts = [NOON_NY.date(), _NAIVE], ["date"]
+        else:
+            values, texts = bad_zone_values(kind)
         with pytest.raises(TimeValueError) as error:
             build({"zoned": values})
         for text in ["zoned", *texts]:

@@ -137,6 +137,7 @@ plugin does not re-implement parsing, epoch math or zone lookup.
 | `zone_name`, `zone_info` | A zone to its canonical name (`UTC`, `+HH:MM` or an IANA key) and back |
 | `localize(wall, zone, rule)` | A wall time in a zone to an instant under the gap and repeated knobs |
 | `elapsed(later, earlier)` | The true elapsed time, correct across a repeated hour |
+| `check_time_column(values, column, field)` | Raises naming the column on a date/datetime, naive/aware or two-zone mix; returns the `TimeUnit` the cells need, or `None` when there is nothing to check |
 
 The strict ISO profile is `YYYY-MM-DD[(T| )HH:MM[:SS[.f]][Z|(+|-)HH:MM]]`, with one to nine fraction digits (the
 digits below the microsecond must be zero) and ASCII digits only. Basic form, week and ordinal dates, lowercase `t` or
@@ -180,9 +181,16 @@ a sub-hour one such as `+05:30`, naming the column, the field (for struct fields
 
 `Etc/GMT-N` and `Etc/UTC` inputs build as `+HH:MM` and `UTC`.
 
-`DataTypeValidatorSuite` checks this with a DST zone and a sub-hour offset. `AppendColumnsSuite` checks an
-appended DST-zone column (keeps instants and zone, or raises), a mixed-zone column (keeps each value's
-zone, or raises naming the column and both zones), a sub-hour offset and a naive/aware mix.
+Every framework's dict entry and appended columns raise a `TimeValueError` naming the column for a naive/aware, a
+two-zone or a date/datetime mix, whatever the container (list, tuple, NumPy array, pandas Series; typed containers are
+trusted). Sub-microsecond digits are kept where the frame holds nanoseconds (pandas, python_dict, pyarrow, polars,
+duckdb, iceberg's Arrow frame; the column becomes a nanosecond type there) and raise on SQLite and Spark (Spark checks
+top-level columns only). An explicit microsecond Arrow type with nanosecond digits raises.
+
+`DataTypeValidatorSuite` checks this with a DST zone and a sub-hour offset. `AppendColumnsSuite` has one outcome per
+case: an appended DST-zone column keeps instants and zone, mixed columns raise naming the column, sub-microsecond digits
+are held or raise. The class variables `holds_nanoseconds` and `holds_sub_hour_offsets` (both default True) declare
+the host's backend.
 
 ## Core feature groups
 

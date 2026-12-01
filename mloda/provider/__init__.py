@@ -142,6 +142,7 @@ from mloda.core.abstract_plugins.components.contract.time_value import (
     format_iso,
     localize,
     elapsed,
+    check_time_column,
 )
 from mloda.core.abstract_plugins.components.property_values_validation import (
     PropertyValidationError,
@@ -311,6 +312,7 @@ __all__ = [
     "format_iso",
     "localize",
     "elapsed",
+    "check_time_column",
     "credential_handle_spec",
     "is_credential_handle_spec",
     "read_credential",

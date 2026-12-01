@@ -9,8 +9,19 @@ from collections.abc import Sequence
 from typing import Any
 
 from mloda.core.abstract_plugins.components.contract.comparison_contract import TimeValueError
-from mloda.core.abstract_plugins.components.contract.time_value import normalize_time_value, parse_iso, time_kind
-from mloda_plugins.compute_framework.base_implementations.pyarrow.arrow_build import aware_zone, is_gap
+from mloda.core.abstract_plugins.components.contract.time_value import (
+    TimeUnit,
+    check_time_column,
+    normalize_time_value,
+    parse_iso,
+    time_kind,
+)
+from mloda_plugins.compute_framework.base_implementations.pyarrow.arrow_build import (
+    assert_arrow_microsecond_precision,
+    aware_zone,
+    is_gap,
+    sub_microsecond_error,
+)
 from mloda_plugins.compute_framework.base_implementations.sql.sql_base_relation import SqlBaseRelation
 from mloda_plugins.compute_framework.base_implementations.sql.sql_utils import (
     ensure_distinct_identifiers,
@@ -30,10 +41,8 @@ from mloda_plugins.compute_framework.base_implementations.sqlite.sqlite_instant 
 
 try:
     import pyarrow as pa
-    import pyarrow.compute as pc
 except ImportError:
     pa = None  # type: ignore[assignment, unused-ignore]
-    pc = None  # type: ignore[assignment, unused-ignore]
 
 
 # Python 3.12 deprecated the built-in sqlite3 datetime adapters; explicit ISO-format
@@ -99,24 +108,6 @@ def _bind_value(v: Any) -> Any:
     return datetime.datetime.isoformat(v) if isinstance(v, datetime.datetime) else v
 
 
-def _sub_microsecond_error(subject: str) -> ValueError:
-    return ValueError(
-        f"{subject} has timestamps with sub-microsecond digits; "
-        "SQLite stores microseconds, round them to microseconds first."
-    )
-
-
-def _assert_arrow_microsecond_precision(arrow_table: pa.Table) -> None:
-    """Reject ns timestamp columns holding digits below the microsecond."""
-    for column in arrow_table.column_names:
-        col = arrow_table.column(column)
-        if not (pa.types.is_timestamp(col.type) and col.type.unit == "ns"):
-            continue
-        truncated = pc.cast(pc.cast(col, pa.timestamp("us", col.type.tz), safe=False), col.type)
-        if pc.any(pc.not_equal(truncated, col)).as_py():
-            raise _sub_microsecond_error(f"Column {column!r}")
-
-
 def _duration_error(column: str) -> TimeValueError:
     return TimeValueError(
         f"Column {column!r} holds durations; SQLite has no duration type, convert them to a number first."
@@ -132,10 +123,10 @@ def _assert_arrow_no_durations(arrow_table: pa.Table) -> None:
 
 
 def _assert_dict_microsecond_precision(data: dict[str, list[Any]]) -> None:
-    """Reject datetime values with a non-zero nanosecond attribute (pd.Timestamp)."""
+    """Reject time columns whose cells need digits below the microsecond."""
     for column, values in data.items():
-        if any(isinstance(v, datetime.datetime) and getattr(v, "nanosecond", 0) and not is_gap(v) for v in values):
-            raise _sub_microsecond_error(f"Column {column!r}")
+        if check_time_column(values, column) is TimeUnit.NANOSECOND:
+            raise sub_microsecond_error(column, "SQLite")
 
 
 def _assert_dict_no_durations(data: dict[str, list[Any]]) -> None:
@@ -906,7 +897,7 @@ class SqliteRelation(SqlBaseRelation):
     def from_arrow(cls, connection: sqlite3.Connection, arrow_table: pa.Table) -> "SqliteRelation":
         cols = arrow_table.column_names
         ensure_distinct_identifiers(cols, "from_arrow")
-        _assert_arrow_microsecond_precision(arrow_table)
+        assert_arrow_microsecond_precision(arrow_table, "SQLite")
         _assert_arrow_no_durations(arrow_table)
         table_name = _next_table_name()
 

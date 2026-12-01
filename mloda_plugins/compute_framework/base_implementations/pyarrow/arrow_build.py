@@ -13,7 +13,14 @@ from mloda.core.abstract_plugins.components.contract.comparison_contract import 
     unnameable_zone,
     zone_name,
 )
-from mloda.core.abstract_plugins.components.contract.time_value import zone_info
+from mloda.core.abstract_plugins.components.contract.time_value import (
+    TimeUnit,
+    _mixed_zones,
+    _has_sub_microsecond,
+    _naive_aware_mix,
+    check_time_column,
+    zone_info,
+)
 from mloda_plugins.compute_framework.base_implementations.python_dict.python_dict_utils import (
     _PLAIN_TYPES,
     is_nat,
@@ -23,8 +30,34 @@ _FAST_TYPES = _PLAIN_TYPES | {float}
 
 try:
     import pyarrow as pa
+    import pyarrow.compute as pc
 except ImportError:
     pa = None  # type: ignore[assignment, unused-ignore]
+    pc = None  # type: ignore[assignment, unused-ignore]
+
+
+def sub_microsecond_error(column: str | None, holder: str) -> TimeValueError:
+    subject = "Values have" if column is None else f"Column {column!r} has"
+    return TimeValueError(
+        f"{subject} timestamps with sub-microsecond digits; {holder} stores microseconds, "
+        "round them to microseconds first."
+    )
+
+
+def assert_arrow_microsecond_precision(table: pa.Table, holder: str) -> None:
+    """Reject top-level ns timestamp columns holding digits below the microsecond."""
+    for column in table.column_names:
+        col = table.column(column)
+        if not (pa.types.is_timestamp(col.type) and col.type.unit == "ns"):
+            continue
+        truncated = pc.cast(pc.cast(col, pa.timestamp("us", col.type.tz), safe=False), col.type)
+        if pc.any(pc.not_equal(truncated, col)).as_py():
+            raise sub_microsecond_error(column, holder)
+
+
+def is_object_container(values: Any) -> bool:
+    dtype = getattr(values, "dtype", None)
+    return dtype is not None and str(dtype) == "object"
 
 
 def _zone_name(tz: tzinfo, values: list[datetime], where: str) -> str:
@@ -150,11 +183,7 @@ def _aware_values(values: Any, column: str | None = None, field: str | None = No
     if not has_aware:
         return None
     if has_naive:
-        if field is None:
-            subject = "Values mix" if column is None else f"Column {column!r} mixes"
-        else:
-            subject = f"Field {field!r} mixes" if column is None else f"Column {column!r} field {field!r} mixes"
-        raise TimeValueError(f"{subject} naive and aware datetimes; make them all naive or all aware.")
+        raise _naive_aware_mix(column, field)
     return present
 
 
@@ -172,19 +201,29 @@ def aware_zone(values: Any, column: str | None = None, field: str | None = None)
             zones.append(v.tzinfo)  # type: ignore[arg-type]
     names = sorted({_zone_name(tz, present, where) for tz in zones})
     if len(names) > 1:
-        raise TimeValueError(f"Mixed time zones {names}{where}; convert the values to one zone (astimezone).")
+        raise _mixed_zones(names, column, field)
     return names[0]
+
+
+def _has_sub_microsecond_cell(values: Any) -> bool:
+    return any(_has_sub_microsecond(v) for v in values if not is_gap(v))
 
 
 def arrow_array(values: Any, type: pa.DataType | None = None, column: str | None = None) -> pa.Array:
     """Build an array; aware datetimes, flat, in nested lists or in struct fields, keep their instants and zone."""
+    timed = type is None and (isinstance(values, (list, tuple)) or is_object_container(values))
+    unit = check_time_column(values, column) if timed else None
+    if unit is not None and not isinstance(values, (list, tuple)):
+        values = list(values)
     if isinstance(values, (list, tuple)):
         if type is None:
             zone = aware_zone(values, column)
             aware = zone is not None
-            if aware:
-                type = pa.timestamp("us", tz=zone)
+            if aware or unit is TimeUnit.NANOSECOND:
+                type = pa.timestamp("ns" if unit is TimeUnit.NANOSECOND else "us", tz=zone)
         else:
+            if pa.types.is_timestamp(type) and type.unit != "ns" and _has_sub_microsecond_cell(values):
+                raise sub_microsecond_error(column, f"the requested {type} type")
             aware = _aware_values(values, column) is not None
         if aware:
             utc_values = [None if is_gap(v) else v.astimezone(UTC) for v in values]
@@ -211,9 +250,10 @@ def arrow_table(data: Mapping[str, Any]) -> pa.Table:
     columns = {}
     for name, col in data.items():
         try:
-            columns[name] = (
-                arrow_array(col, column=name) if isinstance(col, (list, tuple)) else pa.table({name: col}).column(0)
+            timed = isinstance(col, (list, tuple)) or (
+                is_object_container(col) and check_time_column(col, name) is not None
             )
+            columns[name] = arrow_array(col, column=name) if timed else pa.table({name: col}).column(0)
         except (pa.ArrowInvalid, pa.ArrowTypeError, pa.ArrowNotImplementedError, OverflowError) as error:
             raise ValueError(f"Column {name!r}: {error}") from error
     lengths = {name: len(col) for name, col in columns.items()}

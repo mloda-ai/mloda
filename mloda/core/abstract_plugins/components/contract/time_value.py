@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import calendar
 import re
+from collections.abc import Iterable
 from datetime import UTC, date, datetime, time, timedelta, timezone, tzinfo
 from enum import Enum
 from typing import TYPE_CHECKING, Any
@@ -26,6 +27,7 @@ __all__ = [
     "TimeKind",
     "TimeUnit",
     "TimeValueError",
+    "check_time_column",
     "date_from_epoch_days",
     "duration_from_micros",
     "duration_micros",
@@ -350,6 +352,76 @@ def format_iso(value: object) -> str:
     if isinstance(normal, timedelta | time):
         raise TimeValueError(f"A duration or time of day {value!r} has no ISO time text.")
     return normal.isoformat()
+
+
+def _mix_subject(column: str | None, field: str | None) -> str:
+    if field is None:
+        return "Values mix" if column is None else f"Column {column!r} mixes"
+    return f"Field {field!r} mixes" if column is None else f"Column {column!r} field {field!r} mixes"
+
+
+def _naive_aware_mix(column: str | None, field: str | None) -> TimeValueError:
+    return TimeValueError(f"{_mix_subject(column, field)} naive and aware datetimes; make them all naive or all aware.")
+
+
+def _date_datetime_mix(column: str | None, field: str | None) -> TimeValueError:
+    return TimeValueError(f"{_mix_subject(column, field)} dates and datetimes; make them all dates or all datetimes.")
+
+
+def _mixed_zones(names: list[str], column: str | None, field: str | None) -> TimeValueError:
+    return TimeValueError(
+        f"{_mix_subject(column, field)} time zones {names}; convert the values to one zone (astimezone)."
+    )
+
+
+def _is_gap(value: object) -> bool:
+    if value is None or _is_nat(value) or _is_foreign(value, "pandas", "NAType"):
+        return True
+    return isinstance(value, float) and value != value
+
+
+def _has_sub_microsecond(value: object) -> bool:
+    if _is_foreign(value, "numpy", "datetime64"):
+        count, unit = _numpy_count(value, "")
+        return unit in _ATTOS and bool(count * _ATTOS[unit] % 10**12)
+    return _is_foreign(value, "pandas", "Timestamp") and bool(getattr(value, "nanosecond", 0))
+
+
+def check_time_column(values: Iterable[object], column: str | None = None, field: str | None = None) -> TimeUnit | None:
+    """Raise TimeValueError on a date/datetime, naive/aware or two-zone mix; the unit the cells need, else None."""
+    dtype = getattr(values, "dtype", None)
+    if dtype is not None and str(dtype) != "object":
+        return None
+    has_date = has_datetime = has_naive = has_aware = nanoseconds = False
+    zones: list[tzinfo] = []
+    first = True
+    for value in values:
+        if _is_gap(value):
+            continue
+        is_numpy = _is_foreign(value, "numpy", "datetime64")
+        if first and not (isinstance(value, date) or is_numpy):
+            return None
+        first = False
+        if isinstance(value, datetime) or is_numpy:
+            has_datetime = True
+            if isinstance(value, datetime) and value.tzinfo is not None:
+                has_aware = True
+                if value.tzinfo not in zones:
+                    zones.append(value.tzinfo)
+            else:
+                has_naive = True
+            nanoseconds = nanoseconds or _has_sub_microsecond(value)
+        elif isinstance(value, date):
+            has_date = True
+    if has_date and has_datetime:
+        raise _date_datetime_mix(column, field)
+    if has_naive and has_aware:
+        raise _naive_aware_mix(column, field)
+    if len(zones) > 1:
+        names = sorted({name for tz in zones if (name := zone_name_or_none(tz)) is not None})
+        if len(names) > 1:
+            raise _mixed_zones(names, column, field)
+    return TimeUnit.NANOSECOND if nanoseconds else None if first else TimeUnit.MICROSECOND
 
 
 _OFFSET_NAME = re.compile(r"([+-])([0-9]{2}):([0-9]{2})")

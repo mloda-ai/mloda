@@ -1,7 +1,13 @@
 from collections.abc import Mapping, Sequence
 from datetime import UTC, timedelta
 from typing import Any
-from mloda.core.abstract_plugins.components.contract.time_value import zone_info
+from mloda.core.abstract_plugins.components.contract.time_value import (
+    TimeUnit,
+    check_time_column,
+    instant_micros,
+    wall_micros,
+    zone_info,
+)
 from mloda_plugins.compute_framework.base_implementations.polars import polars_type_semantics
 from mloda.core.abstract_plugins.components.data_types import DataType
 from mloda.core.abstract_plugins.hook_context import OutputSchema
@@ -18,6 +24,7 @@ from mloda_plugins.compute_framework.base_implementations.pyarrow.arrow_build im
     datetime_fields,
     has_gap,
     is_gap,
+    is_object_container,
     null_gaps,
     utc_copy,
 )
@@ -52,6 +59,33 @@ def _with_polars_zone(dtype: Any, zones: dict[tuple[Any, ...], str], path: tuple
     if isinstance(dtype, pl.Datetime) and path in zones:
         return pl.Datetime(dtype.time_unit, zones[path])
     return dtype
+
+
+def _is_datetime64(value: Any) -> bool:
+    cls = type(value)
+    return cls.__module__.split(".")[0] == "numpy" and cls.__name__ == "datetime64"
+
+
+def _epoch_count(value: Any, nanoseconds: bool) -> int | None:
+    """Integer epoch count of one cell: UTC for aware, wall for naive; None for a gap."""
+    if is_gap(value):
+        return None
+    if _is_datetime64(value):
+        return int(value.astype("datetime64[ns]" if nanoseconds else "datetime64[us]").astype("int64"))
+    if getattr(value, "nanosecond", None) is not None:
+        return int(value.value) if nanoseconds else int(value.value) // 1000
+    micros = wall_micros(value) if value.tzinfo is None else instant_micros(value)
+    return micros * 1000 if nanoseconds else micros
+
+
+def _epoch_series(name: str, values: Any, unit: TimeUnit | None, zone: str | None) -> Any:
+    """Datetime Series built from integer epoch counts, so no pyarrow and no digit loss."""
+    nanoseconds = unit is TimeUnit.NANOSECOND
+    counts = [_epoch_count(v, nanoseconds) for v in values]
+    series = pl.Series(name, counts, dtype=pl.Int64).cast(pl.Datetime("ns" if nanoseconds else "us"))
+    if zone is None:
+        return series
+    return series.dt.replace_time_zone("UTC").dt.convert_time_zone(_polars_zone(zone))
 
 
 _POLARS_EXACT: dict[Any, DataType] = (
@@ -139,6 +173,8 @@ class PolarsDataFrame(ComputeFramework):
         """Series for aware and gapped list columns; raise on mixed, unnameable or sub-hour zones."""
         series = {}
         for name, values in columns.items():
+            if is_object_container(values) and check_time_column(values, name) is not None:
+                values = list(values)
             if isinstance(values, (list, tuple)):
                 first = next((v for v in values if not is_gap(v)), None)
                 zones = {}
@@ -152,9 +188,13 @@ class PolarsDataFrame(ComputeFramework):
                     nested = pl.Series(name, utc_copy(values))
                     series[name] = nested.cast(_with_polars_zone(nested.dtype, zones))
                     continue
+                unit = check_time_column(values, name)
                 zone = aware_zone(values, name)
                 if zone is not None:
                     reject_sub_hour_zone(name, zone)
+                if unit is not None and (unit is TimeUnit.NANOSECOND or any(_is_datetime64(v) for v in values)):
+                    series[name] = _epoch_series(name, values, unit, zone)
+                elif zone is not None:
                     utc = [None if is_gap(v) else v.astimezone(UTC) for v in values]
                     series[name] = pl.Series(name, utc, dtype=pl.Datetime("us", _polars_zone(zone)))
                 elif has_gap(values):

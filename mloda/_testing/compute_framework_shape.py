@@ -20,6 +20,7 @@ __all__ = [
     "check_compute_framework_shape",
     "serves_asof_merge",
     "serves_connection",
+    "serves_seed",
 ]
 
 _ABSENT = object()
@@ -154,6 +155,11 @@ def serves_asof_merge(cls: type[ComputeFramework]) -> bool:
 def serves_connection(cls: type[ComputeFramework]) -> bool:
     """True when the framework overrides ComputeFramework._connection_matches."""
     return cls._connection_matches.__func__ is not ComputeFramework._connection_matches.__func__  # type: ignore[attr-defined]
+
+
+def serves_seed(cls: type[ComputeFramework]) -> bool:
+    """True when the framework overrides ComputeFramework.seed_frame."""
+    return cls.seed_frame.__func__ is not ComputeFramework.seed_frame.__func__  # type: ignore[attr-defined]
 
 
 def check_compute_framework_shape(cls: type[ComputeFramework]) -> CheckResult:

@@ -1,4 +1,4 @@
-"""Conformance suites for the empty-result schema contract and the ComputeFramework._append_columns hook."""
+"""Conformance suites for the empty-result schema contract, ComputeFramework._append_columns and seed_frame."""
 
 from __future__ import annotations
 
@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from mloda._testing.compute_framework.host import ComputeFrameworkSuite
+from mloda._testing.compute_framework_shape import serves_seed
 from mloda._testing.framework_adapter import FrameworkAdapter
 from mloda._testing.source import reclaim
 from mloda._testing.typed_data import TypedTestData
@@ -17,7 +18,7 @@ from mloda.core.abstract_plugins.compute_framework import ComputeFramework
 from mloda.provider import DataCreatorFeatureGroup, TimeValueError
 from mloda.user import DataType
 
-__all__ = ["AppendColumnsSuite", "EmptyResultSuite"]
+__all__ = ["AppendColumnsSuite", "EmptyResultSuite", "SeedSuite"]
 
 _ONE_ROW = TypedTestData(
     {"a": (DataType.INT64, (1,)), "flag": (DataType.BOOLEAN, (True,)), "name": (DataType.STRING, ("x",))}
@@ -91,6 +92,48 @@ def _data_creator_stub() -> type[DataCreatorFeatureGroup]:
             return {}
 
     return reclaim.track(_DataCreatorStub)
+
+
+class SeedSuite(ComputeFrameworkSuite, suite_base=True):
+    """Contract tests of seed_frame: a seed shares the source's data and is isolated from changes on either side."""
+
+    aspect = "seed"
+    required_hooks = ("change_in_place",)
+
+    def _serves(self, adapter: FrameworkAdapter, framework: type[ComputeFramework]) -> bool:
+        return serves_seed(framework)
+
+    def change_in_place(self, data: Any, column: str, values: list[Any]) -> Any:
+        """Add ``column`` to ``data`` in place where the framework can; return the changed frame (new if it must)."""
+        raise NotImplementedError
+
+    def test_changing_a_seed_leaves_source_and_sibling(
+        self, adapter: FrameworkAdapter, framework: type[ComputeFramework]
+    ) -> None:
+        source = self.frame(adapter, "source", _APPENDABLE)
+        before = self.rows(adapter, source)
+        first = framework.seed_frame(source)
+        second = framework.seed_frame(source)
+        assert first is not None and second is not None
+        assert self.rows(adapter, first) == before
+
+        changed = self.change_in_place(first, "x", list(range(len(before))))
+
+        assert "x" in self.rows(adapter, changed)[0]
+        assert self.rows(adapter, source) == before
+        assert self.rows(adapter, second) == before
+
+    def test_changing_the_source_leaves_the_seed(
+        self, adapter: FrameworkAdapter, framework: type[ComputeFramework]
+    ) -> None:
+        source = self.frame(adapter, "source", _APPENDABLE)
+        before = self.rows(adapter, source)
+        seed = framework.seed_frame(source)
+        assert seed is not None
+
+        self.change_in_place(source, "x", list(range(len(before))))
+
+        assert self.rows(adapter, seed) == before
 
 
 class AppendColumnsSuite(ComputeFrameworkSuite, suite_base=True):

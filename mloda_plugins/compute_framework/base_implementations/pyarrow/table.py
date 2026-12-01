@@ -62,6 +62,10 @@ class PyArrowTable(ComputeFramework):
     INSTALL_HINT = 'pip install "mloda[pyarrow]"'
     column_classifier = pyarrow_type_semantics.column_semantics
 
+    @classmethod
+    def seed_frame(cls, data: Any) -> Any:
+        return data
+
     @staticmethod
     def is_available() -> bool:
         """Check if PyArrow is installed and available."""

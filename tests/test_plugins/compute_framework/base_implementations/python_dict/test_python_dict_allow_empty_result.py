@@ -32,7 +32,7 @@ from mloda_plugins.compute_framework.base_implementations.python_dict.python_dic
 from mloda_plugins.compute_framework.base_implementations.python_dict.python_dict_framework import PythonDictFramework
 from mloda.core.filter.filter_type_enum import FilterType
 from mloda.core.filter.single_filter import SingleFilter
-from mloda._testing.compute_framework.frame_suite import AppendColumnsSuite, EmptyResultSuite
+from mloda._testing.compute_framework.frame_suite import AppendColumnsSuite, EmptyResultSuite, SeedSuite
 from mloda.provider import Cause
 from mloda._testing.framework_adapter import FrameworkAdapter, PythonDictAdapter
 
@@ -208,3 +208,11 @@ class TestPythonDictAppendColumnsSuite(AppendColumnsSuite):
     def test_single_column_on_pinned_frame_appends_aligned(
         self, adapter: FrameworkAdapter, framework_instance: Any
     ) -> None: ...
+
+
+class TestPythonDictSeedSuite(SeedSuite):
+    adapter_class = PythonDictAdapter
+
+    def change_in_place(self, data: Any, column: str, values: list[Any]) -> Any:
+        data[column] = values
+        return data

@@ -17,6 +17,7 @@ from mloda._testing.compute_framework_shape import (
     check_compute_framework_shape,
     serves_asof_merge,
     serves_connection,
+    serves_seed,
 )
 from mloda.core.abstract_plugins.components.merge.base_merge_engine import BaseMergeEngine
 from mloda.core.abstract_plugins.components.utils import get_all_subclasses
@@ -267,6 +268,37 @@ def test_serves_connection_requires_an_overridden_connection_matches() -> None:
 
     assert serves_connection(CfConnectionPlain) is False
     assert serves_connection(CfConnectionOwn) is True
+
+
+SERVES_SEED = [
+    ("mloda.user.python_dict", "PythonDictFramework", True),
+    ("mloda.user.pyarrow", "PyArrowTable", True),
+    ("mloda.user.pandas", "PandasDataFrame", True),
+    ("mloda.user.polars", "PolarsDataFrame", True),
+    ("mloda.user.polars", "PolarsLazyDataFrame", True),
+    ("mloda.user.duckdb", "DuckDBFramework", True),
+    ("mloda.user.sqlite", "SqliteFramework", True),
+    ("mloda.user.spark", "SparkFramework", False),
+    ("mloda.user.iceberg", "IcebergFramework", False),
+]
+
+
+@pytest.mark.parametrize(("module", "name", "expected"), SERVES_SEED, ids=[b[1] for b in SERVES_SEED])
+def test_serves_seed_pins_the_built_in_frameworks(module: str, name: str, expected: bool) -> None:
+    assert serves_seed(getattr(importlib.import_module(module), name)) is expected
+
+
+def test_serves_seed_requires_an_overridden_seed_frame() -> None:
+    class CfSeedPlain(ComputeFramework):
+        pass
+
+    class CfSeedOwn(ComputeFramework):
+        @classmethod
+        def seed_frame(cls, data: Any) -> Any | None:
+            return data
+
+    assert serves_seed(CfSeedPlain) is False
+    assert serves_seed(CfSeedOwn) is True
 
 
 @pytest.mark.parametrize(

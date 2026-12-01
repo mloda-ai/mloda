@@ -49,6 +49,16 @@ def _checked_time_columns(frame: Any, names: Sequence[str] | None = None) -> Any
     return frame
 
 
+def _copy_on_write() -> bool:
+    """True when pandas copy on write is in force (always on pandas 3)."""
+    major = int(pd.__version__.split(".")[0])
+    if major >= 3:
+        return True
+    if major == 2:
+        return pd.get_option("mode.copy_on_write") is True
+    return False
+
+
 class PandasDataFrame(ComputeFramework):
     INSTALL_HINT = 'pip install "mloda[pandas]"'
     column_classifier = pandas_type_semantics.column_semantics
@@ -181,6 +191,10 @@ class PandasDataFrame(ComputeFramework):
         for name, dtype in zip(columns, data.dtypes):
             seen.setdefault(str(name), str(dtype))
         return tuple((name, seen[name]) for name in sorted(seen, key=str))
+
+    @classmethod
+    def seed_frame(cls, data: Any) -> Any:
+        return data.copy(deep=not _copy_on_write())
 
     @classmethod
     def pd_dataframe(cls) -> Any:

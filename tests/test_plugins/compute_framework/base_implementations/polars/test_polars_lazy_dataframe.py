@@ -7,7 +7,7 @@ from mloda.user import FeatureName
 from mloda.user import ParallelizationMode
 from mloda.user import Index
 from mloda._testing.compute_framework.dtype_suite import DataTypeValidatorSuite, DtypeExtractionSuite
-from mloda._testing.compute_framework.frame_suite import AppendColumnsSuite, EmptyResultSuite
+from mloda._testing.compute_framework.frame_suite import AppendColumnsSuite, EmptyResultSuite, SeedSuite
 from mloda._testing.compute_framework.merge_suite import make_merge_link
 from mloda.provider import Cause
 from mloda._testing.framework_adapter import FrameworkAdapter, PolarsLazyAdapter
@@ -275,6 +275,13 @@ class TestPolarsLazyAppendColumnsSuite(AppendColumnsSuite):
         left = pl.LazyFrame({"a": [1, 2, 3]})
         # maintain_order keeps repeated collects of this unpinned join plan in one row order under polars 2.
         return left.join(pl.LazyFrame({"a": [3, 1, 2], "b": [30, 10, 20]}), on="a", maintain_order="left")
+
+
+class TestPolarsLazySeedSuite(SeedSuite):
+    adapter_class = PolarsLazyAdapter
+
+    def change_in_place(self, data: Any, column: str, values: list[Any]) -> Any:
+        return data.with_columns(pl.Series(column, values))
 
 
 class TestPolarsLazyDataTypeValidatorSuite(DataTypeValidatorSuite):

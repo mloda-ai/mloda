@@ -423,10 +423,7 @@ def _check_nested(values: Collection[object], column: str | None) -> None:
 def check_time_column(
     values: Collection[object], column: str | None = None, field: str | None = None
 ) -> TimeUnit | None:
-    """Raise TimeValueError on a date/datetime, naive/aware or two-zone mix; the unit the cells need, else None.
-
-    Nested list, tuple and dict cells are checked per leaf path and give None.
-    """
+    """Raise TimeValueError on a date/datetime, naive/aware or two-zone mix; return the unit needed, else None."""
     dtype = getattr(values, "dtype", None)
     if dtype is not None and str(dtype) != "object":
         return None

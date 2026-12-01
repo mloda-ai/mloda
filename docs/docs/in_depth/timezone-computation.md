@@ -141,7 +141,7 @@ plugin does not re-implement parsing, epoch math or zone lookup.
 
 An IANA key needs a time zone database, either the system one or the `tzdata` package, which mloda installs on Windows; `UTC` and `+HH:MM` offsets resolve without one.
 
-`check_time_column` checks nested list, tuple and struct cells by the same rules (date/datetime, naive/aware, zone, sub-microsecond), per field; the field name is the struct path joined with `.`. Nested `np.datetime64` leaves are not checked. A column, or a field, whose first non-gap value is not temporal is not checked.
+`check_time_column` also checks nested list, tuple and struct cells, per field (a struct field is named by its path joined with `.`). A column or field whose first non-gap value is not temporal is not checked.
 
 The strict ISO profile is `YYYY-MM-DD[(T| )HH:MM[:SS[.f]][Z|(+|-)HH:MM]]`, with one to nine fraction digits (the
 digits below the microsecond must be zero) and ASCII digits only. Basic form, week and ordinal dates, lowercase `t` or
@@ -188,11 +188,11 @@ a sub-hour one such as `+05:30`, naming the column, the field (for struct fields
 Every framework's dict entry and appended columns raise a `TimeValueError` naming the column for a naive/aware, a
 two-zone or a date/datetime mix, whatever the container (list, tuple, NumPy array, pandas Series; typed containers are
 trusted). Sub-microsecond digits are kept where the frame holds nanoseconds (pandas, python_dict, pyarrow, polars,
-duckdb, iceberg's Arrow frame; the column, or the nested leaf, becomes a nanosecond type there) and raise on SQLite and
-Spark. DuckDB 1.x keeps them for naive columns only and raises for aware ones, nested or not. Day, week, month and year
-`np.datetime64` object cells are wall-time datetimes (the first of the month for M and Y); typed `datetime64[D]`
-containers keep their dtype. An explicit second, millisecond or microsecond Arrow type, or a date type, raises naming
-the column for digits it would drop. Arrow filter value sets match finer values exactly, so they match nothing.
+duckdb, iceberg's Arrow frame), also in nested leaves, and raise on SQLite and Spark. DuckDB 1.x keeps them for naive
+columns only and raises for aware ones. Day, week, month and year `np.datetime64` object cells become naive datetimes (the first of the month or
+year for M and Y); typed `datetime64[D]` containers keep their dtype. An explicit Arrow date type, or a second,
+millisecond or microsecond Arrow type, raises naming the column if it would drop digits. An Arrow filter value with
+digits finer than the column's unit is compared exactly, so it matches no row instead of being truncated.
 
 `DataTypeValidatorSuite` checks this with a DST zone and a sub-hour offset. `AppendColumnsSuite` has one outcome per
 case: an appended DST-zone column keeps instants and zone, mixed columns raise naming the column, sub-microsecond digits

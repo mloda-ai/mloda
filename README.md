@@ -134,7 +134,7 @@ Everything in mloda is a plugin, and every plugin is one of three kinds:
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/plugins-kinds-dark.png">
-    <img alt="A plugin is a FeatureGroup (a data source or a calculation), a ComputeFramework (an engine to run on) or an Extender (watches every step)." src="docs/assets/readme/plugins-kinds-light.png" width="760">
+    <img alt="A plugin is a FeatureGroup (a data source or an operation), a ComputeFramework (an engine to run on) or an Extender (watches every step)." src="docs/assets/readme/plugins-kinds-light.png" width="760">
   </picture>
 </p>
 

@@ -1,7 +1,6 @@
-"""Parent-side helper forcing step Y to finish before the parent reads step X's result.
+"""Test helper forcing step Y to finish before the parent reads step X's result.
 
-X's result is held while Y is in flight. It is released once Y has reported, or once Y stayed
-undispatched for a full planner pass while X had already reported (X then occupies the frame).
+X is released once Y has reported, or once Y stayed undispatched for a full planner pass.
 """
 
 from __future__ import annotations
@@ -40,7 +39,7 @@ class ForcedOrder:
 
 @contextmanager
 def force_step_order(monkeypatch: pytest.MonkeyPatch, is_x: StepMatcher, is_y: StepMatcher) -> Iterator[ForcedOrder]:
-    """Hold X's result until Y has reported; see the module docstring for the release rule."""
+    """Hold X's result until Y has reported."""
     state = ForcedOrder()
     original_process = ExecutionOrchestrator._process_step_result
     original_execute = ExecutionOrchestrator._execute_step

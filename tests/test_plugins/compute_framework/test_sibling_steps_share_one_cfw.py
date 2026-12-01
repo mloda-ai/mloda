@@ -200,5 +200,6 @@ class TestForcedFinishOrderUnderMultiprocessing:
             actual = _rows_by_column(_run_forced_order_request(modes, flight_server, stream))
 
         assert forced.held_x_passes > 0
+        assert forced.released_without_y
         assert actual == expected
         MlodaTestRunner.assert_flight_server_clean(modes, flight_server)

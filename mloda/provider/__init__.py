@@ -204,6 +204,11 @@ from mloda.core.prepare.resolution_types import (
     ResolutionRecord,
 )
 
+# Column semantics
+from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnClassifier as ColumnClassifier
+from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnKind as ColumnKind
+from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnSemantics as ColumnSemantics
+
 __version__ = get_mloda_version()
 
 __all__ = [
@@ -259,6 +264,9 @@ __all__ = [
     "DataTypeValidator",
     "DataTypeMismatchError",
     "TimeValueError",
+    "ColumnClassifier",
+    "ColumnKind",
+    "ColumnSemantics",
     # Option keys
     "DefaultOptionKeys",
     # Feature chaining

@@ -9,6 +9,11 @@ from collections.abc import Set as AbstractSet
 from contextvars import ContextVar
 from typing import Any, ClassVar, NamedTuple, NoReturn, final, get_origin
 from uuid import UUID, uuid4
+from mloda.core.abstract_plugins.components.contract.comparison_contract import (
+    ColumnClassifier,
+    ColumnSemantics,
+    classify,
+)
 from mloda.core.abstract_plugins.components.connection_requirement import ConnectionRequirement
 from mloda.core.abstract_plugins.components.credential_access import (
     CredentialFieldMissing,
@@ -230,6 +235,13 @@ class ComputeFramework(ABC):
         _registry.add(cls)
 
     INSTALL_HINT: ClassVar[str | None] = None  # command that installs this framework's libraries
+
+    column_classifier: ClassVar[ColumnClassifier | None] = None
+
+    @classmethod
+    def column_semantics(cls, data: Any, column: str) -> ColumnSemantics | None:
+        """Semantics of a column via the framework's column_classifier; raises TimeValueError without one."""
+        return classify(cls.column_classifier, cls.__name__, data, column)
 
     # Class-level default so the attribute exists even when a subclass's __getstate__
     # returns a filtered dict that omits it (e.g. dropping unpicklable live state).

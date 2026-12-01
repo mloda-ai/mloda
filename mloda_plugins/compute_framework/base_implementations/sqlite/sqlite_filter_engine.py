@@ -1,6 +1,12 @@
 from typing import Any
 
-from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnSemantics
+from mloda.core.abstract_plugins.components.contract.comparison_contract import (
+    ColumnKind,
+    ColumnSemantics,
+    ComparisonContract,
+)
+from mloda.core.abstract_plugins.components.contract.value_inspection import iso8601_text_awareness
+from mloda.core.filter.single_filter import SingleFilter
 from mloda_plugins.compute_framework.base_implementations.sql import sql_type_semantics
 from mloda_plugins.compute_framework.base_implementations.sql.sql_base_filter_engine import SqlBaseFilterEngine
 from mloda_plugins.compute_framework.base_implementations.sql.sql_utils import quote_ident
@@ -14,17 +20,24 @@ from mloda_plugins.compute_framework.base_implementations.sqlite.sqlite_value_sa
 
 
 class SqliteFilterEngine(SqlBaseFilterEngine):
-    provides_column_semantics = True
+    column_classifier = sql_type_semantics.column_semantics
 
     @classmethod
-    def _column_semantics(cls, data: Any, column: str) -> ColumnSemantics:
-        arrow_type = data.types[data.columns.index(column)]
-        # Cost note: value-sampling runs one LIMIT 100 query per string-typed column during
-        # filter validation, including genuine string keys where the result is discarded;
-        # a per-relation sample cache is a possible future optimization.
-        is_string_like = sql_type_semantics.is_string_like_arrow_type(arrow_type)
-        value_sample = sample_string_values(data, column) if is_string_like else None
-        return sql_type_semantics.column_semantics_from_arrow(arrow_type, value_sample=value_sample)
+    def _validate_temporal_filter_bounds(cls, data: Any, filter_feature: SingleFilter) -> None:
+        """Also check a datetime bound against the awareness of an ISO-8601 text column."""
+        super()._validate_temporal_filter_bounds(data, filter_feature)
+        bounds = cls._datetime_bounds(filter_feature)
+        column = filter_feature.name
+        if not bounds or not sql_type_semantics.is_string_like_arrow_type(data.types[data.columns.index(column)]):
+            return
+        aware = iso8601_text_awareness(sample_string_values(data, column))
+        if aware is None:
+            return
+        column_sem = ColumnSemantics(ColumnKind.INSTANT if aware else ColumnKind.WALL_TIME)
+        contract = ComparisonContract(required=frozenset())
+        for bound in bounds:
+            bound_sem = ColumnSemantics(ColumnKind.WALL_TIME if bound.tzinfo is None else ColumnKind.INSTANT)
+            contract.require_compatible(column_sem, bound_sem, column, "filter bound")
 
     @classmethod
     def _comparison_operands(cls, data: Any, column: str, *bounds: Any) -> tuple[str, str]:

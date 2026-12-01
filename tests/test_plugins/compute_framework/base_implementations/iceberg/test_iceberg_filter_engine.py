@@ -912,6 +912,17 @@ class TestScanColumnsProjection:
         empty = iceberg_adapter.from_arrow(self._typed_table(0))
         assert scan_columns(empty, self._COLS).schema == scan_columns(full, self._COLS).schema
 
+    @pytest.mark.parametrize("column", ["ts", "s"])
+    def test_classifier_matches_on_iceberg_table_and_arrow_table(self, iceberg_adapter: Any, column: str) -> None:
+        from mloda_plugins.compute_framework.base_implementations.iceberg.iceberg_framework import IcebergFramework
+
+        arrow = pa.table({"ts": pa.array([1, 2], pa.timestamp("us", tz="UTC")), "s": ["a", "b"]})
+        table = iceberg_adapter.from_arrow(arrow)
+        on_iceberg = IcebergFramework.column_classifier(table, column)
+        assert on_iceberg is not None
+        assert on_iceberg == IcebergFramework.column_classifier(arrow, column)
+        assert IcebergFilterEngine.column_classifier(table, column) == on_iceberg
+
 
 @pytest.mark.skipif(
     pyiceberg is not None and pa is not None, reason="PyIceberg and PyArrow are installed. Skipping unavailable test."

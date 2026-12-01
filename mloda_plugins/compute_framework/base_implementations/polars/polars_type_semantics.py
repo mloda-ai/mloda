@@ -1,4 +1,4 @@
-"""Column-semantics introspector for polars frames (epic #518, Phase 1).
+"""Column-semantics introspector for polars frames.
 
 Works for both ``pl.DataFrame`` and ``pl.LazyFrame`` via ``collect_schema``.
 """
@@ -8,39 +8,31 @@ from typing import Any
 from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnKind, ColumnSemantics
 
 
-def column_semantics(df: Any, column: str) -> ColumnSemantics:
-    """Return the observed semantics of ``column`` in a polars DataFrame or LazyFrame."""
+def column_semantics(df: Any, column: str) -> ColumnSemantics | None:
+    """Return the observed semantics of ``column`` in a polars DataFrame or LazyFrame; None for a Null column."""
     import polars as pl
 
     dtype = df.collect_schema()[column]
 
-    is_numeric = bool(dtype.is_numeric())
-    is_temporal = bool(dtype.is_temporal())
-    is_ordered = is_numeric or is_temporal
-
-    tz: str | None = None
     if isinstance(dtype, pl.Datetime):
-        tz = dtype.time_zone
-
-    kind: ColumnKind | None = None
-    if isinstance(dtype, pl.Datetime):
-        kind = "timestamp"
-    elif isinstance(dtype, pl.Date):
-        kind = "date"
-    elif isinstance(dtype, pl.Duration):
-        kind = "duration"
-    elif isinstance(dtype, pl.Time):
-        kind = "time"
-    elif is_numeric:
-        kind = "numeric"
-
-    return ColumnSemantics(
-        is_ordered=is_ordered,
-        is_temporal=is_temporal,
-        tz=tz,
-        kind=kind,
-        is_integer=bool(dtype.is_integer()),
-    )
+        if dtype.time_zone is None:
+            return ColumnSemantics(ColumnKind.WALL_TIME, unit=dtype.time_unit)
+        return ColumnSemantics(ColumnKind.INSTANT, unit=dtype.time_unit, zone=dtype.time_zone)
+    if isinstance(dtype, pl.Date):
+        return ColumnSemantics(ColumnKind.DATE)
+    if isinstance(dtype, pl.Time):
+        return ColumnSemantics(ColumnKind.TIME_OF_DAY, unit="ns")
+    if isinstance(dtype, pl.Duration):
+        return ColumnSemantics(ColumnKind.DURATION, unit=dtype.time_unit)
+    if dtype.is_numeric():
+        return ColumnSemantics(ColumnKind.NUMBER, is_integer=bool(dtype.is_integer()))
+    if isinstance(dtype, pl.Boolean):
+        return ColumnSemantics(ColumnKind.BOOLEAN)
+    if isinstance(dtype, pl.String):
+        return ColumnSemantics(ColumnKind.TEXT)
+    if isinstance(dtype, pl.Null):
+        return None
+    return ColumnSemantics(ColumnKind.OTHER)
 
 
 def nan_as_null(col: Any, dtype: Any) -> Any:

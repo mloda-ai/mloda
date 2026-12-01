@@ -12,7 +12,7 @@ import numpy as np
 import pytest
 
 from mloda._testing.compute_framework.merge_suite import AsofMergeEngineSuite, make_merge_link
-from mloda.provider import Cause
+from mloda.provider import Cause, TimeValueError
 from mloda._testing.framework_adapter import FrameworkAdapter, PyArrowAdapter
 from mloda.user import Index
 from mloda.core.abstract_plugins.components.link import AsOfJoinConfig, JoinType
@@ -116,6 +116,16 @@ class TestPyArrowAsofMergeEngine(AsofMergeEngineSuite):
         with pytest.raises(ValueError, match="(?i)duration"):
             PyArrowMergeEngine().merge(left, right, make_merge_link(JoinType.ASOF, index, index, cfg))
 
+    @pytest.mark.parametrize("arrow_type", [pa.time32("s"), pa.time64("us")], ids=["time32", "time64"])
+    def test_time_of_day_keys_raise(self, arrow_type: Any) -> None:
+        left = pa.table({"k": [1], "t": pa.array([time(1, 0, 10)], arrow_type), "lv": [1]})
+        right = pa.table({"k": [1], "t": pa.array([time(1, 0, 8)], arrow_type), "rv": [7]})
+        cfg = AsOfJoinConfig(left_time_column="t", right_time_column="t")
+        index = Index(("k",))
+
+        with pytest.raises(TimeValueError, match="time of day"):
+            PyArrowMergeEngine().merge(left, right, make_merge_link(JoinType.ASOF, index, index, cfg))
+
     def test_tolerance_float_rejected(self) -> None:
         """A non-integer float tolerance on float columns cannot be an Acero integer span -> ValueError."""
         left = pa.Table.from_pydict({"k": [1], "t": [10.0], "lv": [100]})
@@ -130,15 +140,6 @@ class TestPyArrowAsofMergeEngine(AsofMergeEngineSuite):
         )
         with pytest.raises(ValueError, match="PyArrowMergeEngine"):
             engine.merge(left, right, make_merge_link(JoinType.ASOF, Index(("k",)), Index(("k",)), cfg))
-
-    def test_time32_time_column_joins_without_tolerance(self) -> None:
-        left = pa.table({"k": [1], "t": pa.array([time(0, 0, 10)], pa.time32("s")), "lv": [1]})
-        right = pa.table({"k": [1, 1], "t": pa.array([time(0, 0, 8), time(0, 0, 15)], pa.time32("s")), "rv": [7, 9]})
-        cfg = AsOfJoinConfig(left_time_column="t", right_time_column="t")
-        index = Index(("k",))
-
-        result = PyArrowMergeEngine().merge(left, right, make_merge_link(JoinType.ASOF, index, index, cfg))
-        assert [row["rv"] for row in result.to_pylist()] == [7]
 
     def test_tolerance_float_integer_valued_accepted(self) -> None:
         """A NumPy integer scalar tolerance must be accepted and behave like the int."""

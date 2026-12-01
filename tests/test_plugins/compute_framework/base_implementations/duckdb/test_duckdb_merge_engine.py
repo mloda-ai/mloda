@@ -408,8 +408,7 @@ class TestDuckDBEquiJoinTimezoneGuard:
 
     A TIMESTAMP WITH TIME ZONE column (arrow timestamp with tz) on one side and a plain
     TIMESTAMP column (arrow timestamp without tz) on the other must be rejected by the
-    ComparisonContract. DuckDBMergeEngine opts into the guard
-    (`provides_column_semantics = True`) and implements _column_semantics.
+    ComparisonContract. DuckDBMergeEngine sets `column_classifier`.
     """
 
     @staticmethod

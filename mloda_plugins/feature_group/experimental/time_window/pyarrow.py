@@ -11,7 +11,6 @@ import pyarrow.compute as pc
 from mloda.core.optional_dependency import require
 from mloda.provider import ComputeFramework, FeatureSet, Implementation
 
-from mloda_plugins.compute_framework.base_implementations.pyarrow import pyarrow_type_semantics
 from mloda.user.pyarrow import PyArrowTable, arrow_array
 from mloda_plugins.feature_group.experimental.time_window.base import (
     TimeWindowFeatureGroup,
@@ -40,7 +39,7 @@ class PyArrowTimeWindow(Implementation[TimeWindowFeatureGroup]):
             perform=cls._perform_window_operation,
             add_column=cls._add_result_to_data,
             columns=cls.compute_framework.extract_column_names,
-            column_semantics=pyarrow_type_semantics.column_semantics,
+            column_semantics=PyArrowTable.column_semantics,
         )
 
     @classmethod

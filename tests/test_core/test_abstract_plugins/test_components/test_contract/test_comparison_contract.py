@@ -13,6 +13,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from mloda.core.abstract_plugins.components.contract.comparison_contract import (
+    ColumnKind,
     ColumnSemantics,
     ComparisonContract,
     SemanticDimension,
@@ -37,24 +38,20 @@ class TestDataclassDefaults:
     """ColumnSemantics and ComparisonContract are frozen dataclasses."""
 
     def test_column_semantics_defaults(self) -> None:
-        semantics = ColumnSemantics(is_ordered=True, is_temporal=False)
+        semantics = ColumnSemantics(ColumnKind.NUMBER)
+        assert semantics.unit is None
+        assert semantics.zone is None
+        assert semantics.is_integer is False
         assert semantics.is_tz_aware is False
 
     def test_column_semantics_is_frozen(self) -> None:
-        semantics = ColumnSemantics(is_ordered=True, is_temporal=False)
+        semantics = ColumnSemantics(ColumnKind.NUMBER)
         with pytest.raises((AttributeError, TypeError)):
-            semantics.is_ordered = False  # type: ignore[misc]
+            semantics.kind = ColumnKind.TEXT  # type: ignore[misc]
 
     def test_contract_field_sets_are_exactly_the_live_ones(self) -> None:
         assert {f.name for f in dataclasses.fields(ComparisonContract)} == {"required"}
-        assert {f.name for f in dataclasses.fields(ColumnSemantics)} == {
-            "is_ordered",
-            "is_temporal",
-            "is_tz_aware",
-            "tz",
-            "kind",
-            "is_integer",
-        }
+        assert {f.name for f in dataclasses.fields(ColumnSemantics)} == {"kind", "unit", "zone", "is_integer"}
         assert {m.name for m in SemanticDimension} == {"ORDERED", "TEMPORAL"}
 
     def test_comparison_contract_is_frozen(self) -> None:
@@ -68,7 +65,7 @@ class TestValidateDimensions:
 
     def test_ordered_required_but_missing_raises(self) -> None:
         contract = ComparisonContract(required=frozenset({SemanticDimension.ORDERED}))
-        semantics = ColumnSemantics(is_ordered=False, is_temporal=False)
+        semantics = ColumnSemantics(ColumnKind.TEXT)
         with pytest.raises(ValueError) as exc_info:
             contract.validate(semantics, "event_id")
         message = str(exc_info.value)
@@ -77,7 +74,7 @@ class TestValidateDimensions:
 
     def test_temporal_required_but_missing_raises(self) -> None:
         contract = ComparisonContract(required=frozenset({SemanticDimension.TEMPORAL}))
-        semantics = ColumnSemantics(is_ordered=False, is_temporal=False)
+        semantics = ColumnSemantics(ColumnKind.NUMBER)
         with pytest.raises(TimeValueError) as exc_info:
             contract.validate(semantics, "ts")
         message = str(exc_info.value)
@@ -86,12 +83,12 @@ class TestValidateDimensions:
 
     def test_all_dimensions_satisfied_returns_none(self) -> None:
         contract = ComparisonContract(required=frozenset({SemanticDimension.ORDERED, SemanticDimension.TEMPORAL}))
-        semantics = ColumnSemantics(is_ordered=True, is_temporal=True)
+        semantics = ColumnSemantics(ColumnKind.WALL_TIME, unit="us")
         contract.validate(semantics, "ts")  # must not raise
 
     def test_empty_required_returns_none(self) -> None:
         contract = ComparisonContract(required=frozenset())
-        semantics = ColumnSemantics(is_ordered=False, is_temporal=False)
+        semantics = ColumnSemantics(ColumnKind.TEXT)
         contract.validate(semantics, "anything")  # must not raise
 
 
@@ -100,14 +97,14 @@ class TestValidateSide:
 
     def test_side_present_in_message_when_provided(self) -> None:
         contract = ComparisonContract(required=frozenset({SemanticDimension.ORDERED}))
-        semantics = ColumnSemantics(is_ordered=False, is_temporal=False)
+        semantics = ColumnSemantics(ColumnKind.TEXT)
         with pytest.raises(ValueError) as exc_info:
             contract.validate(semantics, "event_id", side="left")
         assert "left" in str(exc_info.value)
 
     def test_side_omitted_cleanly_when_empty(self) -> None:
         contract = ComparisonContract(required=frozenset({SemanticDimension.ORDERED}))
-        semantics = ColumnSemantics(is_ordered=False, is_temporal=False)
+        semantics = ColumnSemantics(ColumnKind.TEXT)
         with pytest.raises(ValueError) as exc_info:
             contract.validate(semantics, "event_id", side="")
         message = str(exc_info.value)
@@ -122,8 +119,8 @@ class TestRequireCompatibleTimezone:
 
     def test_aware_vs_naive_mix_raises(self) -> None:
         contract = ComparisonContract(required=frozenset({SemanticDimension.TEMPORAL}))
-        left = ColumnSemantics(is_ordered=False, is_temporal=True, is_tz_aware=True)
-        right = ColumnSemantics(is_ordered=False, is_temporal=True, is_tz_aware=False)
+        left = ColumnSemantics(ColumnKind.INSTANT)
+        right = ColumnSemantics(ColumnKind.WALL_TIME)
         with pytest.raises(TimeValueError) as exc_info:
             contract.require_compatible(left, right, "left_ts", "right_ts")
         message = str(exc_info.value)
@@ -134,22 +131,27 @@ class TestRequireCompatibleTimezone:
 
     def test_naive_vs_aware_mix_raises(self) -> None:
         contract = ComparisonContract(required=frozenset({SemanticDimension.TEMPORAL}))
-        left = ColumnSemantics(is_ordered=False, is_temporal=True, is_tz_aware=False)
-        right = ColumnSemantics(is_ordered=False, is_temporal=True, is_tz_aware=True)
+        left = ColumnSemantics(ColumnKind.WALL_TIME)
+        right = ColumnSemantics(ColumnKind.INSTANT)
         with pytest.raises(TimeValueError):
             contract.require_compatible(left, right, "left_ts", "right_ts")
 
     def test_both_aware_returns_none(self) -> None:
         contract = ComparisonContract(required=frozenset({SemanticDimension.TEMPORAL}))
-        left = ColumnSemantics(is_ordered=False, is_temporal=True, is_tz_aware=True)
-        right = ColumnSemantics(is_ordered=False, is_temporal=True, is_tz_aware=True)
+        left = ColumnSemantics(ColumnKind.INSTANT)
+        right = ColumnSemantics(ColumnKind.INSTANT)
         contract.require_compatible(left, right, "left_ts", "right_ts")  # must not raise
 
     def test_both_naive_returns_none(self) -> None:
         contract = ComparisonContract(required=frozenset({SemanticDimension.TEMPORAL}))
-        left = ColumnSemantics(is_ordered=False, is_temporal=True, is_tz_aware=False)
-        right = ColumnSemantics(is_ordered=False, is_temporal=True, is_tz_aware=False)
+        left = ColumnSemantics(ColumnKind.WALL_TIME)
+        right = ColumnSemantics(ColumnKind.WALL_TIME)
         contract.require_compatible(left, right, "left_ts", "right_ts")  # must not raise
+
+    def test_date_vs_instant_raises(self) -> None:
+        contract = ComparisonContract(required=frozenset({SemanticDimension.TEMPORAL}))
+        with pytest.raises(TimeValueError):
+            contract.require_compatible(ColumnSemantics(ColumnKind.DATE), ColumnSemantics(ColumnKind.INSTANT), "a", "b")
 
 
 class TestRequireCompatibleNonTemporal:
@@ -157,51 +159,133 @@ class TestRequireCompatibleNonTemporal:
 
     def test_ordered_keys_return_none(self) -> None:
         contract = ComparisonContract(required=frozenset({SemanticDimension.ORDERED}))
-        left = ColumnSemantics(is_ordered=True, is_temporal=False)
-        right = ColumnSemantics(is_ordered=True, is_temporal=False)
+        left = ColumnSemantics(ColumnKind.NUMBER)
+        right = ColumnSemantics(ColumnKind.NUMBER)
         contract.require_compatible(left, right, "left_id", "right_id")  # must not raise
 
 
-def _temporal(**kwargs: Any) -> ColumnSemantics:
-    return ColumnSemantics(is_ordered=False, is_temporal=True, **kwargs)
+def _instant(**kwargs: Any) -> ColumnSemantics:
+    return ColumnSemantics(ColumnKind.INSTANT, **kwargs)
+
+
+# kind -> (is_tz_aware, is_temporal, is_point_in_time, is_asof_key, is_ordered)
+_DERIVED: dict[ColumnKind, tuple[bool, bool, bool, bool, bool]] = {
+    ColumnKind.INSTANT: (True, True, True, True, True),
+    ColumnKind.WALL_TIME: (False, True, True, True, True),
+    ColumnKind.DATE: (False, True, True, True, True),
+    ColumnKind.TIME_OF_DAY: (False, True, False, False, True),
+    ColumnKind.DURATION: (False, True, False, True, True),
+    ColumnKind.NUMBER: (False, False, False, True, True),
+    ColumnKind.TEXT: (False, False, False, False, False),
+    ColumnKind.BOOLEAN: (False, False, False, False, False),
+    ColumnKind.OTHER: (False, False, False, False, False),
+}
+
+
+class TestColumnKind:
+    """The nine kinds, their readable values and the properties derived from each."""
+
+    def test_kind_values(self) -> None:
+        assert {k.name: k.value for k in ColumnKind} == {
+            "INSTANT": "instant",
+            "WALL_TIME": "wall time",
+            "DATE": "date",
+            "TIME_OF_DAY": "time of day",
+            "DURATION": "duration",
+            "NUMBER": "number",
+            "TEXT": "text",
+            "BOOLEAN": "boolean",
+            "OTHER": "other",
+        }
+
+    def test_every_kind_has_an_expected_row(self) -> None:
+        assert set(_DERIVED) == set(ColumnKind)
+
+    @pytest.mark.parametrize("kind", list(ColumnKind), ids=lambda k: k.name)
+    def test_derived_properties(self, kind: ColumnKind) -> None:
+        semantics = ColumnSemantics(kind)
+        assert (
+            semantics.is_tz_aware,
+            semantics.is_temporal,
+            semantics.is_point_in_time,
+            semantics.is_asof_key,
+            semantics.is_ordered,
+        ) == _DERIVED[kind]
+
+
+class TestColumnSemanticsValidation:
+    """__post_init__ rejects a zone, unit or is_integer on a kind that cannot carry it."""
+
+    @pytest.mark.parametrize("kind", [k for k in ColumnKind if k is not ColumnKind.INSTANT], ids=lambda k: k.name)
+    def test_zone_only_on_instant(self, kind: ColumnKind) -> None:
+        with pytest.raises(ValueError):
+            ColumnSemantics(kind, zone="UTC")
+
+    @pytest.mark.parametrize("kind", [k for k in ColumnKind if k is not ColumnKind.NUMBER], ids=lambda k: k.name)
+    def test_is_integer_only_on_number(self, kind: ColumnKind) -> None:
+        with pytest.raises(ValueError):
+            ColumnSemantics(kind, is_integer=True)
+
+    @pytest.mark.parametrize(
+        "kind",
+        [ColumnKind.DATE, ColumnKind.NUMBER, ColumnKind.TEXT, ColumnKind.BOOLEAN, ColumnKind.OTHER],
+        ids=lambda k: k.name,
+    )
+    def test_unit_rejected_on_kinds_without_one(self, kind: ColumnKind) -> None:
+        with pytest.raises(ValueError):
+            ColumnSemantics(kind, unit="us")
+
+    @pytest.mark.parametrize(
+        "kind",
+        [ColumnKind.INSTANT, ColumnKind.WALL_TIME, ColumnKind.TIME_OF_DAY, ColumnKind.DURATION],
+        ids=lambda k: k.name,
+    )
+    @pytest.mark.parametrize("unit", ["s", "ms", "us", "ns"])
+    def test_unit_accepted_where_meaningful(self, kind: ColumnKind, unit: str) -> None:
+        assert ColumnSemantics(kind, unit=unit).unit == unit
+
+    @pytest.mark.parametrize("unit", ["m", "day", "", "US"])
+    def test_unknown_unit_rejected(self, unit: str) -> None:
+        with pytest.raises(ValueError):
+            ColumnSemantics(ColumnKind.INSTANT, unit=unit)
+
+    def test_integer_number_accepted(self) -> None:
+        assert ColumnSemantics(ColumnKind.NUMBER, is_integer=True).is_integer is True
 
 
 class TestColumnSemanticsZone:
-    """ColumnSemantics.tz carries the zone; a given zone implies awareness."""
+    """ColumnSemantics.zone carries the zone of an INSTANT; None means unknown."""
 
-    def test_tz_defaults_to_none(self) -> None:
-        assert _temporal().tz is None
+    def test_zone_defaults_to_none(self) -> None:
+        assert _instant().zone is None
 
-    def test_tz_given_implies_aware(self) -> None:
-        assert _temporal(tz="America/New_York").is_tz_aware is True
+    def test_zone_given_is_aware(self) -> None:
+        assert _instant(zone="America/New_York").is_tz_aware is True
 
-    def test_tz_given_overrides_explicit_naive(self) -> None:
-        assert _temporal(is_tz_aware=False, tz="X").is_tz_aware is True
-
-    def test_aware_with_unknown_zone_is_expressible(self) -> None:
-        semantics = _temporal(is_tz_aware=True, tz=None)
+    def test_instant_with_unknown_zone_is_aware(self) -> None:
+        semantics = _instant(zone=None)
         assert semantics.is_tz_aware is True
-        assert semantics.tz is None
+        assert semantics.zone is None
 
     def test_different_zones_stay_compatible(self) -> None:
         contract = ComparisonContract(required=frozenset({SemanticDimension.TEMPORAL}))
-        contract.require_compatible(_temporal(tz="UTC"), _temporal(tz="Asia/Kolkata"), "a", "b")
+        contract.require_compatible(_instant(zone="UTC"), _instant(zone="Asia/Kolkata"), "a", "b")
 
     def test_known_and_unknown_zone_stay_compatible(self) -> None:
         contract = ComparisonContract(required=frozenset({SemanticDimension.TEMPORAL}))
-        contract.require_compatible(_temporal(tz="UTC"), _temporal(is_tz_aware=True), "a", "b")
+        contract.require_compatible(_instant(zone="UTC"), _instant(), "a", "b")
 
     def test_zoned_vs_naive_still_rejected(self) -> None:
         contract = ComparisonContract(required=frozenset({SemanticDimension.TEMPORAL}))
         with pytest.raises(ValueError):
-            contract.require_compatible(_temporal(tz="UTC"), _temporal(), "a", "b")
+            contract.require_compatible(_instant(zone="UTC"), ColumnSemantics(ColumnKind.WALL_TIME), "a", "b")
 
     @pytest.mark.parametrize(
         "given, expected",
         [("Etc/GMT-2", "+02:00"), ("Etc/UTC", "UTC"), ("Mars/Base", "Mars/Base")],
     )
-    def test_tz_text_is_canonicalized(self, given: str, expected: str) -> None:
-        assert _temporal(tz=given).tz == expected
+    def test_zone_text_is_canonicalized(self, given: str, expected: str) -> None:
+        assert _instant(zone=given).zone == expected
 
 
 class _ZoneAttrTz(tzinfo):

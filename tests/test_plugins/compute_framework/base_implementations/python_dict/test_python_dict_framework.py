@@ -174,6 +174,15 @@ class TestFrameworkColumnarValidationAgreesWithHelper:
 
 class TestPythonDictDtypeExtractionSuite(DtypeExtractionSuite):
     adapter_class = PythonDictAdapter
+    unsupported_cases = {
+        "sem_ts_s": (Cause.BACKEND, "plain Python values carry no Arrow unit"),
+        "sem_ts_ms": (Cause.BACKEND, "plain Python values carry no Arrow unit"),
+        "sem_ts_ns": (Cause.BACKEND, "plain Python values carry no Arrow unit"),
+        "sem_ts_utc_ns": (Cause.BACKEND, "plain Python values carry no Arrow unit"),
+        "sem_time32": (Cause.BACKEND, "no DataType carries Python time objects"),
+        "sem_time64": (Cause.BACKEND, "no DataType carries Python time objects"),
+        "sem_duration": (Cause.BACKEND, "no DataType carries Python timedelta objects"),
+    }
     switched_off = {
         "test_extract_duplicate_column_dtype_returns_first_occurrence": Cause.BACKEND,
         "test_extract_duplicate_column_data_type_returns_first_occurrence": Cause.BACKEND,

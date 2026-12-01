@@ -161,7 +161,7 @@ class TestPyArrowTimeWindow:
 
         with pytest.raises(
             ValueError,
-            match=f"Column '{DefaultOptionKeys.reference_time}' must be temporal.*",
+            match=f"Reference time column '{DefaultOptionKeys.reference_time}' must be a point in time.*",
         ):
             PyArrowTimeWindow.calculate(TimeWindowFeatureGroup, table, feature_set, None)
 

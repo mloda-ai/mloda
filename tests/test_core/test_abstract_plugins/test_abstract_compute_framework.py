@@ -7,6 +7,11 @@ import pandas as pd
 import pyarrow as pa
 import pytest
 
+from mloda.core.abstract_plugins.components.contract.comparison_contract import (
+    ColumnKind,
+    ColumnSemantics,
+    TimeValueError,
+)
 from mloda.provider import ComputeFramework, FeatureGroup, FeatureSet
 from mloda.user import Feature
 from mloda_plugins.compute_framework.base_implementations.pandas.dataframe import PandasDataFrame
@@ -44,6 +49,27 @@ class TestTransformerRegistryIsLazy:
         fw.transformer = sentinel
 
         assert fw.transformer is sentinel
+
+
+def _instant_classifier(data: Any, column: str) -> ColumnSemantics | None:
+    return ColumnSemantics(ColumnKind.INSTANT, zone="UTC") if column == "ts" else None
+
+
+class _ClassifiedFramework(ComputeFramework):
+    column_classifier = _instant_classifier
+
+
+class TestColumnSemantics:
+    def test_default_classifier_is_none(self) -> None:
+        assert ComputeFramework.column_classifier is None
+
+    def test_raises_without_classifier_naming_framework_and_attribute(self) -> None:
+        with pytest.raises(TimeValueError, match=r"BaseTestComputeFramework1.*column_classifier"):
+            BaseTestComputeFramework1.column_semantics({}, "ts")
+
+    def test_returns_the_classifier_result(self) -> None:
+        assert _ClassifiedFramework.column_semantics({}, "ts") == ColumnSemantics(ColumnKind.INSTANT, zone="UTC")
+        assert _ClassifiedFramework.column_semantics({}, "other") is None
 
 
 class TestComputeFrameworkValidationErrors:

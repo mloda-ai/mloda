@@ -634,8 +634,6 @@ class MergeEngineSuite(ComputeFrameworkSuite, suite_base=True):
     def test_equi_join_timezone_mismatch_raises(
         self, adapter: FrameworkAdapter, merge_engine: Any, join_name: str, entry: str
     ) -> None:
-        if not merge_engine.provides_column_semantics:
-            pytest.skip("the equi-join timezone guard is opt-in via provides_column_semantics")
         moment = datetime(2024, 1, 1, 12, 0, 0, tzinfo=UTC)
         left = self.frame(
             adapter, "tz_aware_left", TypedTestData({"ts": (DataType.TIMESTAMP_MICROS_TZ, [moment]), "lv": (_I, [1])})
@@ -859,7 +857,7 @@ class AsofMergeEngineSuite(ComputeFrameworkSuite, suite_base=True):
                 DataType.TIMESTAMP_MICROS,
                 [datetime(2025, 6, 1, 9)],
                 5,
-                "As-of time columns 'lt' and 'rt' are timestamp columns; pass the tolerance as a timedelta, not a number.",
+                "As-of time columns 'lt' and 'rt' are wall time columns; pass the tolerance as a timedelta, not a number.",
             ),
             (
                 _I,
@@ -867,7 +865,7 @@ class AsofMergeEngineSuite(ComputeFrameworkSuite, suite_base=True):
                 _I,
                 [8],
                 timedelta(seconds=5),
-                "As-of time columns 'lt' and 'rt' are numeric; pass the tolerance as a number in the columns' unit, "
+                "As-of time columns 'lt' and 'rt' are number columns; pass the tolerance as a number in the columns' unit, "
                 "not a timedelta.",
             ),
         ],
@@ -986,8 +984,9 @@ class AsofMergeEngineSuite(ComputeFrameworkSuite, suite_base=True):
                 Index(("k",)),
                 cfg,
             )
+        labels = {"date": "date", "timestamp": "wall time", "numeric": "number"}
         assert str(excinfo.value) == (
-            f"As-of time columns 'lt' ({left_kind}) and 'rt' ({right_kind}) differ in kind; "
+            f"As-of time columns 'lt' ({labels[left_kind]}) and 'rt' ({labels[right_kind]}) differ in kind; "
             f"cast them to the same kind before joining."
         )
 

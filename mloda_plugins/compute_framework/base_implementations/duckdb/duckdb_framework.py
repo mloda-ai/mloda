@@ -1,6 +1,7 @@
 import logging
 from collections.abc import Sequence
 from typing import Any
+from mloda_plugins.compute_framework.base_implementations.duckdb import duckdb_type_semantics
 from mloda.core.abstract_plugins.components.data_types import DataType
 from mloda.core.abstract_plugins.components.handle_option_names import CONNECTION_HANDLE_OPTION
 from mloda.core.abstract_plugins.hook_context import OutputSchema
@@ -70,6 +71,7 @@ class DuckDBFramework(ComputeFramework):
     """
 
     INSTALL_HINT = 'pip install "mloda[duckdb]"'
+    column_classifier = duckdb_type_semantics.column_semantics
 
     def set_framework_connection_object(self, framework_connection_object: Any | None = None) -> None:
         """Use given DuckDB connection.

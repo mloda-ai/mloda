@@ -1,4 +1,4 @@
-"""Column-semantics introspector for pyarrow tables (epic #518, Phase 1).
+"""Column-semantics introspector for pyarrow tables.
 
 Delegates to the shared arrow helper so arrow-type semantics have a single
 source of truth.
@@ -14,7 +14,7 @@ if TYPE_CHECKING:
     import pyarrow as pa
 
 
-def column_semantics(table: "pa.Table", column: str) -> ColumnSemantics:
+def column_semantics(table: "pa.Table", column: str) -> ColumnSemantics | None:
     """Return the observed semantics of ``column`` in a pyarrow table."""
     arrow_type = table.schema.field(column).type
     return column_semantics_from_arrow(arrow_type)

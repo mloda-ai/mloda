@@ -1,9 +1,13 @@
 from abc import ABC
-from typing import Any
+from typing import Any, ClassVar
 
 from mloda.core.abstract_plugins.components.contract.comparison_contract import (
+    ColumnClassifier,
+    ColumnKind,
     ColumnSemantics,
     ComparisonContract,
+    _REMOVED_HOOKS,
+    classify,
 )
 from mloda.core.abstract_plugins.components.contract.time_value import TimeKind, time_kind
 from mloda.core.filter.single_filter import SingleFilter
@@ -12,7 +16,17 @@ TEMPORAL_GUARD_FILTER_TYPES = frozenset({"range", "min", "max", "equal", "catego
 
 
 class BaseFilterEngine(ABC):
-    provides_column_semantics: bool = False
+    column_classifier: ClassVar[ColumnClassifier | None] = None
+
+    def __init_subclass__(cls, **kwargs: Any) -> None:
+        super().__init_subclass__(**kwargs)
+        for hook in _REMOVED_HOOKS:
+            if hook in vars(cls):
+                raise TypeError(f"{cls.__name__} defines '{hook}', which was removed; set column_classifier instead.")
+
+    @classmethod
+    def _classify(cls, data: Any, column: str) -> ColumnSemantics | None:
+        return classify(cls.column_classifier, cls.__name__, data, column)
 
     @classmethod
     def final_filters(cls) -> bool:
@@ -143,53 +157,28 @@ class BaseFilterEngine(ABC):
     def do_custom_filter(cls, data: Any, filter_feature: SingleFilter) -> Any:
         raise NotImplementedError
 
-    @classmethod
-    def _column_semantics(cls, data: Any, column: str) -> ColumnSemantics:
-        """Observed semantics of a column, used by the temporal filter-bound guard.
-
-        Opt-in hook (Option B, epic #518): the temporal filter-bound guard only calls
-        this when the engine sets ``provides_column_semantics = True``. An engine that
-        opts in promises to expose its framework-native ColumnSemantics; the base raises
-        NotImplementedError so a forgotten override fails loudly.
-        ``is_ordered`` follows the definition on ``ColumnSemantics``: quantity types only, never text.
-        """
-        raise NotImplementedError(
-            f"{cls.__name__} must implement _column_semantics(data, column) "
-            f"to support timezone validation for temporal filters."
-        )
-
-    @classmethod
-    def _validate_temporal_filter_bounds(cls, data: Any, filter_feature: SingleFilter) -> None:
-        """Guard that native datetime filter bounds match the column's tz-awareness.
-
-        The guard is opt-in (Option B, epic #518): it is skipped entirely unless the
-        engine sets ``provides_column_semantics = True``, so a time-agnostic filter engine
-        author is never forced to implement ``_column_semantics``. When opted in, it only
-        reads column semantics when a bound is an instant or wall-time scalar (datetime,
-        pandas ``Timestamp``, numpy ``datetime64``). Numeric/string
-        filters never touch ``_column_semantics``. ``require_compatible`` no-ops unless
-        both the column and the bound are temporal, so non-temporal columns are not
-        falsely flagged.
-        """
-        if not cls.provides_column_semantics:
-            return
-
+    @staticmethod
+    def _datetime_bounds(filter_feature: SingleFilter) -> list[Any]:
         param = filter_feature.parameter
         candidates = [param.value, param.min_value, param.max_value, *(param.values or [])]
         # NaT never equals itself; skip it.
-        datetime_bounds = [b for b in candidates if time_kind(b) in (TimeKind.INSTANT, TimeKind.WALL_TIME) and b == b]
+        return [b for b in candidates if time_kind(b) in (TimeKind.INSTANT, TimeKind.WALL_TIME) and b == b]
+
+    @classmethod
+    def _validate_temporal_filter_bounds(cls, data: Any, filter_feature: SingleFilter) -> None:
+        """Guard that instant and wall-time filter bounds match the column's tz-awareness; needs a column_classifier."""
+        datetime_bounds = cls._datetime_bounds(filter_feature)
         if not datetime_bounds:
             return
 
         column = filter_feature.name
-        col_sem = cls._column_semantics(data, column)
+        col_sem = cls._classify(data, column)
+        if col_sem is None:
+            return
         contract = ComparisonContract(required=frozenset())
         for bound in datetime_bounds:
-            bound_sem = ColumnSemantics(
-                is_ordered=True,
-                is_temporal=True,
-                is_tz_aware=time_kind(bound) is TimeKind.INSTANT,
-            )
+            bound_kind = ColumnKind.INSTANT if time_kind(bound) is TimeKind.INSTANT else ColumnKind.WALL_TIME
+            bound_sem = ColumnSemantics(bound_kind)
             contract.require_compatible(col_sem, bound_sem, column, "filter bound")
 
     @classmethod

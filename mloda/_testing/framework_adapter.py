@@ -218,7 +218,7 @@ class FrameworkAdapter(ABC):
             return True
         if exact is None:
             return None if data_type in self.untyped_may_hold and self.lost_type(result, column) else False
-        # The framework itself reads the column as data_type (a session-zone timestamp as naive), so judge by value.
+        # The framework itself reads the column as data_type, so judge by value.
         return None if instance._extract_column_data_type(result, column) == data_type else False
 
     @property

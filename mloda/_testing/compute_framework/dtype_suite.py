@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from datetime import UTC, datetime, timedelta, timezone, tzinfo
+from datetime import UTC, date, datetime, timedelta, timezone, tzinfo
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo
@@ -17,6 +17,7 @@ from mloda.core.abstract_plugins.components.validators.datatype_validator import
     DataTypeMismatchError,
     DataTypeValidator,
 )
+from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnKind, ColumnSemantics
 from mloda.core.abstract_plugins.compute_framework import ComputeFramework
 from mloda.core.optional_dependency import require
 from mloda.provider import DefaultOptionKeys, FeatureSet
@@ -88,6 +89,55 @@ _ARROW_OVERRIDES: dict[str, Callable[[Any], Any]] = {
 }
 
 
+# Semantics case id -> (Arrow type factory, integer values the Arrow type accepts, expected semantics). The Arrow
+# meaning is the expectation; a framework that stores a case differently lists it in unsupported_cases.
+_K = ColumnKind
+_SEMANTIC_VALUES: tuple[Any, ...] = (1, 2, None)
+_NAIVE_VALUES: tuple[Any, ...] = (*_TS[:2], None)
+_DATE_VALUES: tuple[Any, ...] = (date(2024, 1, 1), date(2024, 1, 2), None)
+_INSTANT_VALUES: tuple[Any, ...] = (*_TS_UTC[:2], None)
+_SEMANTIC_CASES: dict[str, tuple[Callable[[Any], Any], tuple[Any, ...], ColumnSemantics | None]] = {
+    "sem_ts_s": (lambda pa: pa.timestamp("s"), _NAIVE_VALUES, ColumnSemantics(_K.WALL_TIME, unit="s")),
+    "sem_ts_ms": (lambda pa: pa.timestamp("ms"), _NAIVE_VALUES, ColumnSemantics(_K.WALL_TIME, unit="ms")),
+    "sem_ts_us": (lambda pa: pa.timestamp("us"), _NAIVE_VALUES, ColumnSemantics(_K.WALL_TIME, unit="us")),
+    "sem_ts_ns": (lambda pa: pa.timestamp("ns"), _NAIVE_VALUES, ColumnSemantics(_K.WALL_TIME, unit="ns")),
+    "sem_ts_utc_us": (
+        lambda pa: pa.timestamp("us", tz="UTC"),
+        _INSTANT_VALUES,
+        ColumnSemantics(_K.INSTANT, unit="us", zone="UTC"),
+    ),
+    "sem_ts_utc_ns": (
+        lambda pa: pa.timestamp("ns", tz="UTC"),
+        _INSTANT_VALUES,
+        ColumnSemantics(_K.INSTANT, unit="ns", zone="UTC"),
+    ),
+    "sem_date32": (lambda pa: pa.date32(), _DATE_VALUES, ColumnSemantics(_K.DATE)),
+    "sem_date64": (lambda pa: pa.date64(), _DATE_VALUES, ColumnSemantics(_K.DATE)),
+    "sem_time32": (lambda pa: pa.time32("ms"), _SEMANTIC_VALUES, ColumnSemantics(_K.TIME_OF_DAY, unit="ms")),
+    "sem_time64": (lambda pa: pa.time64("ns"), (1_000, 2_000, None), ColumnSemantics(_K.TIME_OF_DAY, unit="ns")),
+    "sem_duration": (lambda pa: pa.duration("us"), _SEMANTIC_VALUES, ColumnSemantics(_K.DURATION, unit="us")),
+    "sem_text": (lambda pa: pa.string(), ("a", "b", None), ColumnSemantics(_K.TEXT)),
+    "sem_bool": (lambda pa: pa.bool_(), (True, False, None), ColumnSemantics(_K.BOOLEAN)),
+    "sem_all_null": (lambda pa: pa.null(), (None, None, None), None),
+    "sem_int64": (lambda pa: pa.int64(), _SEMANTIC_VALUES, ColumnSemantics(_K.NUMBER, is_integer=True)),
+    "sem_float64": (lambda pa: pa.float64(), (1.5, 2.5, None), ColumnSemantics(_K.NUMBER)),
+}
+# The declared type only has to fit the values (the Arrow override sets the physical type).
+_SEMANTIC_DECLARED: dict[str, DataType] = {
+    "sem_ts_s": DataType.TIMESTAMP_MICROS,
+    "sem_ts_ms": DataType.TIMESTAMP_MILLIS,
+    "sem_ts_us": DataType.TIMESTAMP_MICROS,
+    "sem_ts_ns": DataType.TIMESTAMP_MICROS,
+    "sem_date32": DataType.DATE,
+    "sem_date64": DataType.DATE,
+    "sem_ts_utc_us": DataType.TIMESTAMP_MICROS_TZ,
+    "sem_ts_utc_ns": DataType.TIMESTAMP_MICROS_TZ,
+    "sem_text": DataType.STRING,
+    "sem_bool": DataType.BOOLEAN,
+    "sem_float64": DataType.DOUBLE,
+}
+
+
 def _assert_readback(adapter: FrameworkAdapter, frame: Any, data: TypedTestData) -> None:
     """Every column of a test frame keeps its declared type (None means the adapter cannot tell)."""
     for column, declared in data.types.items():
@@ -100,6 +150,7 @@ class DtypeExtractionSuite(ComputeFrameworkSuite, suite_base=True):
     """Contract tests of _extract_column_dtype and _extract_column_data_type; every available framework is served."""
 
     aspect = "dtype extraction"
+    case_ids = frozenset(_SEMANTIC_CASES)
 
     def _serves(self, adapter: FrameworkAdapter, framework: type[ComputeFramework]) -> bool:
         return True
@@ -108,7 +159,31 @@ class DtypeExtractionSuite(ComputeFrameworkSuite, suite_base=True):
         if name == "decimal":
             pa = require("pyarrow", "building Arrow test tables")
             return {"d": pa.decimal128(10, 2)}
+        if name in _SEMANTIC_CASES:
+            return {name: _SEMANTIC_CASES[name][0](require("pyarrow", "building Arrow test tables"))}
         return super().arrow_types(name)
+
+    @pytest.mark.parametrize("case_id", list(_SEMANTIC_CASES))
+    def test_column_semantics_reads_arrow_meaning(
+        self, adapter: FrameworkAdapter, framework_instance: Any, case_id: str
+    ) -> None:
+        """Kind, unit, zone and is_integer of each column equal the Arrow meaning of its type."""
+        self.skip_unsupported_case(case_id)
+        _, values, expected = _SEMANTIC_CASES[case_id]
+        declared = _SEMANTIC_DECLARED.get(case_id, DataType.INT64)
+        frame = self.frame(adapter, case_id, TypedTestData({case_id: (declared, values)}))
+        got = framework_instance.column_semantics(frame, case_id)
+        assert got == expected, f"{case_id}: got {got}, expected {expected}"
+
+    def test_column_classifier_is_the_one_the_engines_read(self, framework: type[ComputeFramework]) -> None:
+        classifier = framework.column_classifier
+        assert classifier is not None
+        assert framework.filter_engine().column_classifier is classifier
+        try:
+            merge_engine = framework.merge_engine()
+        except NotImplementedError:
+            return
+        assert merge_engine.column_classifier is classifier
 
     def _sample(self, adapter: FrameworkAdapter) -> Any:
         frame = self.frame(adapter, "dtype_sample", _DTYPE_SAMPLE)
@@ -371,9 +446,8 @@ class DataTypeValidatorSuite(ComputeFrameworkSuite, suite_base=True):
             else:
                 assert got == want
                 assert got.utcoffset() == want.utcoffset()
-        engine = framework_instance.filter_engine()
-        if engine.provides_column_semantics:
-            semantics = engine._column_semantics(frame, case_id)
-            assert semantics.is_tz_aware
-            assert semantics.tz == zone_name
+        semantics = framework_instance.column_semantics(frame, case_id)
+        assert semantics is not None
+        assert semantics.is_tz_aware
+        assert semantics.zone == zone_name
         assert framework_instance._extract_column_data_type(frame, case_id) == DataType.TIMESTAMP_MICROS_TZ

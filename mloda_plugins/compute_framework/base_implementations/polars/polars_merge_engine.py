@@ -1,7 +1,6 @@
 import inspect
 from typing import Any
 
-from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnSemantics
 from mloda.core.abstract_plugins.components.link import AsOfJoinConfig
 from mloda.user import Index
 from mloda.user import JoinType
@@ -20,7 +19,7 @@ _JOIN_MAINTAIN_ORDER = {"inner": "left", "left": "left", "right": "right", "full
 
 
 class PolarsMergeEngine(BaseMergeEngine):
-    provides_column_semantics = True
+    column_classifier = polars_type_semantics.column_semantics
 
     def check_import(self) -> None:
         if pl is None:
@@ -85,9 +84,6 @@ class PolarsMergeEngine(BaseMergeEngine):
         present = self.get_column_names(result)
         result = result.select([c for c in desired if c in present])
         return result
-
-    def _column_semantics(self, data: Any, column: str) -> ColumnSemantics:
-        return polars_type_semantics.column_semantics(data, column)
 
     def _coerce_asof_time_column(self, data: Any, column: str) -> Any:
         return data.with_columns(pl.col(column).str.to_datetime(time_unit="us", strict=True))

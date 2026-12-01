@@ -1,14 +1,14 @@
 """Tests for the SQL-family ``column_semantics_from_arrow`` helper.
 
-Covers timestamp/int/string Arrow types, the zone read off an Arrow timestamp type, and
-ISO-TEXT value samples on string-like types (large_string).
+Covers the kind, unit, zone and is_integer read off each Arrow type, including null types
+(nothing to classify) and types outside the kinds (OTHER).
 """
 
 from typing import Any
 
 import pytest
 
-from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnSemantics
+from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnKind, ColumnSemantics
 from mloda_plugins.compute_framework.base_implementations.sql.sql_type_semantics import column_semantics_from_arrow
 
 import logging
@@ -24,88 +24,52 @@ except ImportError:
 
 @pytest.mark.skipif(pa is None, reason="PyArrow is not installed. Skipping this test.")
 class TestSqlColumnSemanticsFromArrow:
-    def test_timestamp_naive(self) -> None:
-        sem = column_semantics_from_arrow(pa.timestamp("us"))
-        assert isinstance(sem, ColumnSemantics)
-        assert sem.is_ordered is True
-        assert sem.is_temporal is True
-        assert sem.is_tz_aware is False
+    @pytest.mark.parametrize(
+        "arrow_type, expected",
+        [
+            pytest.param(lambda: pa.timestamp("us"), ColumnSemantics(ColumnKind.WALL_TIME, unit="us"), id="naive"),
+            pytest.param(lambda: pa.timestamp("s"), ColumnSemantics(ColumnKind.WALL_TIME, unit="s"), id="naive_s"),
+            pytest.param(lambda: pa.timestamp("ms"), ColumnSemantics(ColumnKind.WALL_TIME, unit="ms"), id="naive_ms"),
+            pytest.param(lambda: pa.timestamp("ns"), ColumnSemantics(ColumnKind.WALL_TIME, unit="ns"), id="naive_ns"),
+            pytest.param(
+                lambda: pa.timestamp("us", "UTC"),
+                ColumnSemantics(ColumnKind.INSTANT, unit="us", zone="UTC"),
+                id="aware",
+            ),
+            pytest.param(lambda: pa.date32(), ColumnSemantics(ColumnKind.DATE), id="date32"),
+            pytest.param(lambda: pa.date64(), ColumnSemantics(ColumnKind.DATE), id="date64"),
+            pytest.param(lambda: pa.time64("us"), ColumnSemantics(ColumnKind.TIME_OF_DAY, unit="us"), id="time64"),
+            pytest.param(lambda: pa.time32("s"), ColumnSemantics(ColumnKind.TIME_OF_DAY, unit="s"), id="time32"),
+            pytest.param(lambda: pa.duration("us"), ColumnSemantics(ColumnKind.DURATION, unit="us"), id="duration"),
+            pytest.param(lambda: pa.duration("ns"), ColumnSemantics(ColumnKind.DURATION, unit="ns"), id="duration_ns"),
+            pytest.param(lambda: pa.int64(), ColumnSemantics(ColumnKind.NUMBER, is_integer=True), id="int"),
+            pytest.param(lambda: pa.uint8(), ColumnSemantics(ColumnKind.NUMBER, is_integer=True), id="uint"),
+            pytest.param(lambda: pa.float64(), ColumnSemantics(ColumnKind.NUMBER), id="float"),
+            pytest.param(lambda: pa.decimal128(5, 2), ColumnSemantics(ColumnKind.NUMBER), id="decimal"),
+            pytest.param(lambda: pa.bool_(), ColumnSemantics(ColumnKind.BOOLEAN), id="bool"),
+            pytest.param(lambda: pa.string(), ColumnSemantics(ColumnKind.TEXT), id="string"),
+            pytest.param(lambda: pa.large_string(), ColumnSemantics(ColumnKind.TEXT), id="large_string"),
+            pytest.param(lambda: pa.string_view(), ColumnSemantics(ColumnKind.TEXT), id="string_view"),
+            pytest.param(lambda: pa.month_day_nano_interval(), ColumnSemantics(ColumnKind.OTHER), id="interval"),
+            pytest.param(lambda: pa.binary(), ColumnSemantics(ColumnKind.OTHER), id="binary"),
+            pytest.param(lambda: pa.list_(pa.int64()), ColumnSemantics(ColumnKind.OTHER), id="list"),
+            pytest.param(lambda: pa.struct([("a", pa.int64())]), ColumnSemantics(ColumnKind.OTHER), id="struct"),
+            pytest.param(lambda: pa.dictionary(pa.int32(), pa.string()), ColumnSemantics(ColumnKind.OTHER), id="dict"),
+            pytest.param(lambda: pa.null(), None, id="null"),
+        ],
+    )
+    def test_semantics(self, arrow_type: Any, expected: ColumnSemantics | None) -> None:
+        assert column_semantics_from_arrow(arrow_type()) == expected
 
-    def test_timestamp_aware(self) -> None:
-        sem = column_semantics_from_arrow(pa.timestamp("us", "UTC"))
-        assert sem.is_ordered is True
-        assert sem.is_temporal is True
-        assert sem.is_tz_aware is True
-
-    def test_int(self) -> None:
-        sem = column_semantics_from_arrow(pa.int64())
-        assert sem.is_ordered is True
-        assert sem.is_temporal is False
-        assert sem.is_tz_aware is False
-
-    def test_string(self) -> None:
-        sem = column_semantics_from_arrow(pa.string())
-        assert sem.is_ordered is False
-        assert sem.is_temporal is False
-        assert sem.is_tz_aware is False
-
-    def test_interval_is_not_ordered(self) -> None:
-        sem = column_semantics_from_arrow(pa.month_day_nano_interval())
-        assert sem.is_ordered is False
-
-    def test_large_string_value_sample_classifies_temporal(self) -> None:
-        # pa.types.is_string() is False for large_string, so value-inspection must also
-        # cover large_string (and string_view) column types.
-        sem = column_semantics_from_arrow(pa.large_string(), value_sample=["2024-01-01T00:00:00"])
-        assert sem.is_temporal is True
-        assert sem.is_ordered is False
+    def test_iso_text_is_text(self) -> None:
+        assert column_semantics_from_arrow(pa.large_string()) == ColumnSemantics(ColumnKind.TEXT)
 
 
 @pytest.mark.skipif(pa is None, reason="PyArrow is not installed. Skipping this test.")
 class TestSqlColumnSemanticsZone:
     @pytest.mark.parametrize("zone", ["UTC", "America/New_York", "+05:30"])
-    def test_zoned_timestamp_reports_tz(self, zone: str) -> None:
+    def test_zoned_timestamp_reports_zone(self, zone: str) -> None:
         sem = column_semantics_from_arrow(pa.timestamp("us", tz=zone))
+        assert sem is not None
         assert sem.is_tz_aware is True
-        assert sem.tz == zone
-
-    def test_naive_timestamp_has_no_tz(self) -> None:
-        sem = column_semantics_from_arrow(pa.timestamp("us"))
-        assert sem.tz is None
-
-
-@pytest.mark.skipif(pa is None, reason="PyArrow is not installed. Skipping this test.")
-class TestSqlColumnKind:
-    @pytest.mark.parametrize(
-        "arrow_type, kind",
-        [
-            pytest.param(lambda: pa.int32(), "numeric", id="int"),
-            pytest.param(lambda: pa.float64(), "numeric", id="float"),
-            pytest.param(lambda: pa.date32(), "date", id="date32"),
-            pytest.param(lambda: pa.timestamp("us"), "timestamp", id="naive"),
-            pytest.param(lambda: pa.timestamp("us", "UTC"), "timestamp", id="aware"),
-            pytest.param(lambda: pa.duration("us"), "duration", id="duration"),
-            pytest.param(lambda: pa.string(), None, id="text"),
-            pytest.param(lambda: pa.bool_(), None, id="bool"),
-            pytest.param(lambda: pa.time64("us"), "time", id="time_of_day"),
-            pytest.param(lambda: pa.time32("s"), "time", id="time32"),
-        ],
-    )
-    def test_kind(self, arrow_type: Any, kind: str | None) -> None:
-        assert column_semantics_from_arrow(arrow_type()).kind == kind
-
-    @pytest.mark.parametrize(
-        "arrow_type, expected",
-        [
-            pytest.param(lambda: pa.int32(), True, id="int"),
-            pytest.param(lambda: pa.uint8(), True, id="uint"),
-            pytest.param(lambda: pa.float64(), False, id="float"),
-            pytest.param(lambda: pa.bool_(), False, id="bool"),
-            pytest.param(lambda: pa.duration("us"), False, id="duration"),
-        ],
-    )
-    def test_is_integer(self, arrow_type: Any, expected: bool) -> None:
-        assert column_semantics_from_arrow(arrow_type()).is_integer is expected
-
-    def test_iso_text_value_sample_has_no_kind(self) -> None:
-        assert column_semantics_from_arrow(pa.large_string(), value_sample=["2024-01-01T00:00:00"]).kind is None
+        assert sem.zone == zone

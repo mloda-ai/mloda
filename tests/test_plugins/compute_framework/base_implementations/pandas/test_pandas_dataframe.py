@@ -112,6 +112,10 @@ class TestPandasTransformList:
 
 class TestPandasDtypeExtractionSuite(DtypeExtractionSuite):
     adapter_class = PandasAdapter
+    unsupported_cases = {
+        "sem_time32": (Cause.BACKEND, "time columns are Python time objects, whose unit is us"),
+        "sem_time64": (Cause.BACKEND, "time columns are Python time objects, whose unit is us"),
+    }
 
 
 @pytest.mark.skipif(pd is None, reason="Pandas is not installed. Skipping this test.")

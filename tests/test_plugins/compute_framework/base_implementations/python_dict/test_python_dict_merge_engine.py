@@ -166,8 +166,7 @@ class TestPythonDictEquiJoinTimezoneGuard:
     """Temporal cross-side timezone guard on python_dict equi-joins.
 
     python_dict's column_semantics reads temporal/tz from the first non-null value's tzinfo.
-    PythonDictMergeEngine opts into the guard (`provides_column_semantics = True`) and wires
-    _column_semantics to it, so an INNER equi-join whose key is tz-aware on one side and tz-naive
+    PythonDictMergeEngine sets `column_classifier` to it, so an INNER equi-join whose key is tz-aware on one side and tz-naive
     on the other must raise a ValueError naming the timezone mismatch.
     """
 

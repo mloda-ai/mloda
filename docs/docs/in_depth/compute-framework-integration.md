@@ -216,7 +216,7 @@ objects, since `len()` on either runs a real `COUNT(*)` query rather than readin
 
 ### Timezone validation (merge and filter engines)
 
-A custom compute framework's merge and filter engines can opt into the [comparison contract](comparison-contract.md#per-engine-capability) by setting `provides_column_semantics = True` and implementing `_column_semantics(data, column)`. What a framework does with the zone of a timezone-aware column when data moves in or out is in the [time zone computation rule](timezone-computation.md#compute-frameworks).
+A custom compute framework's merge and filter engines take part in the [comparison contract](comparison-contract.md#per-engine-capability) through one classifier, an obligation of the engine author: write a function `(data, column) -> ColumnSemantics | None` and set it as `column_classifier` on the framework and on both engines (`ColumnKind`, `ColumnSemantics` and `ColumnClassifier` come from `mloda.provider`). Plugins read it through `ComputeFramework.column_semantics(data, column)`, which raises `TimeValueError` when the framework has none. An engine without a classifier skips the equi-join guard but rejects as-of joins and datetime filter bounds. A subclass that still defines `_column_semantics`, `_schema_maybe_temporal` or `provides_column_semantics` raises `TypeError` at class creation. What a framework does with the zone of a timezone-aware column when data moves in or out is in the [time zone computation rule](timezone-computation.md#compute-frameworks).
 
 ### Operation Groups: one group, one Implementation per framework
 

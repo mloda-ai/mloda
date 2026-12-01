@@ -6,7 +6,11 @@ import numpy as np
 import pandas as pd
 import pandas.testing as pdt
 from typing import Any
-from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnSemantics, TimeValueError
+from mloda.core.abstract_plugins.components.contract.comparison_contract import (
+    ColumnKind,
+    ColumnSemantics,
+    TimeValueError,
+)
 from mloda.core.abstract_plugins.components.link import AsOfJoinConfig
 from mloda.provider import FeatureGroup
 from mloda.user import Feature
@@ -126,17 +130,22 @@ _PUBLIC_BY_JOIN_TYPE = {
 }
 
 
-class _RecordingEngine(BaseMergeEngine):
-    """Opted in; left reports tz-aware, right tz-naive; every hook records its name."""
+def _number_classifier(data: Any, column: str) -> ColumnSemantics | None:
+    return ColumnSemantics(ColumnKind.NUMBER)
 
-    provides_column_semantics = True
+
+def _side_classifier(data: Any, column: str) -> ColumnSemantics | None:
+    return ColumnSemantics(ColumnKind.INSTANT if data == "left" else ColumnKind.WALL_TIME)
+
+
+class _RecordingEngine(BaseMergeEngine):
+    """With a classifier; left reports tz-aware, right tz-naive; every hook records its name."""
+
+    column_classifier = _side_classifier
 
     def __init__(self) -> None:
         super().__init__()
         self.reached: list[str] = []
-
-    def _column_semantics(self, data: Any, column: str) -> ColumnSemantics:
-        return ColumnSemantics(is_ordered=True, is_temporal=True, is_tz_aware=(data == "left"))
 
     def _merge_inner(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
         self.reached.append("_merge_inner")
@@ -265,7 +274,7 @@ class TestBaseMergeEngine:
 
     @pytest.mark.parametrize("tolerance", [None, 5, timedelta(seconds=5)])
     def test_merge_asof_default_raises_value_error_via_merge(self, tolerance: Any) -> None:
-        """merge() on an engine without _merge_asof or _column_semantics raises the 'not yet implemented' ValueError."""
+        """merge() on an engine without _merge_asof raises the 'not yet implemented' ValueError."""
 
         class BareMergeEngine(BaseMergeEngine):
             pass
@@ -276,32 +285,13 @@ class TestBaseMergeEngine:
         with pytest.raises(ValueError, match="asof is not yet implemented"):
             BareMergeEngine().merge(None, None, make_merge_link(JoinType.ASOF, idx, idx, cfg))
 
+    @pytest.mark.parametrize("coerce", [False, True])
     @pytest.mark.parametrize("tolerance", [None, timedelta(seconds=5)])
-    def test_merge_asof_override_without_column_semantics_joins_via_merge(self, tolerance: Any) -> None:
-        """Without _column_semantics merge_asof skips the kind and tolerance checks but runs the missing-column check."""
-
-        class NoSemanticsEngine(BaseMergeEngine):
-            def get_column_names(self, data: Any) -> list[str] | None:
-                return list(data)
-
-            def _merge_asof(
-                self, left_data: Any, right_data: Any, left_index: Index, right_index: Index, asof_config: Any
-            ) -> Any:
-                return "joined"
-
-        idx = Index(("k",))
-        cfg = AsOfJoinConfig(left_time_column="lt", right_time_column="rt", tolerance=tolerance)
-        link = make_merge_link(JoinType.ASOF, idx, idx, cfg)
-
-        assert NoSemanticsEngine().merge({"lt": 1}, {"rt": 1}, link) == "joined"
-        with pytest.raises(ValueError, match="As-of left time column 'lt' is missing"):
-            NoSemanticsEngine().merge({"x": 1}, {"rt": 1}, link)
-
     @pytest.mark.parametrize("entry", ["merge", "merge_asof"])
-    def test_merge_asof_override_without_column_semantics_rejects_coerce(self, entry: str) -> None:
+    def test_merge_asof_without_column_classifier_raises(self, entry: str, tolerance: Any, coerce: bool) -> None:
         reached: list[Any] = []
 
-        class NoSemanticsEngine(BaseMergeEngine):
+        class NoClassifierEngine(BaseMergeEngine):
             def get_column_names(self, data: Any) -> list[str] | None:
                 return list(data)
 
@@ -312,18 +302,33 @@ class TestBaseMergeEngine:
                 return "joined"
 
         idx = Index(("k",))
-        cfg = AsOfJoinConfig(left_time_column="lt", right_time_column="rt", coerce_time_columns=True)
+        cfg = AsOfJoinConfig(
+            left_time_column="lt", right_time_column="rt", tolerance=tolerance, coerce_time_columns=coerce
+        )
         link = make_merge_link(JoinType.ASOF, idx, idx, cfg)
 
-        with pytest.raises(ValueError) as excinfo:
+        with pytest.raises(TimeValueError, match=r"NoClassifierEngine.*column_classifier"):
             if entry == "merge":
-                NoSemanticsEngine().merge({"lt": 1}, {"rt": 1}, link)
+                NoClassifierEngine().merge({"lt": 1}, {"rt": 1}, link)
             else:
-                NoSemanticsEngine().merge_asof({"lt": 1}, {"rt": 1}, idx, idx, cfg)
-        assert str(excinfo.value) == (
-            "NoSemanticsEngine does not support coerce_time_columns; cannot coerce as-of time column 'lt'."
-        )
+                NoClassifierEngine().merge_asof({"lt": 1}, {"rt": 1}, idx, idx, cfg)
         assert reached == []
+
+    def test_merge_asof_without_column_classifier_checks_missing_column_first(self) -> None:
+        class NoClassifierEngine(BaseMergeEngine):
+            def get_column_names(self, data: Any) -> list[str] | None:
+                return list(data)
+
+            def _merge_asof(
+                self, left_data: Any, right_data: Any, left_index: Index, right_index: Index, asof_config: Any
+            ) -> Any:
+                return "joined"
+
+        idx = Index(("k",))
+        cfg = AsOfJoinConfig(left_time_column="lt", right_time_column="rt")
+        link = make_merge_link(JoinType.ASOF, idx, idx, cfg)
+        with pytest.raises(ValueError, match="As-of left time column 'lt' is missing"):
+            NoClassifierEngine().merge({"x": 1}, {"rt": 1}, link)
 
     def test_merge_asof_link_without_config_raises_value_error(self) -> None:
         """An ASOF-jointype Link whose asof_config is None must raise ValueError mentioning 'asof_config'."""
@@ -347,8 +352,7 @@ class TestBaseMergeEngine:
         sentinel = object()
 
         class NonAsofMergeEngine(BaseMergeEngine):
-            def _column_semantics(self, data: Any, column: str) -> ColumnSemantics:
-                return ColumnSemantics(is_ordered=True, is_temporal=False, is_tz_aware=False)
+            column_classifier = _number_classifier
 
             def _merge_inner(
                 self, left_data: Any, right_data: Any, left_index: CoreIndex, right_index: CoreIndex
@@ -366,8 +370,7 @@ class TestBaseMergeEngine:
         sentinel = object()
 
         class DispatchMergeEngine(BaseMergeEngine):
-            def _column_semantics(self, data: Any, column: str) -> ColumnSemantics:
-                return ColumnSemantics(is_ordered=True, is_temporal=False, kind="numeric")
+            column_classifier = _number_classifier
 
             def _merge_asof(
                 self, left_data: Any, right_data: Any, left_index: Index, right_index: Index, asof_config: Any
@@ -444,16 +447,8 @@ class TestBaseMergeEngine:
         with pytest.raises(ValueError, match=f"JoinType {name} is not yet implemented"):
             getattr(BaseMergeEngine(), method)(None, None, idx, idx)
 
-    def test_equi_join_guard_skipped_without_opt_in(self) -> None:
-        """Burden reduction (Option B, epic #518): a subclass overriding ONLY merge_inner,
-        without opting in (no ``provides_column_semantics``) and without implementing
-        ``_column_semantics``, must run an INNER equi-join WITHOUT raising and return the
-        merge_inner result. The cross-side timezone guard is skipped entirely so a
-        time-agnostic engine author is never forced to implement ``_column_semantics``.
-
-        Real (non-None) small data and a single-column Index drive the equi-join path.
-        """
-        from mloda.user import JoinType
+    def test_equi_join_guard_skipped_without_classifier(self) -> None:
+        """An engine without a column_classifier runs an INNER equi-join with no timezone guard."""
 
         class OnlyInnerMergeEngine(BaseMergeEngine):
             def _merge_inner(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
@@ -468,50 +463,11 @@ class TestBaseMergeEngine:
         result = engine.merge(left, right, link)
         pdt.assert_frame_equal(result, left)
 
-    def test_column_semantics_required_when_opted_in(self) -> None:
-        """Opt-in fail-loud (Option B, epic #518): an engine that OPTS IN via
-        ``provides_column_semantics = True`` but does NOT override ``_column_semantics`` must
-        raise ``NotImplementedError`` naming ``_column_semantics`` on an INNER equi-join.
-
-        Opting in is a promise to expose framework-native ColumnSemantics; the base hook
-        still raises so the promise is enforced. Engines that do NOT opt in skip the guard
-        (see ``test_equi_join_guard_skipped_without_opt_in``).
-        """
-        from mloda.user import JoinType
-
-        class OptedInMergeEngine(BaseMergeEngine):
-            provides_column_semantics = True
-
-            def _merge_inner(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
-                return left_data
-
-        engine = OptedInMergeEngine()
-        idx = Index(("k",))
-        left = pd.DataFrame({"k": [1, 2], "v": [10, 20]})
-        right = pd.DataFrame({"k": [1, 3], "w": [30, 40]})
-        link = make_merge_link(JoinType.INNER, idx, idx)
-
-        with pytest.raises(NotImplementedError, match=r"_column_semantics"):
-            engine.merge(left, right, link)
-
-    def test_temporal_equi_join_enforces_tz_guard_when_opted_in(self) -> None:
-        """An engine that opts in AND implements ``_column_semantics`` still ENFORCES the
-        cross-side guard: a tz-aware vs tz-naive temporal key pair must raise a ValueError
-        mentioning timezone on an INNER equi-join. Opt-in does not weaken the guard for
-        engines that do provide semantics.
-        """
-        from mloda.user import JoinType
+    def test_temporal_equi_join_enforces_tz_guard_with_classifier(self) -> None:
+        """An engine with a column_classifier enforces the guard: instant vs wall time raises."""
 
         class TemporalMergeEngine(BaseMergeEngine):
-            provides_column_semantics = True
-
-            def _column_semantics(self, data: Any, column: str) -> ColumnSemantics:
-                # left side reports tz-aware, right side reports tz-naive -> incompatible.
-                return ColumnSemantics(
-                    is_ordered=True,
-                    is_temporal=True,
-                    is_tz_aware=(data == "left"),
-                )
+            column_classifier = _side_classifier
 
             def _merge_inner(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
                 return left_data
@@ -522,6 +478,12 @@ class TestBaseMergeEngine:
 
         with pytest.raises(ValueError, match=r"(?i)time[ -]?zone"):
             engine.merge("left", "right", link)
+
+    @pytest.mark.parametrize("hook", ["_column_semantics", "_schema_maybe_temporal", "provides_column_semantics"])
+    def test_leftover_hook_raises_type_error_naming_column_classifier(self, hook: str) -> None:
+        value: Any = True if hook == "provides_column_semantics" else (lambda self, *a: None)
+        with pytest.raises(TypeError, match=r"column_classifier"):
+            type("LeftoverEngine", (BaseMergeEngine,), {hook: value})
 
     def test_dependent_append_multiple_features_v3(self) -> None:
         feature = Feature(
@@ -554,42 +516,58 @@ class TestBaseMergeEngine:
             assert res.columns == ["Call2GroupedAppendMergeTestFeature"]
 
 
-_KINDS = ("numeric", "date", "timestamp", "duration", "time")
+_ASOF_KEYS = (
+    ColumnKind.INSTANT,
+    ColumnKind.WALL_TIME,
+    ColumnKind.DATE,
+    ColumnKind.DURATION,
+    ColumnKind.NUMBER,
+)
+_NOT_ASOF_KEYS = (ColumnKind.TEXT, ColumnKind.BOOLEAN, ColumnKind.OTHER, ColumnKind.TIME_OF_DAY)
+_TEMPORAL_KEYS = (ColumnKind.INSTANT, ColumnKind.WALL_TIME, ColumnKind.DATE, ColumnKind.DURATION)
+_NOT_A_KEY = r"must be datetime, numeric, or timedelta"
 _NUMBER_ON_TEMPORAL = (
     "As-of time columns 'lt' and 'rt' are {kind} columns; pass the tolerance as a timedelta, not a number."
 )
 _TIMEDELTA_ON_NUMERIC = (
-    "As-of time columns 'lt' and 'rt' are numeric; pass the tolerance as a number in the columns' unit, "
+    "As-of time columns 'lt' and 'rt' are number columns; pass the tolerance as a number in the columns' unit, "
     "not a timedelta."
 )
 _SENTINEL = object()
 
 
-def _sem(kind: Any, ordered: bool = True, is_integer: bool = False) -> ColumnSemantics:
-    temporal = kind in ("date", "timestamp", "time")
-    extra: dict[str, Any] = {"is_integer": True} if is_integer else {}
-    return ColumnSemantics(is_ordered=ordered, is_temporal=temporal, kind=kind, **extra)
+def _sem(kind: ColumnKind | None, is_integer: bool = False) -> ColumnSemantics | None:
+    """None stands for an unknown column (a classifier with nothing to say)."""
+    return None if kind is None else ColumnSemantics(kind, is_integer=is_integer)
+
+
+_READS: list[str] = []
+
+
+def _gate_classifier(data: Any, column: str) -> ColumnSemantics | None:
+    _READS.append(column)
+    sem: ColumnSemantics | None = data[column]
+    return sem
 
 
 class _GateEngine(BaseMergeEngine):
-    """Data is a dict of column name to ColumnSemantics; records every read and every _merge_asof call."""
+    """Data is a dict of column name to ColumnSemantics or None; records every read and every _merge_asof call."""
+
+    coerced_kind = ColumnKind.WALL_TIME
+    column_classifier = _gate_classifier
 
     def __init__(self) -> None:
         super().__init__()
-        self.reads: list[str] = []
+        _READS.clear()
+        self.reads = _READS
         self.reached: list[tuple[Any, Any]] = []
         self.configs: list[AsOfJoinConfig] = []
 
     def get_column_names(self, data: Any) -> list[str] | None:
         return list(data)
 
-    def _column_semantics(self, data: Any, column: str) -> ColumnSemantics:
-        self.reads.append(column)
-        sem: ColumnSemantics = data[column]
-        return sem
-
     def _coerce_asof_time_column(self, data: Any, column: str) -> Any:
-        return {**data, column: _sem("timestamp")}
+        return {**data, column: _sem(self.coerced_kind)}
 
     def _merge_asof(
         self, left_data: Any, right_data: Any, left_index: Index, right_index: Index, asof_config: Any
@@ -601,8 +579,8 @@ class _GateEngine(BaseMergeEngine):
 
 def _run(
     engine: BaseMergeEngine,
-    left_kind: str | None,
-    right_kind: str | None,
+    left_kind: ColumnKind | None,
+    right_kind: ColumnKind | None,
     tolerance: Any = None,
     **cfg_kwargs: Any,
 ) -> Any:
@@ -614,35 +592,36 @@ def _run(
 
 
 class TestAsofGate:
-    @pytest.mark.parametrize("kind", _KINDS)
-    def test_no_tolerance_passes(self, kind: str) -> None:
+    @pytest.mark.parametrize("kind", _ASOF_KEYS, ids=lambda k: k.name)
+    def test_no_tolerance_passes(self, kind: ColumnKind) -> None:
         engine = _GateEngine()
         assert _run(engine, kind, kind) is _SENTINEL
 
     @pytest.mark.parametrize("tolerance", [0, 5, 2.5])
     def test_number_tolerance_passes_on_numeric(self, tolerance: Any) -> None:
-        assert _run(_GateEngine(), "numeric", "numeric", tolerance) is _SENTINEL
+        assert _run(_GateEngine(), ColumnKind.NUMBER, ColumnKind.NUMBER, tolerance) is _SENTINEL
 
     @pytest.mark.parametrize("tolerance", [timedelta(0), timedelta(seconds=5)])
-    @pytest.mark.parametrize("kind", ["date", "timestamp", "duration"])
-    def test_timedelta_tolerance_passes_on_temporal(self, kind: str, tolerance: timedelta) -> None:
+    @pytest.mark.parametrize("kind", _TEMPORAL_KEYS, ids=lambda k: k.name)
+    def test_timedelta_tolerance_passes_on_temporal(self, kind: ColumnKind, tolerance: timedelta) -> None:
         assert _run(_GateEngine(), kind, kind, tolerance) is _SENTINEL
 
     @pytest.mark.parametrize("tolerance", [0, 5, 2.5])
-    @pytest.mark.parametrize("kind", ["date", "timestamp", "duration"])
-    def test_number_tolerance_raises_on_temporal(self, kind: str, tolerance: Any) -> None:
+    @pytest.mark.parametrize("kind", _TEMPORAL_KEYS, ids=lambda k: k.name)
+    def test_number_tolerance_raises_on_temporal(self, kind: ColumnKind, tolerance: Any) -> None:
         engine = _GateEngine()
         with pytest.raises(TimeValueError) as excinfo:
             _run(engine, kind, kind, tolerance)
-        assert str(excinfo.value) == _NUMBER_ON_TEMPORAL.format(kind=kind)
+        assert str(excinfo.value) == _NUMBER_ON_TEMPORAL.format(kind=kind.value)
         assert engine.reached == []
 
     def test_direct_merge_asof_index_length_mismatch_raises(self) -> None:
         cfg = AsOfJoinConfig(left_time_column="lt", right_time_column="rt")
+        number = _sem(ColumnKind.NUMBER)
         with pytest.raises(ValueError, match="Left and right index lengths must match for join"):
             _GateEngine().merge_asof(
-                {"lt": _sem("numeric"), "rt": _sem("numeric")},
-                {"lt": _sem("numeric"), "rt": _sem("numeric")},
+                {"lt": number, "rt": number},
+                {"lt": number, "rt": number},
                 Index(("k",)),
                 Index(("k", "j")),
                 cfg,
@@ -651,100 +630,139 @@ class TestAsofGate:
     def test_timedelta_tolerance_raises_on_numeric(self) -> None:
         engine = _GateEngine()
         with pytest.raises(TimeValueError) as excinfo:
-            _run(engine, "numeric", "numeric", timedelta(seconds=5))
+            _run(engine, ColumnKind.NUMBER, ColumnKind.NUMBER, timedelta(seconds=5))
         assert str(excinfo.value) == _TIMEDELTA_ON_NUMERIC
         assert engine.reached == []
 
     @pytest.mark.parametrize(
         "left_kind, right_kind",
         [
-            ("date", "timestamp"),
-            ("timestamp", "date"),
-            ("timestamp", "numeric"),
-            ("numeric", "duration"),
-            ("time", "timestamp"),
+            (ColumnKind.DATE, ColumnKind.WALL_TIME),
+            (ColumnKind.WALL_TIME, ColumnKind.DATE),
+            (ColumnKind.DATE, ColumnKind.INSTANT),
+            (ColumnKind.WALL_TIME, ColumnKind.NUMBER),
+            (ColumnKind.NUMBER, ColumnKind.DURATION),
+            (ColumnKind.DURATION, ColumnKind.INSTANT),
         ],
     )
-    def test_pair_kind_mismatch_raises(self, left_kind: str, right_kind: str) -> None:
+    def test_pair_kind_mismatch_raises(self, left_kind: ColumnKind, right_kind: ColumnKind) -> None:
         engine = _GateEngine()
         with pytest.raises(TimeValueError) as excinfo:
             _run(engine, left_kind, right_kind)
         assert str(excinfo.value) == (
-            f"As-of time columns 'lt' ({left_kind}) and 'rt' ({right_kind}) differ in kind; "
+            f"As-of time columns 'lt' ({left_kind.value}) and 'rt' ({right_kind.value}) differ in kind; "
             f"cast them to the same kind before joining."
         )
         assert engine.reached == []
 
+    @pytest.mark.parametrize(
+        "left_kind, right_kind",
+        [(ColumnKind.INSTANT, ColumnKind.WALL_TIME), (ColumnKind.WALL_TIME, ColumnKind.INSTANT)],
+    )
+    def test_instant_vs_wall_time_raises_the_awareness_message(
+        self, left_kind: ColumnKind, right_kind: ColumnKind
+    ) -> None:
+        engine = _GateEngine()
+        with pytest.raises(TimeValueError, match=r"both naive or both aware"):
+            _run(engine, left_kind, right_kind)
+        assert engine.reached == []
+
     @pytest.mark.parametrize("known_side", ["left", "right"])
     def test_one_unknown_kind_skips_pair_check_and_uses_the_known_kind(self, known_side: str) -> None:
-        left_kind, right_kind = ("timestamp", None) if known_side == "left" else (None, "timestamp")
+        left_kind, right_kind = (ColumnKind.WALL_TIME, None) if known_side == "left" else (None, ColumnKind.WALL_TIME)
         assert _run(_GateEngine(), left_kind, right_kind, timedelta(seconds=5)) is _SENTINEL
         with pytest.raises(TimeValueError) as excinfo:
             _run(_GateEngine(), left_kind, right_kind, 5)
-        assert str(excinfo.value) == _NUMBER_ON_TEMPORAL.format(kind="timestamp")
+        assert str(excinfo.value) == _NUMBER_ON_TEMPORAL.format(kind="wall time")
 
     @pytest.mark.parametrize("tolerance", [None, 0, 5, 2.5, timedelta(seconds=5)])
     def test_both_unknown_kinds_skip_the_tolerance_check(self, tolerance: Any) -> None:
         assert _run(_GateEngine(), None, None, tolerance) is _SENTINEL
 
-    @pytest.mark.parametrize("tolerance", [timedelta(seconds=5), 5])
-    @pytest.mark.parametrize("left_kind, right_kind", [("time", "time"), ("time", None), (None, "time")])
-    def test_time_of_day_kind_raises_with_tolerance(
-        self, left_kind: str | None, right_kind: str | None, tolerance: Any
-    ) -> None:
+    @pytest.mark.parametrize("tolerance", [None, timedelta(seconds=5)])
+    @pytest.mark.parametrize("unknown_side", ["left", "right", "both"])
+    def test_unknown_side_passes(self, unknown_side: str, tolerance: Any) -> None:
+        left = None if unknown_side in ("left", "both") else ColumnKind.WALL_TIME
+        right = None if unknown_side in ("right", "both") else ColumnKind.WALL_TIME
+        assert _run(_GateEngine(), left, right, tolerance) is _SENTINEL
+
+    @pytest.mark.parametrize("tolerance", [None, timedelta(seconds=5), 5])
+    @pytest.mark.parametrize("kind", _NOT_ASOF_KEYS, ids=lambda k: k.name)
+    def test_not_an_asof_key_raises(self, kind: ColumnKind, tolerance: Any) -> None:
         engine = _GateEngine()
-        with pytest.raises(TimeValueError) as excinfo:
-            _run(engine, left_kind, right_kind, tolerance)
-        assert str(excinfo.value) == (
-            "As-of time columns 'lt' and 'rt' are time columns; "
-            "a tolerance needs numeric, date, timestamp or duration time columns."
-        )
+        with pytest.raises(TimeValueError, match=rf"'lt'.*{_NOT_A_KEY}") as excinfo:
+            _run(engine, kind, ColumnKind.NUMBER, tolerance)
+        assert kind.value in str(excinfo.value)
         assert engine.reached == []
 
-    @pytest.mark.parametrize("tolerance", [None, timedelta(seconds=5)])
-    @pytest.mark.parametrize("bad_side", ["left", "right", "both"])
-    def test_temporal_side_without_kind_passes(self, bad_side: str, tolerance: Any) -> None:
-        temporal_unknown = ColumnSemantics(is_ordered=True, is_temporal=True, kind=None)
-        left = {"lt": temporal_unknown if bad_side in ("left", "both") else _sem("timestamp")}
-        right = {"rt": temporal_unknown if bad_side in ("right", "both") else _sem("timestamp")}
-        idx = Index(("k",))
-        cfg = AsOfJoinConfig(left_time_column="lt", right_time_column="rt", tolerance=tolerance)
-        assert _GateEngine().merge(left, right, make_merge_link(JoinType.ASOF, idx, idx, cfg)) is _SENTINEL
-
-    def test_unordered_column_raises_time_value_error(self) -> None:
+    @pytest.mark.parametrize("kind", _NOT_ASOF_KEYS, ids=lambda k: k.name)
+    def test_not_an_asof_key_on_the_right_raises(self, kind: ColumnKind) -> None:
         engine = _GateEngine()
-        with pytest.raises(TimeValueError, match=r"'lt'.*(datetime|numeric)"):
-            idx = Index(("k",))
-            cfg = AsOfJoinConfig(left_time_column="lt", right_time_column="rt")
-            link = make_merge_link(JoinType.ASOF, idx, idx, cfg)
-            engine.merge({"lt": _sem(None, ordered=False)}, {"rt": _sem("numeric")}, link)
+        with pytest.raises(TimeValueError, match=rf"'rt'.*{_NOT_A_KEY}") as excinfo:
+            _run(engine, ColumnKind.NUMBER, kind)
+        assert kind.value in str(excinfo.value)
         assert engine.reached == []
 
+    @pytest.mark.parametrize("kind", [ColumnKind.TIME_OF_DAY, ColumnKind.TEXT])
+    def test_not_an_asof_key_raises_even_when_the_other_side_is_unknown(self, kind: ColumnKind) -> None:
+        with pytest.raises(TimeValueError, match=_NOT_A_KEY):
+            _run(_GateEngine(), kind, None, timedelta(seconds=5))
+        with pytest.raises(TimeValueError, match=_NOT_A_KEY):
+            _run(_GateEngine(), None, kind, timedelta(seconds=5))
+
     @pytest.mark.parametrize("tolerance", [None, timedelta(seconds=5)])
-    def test_coerced_side_is_reread_and_passed_on(self, tolerance: Any) -> None:
+    def test_coerced_text_side_is_reread_and_passed_on(self, tolerance: Any) -> None:
         engine = _GateEngine()
         idx = Index(("k",))
         cfg = AsOfJoinConfig(
             left_time_column="lt", right_time_column="rt", tolerance=tolerance, coerce_time_columns=True
         )
-        left = {"lt": _sem(None, ordered=False)}
-        right = {"rt": _sem("timestamp")}
+        left = {"lt": _sem(ColumnKind.TEXT)}
+        right = {"rt": _sem(ColumnKind.WALL_TIME)}
 
         assert engine.merge(left, right, make_merge_link(JoinType.ASOF, idx, idx, cfg)) is _SENTINEL
 
         (left_seen, _right_seen) = engine.reached[0]
-        assert left_seen["lt"].kind == "timestamp"
+        left_sem = left_seen["lt"]
+        assert left_sem is not None
+        assert left_sem.kind is ColumnKind.WALL_TIME
         assert engine.reads.count("lt") == 2
 
     def test_coerced_kind_is_checked_against_the_tolerance(self) -> None:
         engine = _GateEngine()
         idx = Index(("k",))
         cfg = AsOfJoinConfig(left_time_column="lt", right_time_column="rt", tolerance=5, coerce_time_columns=True)
-        left = {"lt": _sem(None, ordered=False)}
-        right = {"rt": _sem(None, ordered=False)}
+        left = {"lt": _sem(ColumnKind.TEXT)}
+        right = {"rt": _sem(ColumnKind.TEXT)}
         with pytest.raises(TimeValueError) as excinfo:
             engine.merge(left, right, make_merge_link(JoinType.ASOF, idx, idx, cfg))
-        assert str(excinfo.value) == _NUMBER_ON_TEMPORAL.format(kind="timestamp")
+        assert str(excinfo.value) == _NUMBER_ON_TEMPORAL.format(kind="wall time")
+
+    @pytest.mark.parametrize("kind", [ColumnKind.TIME_OF_DAY, ColumnKind.OTHER, ColumnKind.BOOLEAN])
+    def test_only_text_is_coerced(self, kind: ColumnKind) -> None:
+        engine = _GateEngine()
+        idx = Index(("k",))
+        cfg = AsOfJoinConfig(left_time_column="lt", right_time_column="rt", coerce_time_columns=True)
+        with pytest.raises(TimeValueError, match=rf"'lt'.*{_NOT_A_KEY}"):
+            engine.merge(
+                {"lt": _sem(kind)}, {"rt": _sem(ColumnKind.WALL_TIME)}, make_merge_link(JoinType.ASOF, idx, idx, cfg)
+            )
+        assert engine.reached == []
+
+    def test_coerced_side_that_is_still_not_an_asof_key_raises(self) -> None:
+        class StillTextEngine(_GateEngine):
+            coerced_kind = ColumnKind.TEXT
+
+        engine = StillTextEngine()
+        idx = Index(("k",))
+        cfg = AsOfJoinConfig(left_time_column="lt", right_time_column="rt", coerce_time_columns=True)
+        with pytest.raises(TimeValueError, match=rf"'lt'.*{_NOT_A_KEY}"):
+            engine.merge(
+                {"lt": _sem(ColumnKind.TEXT)},
+                {"rt": _sem(ColumnKind.WALL_TIME)},
+                make_merge_link(JoinType.ASOF, idx, idx, cfg),
+            )
+        assert engine.reached == []
 
     @pytest.mark.parametrize("side", ["left", "right"])
     def test_missing_time_column_raises_before_semantics_are_read(self, side: str) -> None:
@@ -754,8 +772,8 @@ class TestAsofGate:
             left_time_column="gone" if side == "left" else "lt",
             right_time_column="gone" if side == "right" else "rt",
         )
-        left = {"lt": _sem("numeric"), "lv": _sem("numeric")}
-        right = {"rt": _sem("numeric"), "rv": _sem("numeric")}
+        left = {"lt": _sem(ColumnKind.NUMBER), "lv": _sem(ColumnKind.NUMBER)}
+        right = {"rt": _sem(ColumnKind.NUMBER), "rv": _sem(ColumnKind.NUMBER)}
         available = sorted(left if side == "left" else right)
         with pytest.raises(ValueError) as excinfo:
             engine.merge(left, right, make_merge_link(JoinType.ASOF, idx, idx, cfg))
@@ -781,8 +799,8 @@ class TestAsofGate:
         engine = _GateEngine()
         idx = Index(("k",))
         cfg = AsOfJoinConfig(left_time_column="lt", right_time_column="rt", tolerance=tolerance)
-        left = {"lt": _sem("numeric", is_integer=left_int)}
-        right = {"rt": _sem("numeric", is_integer=right_int)}
+        left = {"lt": _sem(ColumnKind.NUMBER, is_integer=left_int)}
+        right = {"rt": _sem(ColumnKind.NUMBER, is_integer=right_int)}
         assert engine.merge(left, right, make_merge_link(JoinType.ASOF, idx, idx, cfg)) is _SENTINEL
         received = engine.configs[0].tolerance
         assert received == expected
@@ -800,7 +818,7 @@ class TestAsofGate:
         self, tolerance: timedelta, expected: timedelta | None
     ) -> None:
         engine = _GateEngine()
-        assert _run(engine, "timestamp", "timestamp", tolerance) is _SENTINEL
+        assert _run(engine, ColumnKind.WALL_TIME, ColumnKind.WALL_TIME, tolerance) is _SENTINEL
         assert engine.configs[0].tolerance == expected
 
     def test_unknown_column_names_skip_the_missing_check(self) -> None:
@@ -808,7 +826,7 @@ class TestAsofGate:
             def get_column_names(self, data: Any) -> list[str] | None:
                 return super(_GateEngine, self).get_column_names(data)
 
-        assert _run(NoNamesEngine(), "numeric", "numeric") is _SENTINEL
+        assert _run(NoNamesEngine(), ColumnKind.NUMBER, ColumnKind.NUMBER) is _SENTINEL
 
     def test_base_get_column_names_defaults_to_none(self) -> None:
         assert BaseMergeEngine().get_column_names({"a": 1}) is None

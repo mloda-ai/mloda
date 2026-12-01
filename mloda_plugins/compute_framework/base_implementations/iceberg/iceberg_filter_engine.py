@@ -3,10 +3,9 @@ from datetime import date, datetime
 from functools import reduce
 from typing import Any
 from mloda.core.abstract_plugins.components.mask.null_or_nan import is_null_or_nan, split_null_or_nan
-from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnSemantics
 from mloda.core.filter.filter_engine import TEMPORAL_GUARD_FILTER_TYPES
 from mloda.user import SingleFilter
-from mloda_plugins.compute_framework.base_implementations.sql.sql_type_semantics import column_semantics_from_arrow
+from mloda_plugins.compute_framework.base_implementations.iceberg import iceberg_type_semantics
 from mloda_plugins.compute_framework.base_implementations.pyarrow.pyarrow_filter_engine import PyArrowFilterEngine
 from mloda_plugins.compute_framework.base_implementations.iceberg.iceberg_pyarrow_transformer import (
     normalize_arrow_types,
@@ -77,13 +76,7 @@ _EXACT_TYPE_MATCH: dict[str, tuple[type, ...]] = {
 class IcebergFilterEngine(PyArrowFilterEngine):
     """Filters Iceberg tables by scan pushdown plus the PyArrow filters; other data via the PyArrow filters."""
 
-    @classmethod
-    def _column_semantics(cls, data: Any, column: str) -> ColumnSemantics:
-        if IcebergTable is not None and isinstance(data, IcebergTable):
-            from pyiceberg.io.pyarrow import schema_to_pyarrow
-
-            return column_semantics_from_arrow(schema_to_pyarrow(data.schema().find_field(column).field_type))
-        return super()._column_semantics(data, column)
+    column_classifier = iceberg_type_semantics.column_semantics
 
     @classmethod
     def apply_filters(cls, data: Any, features: Any) -> Any:

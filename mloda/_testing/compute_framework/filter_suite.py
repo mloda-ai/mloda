@@ -597,8 +597,6 @@ class FilterEngineSuite(ComputeFrameworkSuite, suite_base=True):
         kind: str,
         column_aware: bool,
     ) -> None:
-        if not filter_engine.provides_column_semantics:
-            pytest.skip("the temporal bound guard is opt-in via provides_column_semantics")
         frame = time_data if column_aware else naive_time_data
         single_filter = self._temporal_filter(kind, aware=not column_aware)
 
@@ -608,8 +606,6 @@ class FilterEngineSuite(ComputeFrameworkSuite, suite_base=True):
     def test_do_filter_rejects_mismatched_datetime_after_matching_and_none(
         self, filter_engine: Any, adapter: FrameworkAdapter, time_data: Any
     ) -> None:
-        if not filter_engine.provides_column_semantics:
-            pytest.skip("the temporal bound guard is opt-in via provides_column_semantics")
         values = [datetime(2023, 1, 2, tzinfo=UTC), None, datetime(2023, 1, 4)]
         single_filter = SingleFilter(Feature("ts"), FilterType.CATEGORICAL_INCLUSION, {"values": values})
 
@@ -621,8 +617,6 @@ class FilterEngineSuite(ComputeFrameworkSuite, suite_base=True):
         self, filter_engine: Any, adapter: FrameworkAdapter, time_data: Any, kind: str
     ) -> None:
         np = pytest.importorskip("numpy")
-        if not filter_engine.provides_column_semantics:
-            pytest.skip("the temporal bound guard is opt-in via provides_column_semantics")
         day2, day3, day4 = (np.datetime64(f"2023-01-0{day}T00:00:00", "us") for day in (2, 3, 4))
         parameters: dict[str, tuple[FilterType, dict[str, Any]]] = {
             "range": (FilterType.RANGE, {"min": day2, "max": day4, "max_exclusive": True}),

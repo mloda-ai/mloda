@@ -345,6 +345,16 @@ class TestForecastingFeatureGroup:
         # Check that the result contains the forecast feature
         assert feature_name in result_df2.columns
 
+    def test_calculate_feature_object_date_reference_column(self) -> None:
+        """An object column of python dates is a DATE reference column and forecasting rejects it."""
+        dated = self.df.copy()
+        dated["time_filter"] = pd.Series([ts.date() for ts in self.df["time_filter"]], dtype=object)
+        feature_set = FeatureSet()
+        feature_set.add(Feature("sales__linear_forecast_7day", self.options))
+
+        with pytest.raises(ValueError, match="holds dates"):
+            PandasForecasting.calculate(ForecastingFeatureGroup, dated, feature_set, None)
+
     def test_calculate_feature_populates_forecast_values(self) -> None:
         """Forecast values must survive: N+horizon rows, no NaN, historical actuals preserved."""
         feature_name = "sales__linear_forecast_7day"

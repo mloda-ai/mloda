@@ -1,4 +1,4 @@
-"""Column-semantics introspector for pandas DataFrames (epic #518, Phase 1)."""
+"""Column-semantics introspector for pandas DataFrames."""
 
 from typing import TYPE_CHECKING, Any
 
@@ -7,57 +7,63 @@ from mloda.core.abstract_plugins.components.contract.comparison_contract import 
     ColumnSemantics,
     zone_name_or_none,
 )
+from mloda.core.abstract_plugins.components.contract.value_inspection import values_semantics
 
 if TYPE_CHECKING:
     import pandas as pd
 
 
-def column_semantics(df: "pd.DataFrame", column: str) -> ColumnSemantics:
-    """Return the observed semantics of ``column`` in a pandas DataFrame."""
+_OBJECT_KINDS = {
+    "string": ColumnSemantics(ColumnKind.TEXT),
+    "boolean": ColumnSemantics(ColumnKind.BOOLEAN),
+    "integer": ColumnSemantics(ColumnKind.NUMBER, is_integer=True),
+    "floating": ColumnSemantics(ColumnKind.NUMBER),
+    "mixed-integer-float": ColumnSemantics(ColumnKind.NUMBER),
+    "decimal": ColumnSemantics(ColumnKind.NUMBER),
+    "date": ColumnSemantics(ColumnKind.DATE),
+    "time": ColumnSemantics(ColumnKind.TIME_OF_DAY, unit="us"),
+    "timedelta": ColumnSemantics(ColumnKind.DURATION, unit="us"),
+}
+
+
+def _object_column_semantics(series: "pd.Series[Any]") -> ColumnSemantics | None:
     import pandas as pd
 
-    dtype = df[column].dtype
+    inferred = pd.api.types.infer_dtype(series, skipna=True)
+    if inferred == "empty":
+        return None
+    if inferred in ("date", "time", "datetime", "datetime64"):
+        return values_semantics(series.dropna().tolist())
+    return _OBJECT_KINDS.get(inferred, ColumnSemantics(ColumnKind.OTHER))
+
+
+def column_semantics(df: "pd.DataFrame", column: str) -> ColumnSemantics | None:
+    """Return the observed semantics of ``column`` in a pandas DataFrame; None when it has nothing to classify."""
+    import numpy as np
+    import pandas as pd
 
     from mloda_plugins.compute_framework.base_implementations.sql.sql_type_semantics import column_semantics_from_arrow
 
+    series = df[column]
+    dtype = series.dtype
+
     if isinstance(dtype, pd.ArrowDtype):
         return column_semantics_from_arrow(dtype.pyarrow_dtype)
-
+    if isinstance(dtype, pd.DatetimeTZDtype):
+        return ColumnSemantics(ColumnKind.INSTANT, unit=dtype.unit, zone=zone_name_or_none(dtype.tz))
+    if pd.api.types.is_datetime64_dtype(dtype):
+        return ColumnSemantics(ColumnKind.WALL_TIME, unit=np.datetime_data(dtype)[0])
+    if pd.api.types.is_timedelta64_dtype(dtype):
+        return ColumnSemantics(ColumnKind.DURATION, unit=np.datetime_data(dtype)[0])
+    if pd.api.types.is_bool_dtype(dtype):
+        return ColumnSemantics(ColumnKind.BOOLEAN)
+    if pd.api.types.is_numeric_dtype(dtype):
+        return ColumnSemantics(ColumnKind.NUMBER, is_integer=bool(pd.api.types.is_integer_dtype(dtype)))
+    if isinstance(dtype, pd.StringDtype):
+        return ColumnSemantics(ColumnKind.TEXT)
     if pd.api.types.is_object_dtype(dtype):
-        if len(df) == 0:
-            return ColumnSemantics(is_ordered=True, is_temporal=False)
-        from datetime import datetime
-
-        if pd.api.types.infer_dtype(df[column], skipna=True) == "date" and not any(
-            isinstance(v, datetime) for v in df[column].dropna()
-        ):
-            return ColumnSemantics(is_ordered=True, is_temporal=True, kind="date")
-
-    is_bool = pd.api.types.is_bool_dtype(dtype)
-    is_numeric = bool(pd.api.types.is_numeric_dtype(dtype)) and not is_bool
-    is_datetime = bool(pd.api.types.is_datetime64_any_dtype(dtype))
-    is_timedelta = bool(pd.api.types.is_timedelta64_dtype(dtype))
-
-    is_temporal = is_datetime
-    is_ordered = (is_numeric or is_temporal or is_timedelta) and not is_bool
-    tz = zone_name_or_none(dtype.tz) if isinstance(dtype, pd.DatetimeTZDtype) else None
-
-    kind: ColumnKind | None = None
-    if is_datetime:
-        kind = "timestamp"
-    elif is_timedelta:
-        kind = "duration"
-    elif is_numeric:
-        kind = "numeric"
-
-    return ColumnSemantics(
-        is_ordered=is_ordered,
-        is_temporal=is_temporal,
-        is_tz_aware=isinstance(dtype, pd.DatetimeTZDtype),
-        tz=tz,
-        kind=kind,
-        is_integer=bool(pd.api.types.is_integer_dtype(dtype)) and not is_bool,
-    )
+        return _object_column_semantics(series)
+    return ColumnSemantics(ColumnKind.OTHER)
 
 
 def null_or_nan_mask(series: "pd.Series[Any]") -> Any:

@@ -27,11 +27,9 @@ from mloda.core.abstract_plugins.implementation import Implementation, loaded_im
 from mloda.core.abstract_plugins.operation_feature_group import OperationFeatureGroup
 from mloda.provider import DefaultOptionKeys, FeatureSet
 from mloda.user import Feature, Options, PluginLoader
-from mloda_plugins.compute_framework.base_implementations.pandas import pandas_type_semantics
 from mloda_plugins.compute_framework.base_implementations.pandas.dataframe import PandasDataFrame
 from mloda_plugins.compute_framework.base_implementations.polars.lazy_dataframe import PolarsLazyDataFrame
 from mloda_plugins.compute_framework.base_implementations.python_dict.python_dict_framework import PythonDictFramework
-from mloda_plugins.compute_framework.base_implementations.pyarrow import pyarrow_type_semantics
 from mloda_plugins.compute_framework.base_implementations.pyarrow.table import PyArrowTable
 from mloda_plugins.feature_group.experimental.aggregated_feature_group.base import AggregatedFeatureGroup
 from mloda_plugins.feature_group.experimental.aggregated_feature_group.pandas import PandasAggregation
@@ -171,12 +169,12 @@ OPERATION_FAMILIES: dict[str, tuple[type[Any], list[type[Any]], str, str, list[d
             _kwargs(
                 columns=_columns,
                 perform=_perform("_perform_window_operation"),
-                column_semantics=lambda _impl: pandas_type_semantics.column_semantics,
+                column_semantics=lambda _impl: PandasDataFrame.column_semantics,
             ),
             _kwargs(
                 columns=_columns,
                 perform=_perform("_perform_window_operation"),
-                column_semantics=lambda _impl: pyarrow_type_semantics.column_semantics,
+                column_semantics=lambda _impl: PyArrowTable.column_semantics,
             ),
         ],
     ),
@@ -203,7 +201,7 @@ OPERATION_FAMILIES: dict[str, tuple[type[Any], list[type[Any]], str, str, list[d
                 columns=_columns,
                 perform=_perform("_perform_forecasting"),
                 perform_with_confidence=_perform("_perform_forecasting_with_confidence"),
-                column_semantics=lambda _impl: pandas_type_semantics.column_semantics,
+                column_semantics=lambda _impl: PandasDataFrame.column_semantics,
             )
         ],
     ),

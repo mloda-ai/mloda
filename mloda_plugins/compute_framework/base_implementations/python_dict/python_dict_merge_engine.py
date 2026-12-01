@@ -1,6 +1,6 @@
 from datetime import datetime, time, timedelta
 from typing import Any
-from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnSemantics, TimeValueError
+from mloda.core.abstract_plugins.components.contract.comparison_contract import TimeValueError
 from mloda.core.abstract_plugins.components.contract.time_value import parse_iso
 from mloda.core.abstract_plugins.components.link import AsOfJoinConfig, JoinType
 from mloda.core.abstract_plugins.components.merge.base_merge_engine import BaseMergeEngine
@@ -17,7 +17,7 @@ class PythonDictMergeEngine(BaseMergeEngine):
     columnar dicts with the union of columns; the absent side is null-filled with ``None``.
     """
 
-    provides_column_semantics = True
+    column_classifier = python_dict_type_semantics.column_semantics
 
     def check_import(self) -> None:
         """
@@ -145,9 +145,6 @@ class PythonDictMergeEngine(BaseMergeEngine):
 
     def get_column_names(self, data: Any) -> list[str] | None:
         return list(data) if data else None
-
-    def _column_semantics(self, data: Any, column: str) -> ColumnSemantics:
-        return python_dict_type_semantics.column_semantics(data, column)
 
     @staticmethod
     def _select_asof_match(

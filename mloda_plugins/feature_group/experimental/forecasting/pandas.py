@@ -10,7 +10,6 @@ from datetime import datetime
 
 
 from mloda.provider import DEFAULT_TIME_RULE, ComputeFramework, FeatureSet, Implementation, TimeRule
-from mloda_plugins.compute_framework.base_implementations.pandas import pandas_type_semantics
 from mloda.user.pandas import PandasDataFrame
 from mloda_plugins.feature_group.experimental.forecasting.base import ForecastingFeatureGroup
 
@@ -48,7 +47,7 @@ class PandasForecasting(Implementation[ForecastingFeatureGroup]):
             perform_with_confidence=cls._perform_forecasting_with_confidence,
             add_column=cls._add_result_to_data,
             columns=cls.compute_framework.extract_column_names,
-            column_semantics=pandas_type_semantics.column_semantics,
+            column_semantics=PandasDataFrame.column_semantics,
         )
 
     @classmethod

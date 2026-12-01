@@ -159,7 +159,9 @@ DuckDB and Spark store instants only. DuckDB records the zone beside the column,
 metadata (`mloda.time_zone`), and both re-attach it on the way out. Spark limits: a column Spark
 computes, or a key it coalesces in an outer join, loses the recorded zone and reads back in UTC; its
 Implementations compute on the session zone; a zone-carrying column against a `TimestampType` column
-without a recorded zone is reported as aware against naive.
+without a recorded zone is an instant in an unknown zone (aware), so a naive bound or a `TimestampNTZType` column
+against it is reported as aware against naive. mloda builds `TimestampNTZType` for naive data, so this only
+concerns Spark-native frames.
 
 mloda's Arrow-based builders, Polars and Spark raise a `TimeValueError` (a `ValueError`) naming the column and zones
 when a column mixes zones or has a zone that is neither a ZoneInfo zone nor a whole-minute fixed offset. They also

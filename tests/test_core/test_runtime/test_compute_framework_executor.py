@@ -2528,6 +2528,7 @@ class TestPlannedFrameStamp:
             links=links,
             parallelization_modes={ParallelizationMode.SYNC},
         )
+        assert session.engine is not None
         steps = [s for s in session.engine.execution_planner if isinstance(s, FeatureGroupStep)]
         assert len(steps) > 1
         return [s.planned_frame for s in steps]

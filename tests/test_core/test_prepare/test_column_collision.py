@@ -118,7 +118,12 @@ def test_shape_not_on_the_fork_list_is_refused_before_any_read(shape: str, entry
 @pytest.mark.parametrize("entry", ["prepare", "explain", "run_all"])
 def test_framework_without_a_seed_is_refused_before_any_read(entry: str) -> None:
     request = _request([twin("twin_x", "a"), twin("twin_x", "b")], [NoSeedPyArrowTable])
-    call = {"prepare": mloda.prepare, "explain": mloda.explain, "run_all": mloda.run_all}[entry]
+    calls: dict[str, Callable[..., Any]] = {
+        "prepare": mloda.prepare,
+        "explain": mloda.explain,
+        "run_all": mloda.run_all,
+    }
+    call = calls[entry]
 
     with pytest.raises(ColumnCollisionError, match=r"ComputeFramework\.seed_frame") as raised:
         call(**request)

@@ -2515,3 +2515,59 @@ class TestPlannedFrameStamp:
 
         with pytest.raises(ValueError, match="Internal error"):
             session.run()
+
+    @staticmethod
+    def _planned_frames(features: list[Any], frameworks: list[Any], links: Any = None) -> list[Any]:
+        from mloda.user import PluginCollector, mloda
+        from tests.helpers import column_twin_groups as g
+
+        groups = {
+            g.TwinSource,
+            g.TwinAppend,
+            g.TwinArrowSource,
+            g.TwinHop,
+            g.TwinLeft,
+            g.TwinRight,
+            g.TwinJoinedInput,
+        }
+        session = mloda.prepare(
+            features,
+            compute_frameworks=frameworks,
+            plugin_collector=PluginCollector.enabled_feature_groups(groups),
+            links=links,
+            parallelization_modes={ParallelizationMode.SYNC},
+        )
+        steps = [s for s in session.engine.execution_planner if isinstance(s, FeatureGroupStep)]
+        assert len(steps) > 1
+        return [s.planned_frame for s in steps]
+
+    def test_no_step_of_a_plan_with_a_join_is_stamped(self) -> None:
+        from mloda.user import Index, JoinSpec, Link
+        from mloda_plugins.compute_framework.base_implementations.pyarrow.table import PyArrowTable
+        from tests.helpers.column_twin_groups import TwinLeft, TwinRight, twin
+
+        index = Index(("idx",))
+        links = {Link.inner(JoinSpec(TwinLeft, index), JoinSpec(TwinRight, index))}
+
+        frames = self._planned_frames([twin("twin_jx", "a")], [PyArrowTable], links)
+
+        assert all(frame is None for frame in frames)
+
+    def test_no_step_of_a_plan_with_a_transform_hop_is_stamped(self) -> None:
+        from mloda.user import Feature, Options
+        from mloda_plugins.compute_framework.base_implementations.pandas.dataframe import PandasDataFrame
+        from mloda_plugins.compute_framework.base_implementations.pyarrow.table import PyArrowTable
+
+        hopped = Feature("twin_h", Options(group={"mode": "a"}), compute_framework="PandasDataFrame")
+
+        frames = self._planned_frames([hopped], [PyArrowTable, PandasDataFrame])
+
+        assert all(frame is None for frame in frames)
+
+    def test_a_forked_twin_step_is_not_stamped(self) -> None:
+        from mloda_plugins.compute_framework.base_implementations.pyarrow.table import PyArrowTable
+        from tests.helpers.column_twin_groups import twin
+
+        frames = self._planned_frames([twin("twin_x", "a"), twin("twin_x", "b")], [PyArrowTable])
+
+        assert all(frame is None for frame in frames)

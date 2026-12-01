@@ -1,8 +1,4 @@
-"""Groups for column collision tests: sources and appending groups whose input does not take the option 'mode'.
-
-Twin requests are one feature name under two 'mode' values. TwinSource logs every call in CALLS.
-Value of a feature under mode m on source value v: f"{m}{v}".
-"""
+"""Groups for column collision tests: twin requests are one feature name under two 'mode' values."""
 
 from __future__ import annotations
 
@@ -11,8 +7,9 @@ from typing import Any
 
 import pyarrow as pa
 
+from mloda.core.core.step.feature_group_step import FeatureGroupStep
 from mloda.provider import ComputeFramework, DataCreatorFeatureGroup, FeatureGroup, FeatureSet, property_spec
-from mloda.user import Feature, FeatureName, Options
+from mloda.user import Feature, FeatureName, Options, mloda
 from mloda_plugins.compute_framework.base_implementations.pandas.dataframe import PandasDataFrame
 from mloda_plugins.compute_framework.base_implementations.pyarrow.table import PyArrowTable
 
@@ -27,6 +24,18 @@ def expected(mode: str) -> list[str]:
 
 def twin(name: str, mode: str) -> Feature:
     return Feature(name, options=Options(group={"mode": mode}))
+
+
+def twin_steps(features: list[Feature], group: type[FeatureGroup], **arguments: Any) -> list[FeatureGroupStep]:
+    """Prepare and explain the request with the mloda arguments, return the planned steps of group (or a subclass)."""
+    session = mloda.prepare(features, **arguments)
+    assert mloda.explain(features, **arguments)
+    assert session.engine is not None
+    return [
+        s
+        for s in session.engine.execution_planner
+        if isinstance(s, FeatureGroupStep) and issubclass(s.feature_group, group)
+    ]
 
 
 def read_column(data: Any, name: str) -> list[Any]:

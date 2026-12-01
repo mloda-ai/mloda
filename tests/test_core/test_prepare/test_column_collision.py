@@ -115,24 +115,15 @@ def test_shape_not_on_the_fork_list_is_refused_before_any_read(shape: str, entry
     assert groups.CALLS == []
 
 
-@pytest.mark.parametrize("entry", ["prepare", "explain"])
+@pytest.mark.parametrize("entry", ["prepare", "explain", "run_all"])
 def test_framework_without_a_seed_is_refused_before_any_read(entry: str) -> None:
     request = _request([twin("twin_x", "a"), twin("twin_x", "b")], [NoSeedPyArrowTable])
-    call = mloda.prepare if entry == "prepare" else mloda.explain
+    call = {"prepare": mloda.prepare, "explain": mloda.explain, "run_all": mloda.run_all}[entry]
 
     with pytest.raises(ColumnCollisionError, match=r"ComputeFramework\.seed_frame") as raised:
         call(**request)
 
     assert raised.value.reason == "options"
-    assert groups.CALLS == []
-
-
-def test_run_all_refuses_before_the_source_is_read() -> None:
-    request = _request([twin("twin_x", "a"), twin("twin_x", "b")], [NoSeedPyArrowTable])
-
-    with pytest.raises(ColumnCollisionError):
-        mloda.run_all(**request)
-
     assert groups.CALLS == []
 
 
@@ -182,21 +173,20 @@ def test_error_carries_its_fields_and_no_option_value() -> None:
     assert "mode" in str(error)
 
 
-def test_error_constructor_keeps_message_and_fields() -> None:
-    error = ColumnCollisionError(
-        "text",
-        feature="f",
-        feature_group="G",
-        option_keys=("k",),
-        compute_framework="C",
-        inputs=("i",),
-        resolving_paths=((), ()),
-        planned_names=("f",),
-        reason="options",
-    )
+def test_context_only_twins_on_an_appending_group_are_refused_by_the_engine() -> None:
+    first = Feature("twin_x", Options(context={"mode": "a"}))
+    second = Feature("twin_x", Options(context={"mode": "b"}))
 
-    assert isinstance(error, ValueError)
-    assert str(error) == "text"
-    assert (error.feature, error.feature_group, error.option_keys) == ("f", "G", ("k",))
-    assert (error.compute_framework, error.inputs, error.resolving_paths) == ("C", ("i",), ((), ()))
-    assert (error.planned_names, error.reason) == (("f",), "options")
+    with pytest.raises(ColumnCollisionError) as raised:
+        mloda.prepare(**_request([first, second], [PyArrowTable]))
+
+    assert raised.value.reason == "context"
+    assert groups.CALLS == []
+
+
+def test_a_typed_and_an_untyped_request_of_one_name_still_plans() -> None:
+    typed = Feature("twin_x", Options(group={"mode": "a"}), data_type=DataType.INT64)
+
+    session = mloda.prepare(**_request([typed, twin("twin_x", "b")], [PyArrowTable]))
+
+    assert session.engine is not None

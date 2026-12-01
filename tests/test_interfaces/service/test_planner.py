@@ -64,7 +64,9 @@ from mloda_plugins.compute_framework.base_implementations.python_dict.python_dic
 from mloda_plugins.feature_group.input_data.file_formats.csv_fg import CsvFG
 from mloda_plugins.feature_group.input_data.db_sources.sqlite_fg import SqliteFG
 from mloda_plugins.feature_group.input_data.file_formats.json_fg import JsonFG
+from tests.helpers.column_twin_groups import TwinAppend, TwinConsumer, TwinConsumerBoth, TwinSource
 from tests.helpers.plugin_stubs import StubFeatureGroup
+from tests.helpers.shared_compute_frameworks import NoSeedPyArrowTable  # noqa: F401  (named by the settings)
 from tests.test_interfaces.source_groups import (
     PASTED_UNDERSCORE,
     CALLER_LOCKED_FEATURE,
@@ -2969,18 +2971,20 @@ class TestCredentialHandleDiagnostics:
         _assert_value_absent(TOKEN, dumped)
 
 
+class PlannerDeniedTwinNameMcp7(StubFeatureGroup):
+    """Denied group that supports 'twin_x', a name planned (not requested) under 'twin_both'."""
+
+    SUPPORTED_NAMES: ClassVar[frozenset[str]] = frozenset({"twin_x"})
+
+
 class TestColumnCollision:
     @staticmethod
     def _refused(tmp_path: Path, features: list[dict[str, Any]], *groups: type[FeatureGroup]) -> dict[str, Any]:
-        from tests.helpers.shared_compute_frameworks import NoSeedPyArrowTable  # noqa: F401  (named by the settings)
-
         settings = _settings(tmp_path, compute_frameworks=("NoSeedPyArrowTable",), allow_options=("mode",))
         result = _planner(settings, base=_base(*groups)).explain({"features": features})
         return _error(result, "validation_failed")
 
     def test_direct_twins_get_one_detail_each_with_their_own_pointer(self, tmp_path: Path) -> None:
-        from tests.helpers.column_twin_groups import TwinAppend, TwinSource
-
         features = [
             {"name": "twin_x", "options": {"mode": "secret_a"}},
             {"name": "twin_x", "options": {"mode": "secret_b"}},
@@ -2995,9 +2999,28 @@ class TestColumnCollision:
         assert "secret_b" not in dumped
         assert "Planning failed" not in dumped
 
-    def test_consumer_of_one_twin_next_to_the_other_keeps_the_pointers_apart(self, tmp_path: Path) -> None:
-        from tests.helpers.column_twin_groups import TwinAppend, TwinConsumer, TwinSource
+    def test_a_denied_planned_name_is_the_policy_denial(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        reached: list[str] = []
+        original = Planner._collision_result
 
+        def spy(self: Planner, error: Any, request_names: Any) -> dict[str, Any]:
+            reached.append(error.reason)
+            return original(self, error, request_names)
+
+        monkeypatch.setattr(Planner, "_collision_result", spy)
+        settings = dataclasses.replace(
+            _settings(tmp_path, compute_frameworks=("NoSeedPyArrowTable",), allow_options=("mode",)),
+            deny_feature_groups=(DENIED, "PlannerDeniedTwinNameMcp7"),
+        )
+        features = [{"name": "twin_both"}]
+        base = _base(TwinSource, TwinAppend, TwinConsumerBoth, PlannerDeniedTwinNameMcp7)
+
+        result = _planner(settings, base=base).explain({"features": features})
+
+        _error(result, "policy_denied")
+        assert reached == ["options"]
+
+    def test_consumer_of_one_twin_next_to_the_other_keeps_the_pointers_apart(self, tmp_path: Path) -> None:
         features = [{"name": "twin_c", "options": {"mode": "a"}}, {"name": "twin_x", "options": {"mode": "b"}}]
 
         error = self._refused(tmp_path, features, TwinSource, TwinAppend, TwinConsumer)

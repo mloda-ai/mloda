@@ -1,9 +1,4 @@
-"""Unit tests of mloda.core.prepare.frame_map: which working frame each step writes into, and which names collide.
-
-API: build_frame_map(steps, graph) -> FrameMap, given the plan after add_joinstep and its Graph.
-FrameMap.frames_of(step) -> frozenset of ("step", uuid) or ("hop", frame, framework class);
-FrameMap.collisions() -> list of Collision(name, steps), sorted by name.
-"""
+"""Unit tests of mloda.core.prepare.frame_map."""
 
 from __future__ import annotations
 
@@ -17,7 +12,7 @@ from mloda.core.core.step.feature_group_step import FeatureGroupStep
 from mloda.core.prepare.execution_plan import ExecutionPlan
 from mloda.core.prepare.frame_map import FrameMap, build_frame_map
 from mloda.provider import ComputeFramework, FeatureGroup
-from mloda.user import ColumnCollisionError, Feature, Options, PluginCollector, mloda
+from mloda.user import ColumnCollisionError, Feature, Index, JoinSpec, Link, Options, PluginCollector, mloda
 from mloda_plugins.compute_framework.base_implementations.pandas.dataframe import PandasDataFrame
 from mloda_plugins.compute_framework.base_implementations.pyarrow.table import PyArrowTable
 from tests.helpers.column_twin_groups import (
@@ -25,13 +20,27 @@ from tests.helpers.column_twin_groups import (
     TwinArrowSource,
     TwinConsumer,
     TwinHop,
+    TwinJoinedInput,
+    TwinLeft,
     TwinPartsGroup,
     TwinReplace,
+    TwinRight,
     TwinSource,
     twin,
 )
 
-_ALL = {TwinSource, TwinAppend, TwinConsumer, TwinArrowSource, TwinHop, TwinPartsGroup, TwinReplace}
+_ALL = {
+    TwinSource,
+    TwinAppend,
+    TwinConsumer,
+    TwinArrowSource,
+    TwinHop,
+    TwinPartsGroup,
+    TwinReplace,
+    TwinLeft,
+    TwinRight,
+    TwinJoinedInput,
+}
 
 Planned = Callable[..., tuple[list[Any], FrameMap]]
 
@@ -50,18 +59,24 @@ def planned(monkeypatch: pytest.MonkeyPatch) -> Planned:
     monkeypatch.setattr(ExecutionPlan, "add_joinstep", spy)
 
     def plan(
-        features: list[Feature], frameworks: list[type[ComputeFramework]] | None = None
+        features: list[Feature], frameworks: list[type[ComputeFramework]] | None = None, links: set[Link] | None = None
     ) -> tuple[list[Any], FrameMap]:
         with suppress(ColumnCollisionError):
             mloda.prepare(
                 features,
                 compute_frameworks=frameworks or [PyArrowTable],
                 plugin_collector=PluginCollector.enabled_feature_groups(_ALL),
+                links=links,
             )
         steps, graph = seen[-1]
         return steps, build_frame_map(steps, graph)
 
     return plan
+
+
+def _join_links() -> set[Link]:
+    index = Index(("idx",))
+    return {Link.inner(JoinSpec(TwinLeft, index), JoinSpec(TwinRight, index))}
 
 
 def _steps(steps: list[Any], group: type[FeatureGroup]) -> list[FeatureGroupStep]:
@@ -113,6 +128,14 @@ class TestFrames:
         hopped = _one(steps, TwinHop)
         assert frame_map.frames_of(hopped) == frozenset({("hop", ("step", root.uuid), PandasDataFrame)})
 
+    def test_a_step_reading_both_sides_of_a_join_is_on_the_join_frame(self, planned: Planned) -> None:
+        steps, frame_map = planned([twin("twin_jx", "a")], links=_join_links())
+
+        (joined,) = _steps(steps, TwinJoinedInput)
+
+        (frame,) = frame_map.frames_of(joined)
+        assert frame[0] == "join"
+
 
 class TestCollisions:
     def test_two_direct_twins_collide_on_the_shared_frame(self, planned: Planned) -> None:
@@ -142,6 +165,15 @@ class TestCollisions:
         twins = _steps(steps, TwinHop)
         assert len(twins) == 2
         assert _collided(frame_map) == [("twin_h", {s.uuid for s in twins})]
+
+    def test_twins_reading_both_sides_of_a_join_collide_on_the_join_frame(self, planned: Planned) -> None:
+        steps, frame_map = planned([twin("twin_jx", "a"), twin("twin_jx", "b")], links=_join_links())
+
+        twins = _steps(steps, TwinJoinedInput)
+        assert len(twins) == 2
+        assert frame_map.frames_of(twins[0]) == frame_map.frames_of(twins[1])
+        assert {f[0] for f in frame_map.frames_of(twins[0])} == {"join"}
+        assert _collided(frame_map) == [("twin_jx", {s.uuid for s in twins})]
 
     def test_a_consumer_does_not_hide_the_collision(self, planned: Planned) -> None:
         steps, frame_map = planned([twin("twin_c", "a"), twin("twin_x", "b")])

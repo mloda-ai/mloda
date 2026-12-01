@@ -294,20 +294,16 @@ def _saved_artifact(rule: str) -> str:
 
 
 class TestForecastingTwinsUnderTwoTimeRules:
-    def test_two_requests_that_both_save_are_refused_at_plan_time(self) -> None:
+    @pytest.mark.parametrize("entry", ["prepare", "run_all"])
+    def test_two_requests_that_both_save_are_refused_at_plan_time(self, entry: str) -> None:
         features = [_twin_feature(rule) for rule in _TWIN_RULES]
+        call = mloda.prepare if entry == "prepare" else mloda.run_all
 
         with pytest.raises(ColumnCollisionError, match="artifact") as raised:
-            mloda.prepare(features, compute_frameworks=[PandasDataFrame], plugin_collector=_twin_plugins())
+            call(features, compute_frameworks=[PandasDataFrame], plugin_collector=_twin_plugins())
 
         assert raised.value.reason == "artifact"
         assert raised.value.feature == _TWIN_NAME
-
-    def test_run_all_refuses_the_same_pair(self) -> None:
-        features = [_twin_feature(rule) for rule in _TWIN_RULES]
-
-        with pytest.raises(ColumnCollisionError):
-            mloda.run_all(features, compute_frameworks=[PandasDataFrame], plugin_collector=_twin_plugins())
 
     def test_prepare_then_run_with_artifacts_is_refused_at_prepare(self) -> None:
         features = [_twin_feature(rule) for rule in _TWIN_RULES]

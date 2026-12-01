@@ -24,6 +24,7 @@ from mloda_plugins.feature_group.experimental.time_window.base import TimeWindow
 from mloda_plugins.feature_group.experimental.time_window.pandas import PandasTimeWindow as PandasTimeWindow
 from mloda_plugins.feature_group.experimental.time_window.pyarrow import PyArrowTimeWindow as PyArrowTimeWindow
 
+from tests.helpers.column_twin_groups import twin_steps
 from tests.test_core.test_abstract_plugins.test_components.test_input_data.toy_source_group import column_values
 from tests.test_core.test_runtime.forced_step_order import force_step_order
 from tests.test_core.test_tooling.mloda_test_runner import MlodaTestRunner
@@ -248,18 +249,13 @@ def test_one_request_holds_the_same_window_under_two_rules(
     fixed_rule = Feature(name, Options(group={"time_rule": {"calendar_units": "fixed_length"}}))
     plugins = PluginCollector.enabled_feature_groups({TimeWindowZonedSourceCreator, TimeWindowFeatureGroup})
     modes = {mode}
-    session = mloda.prepare(
+    window_steps = twin_steps(
         [default_rule, fixed_rule],
+        TimeWindowFeatureGroup,
         compute_frameworks=[framework],
         plugin_collector=plugins,
         parallelization_modes=modes,
     )
-    assert session.engine is not None
-    window_steps = [
-        s
-        for s in session.engine.execution_planner
-        if isinstance(s, FeatureGroupStep) and issubclass(s.feature_group, TimeWindowFeatureGroup)
-    ]
     assert len(window_steps) == 2
     assert all(s.own_frame for s in window_steps)
     if mode == ParallelizationMode.SYNC:

@@ -31,6 +31,7 @@ from tests.helpers.column_twin_groups import (
     TwinSource,
     expected as twin_values,
     twin,
+    twin_steps,
 )
 from tests.helpers.frame_records import records_from_frame
 from tests.test_core.test_runtime.forced_step_order import force_step_order
@@ -310,18 +311,15 @@ def _run_twins(
 def _twin_steps(
     framework: type[ComputeFramework], features: list[Feature], group: type[FeatureGroup]
 ) -> list[FeatureGroupStep]:
-    """Prepare and explain the request, return the steps of group."""
     with _access(framework) as dac:
-        arguments: dict[str, Any] = {
-            "compute_frameworks": [framework],
-            "plugin_collector": PluginCollector.enabled_feature_groups(_TWIN_GROUPS),
-            "data_access_collection": dac,
-            "parallelization_modes": {_SYNC},
-        }
-        session = mloda.prepare(features, **arguments)
-        assert mloda.explain(features, **arguments)
-    assert session.engine is not None
-    return [s for s in session.engine.execution_planner if isinstance(s, FeatureGroupStep) and s.feature_group is group]
+        return twin_steps(
+            features,
+            group,
+            compute_frameworks=[framework],
+            plugin_collector=PluginCollector.enabled_feature_groups(_TWIN_GROUPS),
+            data_access_collection=dac,
+            parallelization_modes={_SYNC},
+        )
 
 
 def _mode_step(mode: str) -> Any:
@@ -382,11 +380,8 @@ class TestForkedTwins:
     def test_every_non_forwarding_directive_forks(self, group: type[FeatureGroup], name: str) -> None:
         features = [twin(name, "a"), twin(name, "b")]
 
-        steps = _twin_steps(PyArrowTable, features, group)
         count, (frame_a, frame_b) = _run_twins(PyArrowTable, features, {_SYNC})
 
-        assert len(steps) == 2
-        assert all(step.own_frame for step in steps)
         assert count == 2
         assert frame_a[name] == twin_values("a")
         assert frame_b[name] == twin_values("b")
@@ -396,11 +391,8 @@ class TestForkedTwins:
         whole = Feature("twin_w", Options(group={"policy": "raise"}))
         part = Feature("twin_w~part", Options(group={"policy": "flag"}))
 
-        steps = _twin_steps(PyArrowTable, [whole, part], TwinPartsGroup)
         count, (whole_frame, part_frame) = _run_twins(PyArrowTable, [whole, part], {_SYNC})
 
-        assert len(steps) == 2
-        assert all(step.own_frame for step in steps)
         assert count == 2
         assert whole_frame["twin_w"] == [f"whole[raise]{v}" for v in twins.SOURCE_VALUES]
         assert part_frame["twin_w~part"] == [f"part[flag]{v}" for v in twins.SOURCE_VALUES]

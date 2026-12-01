@@ -25,6 +25,7 @@ class FeatureGroupStep(Step):
     reads_join_result: bool = True
     join_tokens: frozenset[UUID] = frozenset()
     own_frame: bool = False
+    planned_frame: UUID | None = None
 
     def __init__(
         self,

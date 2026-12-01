@@ -106,46 +106,18 @@ class RunResult(_RunOutcomeFields, list[Any]):
     def frame_for(self, feature: "Feature | str") -> Any:
         """Return the frame whose step requested ``feature`` (a Feature also matches group options); else ValueError."""
         name = feature if isinstance(feature, str) else str(feature.name)
-
-        def wanted(step: PlanStep) -> dict[Any, Any] | None:
-            if isinstance(feature, str):
-                return None
-            keys = frozenset() if step.feature_group is None else frozenset(credential_handle_keys(step.feature_group))
-            snapshot = snapshot_group(feature.options.group, keys)
-            if feature.connection is not None:
-                snapshot = {**snapshot, CONNECTION_HANDLE_OPTION: self._connection_handles.get(id(feature.connection))}
-            return snapshot
-
         group: dict[Any, Any] | None = None
         if not isinstance(feature, str):
             group = snapshot_group(feature.options.group, handle_option_keys())
             if feature.connection is not None:
                 group[CONNECTION_HANDLE_OPTION] = self._connection_handles.get(id(feature.connection))
-        digests = {} if isinstance(feature, str) else match_digests(feature.options.group)
-        pinned = None if isinstance(feature, str) else feature.compute_frameworks
         frames = self.frames()
         pairs = [(step, frame) for step, frame in frames if name in step.requested_feature_names]
-        if group is not None:
-            pairs = [
-                (step, frame)
-                for step, frame in pairs
-                if all(
-                    k in _group_of(step) and _deep_equal(_group_of(step)[k], v) for k, v in (wanted(step) or {}).items()
-                )
-                and (not pinned or step.compute_framework in pinned)
-            ]
-            if len(pairs) > 1:
-                narrowed = [
-                    (step, frame)
-                    for step, frame in pairs
-                    if all(step._match_digests.get(k) == d for k, d in digests.items())
-                ]
-                if narrowed:
-                    pairs = narrowed
-                elif all(step._match_key_id == _key_id() for step, _ in pairs):
-                    pairs = []
-            fewest = min((len(_group_of(step)) for step, _ in pairs), default=0)
-            pairs = [(step, frame) for step, frame in pairs if len(_group_of(step)) == fewest]
+        if not isinstance(feature, str):
+            kept = {
+                id(step) for step in steps_for_feature(feature, [step for step, _ in pairs], self._connection_handles)
+            }
+            pairs = [(step, frame) for step, frame in pairs if id(step) in kept]
         if len(pairs) == 1:
             return pairs[0][1]
         if not pairs:
@@ -168,6 +140,34 @@ class RunResult(_RunOutcomeFields, list[Any]):
             f"Feature name '{name}' is ambiguous, {len(pairs)} frames match: {'; '.join(matches)}. "
             "Pass a Feature with the group options of the one you want."
         )
+
+
+def steps_for_feature(feature: "Feature", steps: list[PlanStep], connection_handles: dict[int, str]) -> list[PlanStep]:
+    """The steps among ``steps`` (already named by the feature) that match its group options and connection."""
+
+    def wanted(step: PlanStep) -> dict[Any, Any]:
+        keys = frozenset() if step.feature_group is None else frozenset(credential_handle_keys(step.feature_group))
+        snapshot = snapshot_group(feature.options.group, keys)
+        if feature.connection is not None:
+            snapshot = {**snapshot, CONNECTION_HANDLE_OPTION: connection_handles.get(id(feature.connection))}
+        return snapshot
+
+    digests = match_digests(feature.options.group)
+    pinned = feature.compute_frameworks
+    matched = [
+        step
+        for step in steps
+        if all(k in _group_of(step) and _deep_equal(_group_of(step)[k], v) for k, v in wanted(step).items())
+        and (not pinned or step.compute_framework in pinned)
+    ]
+    if len(matched) > 1:
+        narrowed = [step for step in matched if all(step._match_digests.get(k) == d for k, d in digests.items())]
+        if narrowed:
+            matched = narrowed
+        elif all(step._match_key_id == _key_id() for step in matched):
+            matched = []
+    fewest = min((len(_group_of(step)) for step in matched), default=0)
+    return [step for step in matched if len(_group_of(step)) == fewest]
 
 
 def _group_of(step: PlanStep) -> Any:

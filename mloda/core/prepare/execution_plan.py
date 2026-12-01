@@ -34,7 +34,7 @@ from mloda.core.prepare.declared_sides import (
 )
 from mloda.core.prepare.join_decision import AppendOrUnionSides, DeclinedJoin, JoinDecision
 from mloda.core.prepare.joinstep_collection import JoinStepCollection
-from mloda.core.prepare.column_collision import resolve_column_collisions
+from mloda.core.prepare.column_collision import resolve_column_collisions, stamp_planned_frames
 from mloda.core.prepare.frame_map import root_frames_of
 from mloda.core.prepare.graph.graph import Graph
 from mloda.core.prepare.graph.properties import NodeProperties
@@ -268,6 +268,7 @@ class ExecutionPlan:
             fw_execution_plan, graph
         )
         self._anchor_join_consumers_on_destination(self.execution_plan)
+        stamp_planned_frames(fw_execution_plan, self.execution_plan, graph)
         self.raise_on_step_cycle(self.execution_plan)
 
         # Only read during add_joinstep above; ExecutionPlan is shared by every Engine.compute()

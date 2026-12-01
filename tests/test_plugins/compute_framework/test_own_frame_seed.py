@@ -426,3 +426,75 @@ class TestForkedTwins:
         assert y_a["twin_y"] == twin_values("a")
         assert x_b["twin_x"] == twin_values("b")
         assert list(x_b) == list(alone)
+
+
+def _results_in_order(
+    framework: type[ComputeFramework], features: list[Feature], via: str
+) -> tuple[list[dict[str, list[Any]]], Any]:
+    """Run via run_all or prepare().run(); return the columns of each result in list order, and the RunResult."""
+    with _access(framework) as dac:
+        arguments: dict[str, Any] = {
+            "compute_frameworks": [framework],
+            "plugin_collector": PluginCollector.enabled_feature_groups(_TWIN_GROUPS),
+            "data_access_collection": dac,
+            "parallelization_modes": {_SYNC},
+        }
+        if via == "run_all":
+            results = mloda.run_all(features, **arguments)
+        else:
+            results = mloda.prepare(features, **arguments).run()
+        return [_columns(frame) for frame in results], results
+
+
+_VIA = pytest.mark.parametrize("via", ["run_all", "prepare_run"])
+
+
+class TestForkedTwinOrder:
+    @_VIA
+    @pytest.mark.parametrize(
+        "framework", [PyArrowTable, PandasDataFrame, PythonDictFramework], ids=lambda f: f.__name__
+    )
+    def test_reversed_request_order_is_kept(self, framework: type[ComputeFramework], via: str) -> None:
+        features = [twin("twin_x", "b"), twin("twin_x", "a")]
+
+        columns, results = _results_in_order(framework, features, via)
+
+        assert [c["twin_x"] for c in columns] == [twin_values("b"), twin_values("a")]
+        assert [_columns(frame)["twin_x"] for _, frame in results.frames()] == [twin_values("b"), twin_values("a")]
+        assert _columns(results.frame_for(features[0]))["twin_x"] == twin_values("b")
+        assert _columns(results.frame_for(features[1]))["twin_x"] == twin_values("a")
+
+    @_VIA
+    def test_option_values_are_not_sorted_as_text(self, via: str) -> None:
+        modes = ["10", "9", "100"]
+
+        columns, results = _results_in_order(PyArrowTable, [twin("twin_x", m) for m in modes], via)
+
+        assert [c["twin_x"] for c in columns] == [twin_values(m) for m in modes]
+        assert [_columns(frame)["twin_x"] for _, frame in results.frames()] == [twin_values(m) for m in modes]
+
+    @_VIA
+    @pytest.mark.parametrize("whole_first", [True, False])
+    def test_whole_and_part_follow_the_request_not_the_name(self, via: str, whole_first: bool) -> None:
+        whole = Feature("twin_w", Options(group={"policy": "raise"}))
+        part = Feature("twin_w~part", Options(group={"policy": "flag"}))
+        features = [whole, part] if whole_first else [part, whole]
+
+        columns, results = _results_in_order(PyArrowTable, features, via)
+
+        assert ["twin_w" in c for c in columns] == [whole_first, not whole_first]
+        assert "twin_w" not in _columns(results.frame_for(part))
+        assert "twin_w" in _columns(results.frame_for(whole))
+
+    @_VIA
+    def test_a_non_twin_result_keeps_its_plan_position(self, via: str) -> None:
+        features = [twin("twin_x", "b"), Feature("twin_other"), twin("twin_x", "a")]
+
+        columns, results = _results_in_order(PyArrowTable, features, via)
+
+        steps = [step for step, _ in results.frames()]
+        plan_index = {step.step_uuid: i for i, step in enumerate(results.plan)}
+        by_plan = sorted(steps, key=lambda step: plan_index[step.step_uuid])
+        other = next(i for i, step in enumerate(steps) if "twin_other" in step.requested_feature_names)
+        assert other == next(i for i, step in enumerate(by_plan) if "twin_other" in step.requested_feature_names)
+        assert [c["twin_x"] for c in columns if "twin_x" in c] == [twin_values("b"), twin_values("a")]

@@ -24,6 +24,7 @@ from mloda.core.abstract_plugins.components.default_options_key import DefaultOp
 from mloda.core.abstract_plugins.components.divergence import MAX_DOCS_LENGTH, divergence_dicts
 from mloda.core.abstract_plugins.components.utils import is_nominal_subclass, safe_field
 from mloda.core.abstract_plugins.feature_group import FeatureGroup
+from mloda.core.abstract_plugins.column_collision_error import ColumnCollisionError
 from mloda.core.abstract_plugins.implementation_pin_error import VariantBlockedPinError
 from mloda.core.api.request import _plan_origin
 from mloda.core.filter.global_filter import GlobalFilter
@@ -78,6 +79,21 @@ def _root_pointer(root: str, names: Sequence[str]) -> tuple[str, str]:
     if root in names:
         return f"/features/{names.index(root)}", f"'{sanitize_text(root, MAX_NAME_LENGTH)}'"
     return "/features", "a requested feature"
+
+
+def _collision_indices(error: ColumnCollisionError, names: Sequence[str]) -> list[int]:
+    """One request index per twin: its resolving path's first entry when named, else the next unused request of the name."""
+    taken: set[int] = set()
+    found: list[int] = []
+    for path in error.resolving_paths:
+        wanted = path[0] if path else error.feature
+        index = next((i for i, n in enumerate(names) if n == wanted and i not in taken), None)
+        if index is None:
+            index = next((i for i, n in enumerate(names) if n == error.feature and i not in taken), -1)
+        if index >= 0:
+            taken.add(index)
+        found.append(index)
+    return found
 
 
 def _b64(data: bytes) -> str:
@@ -325,6 +341,8 @@ class Planner:
                     error.allow_variants,
                 )
                 return error_result("validation_failed", detail["message"], [detail])
+            if isinstance(error, ColumnCollisionError):
+                return self._collision_result(error, request_names)
             return failure_result("Planning", error, trusted=self._settings.trusted_caller)
         if missing and (
             failure is not None
@@ -575,6 +593,21 @@ class Planner:
         if close:
             detail["suggestion"] = close[0]
         return error_result("validation_failed", detail["message"], [detail])
+
+    def _collision_result(self, error: ColumnCollisionError, request_names: Sequence[str]) -> dict[str, Any]:
+        denied = self._denied([("/features", n) for n in error.planned_names])
+        if denied is not None:
+            return denied
+        message = sanitize_text(str(error), 4 * MAX_NAME_LENGTH)
+        details = [
+            {
+                "path": f"/features/{index}" if index >= 0 else "/features",
+                "problem": "column_collision",
+                "message": message,
+            }
+            for index in _collision_indices(error, request_names)
+        ]
+        return error_result("validation_failed", message, details)
 
     def _variant_details(
         self, failed: EvaluationResult, path: str, subject: str, inputs_subject: str

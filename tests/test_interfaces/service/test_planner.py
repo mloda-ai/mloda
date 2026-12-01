@@ -2967,3 +2967,39 @@ class TestCredentialHandleDiagnostics:
         for name in ("dbx", "db"):
             _assert_value_absent(name, dumped)
         _assert_value_absent(TOKEN, dumped)
+
+
+class TestColumnCollision:
+    @staticmethod
+    def _refused(tmp_path: Path, features: list[dict[str, Any]], *groups: type[FeatureGroup]) -> dict[str, Any]:
+        from tests.helpers.shared_compute_frameworks import NoSeedPyArrowTable  # noqa: F401  (named by the settings)
+
+        settings = _settings(tmp_path, compute_frameworks=("NoSeedPyArrowTable",), allow_options=("mode",))
+        result = _planner(settings, base=_base(*groups)).explain({"features": features})
+        return _error(result, "validation_failed")
+
+    def test_direct_twins_get_one_detail_each_with_their_own_pointer(self, tmp_path: Path) -> None:
+        from tests.helpers.column_twin_groups import TwinAppend, TwinSource
+
+        features = [
+            {"name": "twin_x", "options": {"mode": "secret_a"}},
+            {"name": "twin_x", "options": {"mode": "secret_b"}},
+        ]
+
+        error = self._refused(tmp_path, features, TwinSource, TwinAppend)
+
+        assert [d["path"] for d in error["details"]] == ["/features/0", "/features/1"]
+        assert all(d["message"] for d in error["details"])
+        dumped = json.dumps(error)
+        assert "secret_a" not in dumped
+        assert "secret_b" not in dumped
+        assert "Planning failed" not in dumped
+
+    def test_consumer_of_one_twin_next_to_the_other_keeps_the_pointers_apart(self, tmp_path: Path) -> None:
+        from tests.helpers.column_twin_groups import TwinAppend, TwinConsumer, TwinSource
+
+        features = [{"name": "twin_c", "options": {"mode": "a"}}, {"name": "twin_x", "options": {"mode": "b"}}]
+
+        error = self._refused(tmp_path, features, TwinSource, TwinAppend, TwinConsumer)
+
+        assert sorted(d["path"] for d in error["details"]) == ["/features/0", "/features/1"]

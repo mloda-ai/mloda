@@ -716,6 +716,7 @@ class TestPrepareExecuteStep:
         step.features = Mock()
         step.features.any_uuid = feature_uuid
         step.children_if_root = [uuid4()]
+        step.uuid = uuid4()
 
         mock_cfw_class = Mock()
         mock_cfw_instance = Mock(spec=ComputeFramework)
@@ -790,6 +791,49 @@ class TestPrepareExecuteStep:
         step = _own_frame_step(uuid4(), frozenset({uuid4()}), uuid4(), compute_framework)
 
         with pytest.raises(ValueError, match="own frame"):
+            executor.prepare_execute_step(step, ParallelizationMode.SYNC)
+
+    def test_add_compute_framework_keys_a_new_cfw_by_the_step_uuid(self) -> None:
+        cfw_register = CfwManager({ParallelizationMode.SYNC})
+        executor = ComputeFrameworkExecutor(cfw_register, _worker_manager_mock())
+        step = Mock(spec=FeatureGroupStep)
+        step.uuid = uuid4()
+        step.compute_framework = PythonDictFramework
+        feature_uuid = uuid4()
+
+        cfw_uuid = executor.add_compute_framework(step, ParallelizationMode.SYNC, feature_uuid, {feature_uuid})
+
+        assert cfw_uuid == step.uuid
+
+    @staticmethod
+    def _appending_step(feature_uuid: UUID, planned_frame: UUID) -> Mock:
+        step = Mock(spec=FeatureGroupStep)
+        step.own_frame = False
+        step.uuid = uuid4()
+        step.tfs_ids = set()
+        step.join_tokens = frozenset()
+        step.reads_join_result = False
+        step.compute_framework = PythonDictFramework
+        step.features = Mock()
+        step.features.any_uuid = feature_uuid
+        step.planned_frame = planned_frame
+        return step
+
+    def test_planned_frame_naming_the_resolved_frame_passes(self) -> None:
+        executor = ComputeFrameworkExecutor(CfwManager({ParallelizationMode.SYNC}), _worker_manager_mock())
+        feature_uuid, root_uuid = uuid4(), uuid4()
+        executor.init_compute_framework(PythonDictFramework, ParallelizationMode.SYNC, {feature_uuid}, root_uuid)
+        step = self._appending_step(feature_uuid, root_uuid)
+
+        assert executor.prepare_execute_step(step, ParallelizationMode.SYNC) == root_uuid
+
+    def test_planned_frame_naming_another_step_raises_an_internal_invariant_error(self) -> None:
+        executor = ComputeFrameworkExecutor(CfwManager({ParallelizationMode.SYNC}), _worker_manager_mock())
+        feature_uuid, root_uuid = uuid4(), uuid4()
+        executor.init_compute_framework(PythonDictFramework, ParallelizationMode.SYNC, {feature_uuid}, root_uuid)
+        step = self._appending_step(feature_uuid, uuid4())
+
+        with pytest.raises(ValueError, match="Internal error"):
             executor.prepare_execute_step(step, ParallelizationMode.SYNC)
 
     def test_handles_transform_framework_step(self) -> None:
@@ -2427,3 +2471,47 @@ class TestLogMaskingCommandDispatch:
             expected.append(enable_command)
         expected.append(step_command)
         assert [call.args for call in worker_manager.send_command.call_args_list] == expected
+
+
+class TestPlannedFrameStamp:
+    """The planner stamps FeatureGroupStep.planned_frame; a run checks it against the frame it resolves to."""
+
+    @staticmethod
+    def _session() -> Any:
+        from mloda.user import Feature, PluginCollector, mloda
+        from mloda_plugins.compute_framework.base_implementations.pyarrow.table import PyArrowTable
+        from tests.helpers.column_twin_groups import TwinAppend, TwinSource, twin
+
+        feature: Feature = twin("twin_x", "a")
+        return mloda.prepare(
+            [feature],
+            compute_frameworks=[PyArrowTable],
+            plugin_collector=PluginCollector.enabled_feature_groups({TwinSource, TwinAppend}),
+            parallelization_modes={ParallelizationMode.SYNC},
+        )
+
+    @staticmethod
+    def _steps(session: Any) -> tuple[FeatureGroupStep, FeatureGroupStep]:
+        from tests.helpers.column_twin_groups import TwinAppend, TwinSource
+
+        steps = [s for s in session.engine.execution_planner if isinstance(s, FeatureGroupStep)]
+        (root,) = [s for s in steps if s.feature_group is TwinSource]
+        (consumer,) = [s for s in steps if s.feature_group is TwinAppend]
+        return root, consumer
+
+    def test_a_consumer_is_planned_into_the_frame_of_its_root(self) -> None:
+        session = self._session()
+        root, consumer = self._steps(session)
+
+        assert root.planned_frame is None
+        assert consumer.planned_frame == root.uuid
+        result = session.run()
+        assert len(result) == 1
+
+    def test_a_run_whose_planned_frame_names_another_step_raises_an_internal_error(self) -> None:
+        session = self._session()
+        _, consumer = self._steps(session)
+        object.__setattr__(consumer, "planned_frame", uuid4())  # the plan is frozen after prepare
+
+        with pytest.raises(ValueError, match="Internal error"):
+            session.run()

@@ -40,7 +40,7 @@ from mloda.core.prepare.resolution_types import (
     ResolutionRecord,
 )
 from mloda.core.api.run_surface import RunSurface
-from mloda.core.api.run_result import ResultStream, RunResult, _StreamOutcome
+from mloda.core.api.run_result import ResultStream, RunResult, _StreamOutcome, steps_for_feature
 from mloda.core.api.prepare.setup_compute_framework import SetupComputeFramework
 from mloda.core.prepare.accessible_plugins import (
     EnvironmentPreconditionError,
@@ -1428,5 +1428,34 @@ class mlodaAPI:
         return runner
 
     def _plan_ordered_items(self, runner: Any, plan: list[PlanStep]) -> list[tuple[UUID, Any]]:
+        """Plan order, except that the slots of twin steps (sharing a requested name) are refilled in request order."""
         position = {step.step_uuid: index for index, step in enumerate(plan)}
-        return sorted(runner.get_result_items(), key=lambda item: position.get(item[0], len(position)))
+        items = sorted(runner.get_result_items(), key=lambda item: position.get(item[0], len(position)))
+        steps = {step.step_uuid: step for step in plan}
+        known = [item for item in items if item[0] in steps]
+
+        def bases(uuid: UUID) -> set[str]:
+            return {name.split("~")[0] for name in steps[uuid].requested_feature_names}
+
+        twins = [item for item in known if any(o[0] != item[0] and bases(o[0]) & bases(item[0]) for o in known)]
+        if len(twins) < 2:
+            return items
+        handles = dict(self._connection_handles)
+
+        first: dict[int, int] = {}
+        for index, feature in enumerate(self.features.collection):
+            asked = (
+                {f"{feature.name}~{part}" for part in feature.requested_parts}
+                if feature.parts_only
+                else {str(feature.name)}
+            )
+            named = [steps[o[0]] for o in twins if asked & set(steps[o[0]].requested_feature_names)]
+            for matched in steps_for_feature(feature, named, handles):
+                first.setdefault(id(matched), index)
+
+        def request_index(item: tuple[UUID, Any]) -> int:
+            return first.get(id(steps[item[0]]), len(self.features.collection))
+
+        refill = iter(sorted(twins, key=request_index))
+        twin_ids = {id(item) for item in twins}
+        return [next(refill) if id(item) in twin_ids else item for item in items]

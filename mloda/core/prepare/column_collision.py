@@ -39,6 +39,11 @@ def _keys_text(group: list[str], context: list[str]) -> str:
     return " and ".join(parts) or "options"
 
 
+def _does_not_forward(keys: list[str], inputs: list[str]) -> str:
+    verb = "does" if len(keys) == 1 else "do"
+    return f"{keys} {verb} not forward to the input(s) {inputs}"
+
+
 def _error(
     twins: Sequence[FeatureGroupStep], name: str, column: str, graph: Graph, fmap: FrameMap, reason: str, detail: str
 ) -> ColumnCollisionError:
@@ -52,7 +57,7 @@ def _error(
         message = (
             f"Feature '{name}' of {group_class} is requested under two option sets that differ in "
             f"{_keys_text(group, context)}. Both steps would write the column '{column}' into one frame on "
-            f"{framework}. {detail}"
+            f"{framework}, because {_does_not_forward(group + context, inputs)}. {detail}"
         )
     else:
         message = f"Feature '{name}' of {group_class} {detail}"
@@ -138,3 +143,18 @@ def resolve_column_collisions(steps: Sequence[Any], graph: Graph) -> None:
                 twin.own_frame = True
             continue
         raise _error(twins, collision.feature, collision.name, graph, fmap, "options", detail)
+
+
+def stamp_planned_frames(pre_tfs: Sequence[Any], final: Sequence[Any], graph: Graph) -> None:
+    """Record the frame-making step on each appending step with one same-framework frame; skip plans with joins or hops."""
+    if any(isinstance(s, JoinStep) or not isinstance(s, FeatureGroupStep) for s in final):
+        return
+    fmap = build_frame_map(pre_tfs, graph)
+    for step in final:
+        if step.own_frame:
+            continue
+        frames = fmap.frames_of(step)
+        if len(frames) == 1:
+            (frame,) = frames
+            if frame[0] == "step" and frame[1] != step.uuid:
+                step.planned_frame = frame[1]

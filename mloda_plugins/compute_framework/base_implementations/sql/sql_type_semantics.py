@@ -6,7 +6,7 @@ Single source of truth for deriving :class:`ColumnSemantics` from a pyarrow
 
 from typing import TYPE_CHECKING, Any
 
-from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnKind, ColumnSemantics
+from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnKind, ColumnSemantics, TimeUnit
 
 if TYPE_CHECKING:
     import pyarrow as pa
@@ -38,14 +38,14 @@ def column_semantics_from_arrow(arrow_type: "pa.DataType") -> ColumnSemantics | 
         return None
     if types.is_timestamp(arrow_type):
         if arrow_type.tz is None:
-            return ColumnSemantics(ColumnKind.WALL_TIME, unit=arrow_type.unit)
-        return ColumnSemantics(ColumnKind.INSTANT, unit=arrow_type.unit, zone=arrow_type.tz)
+            return ColumnSemantics(ColumnKind.WALL_TIME, unit=TimeUnit(arrow_type.unit))
+        return ColumnSemantics(ColumnKind.INSTANT, unit=TimeUnit(arrow_type.unit), zone=arrow_type.tz)
     if types.is_date(arrow_type):
         return ColumnSemantics(ColumnKind.DATE)
     if types.is_time(arrow_type):
-        return ColumnSemantics(ColumnKind.TIME_OF_DAY, unit=arrow_type.unit)
+        return ColumnSemantics(ColumnKind.TIME_OF_DAY, unit=TimeUnit(arrow_type.unit))
     if types.is_duration(arrow_type):
-        return ColumnSemantics(ColumnKind.DURATION, unit=arrow_type.unit)
+        return ColumnSemantics(ColumnKind.DURATION, unit=TimeUnit(arrow_type.unit))
     if types.is_integer(arrow_type):
         return ColumnSemantics(ColumnKind.NUMBER, is_integer=True)
     if types.is_floating(arrow_type) or types.is_decimal(arrow_type):

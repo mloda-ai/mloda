@@ -51,7 +51,7 @@ def column_semantics(df: "pd.DataFrame", column: str) -> ColumnSemantics | None:
     if isinstance(dtype, pd.ArrowDtype):
         return column_semantics_from_arrow(dtype.pyarrow_dtype)
     if isinstance(dtype, pd.DatetimeTZDtype):
-        return ColumnSemantics(ColumnKind.INSTANT, unit=dtype.unit, zone=zone_name_or_none(dtype.tz))
+        return ColumnSemantics(ColumnKind.INSTANT, unit=TimeUnit(dtype.unit), zone=zone_name_or_none(dtype.tz))
     if pd.api.types.is_datetime64_dtype(dtype):
         return ColumnSemantics(ColumnKind.WALL_TIME, unit=TimeUnit(np.datetime_data(dtype)[0]))
     if pd.api.types.is_timedelta64_dtype(dtype):

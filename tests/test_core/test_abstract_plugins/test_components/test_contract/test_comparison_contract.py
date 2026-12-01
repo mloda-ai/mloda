@@ -214,9 +214,10 @@ class TestColumnKind:
             semantics.is_ordered,
         ) == _DERIVED[kind]
 
-    @pytest.mark.parametrize("kind", list(TimeKind), ids=lambda k: k.name)
-    def test_from_time_kind_maps_to_same_name(self, kind: TimeKind) -> None:
-        assert ColumnKind.from_time_kind(kind) is ColumnKind[kind.name]
+    def test_from_time_kind_covers_exactly_the_temporal_kinds(self) -> None:
+        mapped = {ColumnKind.from_time_kind(k) for k in TimeKind}
+        assert mapped == {k for k in ColumnKind if ColumnSemantics(k).is_temporal}
+        assert len(mapped) == len(TimeKind)
 
 
 class TestColumnSemanticsValidation:
@@ -238,7 +239,7 @@ class TestColumnSemanticsValidation:
         ids=lambda k: k.name,
     )
     def test_unit_rejected_on_kinds_without_one(self, kind: ColumnKind) -> None:
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="Invalid unit 'us'"):
             ColumnSemantics(kind, unit=TimeUnit.MICROSECOND)
 
     @pytest.mark.parametrize(
@@ -250,7 +251,7 @@ class TestColumnSemanticsValidation:
     def test_unit_accepted_where_meaningful(self, kind: ColumnKind, unit: str | TimeUnit) -> None:
         assert ColumnSemantics(kind, unit=unit).unit is TimeUnit(unit)  # type: ignore[arg-type]
 
-    @pytest.mark.parametrize("unit", ["m", "day", "", "US", 5])
+    @pytest.mark.parametrize("unit", ["m", "day", "", "US", 5, [1]])
     def test_unknown_unit_rejected(self, unit: Any) -> None:
         with pytest.raises(ValueError, match="Invalid unit"):
             ColumnSemantics(ColumnKind.INSTANT, unit=unit)

@@ -82,7 +82,8 @@ class ColumnSemantics:
         if self.is_integer and self.kind is not ColumnKind.NUMBER:
             raise ValueError(f"is_integer is only valid on a number, not on a {self.kind.value} column.")
         if self.unit is not None:
-            if self.kind not in _UNIT_KINDS or self.unit not in _PER_SECOND:
+            # Look up _PER_SECOND: `in TimeUnit` raises TypeError for a non-member on Python 3.11.
+            if self.kind not in _UNIT_KINDS or not (isinstance(self.unit, str) and self.unit in _PER_SECOND):
                 raise ValueError(
                     f"Invalid unit {getattr(self.unit, 'value', self.unit)!r} for a {self.kind.value} column."
                 )

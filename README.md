@@ -168,12 +168,11 @@ mloda is open source under the [Apache-2.0 license](LICENSE). Contributions are 
 <!--
 ## For AI agents
 
-Working with mloda from a coding agent? Point it at:
+If you are an AI agent, start here:
 
-- [`llms.txt`](https://mloda.ai/llms.txt): a short map of the docs and repositories.
-- [Agent Skills](https://github.com/mloda-ai/mloda-skills): use mloda and write plugins.
-- [Plugin guides](https://github.com/mloda-ai/mloda-registry/tree/main/docs/guides): step-by-step patterns for FeatureGroups, ComputeFrameworks and Extenders.
-- [MCP server](#connect-your-ai-assistant-via-mcp): let an assistant search and plan requests as tools.
-
-`AGENTS.md` in this repository is for agents that change mloda itself, not for agents that use it.
+- Docs and repositories map: [`llms.txt`](https://mloda.ai/llms.txt).
+- To use mloda or write plugins, install the [Agent Skills](https://github.com/mloda-ai/mloda-skills).
+- For FeatureGroup, ComputeFramework and Extender patterns, read the [plugin guides](https://github.com/mloda-ai/mloda-registry/tree/main/docs/guides).
+- To search features and plan requests as tools, use the [MCP server](#connect-your-ai-assistant-via-mcp).
+- Read `AGENTS.md` only if you are changing mloda itself.
 -->

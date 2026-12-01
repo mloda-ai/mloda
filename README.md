@@ -41,16 +41,9 @@ verified once. Every run is traceable and auditable, and everything runs on your
 
 ## Get started
 
-Install with pip:
-
 ```bash
-pip install mloda
-```
-
-Or try the demo with [uv](https://docs.astral.sh/uv/):
-
-```bash
-uvx mloda demo
+pip install mloda   # Install with pip
+uvx mloda demo      # Or try the demo with uv
 ```
 
 Or let your coding agent set it up with this prompt:
@@ -97,11 +90,30 @@ path in the command above.
   <em>mloda sits between your data sources and your agents: they ask for a feature and get the answer with its data trace.</em>
 </p>
 
+### Plugins
+
+Everything in mloda is a plugin, and every plugin is one of three kinds:
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/plugins-kinds-dark.png">
+    <img alt="A plugin is a FeatureGroup (a data source or an operation), a ComputeFramework (an engine to run on) or an Extender (adds behavior around steps, such as logging, audit or access gates)." src="docs/assets/readme/plugins-kinds-light.png" width="760">
+  </picture>
+</p>
+
+📦 **Reuse what exists:** the [built-in FeatureGroups](https://github.com/mloda-ai/mloda/tree/main/mloda_plugins/feature_group)
+and the [community plugins](https://github.com/mloda-ai/mloda-registry#plugins).
+
+🛠️ **Create your own plugin:** start from [mloda-plugin-template](https://github.com/mloda-ai/mloda-plugin-template).
+
 ### Example
 
 <a id="30-second-example"></a>
 
-Ask for a feature by name. Each `__` adds a step, and a FeatureGroup runs each step:
+<details>
+<summary><b>Ask for a feature by name</b></summary>
+
+Each `__` adds a step, and a FeatureGroup runs each step:
 
 ```python
 from mloda.user import PluginLoader, mloda
@@ -127,21 +139,7 @@ AggregatedFeatureGroup ('glucose__ffill_imputed__avg_aggr',)
 `__ffill_imputed` fills the missing reading, `__avg_aggr` averages all four, and `result.plan` shows what ran. Both
 FeatureGroups ship with mloda. If nothing can produce a name, mloda stops and says why instead of guessing.
 
-### Plugins
-
-Everything in mloda is a plugin, and every plugin is one of three kinds:
-
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/plugins-kinds-dark.png">
-    <img alt="A plugin is a FeatureGroup (a data source or an operation), a ComputeFramework (an engine to run on) or an Extender (adds behavior around steps, such as logging, audit or access gates)." src="docs/assets/readme/plugins-kinds-light.png" width="760">
-  </picture>
-</p>
-
-📦 **Reuse what exists:** the [built-in FeatureGroups](https://github.com/mloda-ai/mloda/tree/main/mloda_plugins/feature_group)
-and the [community plugins](https://github.com/mloda-ai/mloda-registry#plugins).
-
-🛠️ **Create your own plugin:** start from [mloda-plugin-template](https://github.com/mloda-ai/mloda-plugin-template).
+</details>
 
 ---
 

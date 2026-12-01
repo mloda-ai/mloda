@@ -69,6 +69,8 @@ def _offset_name(offset: timedelta) -> str | None:
 
 def _text_zone_name(text: str) -> str | None:
     """Canonical name of zone text, None when the text is unknown."""
+    if text == "UTC":
+        return "UTC"
     match = _OFFSET_TEXT.fullmatch(text)
     if match:
         sign, hours, mins = match.groups()

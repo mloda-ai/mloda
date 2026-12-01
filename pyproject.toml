@@ -13,7 +13,7 @@ authors = [
     { name = "Tom Kaltofen", email = "info@mloda.ai" }
 ]
 # Windows has no system time zone database, so zoneinfo needs tzdata for IANA keys there.
-dependencies = ['tzdata; sys_platform == "win32"']
+dependencies = ["tzdata; sys_platform == 'win32'"]
 
 requires-python = ">=3.11,<3.15"
 keywords = ["ai-agents", "data-access", "feature-engineering", "data-pipeline", "mlops", "llmops", "rag", "lineage", "plugin-framework"]

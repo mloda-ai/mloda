@@ -57,9 +57,11 @@ def main(readme: Path, dist: Path) -> int:
         # uv, not `python -m venv`: distro Pythons often lack ensurepip.
         created = _run("uv venv", ["uv", "venv", "--python", sys.executable, str(venv)])
         assert created.returncode == 0, f"{created.stdout}\n{created.stderr}"
+        # Windows needs tzdata from an index, so only offline elsewhere.
+        index_flags = [] if os.name == "nt" else ["--no-index"]
         install = _run(
-            "uv pip install mloda (offline wheel, no extras)",
-            ["uv", "pip", "install", "--python", python, "--no-index", "--no-config", str(wheels[0])],
+            "uv pip install mloda (local wheel, no extras)",
+            ["uv", "pip", "install", "--python", python, *index_flags, "--no-config", str(wheels[0])],
         )
         assert install.returncode == 0, f"{install.stdout}\n{install.stderr}"
         probe = "import importlib.util as u; print([m for m in %r if u.find_spec(m)])" % (_ABSENT_MODULES,)

@@ -214,9 +214,10 @@ def test_format_iso_rejects_utc_overflow() -> None:
         format_iso(datetime(1, 1, 1, 0, 0, tzinfo=timezone(timedelta(hours=1))))
 
 
-def test_format_iso_rejects_non_temporal() -> None:
+@pytest.mark.parametrize("value", ["2025-06-01", time(12, 0)], ids=["str", "time"])
+def test_format_iso_rejects_non_temporal(value: object) -> None:
     with pytest.raises(TimeValueError):
-        format_iso("2025-06-01")
+        format_iso(value)
 
 
 # ---------------------------------------------------------------- time_kind
@@ -234,6 +235,9 @@ _KINDS: list[tuple[str, Callable[[], object], TimeKind | None]] = [
     ("np-datetime64-ns", lambda: _np().datetime64("2025-06-01T09:30:15", "ns"), TimeKind.WALL_TIME),
     ("np-datetime64-D", lambda: _np().datetime64("2025-06-01", "D"), TimeKind.WALL_TIME),
     ("np-timedelta64", lambda: _np().timedelta64(5, "s"), TimeKind.DURATION),
+    ("np-datetime64-nat", lambda: _np().datetime64("NaT"), None),
+    ("np-timedelta64-nat", lambda: _np().timedelta64("NaT"), None),
+    ("pd-nat", lambda: _pd().NaT, None),
     ("str", lambda: "2025-06-01", None),
     ("int", lambda: 5, None),
     ("float", lambda: 1.5, None),
@@ -309,6 +313,7 @@ _NORMALIZE_REJECTS: list[tuple[str, Callable[[], object], str]] = [
     ("np-above-9999", lambda: _np().datetime64("10000-01-01", "D"), "outside the supported datetime range"),
     ("np-below-1", lambda: _np().datetime64("0000-12-31", "D"), "outside the supported datetime range"),
     ("np-far-future", lambda: _np().datetime64("300000-01-01", "D"), "outside the supported datetime range"),
+    ("np-timedelta-out-of-range", lambda: _np().timedelta64(10**15, "D"), "outside the supported"),
     ("np-datetime-nat", lambda: _np().datetime64("NaT"), ""),
     ("np-timedelta-nat", lambda: _np().timedelta64("NaT"), ""),
     ("pd-nat", lambda: _pd().NaT, ""),
@@ -326,8 +331,14 @@ _NORMALIZE_REJECTS: list[tuple[str, Callable[[], object], str]] = [
     ("make", "message"), [(m, s) for _, m, s in _NORMALIZE_REJECTS], ids=[i for i, _, _ in _NORMALIZE_REJECTS]
 )
 def test_normalize_time_value_rejects(make: Callable[[], object], message: str) -> None:
-    with pytest.raises(TimeValueError, match=re.escape(message)):
+    with pytest.raises(TimeValueError, match=re.escape(message) if message else None):
         normalize_time_value(make())
+
+
+def test_normalize_generic_unit_timedelta_message_does_not_claim_nat() -> None:
+    with pytest.raises(TimeValueError) as error:
+        normalize_time_value(_np().timedelta64(5))
+    assert "NaT" not in str(error.value)
 
 
 @pytest.mark.parametrize(
@@ -421,16 +432,18 @@ def test_duration_micros_round_trips() -> None:
     "call",
     [
         lambda: instant_micros(datetime(2025, 6, 1)),
-        lambda: instant_micros(date(2025, 6, 1)),
+        lambda: instant_micros(date(2025, 6, 1)),  # type: ignore[arg-type]
         lambda: instant_micros("2025-06-01"),  # type: ignore[arg-type]
         lambda: wall_micros(datetime(2025, 6, 1, tzinfo=UTC)),
-        lambda: wall_micros(date(2025, 6, 1)),
+        lambda: wall_micros(date(2025, 6, 1)),  # type: ignore[arg-type]
         lambda: wall_micros(5),  # type: ignore[arg-type]
         lambda: epoch_days(datetime(2025, 6, 1)),
         lambda: epoch_days("2025-06-01"),  # type: ignore[arg-type]
         lambda: epoch_days(5),  # type: ignore[arg-type]
         lambda: duration_micros(5),  # type: ignore[arg-type]
         lambda: duration_micros(datetime(2025, 6, 1)),  # type: ignore[arg-type]
+        lambda: instant_micros(_pd().Timestamp("2025-01-01 00:00:00.000000001", tz="UTC")),
+        lambda: wall_micros(_pd().Timestamp("2025-01-01 00:00:00.000000001")),
     ],
     ids=[
         "instant-naive",
@@ -444,11 +457,24 @@ def test_duration_micros_round_trips() -> None:
         "days-int",
         "duration-int",
         "duration-datetime",
+        "instant-pd-nanoseconds",
+        "wall-pd-nanoseconds",
     ],
 )
 def test_coordinates_reject_the_wrong_kind(call: Callable[[], object]) -> None:
     with pytest.raises(TimeValueError):
         call()
+
+
+@pytest.mark.parametrize(
+    "call",
+    [instant_from_micros, wall_from_micros, date_from_epoch_days, duration_from_micros],
+    ids=["instant", "wall", "date", "duration"],
+)
+@pytest.mark.parametrize("value", [10**20, -(10**20)], ids=["high", "low"])
+def test_inverses_reject_out_of_range_input(call: Callable[[int], object], value: int) -> None:
+    with pytest.raises(TimeValueError):
+        call(value)
 
 
 # ----------------------------------------------------------------- zone_info

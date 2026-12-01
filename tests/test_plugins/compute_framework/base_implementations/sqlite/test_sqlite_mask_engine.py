@@ -143,6 +143,17 @@ class TestSqliteTemporalMasks:
             getattr(SqliteMaskEngine, op)(rel, "t", [bound] if op == "is_in" else bound)
         assert "'t'" in str(error.value)
 
+    @pytest.mark.parametrize("op", ["greater_equal", "is_in"])
+    @pytest.mark.parametrize("kind", [_BERLIN, _DATES], ids=["berlin", "date"])
+    def test_numpy_nat_bound_raises_naming_column(
+        self, connection: sqlite3.Connection, op: str, kind: tuple[pa.DataType, list[Any]]
+    ) -> None:
+        bound: Any = pytest.importorskip("numpy").datetime64("NaT")
+        rel = _temporal(connection, kind)
+        with pytest.raises(TimeValueError) as error:
+            getattr(SqliteMaskEngine, op)(rel, "t", [bound] if op == "is_in" else bound)
+        assert "'t'" in str(error.value)
+
     def test_rebuild_with_active_cursor_does_not_reregister(self, connection: sqlite3.Connection) -> None:
         rel = _temporal(connection, _BERLIN)
         SqliteMaskEngine.equal(rel, "t", _utc(6, 1, 9))

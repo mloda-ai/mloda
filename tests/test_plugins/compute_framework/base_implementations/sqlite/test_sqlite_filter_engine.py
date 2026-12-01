@@ -6,6 +6,7 @@ from typing import Any
 import numpy as np
 import pyarrow as pa
 import pytest
+from zoneinfo import ZoneInfo
 
 from mloda._testing.compute_framework.filter_suite import FilterEngineSuite
 from mloda._testing.framework_adapter import SqliteAdapter
@@ -248,6 +249,17 @@ class TestSqliteTemporalFilters:
         )
         f = SingleFilter(Feature("t"), FilterType.MIN, {"value": _utc(6, 1, 9)})
         assert SqliteFilterEngine.do_min_filter(plus2, f).to_arrow_table().to_pylist() == []
+
+    def test_min_filter_aware_bound_on_second_offset_zone_column_filters_by_instant(
+        self, connection: sqlite3.Connection
+    ) -> None:
+        monrovia = ZoneInfo("Africa/Monrovia")
+        stamps = [datetime.datetime(1959, 6, 1, tzinfo=monrovia), datetime.datetime(1961, 6, 1, tzinfo=monrovia)]
+        rel = SqliteRelation.from_arrow(
+            connection, pa.table({"id": [1, 2], "t": pa.array(stamps, pa.timestamp("us", tz="Africa/Monrovia"))})
+        )
+        bound = datetime.datetime(1960, 1, 1, tzinfo=monrovia)
+        assert _ids(_apply(rel, SingleFilter(Feature("t"), FilterType.MIN, {"value": bound}))) == [2]
 
     @pytest.mark.parametrize(
         ("filter_type", "parameter", "expected"),

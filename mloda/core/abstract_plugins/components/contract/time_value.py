@@ -83,6 +83,8 @@ def _is_foreign(value: object, module: str, *names: str) -> bool:
 
 
 def _is_nat(value: object) -> bool:
+    if _is_foreign(value, "numpy", "datetime64", "timedelta64"):
+        return int(value.astype("int64")) == _NAT_COUNT  # type: ignore[attr-defined]
     return _is_foreign(value, "pandas", "NaTType")
 
 
@@ -120,6 +122,10 @@ _ATTOS = {
 }
 _NUMPY_UNIT = re.compile(r"[a-z0-9]+\[([0-9]*)([A-Za-z]+)\]")
 _NAT_COUNT = -(2**63)
+_MIN_EPOCH_DAYS = (date.min - EPOCH_DATE).days
+_MAX_EPOCH_DAYS = (date.max - EPOCH_DATE).days
+_MIN_DURATION_MICROS = timedelta.min // _MICRO
+_MAX_DURATION_MICROS = timedelta.max // _MICRO
 
 
 def _subject(where: str) -> str:
@@ -142,6 +148,8 @@ def _numpy_count(value: Any, where: str) -> tuple[int, str]:
     """The raw integer count and unit of a numpy datetime64 or timedelta64; NaT raises."""
     match = _NUMPY_UNIT.fullmatch(str(value.dtype))
     count = int(value.astype("int64"))
+    if match is None and count != _NAT_COUNT:
+        raise TimeValueError(f"{_subject(where)} {value!r} has no unit; give it one such as 's' or 'us'.")
     if match is None or count == _NAT_COUNT:
         raise TimeValueError(f"{_subject(where)} {value!r} is NaT, not a time value.")
     return count * int(match.group(1) or 1), match.group(2)
@@ -216,17 +224,24 @@ def _wrong_kind(value: object, expected: str) -> TimeValueError:
     return TimeValueError(f"Expected {expected}, got {value!r}.")
 
 
-def instant_micros(value: date) -> int:
+def _reject_nanoseconds(value: datetime) -> None:
+    if _is_foreign(value, "pandas", "Timestamp") and bool(getattr(value, "nanosecond", 0)):
+        raise _sub_microsecond(value, "")
+
+
+def instant_micros(value: datetime) -> int:
     """Microseconds since the UTC epoch of an aware datetime."""
     if not isinstance(value, datetime) or (offset := value.utcoffset()) is None:
         raise _wrong_kind(value, "an aware datetime")
+    _reject_nanoseconds(value)
     return (value.replace(tzinfo=None) - EPOCH_WALL - offset) // _MICRO
 
 
-def wall_micros(value: date) -> int:
+def wall_micros(value: datetime) -> int:
     """Microseconds since the wall-clock epoch of a naive datetime."""
     if not isinstance(value, datetime) or value.utcoffset() is not None:
         raise _wrong_kind(value, "a naive datetime")
+    _reject_nanoseconds(value)
     return (value - EPOCH_WALL) // _MICRO
 
 
@@ -246,21 +261,29 @@ def duration_micros(value: timedelta) -> int:
 
 def instant_from_micros(micros: int) -> datetime:
     """The UTC datetime at micros since the epoch."""
+    if not _MIN_WALL_MICROS <= micros <= _MAX_WALL_MICROS:
+        raise _out_of_range(micros, "")
     return EPOCH_UTC + timedelta(microseconds=micros)
 
 
 def wall_from_micros(micros: int) -> datetime:
     """The naive datetime at micros since the wall-clock epoch."""
+    if not _MIN_WALL_MICROS <= micros <= _MAX_WALL_MICROS:
+        raise _out_of_range(micros, "")
     return EPOCH_WALL + timedelta(microseconds=micros)
 
 
 def date_from_epoch_days(days: int) -> date:
     """The date days after 1970-01-01."""
+    if not _MIN_EPOCH_DAYS <= days <= _MAX_EPOCH_DAYS:
+        raise _out_of_range(days, "")
     return EPOCH_DATE + timedelta(days=days)
 
 
 def duration_from_micros(micros: int) -> timedelta:
     """The timedelta of micros microseconds."""
+    if not _MIN_DURATION_MICROS <= micros <= _MAX_DURATION_MICROS:
+        raise TimeValueError(f"The value {micros!r} is outside the supported timedelta range.")
     return timedelta(microseconds=micros)
 
 
@@ -269,6 +292,7 @@ _ISO_BODY = (
     r"(?:[T ]([0-9]{2}):([0-9]{2})(?::([0-9]{2})(?:\.([0-9]{1,9}))?)?(Z|[+-][0-9]{2}:[0-9]{2})?)?"
 )
 ISO_TIME_PATTERN = f"^{_ISO_BODY}$"
+_ISO_RE = re.compile(_ISO_BODY, re.ASCII)
 
 
 def _iso_error(text: object, reason: str) -> TimeValueError:
@@ -280,7 +304,7 @@ def _iso_error(text: object, reason: str) -> TimeValueError:
 def _read_iso(text: object) -> datetime | date | TimeValueError:
     if not isinstance(text, str):
         return _iso_error(text, "not text")
-    match = re.fullmatch(_ISO_BODY, text, re.ASCII)
+    match = _ISO_RE.fullmatch(text)
     if match is None:
         return _iso_error(text, "unsupported shape")
     year, month, day = int(match[1]), int(match[2]), int(match[3])
@@ -323,8 +347,8 @@ def parse_iso_or_none(text: str) -> datetime | date | None:
 def format_iso(value: object) -> str:
     """ISO text of the normal form of a temporal scalar."""
     normal = normalize_time_value(value)
-    if isinstance(normal, timedelta):
-        raise TimeValueError(f"A duration {value!r} has no ISO time text.")
+    if isinstance(normal, timedelta | time):
+        raise TimeValueError(f"A duration or time of day {value!r} has no ISO time text.")
     return normal.isoformat()
 
 

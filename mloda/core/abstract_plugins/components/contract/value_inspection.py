@@ -17,7 +17,8 @@ from mloda.core.abstract_plugins.components.contract.time_value import parse_iso
 def is_iso8601_string(value: Any) -> bool:
     """True iff ``value`` is a str parseable as an ISO-8601 date/datetime via ``parse_iso_or_none``.
 
-    Uses the strict ISO profile of ``time_value`` (extended form only), so a single non-str or non-ISO probe value can fast-reject a column.
+    Uses the strict ISO profile of ``time_value`` (extended form only), so a single non-str or non-ISO
+    probe value can fast-reject a column.
     """
     return isinstance(value, str) and parse_iso_or_none(value) is not None
 

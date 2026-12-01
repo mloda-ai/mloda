@@ -133,7 +133,7 @@ plugin does not re-implement parsing, epoch math or zone lookup.
 | `normalize_time_value(value, where)` | The plain normal form: UTC `datetime`, naive `datetime`, `date`, `time` or `timedelta`; raises on sub-microsecond digits, NaT or out-of-range values |
 | `instant_micros`, `wall_micros`, `epoch_days`, `duration_micros` | Exact integer coordinates since the epoch; the `*_from_*` functions invert them |
 | `parse_iso`, `parse_iso_or_none`, `format_iso` | Read and write the strict ISO profile below |
-| `ISO_TIME_PATTERN` | The same profile as an anchored regular expression for engine dialects |
+| `ISO_TIME_PATTERN` | The shape of the profile as an anchored regular expression for engine dialects, meant for a full match; field ranges and digits 7 to 9 are checked by `parse_iso` |
 | `zone_name`, `zone_info` | A zone to its canonical name (`UTC`, `+HH:MM` or an IANA key) and back |
 | `localize(wall, zone, rule)` | A wall time in a zone to an instant under the gap and repeated knobs |
 | `elapsed(later, earlier)` | The true elapsed time, correct across a repeated hour |

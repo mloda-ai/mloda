@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import re
 import sqlite3
-from datetime import UTC, date, datetime, time
+from datetime import UTC, date, datetime, time, timedelta, timezone
+from functools import cache
 from typing import Any
 
 from mloda.core.abstract_plugins.components.contract.comparison_contract import TimeValueError
@@ -26,9 +28,31 @@ INSTANT_FN = "_mloda_instant_us"
 IN_ZONE_FN = "_mloda_in_zone"
 
 
+_SECOND_OFFSET = re.compile(r"([+-])([0-9]{2}):([0-9]{2}):([0-9]{2})(?:\.([0-9]{1,6}))?", re.ASCII)
+_zone = cache(zone_info)
+
+
+def _read_stored_text(text: str) -> datetime | date:
+    """Parse text SQLite stored from isoformat(), including an offset with seconds."""
+    match = re.search(r"[+-][0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,6})?$", text, re.ASCII)
+    if match is None:
+        return parse_iso(text)
+    naive = parse_iso(text[: match.start()])
+    offset = _SECOND_OFFSET.fullmatch(match.group())
+    if not isinstance(naive, datetime) or naive.tzinfo is not None or offset is None:
+        return parse_iso(text)
+    delta = timedelta(
+        hours=int(offset[2]),
+        minutes=int(offset[3]),
+        seconds=int(offset[4]),
+        microseconds=int((offset[5] or "").ljust(6, "0")),
+    )
+    return naive.replace(tzinfo=timezone(-delta if offset[1] == "-" else delta))
+
+
 def _read_instant(value: str) -> datetime:
     """The datetime of ISO text; a date is its midnight and a naive datetime is read as UTC."""
-    parsed = parse_iso(value)
+    parsed = _read_stored_text(value)
     if not isinstance(parsed, datetime):
         parsed = datetime.combine(parsed, time())
     return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
@@ -45,7 +69,7 @@ def _in_zone(value: str | None, zone: str) -> str | None:
     """ISO text of the instant in ``zone``, as ``from_arrow`` writes it (naive read as UTC)."""
     if value is None:
         return None
-    return _read_instant(value).astimezone(zone_info(zone)).isoformat()
+    return _read_instant(value).astimezone(_zone(zone)).isoformat()
 
 
 def is_function_registered(conn: sqlite3.Connection, name: str) -> bool:
@@ -66,6 +90,10 @@ def register_instant_function(conn: sqlite3.Connection) -> None:
     conn.create_function(IN_ZONE_FN, 2, _in_zone, deterministic=True)
 
 
+def _is_numpy_nat(value: Any) -> bool:
+    return is_gap(value) and type(value).__module__.split(".")[0] == "numpy"
+
+
 def is_date_or_timestamp(data: Any, column: str) -> bool:
     arrow_type = data.types[data.columns.index(column)]
     return bool(pa.types.is_date(arrow_type) or pa.types.is_timestamp(arrow_type))
@@ -77,7 +105,7 @@ def require_instant_bounds(column: str, bounds: tuple[Any, ...], inline: bool = 
     ``inline`` bounds are written into the SQL text, so only date and datetime objects qualify.
     """
     for bound in bounds:
-        if is_gap(bound):
+        if is_gap(bound) and not (inline and _is_numpy_nat(bound)):
             continue
         kind = time_kind(bound)
         if kind in (TimeKind.INSTANT, TimeKind.WALL_TIME, TimeKind.DATE) and (not inline or isinstance(bound, date)):

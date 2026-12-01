@@ -24,6 +24,7 @@ from mloda_plugins.compute_framework.base_implementations.sql.sql_window import 
 from mloda_plugins.compute_framework.base_implementations.sqlite.sqlite_affinity import sqlite_affinity_class
 from mloda_plugins.compute_framework.base_implementations.sqlite.sqlite_instant import (
     INSTANT_FN,
+    _read_stored_text,
     register_instant_function,
 )
 
@@ -235,7 +236,7 @@ def _raw_sql_projection_starts_with_star(projection: str) -> bool:
 
 
 def _text_as_datetime(text: str) -> datetime.datetime:
-    parsed = parse_iso(text)
+    parsed = _read_stored_text(text)
     if isinstance(parsed, datetime.datetime):
         return parsed
     return datetime.datetime.combine(parsed, datetime.time())

@@ -1,0 +1,638 @@
+"""Core time-value primitives: kinds, normal forms, coordinates, the strict ISO profile, zones, localize, elapsed."""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Callable
+from datetime import UTC, date, datetime, time, timedelta, timezone
+from typing import Any
+from zoneinfo import ZoneInfo
+
+import pytest
+
+from mloda.core.abstract_plugins.components.contract.time_rule import TimeRule
+from mloda.core.abstract_plugins.components.contract.time_value import (
+    EPOCH_DATE,
+    EPOCH_UTC,
+    EPOCH_WALL,
+    ISO_TIME_PATTERN,
+    MICROS_PER_SECOND,
+    TimeKind,
+    TimeUnit,
+    TimeValueError,
+    date_from_epoch_days,
+    duration_from_micros,
+    duration_micros,
+    elapsed,
+    epoch_days,
+    format_iso,
+    instant_from_micros,
+    instant_micros,
+    localize,
+    normalize_time_value,
+    parse_iso,
+    parse_iso_or_none,
+    time_kind,
+    wall_from_micros,
+    wall_micros,
+    zone_info,
+    zone_name,
+)
+from tests.test_core.test_optional_pyarrow._pyarrow_blocker import run_blocked
+
+BERLIN = ZoneInfo("Europe/Berlin")
+PLUS2 = timezone(timedelta(hours=2))
+
+
+def _np() -> Any:
+    return pytest.importorskip("numpy")
+
+
+def _pd() -> Any:
+    return pytest.importorskip("pandas")
+
+
+# ---------------------------------------------------------------- parse_iso
+
+_ACCEPTS: list[tuple[str, date | datetime]] = [
+    ("2025-06-01", date(2025, 6, 1)),
+    ("2025-06-01T09:30", datetime(2025, 6, 1, 9, 30)),
+    ("2025-06-01T09:30:15", datetime(2025, 6, 1, 9, 30, 15)),
+    ("2025-06-01 09:30:15", datetime(2025, 6, 1, 9, 30, 15)),
+    ("2025-06-01 09:30", datetime(2025, 6, 1, 9, 30)),
+    ("2025-06-01T09:30:15.5", datetime(2025, 6, 1, 9, 30, 15, 500000)),
+    ("2025-06-01T09:30:15.12", datetime(2025, 6, 1, 9, 30, 15, 120000)),
+    ("2025-06-01T09:30:15.123", datetime(2025, 6, 1, 9, 30, 15, 123000)),
+    ("2025-06-01T09:30:15.1234", datetime(2025, 6, 1, 9, 30, 15, 123400)),
+    ("2025-06-01T09:30:15.12345", datetime(2025, 6, 1, 9, 30, 15, 123450)),
+    ("2025-06-01T09:30:15.123456", datetime(2025, 6, 1, 9, 30, 15, 123456)),
+    ("2025-06-01T09:30:15.1234560", datetime(2025, 6, 1, 9, 30, 15, 123456)),
+    ("2025-06-01T09:30:15.12345600", datetime(2025, 6, 1, 9, 30, 15, 123456)),
+    ("2025-06-01T09:30:15.123456000", datetime(2025, 6, 1, 9, 30, 15, 123456)),
+    ("2025-06-01T09:30:15Z", datetime(2025, 6, 1, 9, 30, 15, tzinfo=UTC)),
+    ("2025-06-01T09:30Z", datetime(2025, 6, 1, 9, 30, tzinfo=UTC)),
+    ("2025-06-01T09:30:15+00:00", datetime(2025, 6, 1, 9, 30, 15, tzinfo=UTC)),
+    ("2025-06-01T09:30:15+02:00", datetime(2025, 6, 1, 9, 30, 15, tzinfo=PLUS2)),
+    ("2025-06-01 09:30:15.25+02:00", datetime(2025, 6, 1, 9, 30, 15, 250000, tzinfo=PLUS2)),
+    ("2025-06-01T09:30-05:30", datetime(2025, 6, 1, 9, 30, tzinfo=timezone(-timedelta(hours=5, minutes=30)))),
+    ("0001-01-01", date(1, 1, 1)),
+    ("9999-12-31T23:59:59.999999", datetime(9999, 12, 31, 23, 59, 59, 999999)),
+    ("2024-02-29", date(2024, 2, 29)),
+]
+
+_SHAPE_REJECTS: list[object] = [
+    "",
+    "20250601",
+    "20250601T090000+0000",
+    "2025-W23-1",
+    "2025-152",
+    "2025-06",
+    "2025-6-1",
+    "2025-06-01T9:30",
+    "2025-06-01_09:30",
+    "2025-06-01t09:30",
+    "2025-06-01T09:30z",
+    "2025-06-01T09:30:15,5",
+    "2025-06-01T09:30:15.",
+    "2025-06-01T09:30:15.1234567890",
+    "2024-01-01T08",
+    "2025-06-01T0930",
+    "2025-06-01T09:30+0200",
+    "2025-06-01T09:30+02",
+    "2025-06-01T09:30+02:00:00",
+    "2025-06-01T09:30 +02:00",
+    " 2025-06-01",
+    "2025-06-01 ",
+    "2025-06-01T",
+    "2025-06-01T09:30:15+",
+    "２０２５-06-01",
+    "2025-06-01T٠٩:30",
+]
+
+_RANGE_REJECTS: list[object] = [
+    "0000-01-01",
+    "2025-00-10",
+    "2025-13-01",
+    "2025-06-00",
+    "2025-06-31",
+    "2025-02-29",
+    "2025-02-30",
+    "2025-06-01T24:00",
+    "2025-06-01T25:00",
+    "2025-06-01T09:60",
+    "2025-06-01T23:59:60",
+    "2025-06-01T09:30+24:00",
+    "2025-06-01T09:30+02:60",
+    "2025-06-01T09:30:15.1234567",
+    "2025-06-01T09:30:15.000000001",
+    "2025-06-01T09:30:15.123456789",
+]
+
+_NON_STR_REJECTS: list[object] = [20250601, 1.5, None, b"2025-06-01", date(2025, 6, 1), datetime(2025, 6, 1)]
+
+_REJECTS: list[object] = [*_SHAPE_REJECTS, *_RANGE_REJECTS, *_NON_STR_REJECTS]
+
+
+@pytest.mark.parametrize(("text", "expected"), _ACCEPTS)
+def test_parse_iso_accepts(text: str, expected: date | datetime) -> None:
+    result = parse_iso(text)
+
+    assert type(result) is type(expected)
+    assert result == expected
+    if isinstance(expected, datetime) and isinstance(result, datetime):
+        assert result.utcoffset() == expected.utcoffset()
+        assert (result.tzinfo is None) == (expected.tzinfo is None)
+
+
+def test_parse_iso_z_and_zero_offset_are_utc() -> None:
+    assert parse_iso("2025-06-01T09:30:15Z") == datetime(2025, 6, 1, 9, 30, 15, tzinfo=UTC)
+    assert parse_iso("2025-06-01T09:30:15Z").tzinfo == UTC  # type: ignore[attr-defined]
+    assert parse_iso("2025-06-01T09:30:15+00:00").tzinfo == UTC  # type: ignore[attr-defined]
+
+
+@pytest.mark.parametrize("text", _REJECTS, ids=repr)
+def test_parse_iso_rejects(text: object) -> None:
+    with pytest.raises(TimeValueError):
+        parse_iso(text)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("text", _REJECTS, ids=repr)
+def test_parse_iso_or_none_returns_none_for_rejects(text: object) -> None:
+    assert parse_iso_or_none(text) is None  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(("text", "expected"), _ACCEPTS)
+def test_parse_iso_or_none_matches_parse_iso(text: str, expected: date | datetime) -> None:
+    assert parse_iso_or_none(text) == parse_iso(text) == expected
+
+
+@pytest.mark.parametrize(("text", "expected"), _ACCEPTS)
+def test_iso_time_pattern_accepts(text: str, expected: date | datetime) -> None:
+    assert re.search(ISO_TIME_PATTERN, text) is not None
+
+
+@pytest.mark.parametrize("text", _SHAPE_REJECTS, ids=repr)
+def test_iso_time_pattern_rejects_shapes(text: str) -> None:
+    assert re.search(ISO_TIME_PATTERN, text) is None
+
+
+def test_iso_time_pattern_is_ascii_portable() -> None:
+    assert "\\d" not in ISO_TIME_PATTERN
+
+
+# ---------------------------------------------------------------- format_iso
+
+_FORMATS: list[tuple[object, str]] = [
+    (datetime(2025, 6, 1, 9, 30, 15, tzinfo=PLUS2), "2025-06-01T07:30:15+00:00"),
+    (datetime(2025, 6, 1, 9, 30, 15, 123456, tzinfo=UTC), "2025-06-01T09:30:15.123456+00:00"),
+    (datetime(2025, 6, 1, 9, 30, 15), "2025-06-01T09:30:15"),
+    (datetime(2025, 6, 1, 9, 30, 15, 500000), "2025-06-01T09:30:15.500000"),
+    (date(2025, 6, 1), "2025-06-01"),
+]
+
+
+@pytest.mark.parametrize(("value", "text"), _FORMATS, ids=lambda v: repr(v))
+def test_format_iso_writes_normal_form(value: object, text: str) -> None:
+    assert format_iso(value) == text
+
+
+@pytest.mark.parametrize(("value", "text"), _FORMATS, ids=lambda v: repr(v))
+def test_format_iso_round_trips(value: object, text: str) -> None:
+    assert parse_iso(format_iso(value)) == normalize_time_value(value)
+
+
+def test_format_iso_pandas_timestamp_round_trips() -> None:
+    pd = _pd()
+    stamp = pd.Timestamp("2025-06-01 09:30:15.123456", tz="Europe/Berlin")
+
+    assert format_iso(stamp) == "2025-06-01T07:30:15.123456+00:00"
+    assert parse_iso(format_iso(stamp)) == datetime(2025, 6, 1, 7, 30, 15, 123456, tzinfo=UTC)
+
+
+def test_format_iso_rejects_utc_overflow() -> None:
+    with pytest.raises(TimeValueError):
+        format_iso(datetime(1, 1, 1, 0, 0, tzinfo=timezone(timedelta(hours=1))))
+
+
+@pytest.mark.parametrize("value", ["2025-06-01", time(12, 0)], ids=["str", "time"])
+def test_format_iso_rejects_non_temporal(value: object) -> None:
+    with pytest.raises(TimeValueError):
+        format_iso(value)
+
+
+# ---------------------------------------------------------------- time_kind
+
+_KINDS: list[tuple[str, Callable[[], object], TimeKind | None]] = [
+    ("aware-datetime", lambda: datetime(2025, 6, 1, tzinfo=PLUS2), TimeKind.INSTANT),
+    ("utc-datetime", lambda: datetime(2025, 6, 1, tzinfo=UTC), TimeKind.INSTANT),
+    ("naive-datetime", lambda: datetime(2025, 6, 1), TimeKind.WALL_TIME),
+    ("date", lambda: date(2025, 6, 1), TimeKind.DATE),
+    ("naive-time", lambda: time(9, 30), TimeKind.TIME_OF_DAY),
+    ("timedelta", lambda: timedelta(hours=1), TimeKind.DURATION),
+    ("pd-aware", lambda: _pd().Timestamp("2025-06-01", tz="UTC"), TimeKind.INSTANT),
+    ("pd-naive", lambda: _pd().Timestamp("2025-06-01"), TimeKind.WALL_TIME),
+    ("pd-timedelta", lambda: _pd().Timedelta(hours=1), TimeKind.DURATION),
+    ("np-datetime64-ns", lambda: _np().datetime64("2025-06-01T09:30:15", "ns"), TimeKind.WALL_TIME),
+    ("np-datetime64-D", lambda: _np().datetime64("2025-06-01", "D"), TimeKind.WALL_TIME),
+    ("np-timedelta64", lambda: _np().timedelta64(5, "s"), TimeKind.DURATION),
+    ("np-datetime64-nat", lambda: _np().datetime64("NaT"), None),
+    ("np-timedelta64-nat", lambda: _np().timedelta64("NaT"), None),
+    ("pd-nat", lambda: _pd().NaT, None),
+    ("str", lambda: "2025-06-01", None),
+    ("int", lambda: 5, None),
+    ("float", lambda: 1.5, None),
+    ("bool", lambda: True, None),
+    ("none", lambda: None, None),
+]
+
+
+@pytest.mark.parametrize(("make", "expected"), [(m, e) for _, m, e in _KINDS], ids=[i for i, _, _ in _KINDS])
+def test_time_kind(make: Callable[[], object], expected: TimeKind | None) -> None:
+    assert time_kind(make()) is expected
+
+
+def test_time_unit_members() -> None:
+    assert {u.name: (u.value, u.per_second) for u in TimeUnit} == {
+        "SECOND": ("s", 1),
+        "MILLISECOND": ("ms", 1_000),
+        "MICROSECOND": ("us", 1_000_000),
+        "NANOSECOND": ("ns", 1_000_000_000),
+    }
+    assert TimeUnit.NANOSECOND == "ns"  # type: ignore[comparison-overlap]
+    assert MICROS_PER_SECOND == 1_000_000
+
+
+# ------------------------------------------------------ normalize_time_value
+
+_NORMAL_FORMS: list[tuple[str, Callable[[], object], object]] = [
+    ("aware-to-utc", lambda: datetime(2025, 6, 1, 9, 30, tzinfo=PLUS2), datetime(2025, 6, 1, 7, 30, tzinfo=UTC)),
+    ("utc", lambda: datetime(2025, 6, 1, 9, 30, tzinfo=UTC), datetime(2025, 6, 1, 9, 30, tzinfo=UTC)),
+    ("zoneinfo", lambda: datetime(2025, 6, 1, 9, 30, tzinfo=BERLIN), datetime(2025, 6, 1, 7, 30, tzinfo=UTC)),
+    ("naive", lambda: datetime(2025, 6, 1, 9, 30), datetime(2025, 6, 1, 9, 30)),
+    ("date", lambda: date(2025, 6, 1), date(2025, 6, 1)),
+    ("time", lambda: time(9, 30, 15, 5), time(9, 30, 15, 5)),
+    ("timedelta", lambda: timedelta(hours=1), timedelta(hours=1)),
+    (
+        "pd-aware",
+        lambda: _pd().Timestamp("2025-06-01 09:30:15.123456", tz="Europe/Berlin"),
+        datetime(2025, 6, 1, 7, 30, 15, 123456, tzinfo=UTC),
+    ),
+    ("pd-naive", lambda: _pd().Timestamp("2025-06-01 09:30"), datetime(2025, 6, 1, 9, 30)),
+    ("pd-timedelta", lambda: _pd().Timedelta(minutes=90), timedelta(minutes=90)),
+    ("np-ns", lambda: _np().datetime64("2025-06-01T09:30:15.123456000", "ns"), datetime(2025, 6, 1, 9, 30, 15, 123456)),
+    ("np-us", lambda: _np().datetime64("2025-06-01T09:30:15.123456", "us"), datetime(2025, 6, 1, 9, 30, 15, 123456)),
+    ("np-s", lambda: _np().datetime64("2025-06-01T09:30:15", "s"), datetime(2025, 6, 1, 9, 30, 15)),
+    ("np-D", lambda: _np().datetime64("2025-06-01", "D"), datetime(2025, 6, 1)),
+    ("np-M", lambda: _np().datetime64("2025-06", "M"), datetime(2025, 6, 1)),
+    ("np-before-1970", lambda: _np().datetime64("1969-12-31T23:59:59", "s"), datetime(1969, 12, 31, 23, 59, 59)),
+    ("np-timedelta", lambda: _np().timedelta64(90, "m"), timedelta(minutes=90)),
+]
+
+
+@pytest.mark.parametrize(
+    ("make", "expected"), [(m, e) for _, m, e in _NORMAL_FORMS], ids=[i for i, _, _ in _NORMAL_FORMS]
+)
+def test_normalize_time_value_normal_forms(make: Callable[[], object], expected: object) -> None:
+    result = normalize_time_value(make())
+
+    assert type(result) is type(expected)
+    assert result == expected
+    if isinstance(result, datetime) and isinstance(expected, datetime):
+        assert (result.tzinfo is None) == (expected.tzinfo is None)
+        assert result.utcoffset() == expected.utcoffset()
+        if expected.tzinfo is not None:
+            assert result.tzinfo == UTC
+
+
+_NORMALIZE_REJECTS: list[tuple[str, Callable[[], object], str]] = [
+    ("pd-timestamp-ns", lambda: _pd().Timestamp("2025-01-01 00:00:00.000000001"), "sub-microsecond"),
+    ("pd-aware-timestamp-ns", lambda: _pd().Timestamp("2025-01-01 00:00:00.000000001", tz="UTC"), "sub-microsecond"),
+    ("np-datetime64-ns", lambda: _np().datetime64("2025-01-01T00:00:00.000000001", "ns"), "sub-microsecond"),
+    ("pd-timedelta-ns", lambda: _pd().Timedelta(1, "ns"), "sub-microsecond"),
+    ("np-timedelta64-ns", lambda: _np().timedelta64(1, "ns"), "sub-microsecond"),
+    ("np-above-9999", lambda: _np().datetime64("10000-01-01", "D"), "outside the supported datetime range"),
+    ("np-below-1", lambda: _np().datetime64("0000-12-31", "D"), "outside the supported datetime range"),
+    ("np-far-future", lambda: _np().datetime64("300000-01-01", "D"), "outside the supported datetime range"),
+    ("np-timedelta-out-of-range", lambda: _np().timedelta64(10**15, "D"), "outside the supported"),
+    ("np-datetime-nat", lambda: _np().datetime64("NaT"), ""),
+    ("np-timedelta-nat", lambda: _np().timedelta64("NaT"), ""),
+    ("pd-nat", lambda: _pd().NaT, ""),
+    ("aware-time", lambda: time(9, 30, tzinfo=UTC), ""),
+    ("utc-overflow-low", lambda: datetime(1, 1, 1, 0, 0, tzinfo=timezone(timedelta(hours=1))), ""),
+    ("utc-overflow-high", lambda: datetime(9999, 12, 31, 23, 59, tzinfo=timezone(-timedelta(hours=1))), ""),
+    ("str", lambda: "2025-06-01", ""),
+    ("int", lambda: 5, ""),
+    ("bool", lambda: True, ""),
+    ("none", lambda: None, ""),
+]
+
+
+@pytest.mark.parametrize(
+    ("make", "message"), [(m, s) for _, m, s in _NORMALIZE_REJECTS], ids=[i for i, _, _ in _NORMALIZE_REJECTS]
+)
+def test_normalize_time_value_rejects(make: Callable[[], object], message: str) -> None:
+    with pytest.raises(TimeValueError, match=re.escape(message) if message else None):
+        normalize_time_value(make())
+
+
+def test_normalize_generic_unit_timedelta_message_does_not_claim_nat() -> None:
+    with pytest.raises(TimeValueError) as error:
+        normalize_time_value(_np().timedelta64(5))
+    assert "NaT" not in str(error.value)
+
+
+@pytest.mark.parametrize(
+    "make",
+    [
+        lambda: _np().datetime64("2025-01-01T00:00:00.000000001", "ns"),
+        lambda: _np().datetime64("10000-01-01", "D"),
+        lambda: _pd().Timedelta(1, "ns"),
+        lambda: "not temporal",
+        lambda: time(9, 30, tzinfo=UTC),
+    ],
+    ids=["sub-microsecond", "out-of-range", "timedelta", "non-temporal", "aware-time"],
+)
+def test_normalize_time_value_message_names_where(make: Callable[[], object]) -> None:
+    with pytest.raises(TimeValueError, match=re.escape("column 'ts'")):
+        normalize_time_value(make(), "column 'ts'")
+
+
+def test_time_value_error_is_value_error() -> None:
+    assert issubclass(TimeValueError, ValueError)
+
+
+# ----------------------------------------------------- coordinates / inverses
+
+_INSTANTS: list[datetime] = [
+    datetime(2025, 6, 1, 9, 30, 15, 123456, tzinfo=UTC),
+    datetime(1969, 12, 31, 23, 59, 59, 999999, tzinfo=UTC),
+    datetime(1900, 1, 1, tzinfo=UTC),
+    datetime(1, 1, 1, tzinfo=UTC),
+    datetime(9999, 12, 31, 23, 59, 59, 999999, tzinfo=UTC),
+]
+
+
+def test_epochs_have_coordinate_zero() -> None:
+    assert instant_micros(EPOCH_UTC) == 0
+    assert wall_micros(EPOCH_WALL) == 0
+    assert epoch_days(EPOCH_DATE) == 0
+    assert EPOCH_UTC == datetime(1970, 1, 1, tzinfo=UTC)
+    assert EPOCH_WALL == datetime(1970, 1, 1)
+    assert EPOCH_WALL.tzinfo is None
+    assert EPOCH_DATE == date(1970, 1, 1)
+
+
+@pytest.mark.parametrize("value", _INSTANTS, ids=repr)
+def test_instant_micros_round_trips(value: datetime) -> None:
+    result = instant_from_micros(instant_micros(value))
+
+    assert result == value
+    assert result.tzinfo == UTC
+
+
+@pytest.mark.parametrize("value", _INSTANTS, ids=repr)
+def test_wall_micros_round_trips(value: datetime) -> None:
+    naive = value.replace(tzinfo=None)
+    result = wall_from_micros(wall_micros(naive))
+
+    assert result == naive
+    assert result.tzinfo is None
+
+
+def test_instant_micros_exact_values() -> None:
+    assert instant_micros(datetime(1970, 1, 1, 0, 0, 1, tzinfo=UTC)) == MICROS_PER_SECOND
+    assert instant_micros(datetime(1969, 12, 31, 23, 59, 59, 999999, tzinfo=UTC)) == -1
+    assert instant_micros(datetime(1970, 1, 1, 2, 0, tzinfo=PLUS2)) == 0
+    assert instant_micros(datetime(2025, 6, 1, 9, 30, tzinfo=BERLIN)) == instant_micros(
+        datetime(2025, 6, 1, 7, 30, tzinfo=UTC)
+    )
+    assert wall_micros(datetime(1969, 12, 31, 23, 59, 59, 999999)) == -1
+    assert wall_micros(datetime(1970, 1, 1, 0, 0, 0, 7)) == 7
+
+
+def test_epoch_days_round_trips() -> None:
+    assert epoch_days(date(1970, 1, 2)) == 1
+    assert epoch_days(date(1969, 12, 31)) == -1
+    for value in (date(2025, 6, 1), date(1, 1, 1), date(9999, 12, 31), date(1969, 12, 31)):
+        assert date_from_epoch_days(epoch_days(value)) == value
+    assert type(date_from_epoch_days(0)) is date
+    assert date_from_epoch_days(-1) == date(1969, 12, 31)
+
+
+def test_duration_micros_round_trips() -> None:
+    assert duration_micros(timedelta(0)) == 0
+    assert duration_micros(timedelta(seconds=1, microseconds=5)) == MICROS_PER_SECOND + 5
+    assert duration_micros(timedelta(microseconds=-1)) == -1
+    for value in (timedelta(days=-3, microseconds=7), timedelta.max, timedelta.min, timedelta(0)):
+        assert duration_from_micros(duration_micros(value)) == value
+    assert duration_from_micros(-1) == timedelta(microseconds=-1)
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda: instant_micros(datetime(2025, 6, 1)),
+        lambda: instant_micros(date(2025, 6, 1)),  # type: ignore[arg-type]
+        lambda: instant_micros("2025-06-01"),  # type: ignore[arg-type]
+        lambda: wall_micros(datetime(2025, 6, 1, tzinfo=UTC)),
+        lambda: wall_micros(date(2025, 6, 1)),  # type: ignore[arg-type]
+        lambda: wall_micros(5),  # type: ignore[arg-type]
+        lambda: epoch_days(datetime(2025, 6, 1)),
+        lambda: epoch_days("2025-06-01"),  # type: ignore[arg-type]
+        lambda: epoch_days(5),  # type: ignore[arg-type]
+        lambda: duration_micros(5),  # type: ignore[arg-type]
+        lambda: duration_micros(datetime(2025, 6, 1)),  # type: ignore[arg-type]
+        lambda: instant_micros(_pd().Timestamp("2025-01-01 00:00:00.000000001", tz="UTC")),
+        lambda: wall_micros(_pd().Timestamp("2025-01-01 00:00:00.000000001")),
+    ],
+    ids=[
+        "instant-naive",
+        "instant-date",
+        "instant-str",
+        "wall-aware",
+        "wall-date",
+        "wall-int",
+        "days-datetime",
+        "days-str",
+        "days-int",
+        "duration-int",
+        "duration-datetime",
+        "instant-pd-nanoseconds",
+        "wall-pd-nanoseconds",
+    ],
+)
+def test_coordinates_reject_the_wrong_kind(call: Callable[[], object]) -> None:
+    with pytest.raises(TimeValueError):
+        call()
+
+
+@pytest.mark.parametrize(
+    "call",
+    [instant_from_micros, wall_from_micros, date_from_epoch_days, duration_from_micros],
+    ids=["instant", "wall", "date", "duration"],
+)
+@pytest.mark.parametrize("value", [10**20, -(10**20)], ids=["high", "low"])
+def test_inverses_reject_out_of_range_input(call: Callable[[int], object], value: int) -> None:
+    with pytest.raises(TimeValueError):
+        call(value)
+
+
+# ----------------------------------------------------------------- zone_info
+
+
+@pytest.mark.parametrize("name", ["UTC", "+02:00", "-05:30", "+00:00", "Europe/Berlin", "America/New_York"])
+def test_zone_info_inverts_zone_name(name: str) -> None:
+    expected = "UTC" if name == "+00:00" else name
+
+    assert zone_name(zone_info(name)) == expected
+
+
+def test_zone_info_values() -> None:
+    assert zone_info("UTC") == UTC
+    assert zone_info("+00:00") == UTC
+    assert zone_info("+02:00") == timezone(timedelta(hours=2))
+    assert zone_info("-05:30") == timezone(-timedelta(hours=5, minutes=30))
+    berlin = zone_info("Europe/Berlin")
+    assert isinstance(berlin, ZoneInfo)
+    assert datetime(2025, 7, 1, 12, tzinfo=berlin).utcoffset() == timedelta(hours=2)
+    assert datetime(2025, 1, 1, 12, tzinfo=berlin).utcoffset() == timedelta(hours=1)
+
+
+@pytest.mark.parametrize("name", ["Mars/Base", "", "+24:00", "+02:60", "+0200", "utc", "Europe/Berlin "])
+def test_zone_info_rejects_unknown_names(name: str) -> None:
+    with pytest.raises(TimeValueError):
+        zone_info(name)
+
+
+# ------------------------------------------------------------------ localize
+
+_RULE = TimeRule()
+_GAP_WALL = datetime(2025, 3, 30, 2, 30)
+_REPEATED_WALL = datetime(2025, 10, 26, 2, 30)
+_CET = timedelta(hours=1)
+_CEST = timedelta(hours=2)
+
+
+def test_localize_plain_wall_time() -> None:
+    result = localize(datetime(2025, 6, 1, 12), BERLIN, _RULE)
+
+    assert result.utcoffset() == _CEST
+    assert result.replace(tzinfo=None) == datetime(2025, 6, 1, 12)
+
+
+def test_localize_gap_forward() -> None:
+    result = localize(_GAP_WALL, BERLIN, TimeRule(gap="forward"))
+
+    assert result.replace(tzinfo=None) == datetime(2025, 3, 30, 3, 30)
+    assert result.utcoffset() == _CEST
+
+
+def test_localize_gap_raise() -> None:
+    with pytest.raises(TimeValueError, match="does not exist"):
+        localize(_GAP_WALL, BERLIN, TimeRule(gap="raise"))
+
+
+@pytest.mark.parametrize(("repeated", "offset"), [("earlier", _CEST), ("later", _CET)])
+def test_localize_repeated_earlier_later(repeated: str, offset: timedelta) -> None:
+    result = localize(_REPEATED_WALL, BERLIN, TimeRule(repeated=repeated))
+
+    assert result.replace(tzinfo=None) == _REPEATED_WALL
+    assert result.utcoffset() == offset
+
+
+def test_localize_repeated_raise() -> None:
+    with pytest.raises(TimeValueError, match="occurs twice"):
+        localize(_REPEATED_WALL, BERLIN, TimeRule(repeated="raise"))
+
+
+@pytest.mark.parametrize("source", [_CEST, _CET])
+def test_localize_repeated_source_follows_source_offset(source: timedelta) -> None:
+    result = localize(_REPEATED_WALL, BERLIN, TimeRule(repeated="source"), source_offset=source)
+
+    assert result.utcoffset() == source
+
+
+def test_localize_zone_as_name() -> None:
+    by_name = localize(_REPEATED_WALL, "Europe/Berlin", TimeRule(repeated="later"))
+
+    assert by_name == localize(_REPEATED_WALL, BERLIN, TimeRule(repeated="later"))
+    assert by_name.utcoffset() == _CET
+    assert localize(datetime(2025, 6, 1, 12), "+02:00", _RULE).utcoffset() == _CEST
+
+
+def test_localize_rejects_aware_wall() -> None:
+    with pytest.raises(ValueError):
+        localize(datetime(2025, 6, 1, 12, tzinfo=UTC), BERLIN, _RULE)
+
+
+# ------------------------------------------------------------------- elapsed
+
+
+def test_elapsed_across_dst_fall_back() -> None:
+    first = datetime(2025, 10, 26, 2, 30, tzinfo=BERLIN, fold=0)
+    second = datetime(2025, 10, 26, 2, 30, tzinfo=BERLIN, fold=1)
+    after = datetime(2025, 10, 26, 3, 30, tzinfo=BERLIN)
+
+    assert elapsed(second, first) == timedelta(hours=1)
+    assert elapsed(after, first) == timedelta(hours=2)
+    assert elapsed(first, second) == timedelta(hours=-1)
+
+
+def test_elapsed_aware_across_zones_and_microseconds() -> None:
+    later = datetime(2025, 6, 1, 12, 0, 0, 5, tzinfo=PLUS2)
+    earlier = datetime(2025, 6, 1, 9, 0, tzinfo=UTC)
+
+    assert elapsed(later, earlier) == timedelta(hours=1, microseconds=5)
+
+
+def test_elapsed_naive_pair_is_wall_difference() -> None:
+    assert elapsed(datetime(2025, 3, 31, 12), datetime(2025, 3, 30, 0, 0, 0, 1)) == timedelta(
+        days=1, hours=12, microseconds=-1
+    )
+
+
+@pytest.mark.parametrize(
+    ("later", "earlier"),
+    [
+        (datetime(2025, 6, 1), datetime(2025, 6, 1, tzinfo=UTC)),
+        (datetime(2025, 6, 1, tzinfo=UTC), datetime(2025, 6, 1)),
+        (date(2025, 6, 2), date(2025, 6, 1)),
+        (date(2025, 6, 2), datetime(2025, 6, 1)),
+        (timedelta(1), timedelta(0)),
+        ("2025-06-02", "2025-06-01"),
+        (5, 3),
+    ],
+    ids=["naive-aware", "aware-naive", "dates", "date-datetime", "timedeltas", "strs", "ints"],
+)
+def test_elapsed_rejects_mixed_and_non_datetimes(later: object, earlier: object) -> None:
+    with pytest.raises(TimeValueError):
+        elapsed(later, earlier)  # type: ignore[arg-type]
+
+
+# --------------------------------------------------- stdlib only (no numpy)
+
+_BLOCKED_BODY: str = """
+from datetime import UTC, date, datetime, timedelta
+
+from mloda.core.abstract_plugins.components.contract.time_value import (
+    elapsed, format_iso, instant_micros, normalize_time_value, parse_iso, time_kind, zone_info,
+)
+
+assert time_kind(datetime(2025, 6, 1)).name == "WALL_TIME"
+assert time_kind(date(2025, 6, 1)).name == "DATE"
+assert normalize_time_value(timedelta(hours=1)) == timedelta(hours=1)
+assert format_iso(parse_iso("2025-06-01T09:30:15+02:00")) == "2025-06-01T07:30:15+00:00"
+assert instant_micros(datetime(1970, 1, 1, tzinfo=UTC)) == 0
+assert elapsed(datetime(2025, 1, 2, tzinfo=UTC), datetime(2025, 1, 1, tzinfo=UTC)) == timedelta(days=1)
+assert zone_info("Europe/Berlin").key == "Europe/Berlin"
+print("OK")
+"""
+
+
+@pytest.mark.timeout(30)
+@pytest.mark.parametrize("blocked", ["numpy", "pandas"])
+def test_module_works_with_numpy_or_pandas_blocked(blocked: str) -> None:
+    result = run_blocked(_BLOCKED_BODY, module=blocked)
+
+    assert result.returncode == 0, f"stdout: {result.stdout}\nstderr:\n{result.stderr}"
+    assert "OK" in result.stdout

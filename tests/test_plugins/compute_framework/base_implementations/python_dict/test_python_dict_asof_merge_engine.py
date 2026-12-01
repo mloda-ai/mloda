@@ -179,8 +179,41 @@ class TestPythonDictAsofMergeEngine(AsofMergeEngineSuite):
             direction="backward",
             coerce_time_columns=True,
         )
-        with pytest.raises(ValueError, match="Invalid isoformat"):
+        with pytest.raises(TimeValueError, match="2025-06-03Z"):
             engine.merge(left, right, make_merge_link(JoinType.ASOF, Index(("k",)), Index(("k",)), cfg))
+
+    def test_coerce_basic_form_value_raises(self) -> None:
+        """A basic-form ISO value is outside the strict profile and must raise TimeValueError."""
+        left = {"k": ["a"], "t": ["20250603T000000+0000"], "lv": [1]}
+        right = {"k": ["a"], "t": ["2025-06-01T00:00:00+00:00"], "rv": [1.0]}
+
+        cfg = AsOfJoinConfig(
+            left_time_column="t",
+            right_time_column="t",
+            direction="backward",
+            coerce_time_columns=True,
+        )
+        with pytest.raises(TimeValueError, match="20250603T000000"):
+            PythonDictMergeEngine().merge(
+                left, right, make_merge_link(JoinType.ASOF, Index(("k",)), Index(("k",)), cfg)
+            )
+
+    def test_coerce_date_only_values_join_as_midnight(self) -> None:
+        """Date-only text coerces to midnight wall time and still joins."""
+        left = {"k": ["a"], "t": ["2025-06-03"], "lv": [1]}
+        right = {"k": ["a", "a"], "t": ["2025-06-01", "2025-06-04"], "rv": [1.0, 2.0]}
+
+        cfg = AsOfJoinConfig(
+            left_time_column="t",
+            right_time_column="t",
+            direction="backward",
+            coerce_time_columns=True,
+        )
+        result = PythonDictMergeEngine().merge(
+            left, right, make_merge_link(JoinType.ASOF, Index(("k",)), Index(("k",)), cfg)
+        )
+
+        assert result["rv"] == [1.0]
 
     def test_coerce_mixed_tz_naive_and_aware_raises(self) -> None:
         """Coercion of a column mixing tz-aware and tz-naive ISO strings must raise ValueError:

@@ -21,7 +21,7 @@ class SqliteMaskEngine(SqlBaseMaskEngine):
     @classmethod
     def _comparison_sql(cls, data: Any, column: str, *bounds: Any) -> tuple[str, str]:
         if data is not None and is_date_or_timestamp(data, column):
-            require_instant_bounds(column, bounds)
+            require_instant_bounds(column, bounds, inline=True)
             register_instant_function(data.connection)
             return f"{INSTANT_FN}({quote_ident(column)})", f"{INSTANT_FN}({{}})"
         return super()._comparison_sql(data, column, *bounds)

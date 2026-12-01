@@ -1,6 +1,6 @@
 from contextvars import ContextVar
 from copy import copy, deepcopy
-from datetime import UTC, datetime
+from datetime import datetime
 from itertools import chain
 from typing import Any
 from uuid import UUID
@@ -13,6 +13,7 @@ from mloda.core.abstract_plugins.components.property_spec import is_no_default
 from mloda.core.abstract_plugins.components.utils import as_str, contained_raise_reason, is_nominal_subclass, safe_field
 from mloda.core.abstract_plugins.components.feature_name import FeatureName
 from mloda.core.abstract_plugins.components.options import Options, _isolate_forwarded_value, reject_reserved_reader_key
+from mloda.core.abstract_plugins.components.contract.time_value import TimeKind, normalize_time_value, time_kind
 from mloda.core.abstract_plugins.components.credential_scrub import redact_option_value
 from mloda.core.abstract_plugins.components.data_access_collection import DataAccessCollection
 from mloda.core.abstract_plugins.components.feature import Feature
@@ -722,7 +723,9 @@ class GlobalFilter:
     @staticmethod
     def _normalize_to_utc(time_with_tz: datetime) -> datetime:
         """Validate tz-aware datetime and normalize to UTC for filtering."""
-        if time_with_tz.tzinfo is None:
+        if time_kind(time_with_tz) is not TimeKind.INSTANT:
             raise ValueError(f"Timezone information is missing in {time_with_tz}")
 
-        return time_with_tz.astimezone(UTC)
+        normalized = normalize_time_value(time_with_tz)
+        assert isinstance(normalized, datetime)
+        return normalized

@@ -2,6 +2,7 @@ import datetime
 import sqlite3
 import warnings
 from collections.abc import Callable
+from zoneinfo import ZoneInfo
 from typing import Any
 
 import numpy as np
@@ -424,6 +425,37 @@ class TestSqliteRelation(SqlRelationWindowSuite):
         connection.execute(f"INSERT INTO {quote_ident(rel.table_name)} VALUES ('not a date')")  # nosec
         with pytest.raises(ValueError, match="when_ts"):
             rel.to_arrow_table()
+
+    @pytest.mark.parametrize(
+        ("zone", "stamp"),
+        [
+            ("Europe/Berlin", datetime.datetime(1890, 1, 1, tzinfo=ZoneInfo("Europe/Berlin"))),
+            ("Africa/Monrovia", datetime.datetime(1960, 1, 1, tzinfo=ZoneInfo("Africa/Monrovia"))),
+        ],
+    )
+    def test_stored_offset_with_seconds_round_trips_the_same_instant(
+        self, connection: sqlite3.Connection, zone: str, stamp: datetime.datetime
+    ) -> None:
+        arrow = pa.table({"when_ts": pa.array([stamp], pa.timestamp("us", tz=zone))})
+        back = SqliteRelation.from_arrow(connection, arrow).to_arrow_table().column("when_ts").to_pylist()
+        assert back == [stamp]
+
+    def test_date_only_text_in_timestamp_column_reads_as_midnight(self, connection: sqlite3.Connection) -> None:
+        rel = SqliteRelation.from_arrow(connection, pa.table({"when_ts": pa.array([], pa.timestamp("us"))}))
+        connection.execute(f"INSERT INTO {quote_ident(rel.table_name)} VALUES ('2025-06-01')")  # nosec
+        assert rel.to_arrow_table().column("when_ts").to_pylist() == [datetime.datetime(2025, 6, 1)]
+
+    def test_datetime_text_in_date_column_raises_naming_the_column(self, connection: sqlite3.Connection) -> None:
+        rel = SqliteRelation.from_arrow(connection, pa.table({"day_col": pa.array([], pa.date32())}))
+        connection.execute(f"INSERT INTO {quote_ident(rel.table_name)} VALUES ('2025-06-01T08:00:00')")  # nosec
+        with pytest.raises(ValueError, match="day_col"):
+            rel.to_arrow_table()
+
+    def test_filter_aware_datetime_param_keeps_its_offset_text(self, connection: sqlite3.Connection) -> None:
+        texts = pa.array(["2025-06-01T09:00:00+02:00", "2025-06-01T07:00:00+00:00"], pa.string())
+        rel = SqliteRelation.from_arrow(connection, pa.table({"id": [1, 2], "s": texts}))
+        param = datetime.datetime(2025, 6, 1, 9, tzinfo=datetime.timezone(datetime.timedelta(hours=2)))
+        assert rel.filter('"s" = ?', (param,)).to_arrow_table().column("id").to_pylist() == [1]
 
     def test_order_by_invalid_timestamp_text_raises_operational_error(self, connection: sqlite3.Connection) -> None:
         rel = SqliteRelation.from_arrow(connection, pa.table({"when_ts": pa.array([], pa.timestamp("us"))}))

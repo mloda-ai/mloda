@@ -1,11 +1,11 @@
 from abc import ABC
-from datetime import datetime
 from typing import Any
 
 from mloda.core.abstract_plugins.components.contract.comparison_contract import (
     ColumnSemantics,
     ComparisonContract,
 )
+from mloda.core.abstract_plugins.components.contract.time_value import TimeKind, time_kind
 from mloda.core.filter.single_filter import SingleFilter
 
 TEMPORAL_GUARD_FILTER_TYPES = frozenset({"range", "min", "max", "equal", "categorical_inclusion"})
@@ -165,8 +165,8 @@ class BaseFilterEngine(ABC):
         The guard is opt-in (Option B, epic #518): it is skipped entirely unless the
         engine sets ``provides_column_semantics = True``, so a time-agnostic filter engine
         author is never forced to implement ``_column_semantics``. When opted in, it only
-        reads column semantics when a bound is actually a ``datetime`` (pandas
-        ``Timestamp`` is a ``datetime`` subclass, so it is included). Numeric/string
+        reads column semantics when a bound is an instant or wall-time scalar (datetime,
+        pandas ``Timestamp``, numpy ``datetime64``). Numeric/string
         filters never touch ``_column_semantics``. ``require_compatible`` no-ops unless
         both the column and the bound are temporal, so non-temporal columns are not
         falsely flagged.
@@ -176,8 +176,8 @@ class BaseFilterEngine(ABC):
 
         param = filter_feature.parameter
         candidates = [param.value, param.min_value, param.max_value, *(param.values or [])]
-        # pd.NaT is a datetime that never equals itself; skip it.
-        datetime_bounds = [b for b in candidates if isinstance(b, datetime) and b == b]
+        # NaT never equals itself; skip it.
+        datetime_bounds = [b for b in candidates if time_kind(b) in (TimeKind.INSTANT, TimeKind.WALL_TIME) and b == b]
         if not datetime_bounds:
             return
 
@@ -188,7 +188,7 @@ class BaseFilterEngine(ABC):
             bound_sem = ColumnSemantics(
                 is_ordered=True,
                 is_temporal=True,
-                is_tz_aware=bound.tzinfo is not None,
+                is_tz_aware=time_kind(bound) is TimeKind.INSTANT,
             )
             contract.require_compatible(col_sem, bound_sem, column, "filter bound")
 

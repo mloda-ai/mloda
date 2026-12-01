@@ -75,19 +75,19 @@ class PandasMergeEngine(BaseMergeEngine):
             right_by=by_right,
             **kwargs,
         )
+        lt_out = f"{lt}_x" if lt != rt and lt in right_data.columns else lt
+        rt_out = f"{rt}_y" if lt != rt and rt in left_data.columns else rt
         if left_is_date:
-            result[lt] = pd.Series(left_dates.array, index=result.index)
+            result[lt_out] = pd.Series(left_dates.array, index=result.index)
         if right_is_date and lt != rt:
-            result[rt] = self._datetime_to_dates(result[rt], right_dtype)
+            result[rt_out] = self._datetime_to_dates(result[rt_out], right_dtype)
         return result
 
     @staticmethod
     def _dates_to_datetime(series: Any) -> Any:
         """Convert a date column to datetime64[s], which cannot overflow for date(9999, 12, 31)."""
-        import numpy as np
-
-        values = np.where(series.isna().to_numpy(dtype=bool), None, series.astype(object).to_numpy())
-        return pd.Series(np.array(list(values), dtype="datetime64[D]").astype("datetime64[s]"), index=series.index)
+        values = series.to_numpy(dtype=object, na_value=None).astype("datetime64[D]").astype("datetime64[s]")
+        return pd.Series(values, index=series.index)
 
     @staticmethod
     def _datetime_to_dates(series: Any, dtype: Any) -> Any:

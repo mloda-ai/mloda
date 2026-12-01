@@ -77,6 +77,37 @@ class TestPandasAsofMergeEngine(AsofMergeEngineSuite):
         if not arrow_backed:
             assert unmatched is None
 
+    @pytest.mark.parametrize(
+        ("side", "extra", "suffixed", "expected"),
+        [
+            ("left", "rt", "rt_y", [date(2021, 1, 9), date(2021, 1, 4)]),
+            ("right", "t", "t_x", [date(2021, 1, 10), date(2021, 1, 5)]),
+        ],
+        ids=["left_extra_named_like_right_time", "right_extra_named_like_left_time"],
+    )
+    def test_date_join_suffixes_colliding_non_time_column_like_timestamps(
+        self, side: str, extra: str, suffixed: str, expected: list[date]
+    ) -> None:
+        """A non-time column named like the other side's time column is suffixed, dates land in the suffixed column."""
+
+        def build(as_timestamps: bool) -> Any:
+            left = pd.DataFrame({"k": [1, 1], "t": [date(2021, 1, 10), date(2021, 1, 5)], "lv": [1, 2]})
+            right = pd.DataFrame({"k": [1, 1], "rt": [date(2021, 1, 4), date(2021, 1, 9)], "rv": [10, 20]})
+            (left if side == "left" else right)[extra] = [100, 200]
+            if as_timestamps:
+                left["t"], right["rt"] = pd.to_datetime(left["t"]), pd.to_datetime(right["rt"])
+            cfg = AsOfJoinConfig(left_time_column="t", right_time_column="rt", direction="backward")
+            return PandasMergeEngine().merge(
+                left, right, make_merge_link(JoinType.ASOF, Index(("k",)), Index(("k",)), cfg)
+            )
+
+        result, reference = build(False), build(True)
+
+        assert list(result.columns) == list(reference.columns)
+        by_lv = result.sort_values("lv")
+        assert by_lv[suffixed].tolist() == expected
+        assert by_lv[suffixed].dtype == object
+
     def test_boolean_time_column_raises_value_error(self) -> None:
         """A boolean time column is not orderable for an as-of join. pandas would otherwise pass
         it via is_numeric_dtype; the guard must reject it consistently with the other engines and

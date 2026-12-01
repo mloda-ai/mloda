@@ -26,8 +26,9 @@ def column_semantics(df: "pd.DataFrame", column: str) -> ColumnSemantics:
     if pd.api.types.is_object_dtype(dtype):
         from datetime import datetime
 
-        values = df[column].dropna()
-        if pd.api.types.infer_dtype(values, skipna=True) == "date" and not any(isinstance(v, datetime) for v in values):
+        if pd.api.types.infer_dtype(df[column], skipna=True) == "date" and not any(
+            isinstance(v, datetime) for v in df[column].dropna()
+        ):
             return ColumnSemantics(is_ordered=True, is_temporal=True, kind="date")
 
     is_bool = pd.api.types.is_bool_dtype(dtype)

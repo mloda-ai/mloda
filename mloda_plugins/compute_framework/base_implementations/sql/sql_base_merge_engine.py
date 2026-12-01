@@ -36,22 +36,28 @@ class SqlBaseMergeEngine(BaseMergeEngine):
     def _join_relation(self, left: Any, right: Any, condition: str, how: str) -> Any:
         raise NotImplementedError
 
-    def merge_inner(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
+    def _schema_maybe_temporal(self, data: Any, column: str) -> bool:
+        """A key missing from the data is left to the join's own error."""
+        if not hasattr(data, "columns"):
+            return True
+        return column in data.columns
+
+    def _merge_inner(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
         return self.join_logic(JoinType.INNER, left_data, right_data, left_index, right_index)
 
-    def merge_left(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
+    def _merge_left(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
         return self.join_logic(JoinType.LEFT, left_data, right_data, left_index, right_index)
 
-    def merge_right(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
+    def _merge_right(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
         return self.join_logic(JoinType.RIGHT, left_data, right_data, left_index, right_index)
 
-    def merge_full_outer(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
+    def _merge_full_outer(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
         return self.join_logic(JoinType.OUTER, left_data, right_data, left_index, right_index)
 
-    def merge_union(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
+    def _merge_union(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
         return self._merge_relations(left_data, right_data, union_all=False)
 
-    def merge_append(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
+    def _merge_append(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
         return self._merge_relations(left_data, right_data, union_all=True)
 
     def _union_projections(

@@ -37,23 +37,23 @@ class SparkMergeEngine(BaseMergeEngine):
         if DataFrame is None:
             raise ImportError("PySpark is not installed. To be able to use this framework, please install pyspark.")
 
-    def merge_inner(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
+    def _merge_inner(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
         return self._join_logic("inner", left_data, right_data, left_index, right_index)
 
-    def merge_left(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
+    def _merge_left(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
         return self._join_logic("left", left_data, right_data, left_index, right_index)
 
-    def merge_right(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
+    def _merge_right(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
         return self._join_logic("right", left_data, right_data, left_index, right_index)
 
-    def merge_full_outer(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
+    def _merge_full_outer(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
         return self._join_logic("outer", left_data, right_data, left_index, right_index)
 
-    def merge_append(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
+    def _merge_append(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
         """Append (union all) two DataFrames, aligning columns by name."""
         return left_data.unionByName(right_data, allowMissingColumns=True)
 
-    def merge_union(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
+    def _merge_union(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
         """Union two DataFrames (removes duplicates), aligning columns by name."""
         return left_data.unionByName(right_data, allowMissingColumns=True).distinct()
 

@@ -1,4 +1,4 @@
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Any
 import pytest
 
@@ -170,17 +170,6 @@ class TestPythonDictEquiJoinTimezoneGuard:
     _column_semantics to it, so an INNER equi-join whose key is tz-aware on one side and tz-naive
     on the other must raise a ValueError naming the timezone mismatch.
     """
-
-    def test_inner_equi_join_tz_aware_vs_naive_raises(self) -> None:
-        """NEGATIVE: tz-aware datetime key on the left, tz-naive on the right must be rejected."""
-        engine = PythonDictMergeEngine()
-        idx = Index(("t",))
-        left_data = {"t": [datetime(2021, 1, 1, 12, 0, tzinfo=UTC)], "lv": ["a"]}
-        right_data = {"t": [datetime(2021, 1, 1, 12, 0)], "rv": ["x"]}
-        link = make_merge_link(JoinType.INNER, idx, idx)
-
-        with pytest.raises(ValueError, match=r"(?i)time[ -]?zone"):
-            engine.merge(left_data, right_data, link)
 
     def test_inner_equi_join_both_naive_succeeds(self) -> None:
         """POSITIVE: both-naive datetime keys are legal and join normally."""

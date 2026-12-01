@@ -166,6 +166,12 @@ SCENARIOS: dict[str, MergeScenario] = {
 }
 
 JOIN_TYPE_NAMES: tuple[str, ...] = ("INNER", "LEFT", "RIGHT", "OUTER")
+_PUBLIC_METHODS = {
+    "INNER": "merge_inner",
+    "LEFT": "merge_left",
+    "RIGHT": "merge_right",
+    "OUTER": "merge_full_outer",
+}
 
 MERGE_CONFORMANCE_SCENARIOS: dict[str, MergeConformanceScenario] = {
     "same_key": {
@@ -608,12 +614,44 @@ class MergeEngineSuite(ComputeFrameworkSuite, suite_base=True):
 
         self._run_merge_test(adapter, merge_engine, "union_with_duplicates", "merge_union", checks)
 
-    def test_mismatched_index_lengths_raises(self, adapter: FrameworkAdapter, merge_engine: Any) -> None:
+    @pytest.mark.parametrize("entry", ["merge", "direct"])
+    @pytest.mark.parametrize("join_name", JOIN_TYPE_NAMES)
+    def test_mismatched_index_lengths_raises(
+        self, adapter: FrameworkAdapter, merge_engine: Any, join_name: str, entry: str
+    ) -> None:
         left = self.frame(adapter, "mismatch_left", TypedTestData({"a": (_I, [1]), "b": (_I, [2]), "val": (_I, [10])}))
         right = self.frame(adapter, "mismatch_right", TypedTestData({"x": (_I, [1]), "val": (_I, [20])}))
+        left_index, right_index = Index(("a", "b")), Index(("x",))
 
-        with pytest.raises(ValueError):
-            merge_engine.merge(left, right, make_merge_link(JoinType.INNER, Index(("a", "b")), Index(("x",))))
+        with pytest.raises(ValueError, match="Left and right index lengths must match for join"):
+            if entry == "merge":
+                merge_engine.merge(left, right, make_merge_link(JoinType[join_name], left_index, right_index))
+            else:
+                getattr(merge_engine, _PUBLIC_METHODS[join_name])(left, right, left_index, right_index)
+
+    @pytest.mark.parametrize("entry", ["merge", "direct"])
+    @pytest.mark.parametrize("join_name", JOIN_TYPE_NAMES)
+    def test_equi_join_timezone_mismatch_raises(
+        self, adapter: FrameworkAdapter, merge_engine: Any, join_name: str, entry: str
+    ) -> None:
+        if not merge_engine.provides_column_semantics:
+            pytest.skip("the equi-join timezone guard is opt-in via provides_column_semantics")
+        moment = datetime(2024, 1, 1, 12, 0, 0, tzinfo=UTC)
+        left = self.frame(
+            adapter, "tz_aware_left", TypedTestData({"ts": (DataType.TIMESTAMP_MICROS_TZ, [moment]), "lv": (_I, [1])})
+        )
+        right = self.frame(
+            adapter,
+            "tz_naive_right",
+            TypedTestData({"ts": (DataType.TIMESTAMP_MICROS, [moment.replace(tzinfo=None)]), "rv": (_I, [2])}),
+        )
+        index = Index(("ts",))
+
+        with pytest.raises(TimeValueError, match=r"(?i)time[ -]?zone"):
+            if entry == "merge":
+                merge_engine.merge(left, right, make_merge_link(JoinType[join_name], index, index))
+            else:
+                getattr(merge_engine, _PUBLIC_METHODS[join_name])(left, right, index, index)
 
     @pytest.mark.parametrize("scenario_key", list(MERGE_CONFORMANCE_SCENARIOS))
     @pytest.mark.parametrize("join_name", JOIN_TYPE_NAMES)

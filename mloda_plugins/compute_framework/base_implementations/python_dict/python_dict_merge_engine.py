@@ -52,25 +52,25 @@ class PythonDictMergeEngine(BaseMergeEngine):
             groups.setdefault(tuple(row.get(col) for col in cols), []).append(row)
         return groups
 
-    def merge_inner(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
+    def _merge_inner(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
         return self.join_logic("inner", left_data, right_data, left_index, right_index, JoinType.INNER)
 
-    def merge_left(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
+    def _merge_left(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
         return self.join_logic("left", left_data, right_data, left_index, right_index, JoinType.LEFT)
 
-    def merge_right(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
+    def _merge_right(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
         return self.join_logic("right", left_data, right_data, left_index, right_index, JoinType.RIGHT)
 
-    def merge_full_outer(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
+    def _merge_full_outer(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
         return self.join_logic("outer", left_data, right_data, left_index, right_index, JoinType.OUTER)
 
-    def merge_append(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
+    def _merge_append(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
         columns = self._ordered_columns(left_data.keys(), right_data.keys())
         left_rows = self._to_rows(left_data)
         right_rows = self._to_rows(right_data)
         return self._to_columnar(left_rows + right_rows, columns)
 
-    def merge_union(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
+    def _merge_union(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
         return self.join_logic("union", left_data, right_data, left_index, right_index, JoinType.UNION)
 
     def _merge_asof(

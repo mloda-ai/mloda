@@ -299,6 +299,8 @@ class SqliteMergeEngine(SqlBaseMergeEngine):
 
     def _schema_maybe_temporal(self, data: Any, column: str) -> bool:
         # Temporal only if a real temporal arrow type or a string (sqlite stores datetimes as TEXT).
+        if not super()._schema_maybe_temporal(data, column):
+            return False
         arrow_type = data.types[data.columns.index(column)]
         return bool(pa.types.is_temporal(arrow_type)) or sql_type_semantics.is_string_like_arrow_type(arrow_type)
 

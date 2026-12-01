@@ -378,29 +378,31 @@ class PandasDataFrame(ComputeFramework):
 
 The merge can implement:
 
--   **merge_inner**
--   **merge_left**
--   **merge_right**
--   **merge_full_outer**
--   **merge_append**
--   **merge_union**
+-   **_merge_inner**
+-   **_merge_left**
+-   **_merge_right**
+-   **_merge_full_outer**
+-   **_merge_append**
+-   **_merge_union**
 -   **_merge_asof**
 
-`BaseMergeEngine.merge` dispatches on `link.jointype`; `_merge_asof` receives `link.asof_config` as a fifth argument, after the checks. `merge()` routes ASOF links to `merge_asof()`, which checks the time columns and tolerance before `_merge_asof`.
+Third-party engines rename their `merge_inner`, `merge_left`, `merge_right`, `merge_full_outer`, `merge_append` and `merge_union` overrides to the underscore hooks, and `merge()` raises `TypeError` on a join whose public method is still overridden. A direct `merge_inner`, `merge_left`, `merge_right` or `merge_full_outer` call runs the index-length check and, with `provides_column_semantics`, the timezone guard.
+
+`BaseMergeEngine.merge` dispatches on `link.jointype`; `_merge_asof` receives `link.asof_config` as a fifth argument, after the checks. `merge()` routes each join to its public method (`merge_inner`, ..., `merge_asof`), which runs the checks before the engine's hook.
 
 A simplified MergeEngine implementation looks like this:
 ```py
 class PandasMergeEngine(BaseMergeEngine):
-    def merge_inner(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
+    def _merge_inner(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
         return self.join_logic("inner", left_data, right_data, left_index, right_index, JoinType.INNER)
 
-    def merge_left(...)
+    def _merge_left(...)
         ...
 
-    def merge_right(...)
+    def _merge_right(...)
         ...
 
-    def merge_full_outer(...)
+    def _merge_full_outer(...)
         ...
 
     def join_logic(

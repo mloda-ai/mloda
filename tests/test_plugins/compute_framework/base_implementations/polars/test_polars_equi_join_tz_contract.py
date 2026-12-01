@@ -1,19 +1,4 @@
-"""
-Cross-side timezone guard for EQUI-joins (epic #518, Phase 3), polars engines.
-
-Phase 2 wired ComparisonContract.require_compatible into as-of joins. Phase 3
-extends the SAME strict-timezone cross-side guard to equi-joins (INNER/LEFT/
-RIGHT/OUTER) but ONLY when BOTH join-key columns are temporal datetimes. The
-policy is narrow: string / integer / other non-temporal equi-joins must remain
-completely legal and raise nothing new.
-
-Both the eager PolarsMergeEngine (pl.DataFrame) and the lazy
-PolarsLazyMergeEngine (pl.LazyFrame) share the same checks via a mixin base.
-
-The negative test below must FAIL today: no timezone guard exists on the
-equi-join path yet, so polars either merges or surfaces its own low-level
-schema/dtype error, neither of which mentions timezone.
-"""
+"""False-positive guards of the equi-join timezone check on polars; the negative case is in MergeEngineSuite."""
 
 from datetime import UTC, datetime
 from typing import Any
@@ -57,34 +42,6 @@ class _PolarsEquiJoinTzChecks:
             result = result.collect()
         rows: list[dict[str, Any]] = result.to_dicts()
         return rows
-
-    def test_inner_equi_join_tz_aware_left_naive_right_raises(self) -> None:
-        """INNER equi-join whose join KEY is tz-AWARE on the left and tz-NAIVE on the
-        right must raise a clear ValueError mentioning timezone.
-
-        Both keys are ordered Datetime columns, so the current equi-join path admits
-        them; the Phase 3 guard must call ComparisonContract.require_compatible on the
-        aligned key pair and reject the naive-vs-aware mix.
-        """
-        left = self._as_framework(
-            pl.DataFrame(
-                {
-                    "t": [
-                        datetime(2021, 1, 1, 0, 0, 10, tzinfo=UTC),
-                        datetime(2021, 1, 1, 0, 0, 20, tzinfo=UTC),
-                    ],
-                    "lv": [1, 2],
-                }
-            )
-        )
-        right = self._as_framework(pl.DataFrame({"t": [datetime(2021, 1, 1, 0, 0, 10)], "rv": [7.0]}))
-
-        engine = self.merge_engine_class()()
-        link = make_merge_link(JoinType.INNER, Index(("t",)), Index(("t",)))
-        with pytest.raises(ValueError, match=r"(?i)time[ -]?zone"):
-            result = engine.merge(left, right, link)
-            if hasattr(result, "collect"):
-                result.collect()
 
     def test_inner_equi_join_both_tz_naive_succeeds(self) -> None:
         """False-positive guard: an equi-join with BOTH keys tz-naive must still succeed."""

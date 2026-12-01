@@ -416,30 +416,6 @@ class TestDuckDBEquiJoinTimezoneGuard:
     def _rel(connection: Any, table: Any) -> Any:
         return DuckdbRelation.from_arrow(connection, table)
 
-    def test_inner_equi_join_tz_aware_vs_naive_raises(self, connection: Any) -> None:
-        """NEGATIVE: TIMESTAMPTZ key on the left, plain TIMESTAMP on the right must be rejected."""
-        import datetime as dt
-
-        left_arrow = pa.table(
-            {
-                "t": pa.array([dt.datetime(2021, 1, 1, 12, 0, tzinfo=dt.UTC)], type=pa.timestamp("us", tz="UTC")),
-                "lv": ["a"],
-            }
-        )
-        right_arrow = pa.table(
-            {
-                "t": pa.array([dt.datetime(2021, 1, 1, 12, 0)], type=pa.timestamp("us")),
-                "rv": ["x"],
-            }
-        )
-        left_data = self._rel(connection, left_arrow)
-        right_data = self._rel(connection, right_arrow)
-        idx = Index(("t",))
-        engine = DuckDBMergeEngine(connection)
-
-        with pytest.raises(ValueError, match=r"(?i)time[ -]?zone"):
-            engine.merge(left_data, right_data, make_merge_link(JoinType.INNER, idx, idx))
-
     def test_inner_equi_join_both_plain_timestamp_succeeds(self, connection: Any) -> None:
         """POSITIVE: both-plain-TIMESTAMP keys are legal and join normally."""
         import datetime as dt

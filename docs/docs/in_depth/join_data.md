@@ -386,7 +386,7 @@ The merge can implement:
 -   **_merge_union**
 -   **_merge_asof**
 
-A third-party engine renames `merge_inner`, `merge_left`, `merge_right`, `merge_full_outer`, `merge_append` and `merge_union` to the underscore hooks (a leftover override raises `TypeError` on that join). A direct call now runs the index-length check and, with `provides_column_semantics`, the timezone guard.
+Third-party engines rename their `merge_inner`, `merge_left`, `merge_right`, `merge_full_outer`, `merge_append` and `merge_union` overrides to the underscore hooks, and `merge()` raises `TypeError` on a join whose public method is still overridden. A direct `merge_inner`, `merge_left`, `merge_right` or `merge_full_outer` call runs the index-length check and, with `provides_column_semantics`, the timezone guard.
 
 `BaseMergeEngine.merge` dispatches on `link.jointype`; `_merge_asof` receives `link.asof_config` as a fifth argument, after the checks. `merge()` routes each join to its public method (`merge_inner`, ..., `merge_asof`), which runs the checks before the engine's hook.
 

@@ -2,7 +2,7 @@ import dataclasses
 import math
 from abc import ABC
 from datetime import timedelta
-from typing import Any, final
+from typing import Any, ClassVar, final
 
 from mloda.core.abstract_plugins.components.contract.comparison_contract import (
     ColumnSemantics,
@@ -308,7 +308,7 @@ class BaseMergeEngine(ABC):
             right_sem = self._column_semantics(right_data, right_col)
             contract.require_compatible(left_sem, right_sem, left_col, right_col)
 
-    _PUBLIC_MERGE_METHODS = {
+    _PUBLIC_MERGE_METHODS: ClassVar[dict[JoinType, str]] = {
         JoinType.INNER: "merge_inner",
         JoinType.LEFT: "merge_left",
         JoinType.RIGHT: "merge_right",

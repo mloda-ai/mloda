@@ -38,6 +38,8 @@ class SqlBaseMergeEngine(BaseMergeEngine):
 
     def _schema_maybe_temporal(self, data: Any, column: str) -> bool:
         """A key missing from the data is left to the join's own error."""
+        if not hasattr(data, "columns"):
+            return True
         return column in data.columns
 
     def _merge_inner(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:

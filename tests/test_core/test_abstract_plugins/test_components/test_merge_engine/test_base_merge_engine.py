@@ -340,7 +340,7 @@ class TestBaseMergeEngine:
             engine.merge(None, None, link)
 
     def test_merge_non_asof_dispatches_via_link(self) -> None:
-        """A non-ASOF Link dispatches to the matching leaf hook (INNER -> merge_inner)."""
+        """A non-ASOF Link dispatches to the matching leaf hook (INNER -> _merge_inner)."""
         from mloda.user import JoinType
         from mloda.core.abstract_plugins.components.index.index import Index as CoreIndex
 
@@ -387,9 +387,7 @@ class TestBaseMergeEngine:
 
     @pytest.mark.parametrize("where", ["class", "ancestor"])
     @pytest.mark.parametrize("join_type, method", list(_PUBLIC_BY_JOIN_TYPE.items()))
-    def test_merge_asof_override_raises_type_error_on_asof_merge(
-        self, where: str, join_type: JoinType, method: str
-    ) -> None:
+    def test_public_join_override_raises_type_error(self, where: str, join_type: JoinType, method: str) -> None:
         """An engine defining a public join method (itself or an ancestor below the base) is rejected on that join."""
 
         def joined(self: Any, *args: Any) -> Any:
@@ -405,6 +403,15 @@ class TestBaseMergeEngine:
 
         with pytest.raises(TypeError, match=rf"OverridingEngine overrides {method}; implement _{method} instead"):
             engine_cls().merge({"lt": 1}, {"rt": 1}, link)
+
+    @pytest.mark.parametrize(
+        "join_type, method", [(jt, m) for jt, m in _PUBLIC_BY_JOIN_TYPE.items() if jt != JoinType.ASOF]
+    )
+    def test_merge_dispatches_each_non_asof_join_type_to_its_hook(self, join_type: JoinType, method: str) -> None:
+        engine = _RecordingEngine()
+        idx = Index(("k",))
+        engine.merge("left", "left", make_merge_link(join_type, idx, idx))
+        assert engine.reached == [f"_{method}"]
 
     @pytest.mark.parametrize("method", ["merge_inner", "merge_left", "merge_right", "merge_full_outer"])
     def test_direct_equi_call_with_failing_check_never_reaches_hook(self, method: str) -> None:

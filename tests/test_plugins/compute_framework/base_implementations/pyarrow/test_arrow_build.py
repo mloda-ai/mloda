@@ -250,19 +250,21 @@ class TestArrowBuild:
         assert _utc_nested(arr.to_pylist()) == _utc_nested(want)
 
     @pytest.mark.parametrize(
-        "values, target",
+        "values, target, error",
         [
-            ([[NOON_NY], [[NOON_NY]]], None),
-            ([[NOON_NY], NOON_NY], None),
-            ([5], pa.list_(pa.timestamp("s"))),
-            ([{"a": 1}], pa.list_(pa.timestamp("s"))),
-            (["x"], pa.struct([("a", pa.timestamp("s"))])),
-            ([5], pa.map_(pa.int64(), pa.timestamp("s"))),
+            ([[NOON_NY], [[NOON_NY]]], None, pa.ArrowInvalid),
+            ([[NOON_NY], NOON_NY], None, pa.ArrowInvalid),
+            ([5], pa.list_(pa.timestamp("s")), pa.ArrowTypeError),
+            ([{"a": 1}], pa.list_(pa.timestamp("s")), pa.ArrowTypeError),
+            (["x"], pa.struct([("a", pa.timestamp("s"))]), pa.ArrowTypeError),
+            ([5], pa.map_(pa.int64(), pa.timestamp("s")), pa.ArrowTypeError),
         ],
         ids=["ragged_depth", "scalar_and_list", "int_for_list", "dict_for_list", "string_for_struct", "int_for_map"],
     )
-    def test_nested_shape_mismatch_raises_arrow_error(self, values: list[Any], target: pa.DataType | None) -> None:
-        with pytest.raises(pa.ArrowException):
+    def test_nested_shape_mismatch_raises_arrow_error(
+        self, values: list[Any], target: pa.DataType | None, error: type[Exception]
+    ) -> None:
+        with pytest.raises(error):
             _builders().arrow_array(values, target)
 
     @pytest.mark.parametrize("values", [[NOON_NY], [NOON_NY, pd.NaT]], ids=["no_gap", "nat_gap"])
@@ -297,6 +299,11 @@ class TestArrowBuild:
                 pa.struct([("a", pa.date32())]),
                 [{"a": date(2024, 1, 1)}],
             ),
+            (
+                [[pd.Timestamp("2024-01-01 00:00:00.000000001")]],
+                pa.list_(pa.timestamp("ns")),
+                [[pd.Timestamp("2024-01-01 00:00:00.000000001")]],
+            ),
         ],
         ids=[
             "seconds",
@@ -309,6 +316,7 @@ class TestArrowBuild:
             "struct_extra_key",
             "map_ms",
             "struct_extra_key_finer_digits",
+            "list_ns_keeps_nanoseconds",
         ],
     )
     def test_explicit_coarser_type_wins_when_digits_fit(
@@ -659,6 +667,18 @@ class TestArrowBuild:
                 "sub-microsecond",
                 "Column 't' field 'a' has",
             ),
+            (
+                [np.array([_FINER_S], dtype=object)],
+                pa.list_(pa.timestamp("s")),
+                "seconds",
+                "Column 't' has",
+            ),
+            (
+                [{"a": pd.NaT}, {"a": datetime(2024, 1, 1, 0, 0, 0, 5, tzinfo=UTC)}],
+                pa.struct([("a", pa.timestamp("s", tz="UTC"))]),
+                "seconds",
+                "Column 't' field 'a' has",
+            ),
         ],
         ids=[
             "list_with_none",
@@ -677,6 +697,8 @@ class TestArrowBuild:
             "struct_ms_pd_ns",
             "map_pair_entries",
             "struct_us_np_ns",
+            "list_s_object_ndarray",
+            "struct_nat_then_aware_finer",
         ],
     )
     def test_array_explicit_nested_type_rejects_finer_digits(
@@ -1647,11 +1669,20 @@ class TestBuildsDatetime64Cells:
 
     @pytest.mark.parametrize("build", _DATETIME64_ENTRY_POINTS, ids=lambda f: f.__name__.lstrip("_"))
     @pytest.mark.parametrize("second", ["x", 3], ids=["string", "int"])
+    @pytest.mark.parametrize(
+        "first",
+        [
+            np.datetime64("2024-01-01T00:00", "s"),
+            pd.Timestamp("2024-01-01 00:00:00.000000001"),
+            np.datetime64("2024-01-01T00:00:00.000000001", "ns"),
+        ],
+        ids=["second_unit", "pd_ns", "np_ns"],
+    )
     def test_datetime64_then_non_temporal_cell_never_raises_attribute_error(
-        self, build: Callable[[dict[str, list[Any]]], Any], second: Any
+        self, build: Callable[[dict[str, list[Any]]], Any], first: Any, second: Any
     ) -> None:
-        cells = [np.datetime64("2024-01-01T00:00", "s"), second]
-        with contextlib.suppress(ValueError):
+        cells = [first, second]
+        with contextlib.suppress(ValueError, TypeError):
             build({"t": cells})
 
     def test_table_names_the_column_of_datetime64_then_string(self) -> None:

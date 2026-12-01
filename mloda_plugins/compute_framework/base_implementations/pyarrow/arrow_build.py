@@ -331,15 +331,32 @@ def _map_entries(cell: Any) -> Iterator[tuple[Any, Any]]:
                 yield entry[0], entry[1]
 
 
+def _can_drop_digits(dtype: Any) -> bool:
+    """True if the type tree has a date leaf or a timestamp leaf whose unit is not ns."""
+    if pa.types.is_timestamp(dtype):
+        return bool(dtype.unit != "ns")
+    if pa.types.is_date32(dtype) or pa.types.is_date64(dtype):
+        return True
+    if _is_list_like(dtype):
+        return _can_drop_digits(dtype.value_type)
+    if pa.types.is_struct(dtype):
+        return any(_can_drop_digits(f.type) for f in dtype)
+    if pa.types.is_map(dtype):
+        return _can_drop_digits(dtype.key_type) or _can_drop_digits(dtype.item_type)
+    return False
+
+
 def _typed_leaves(values: Any, dtype: Any, path: tuple[str, ...] = ()) -> Iterator[tuple[tuple[str, ...], Any, Any]]:
-    """Yield (path, type, value) of each non-gap timestamp or date leaf; cells of a mismatched shape are skipped."""
+    """Yield (path, type, value) of each non-gap date or non-ns timestamp leaf; mismatched cells are skipped."""
+    if not _can_drop_digits(dtype):
+        return
     if _is_time_type(dtype):
         for v in values:
             if not _is_gap(v):
                 yield path, dtype, v
     elif _is_list_like(dtype):
         for cell in values:
-            if isinstance(cell, (list, tuple)):
+            if isinstance(cell, (list, tuple)) or _is_foreign(cell, "numpy", "ndarray"):
                 yield from _typed_leaves(cell, dtype.value_type, path)
     elif pa.types.is_struct(dtype):
         for cell in values:
@@ -359,14 +376,13 @@ def _typed_leaves(values: Any, dtype: Any, path: tuple[str, ...] = ()) -> Iterat
 
 def _check_explicit_type(values: Any, type: pa.DataType, column: str | None) -> None:
     """Reject datetime cells whose digits the explicit timestamp unit or date type would drop, per nested leaf."""
+    if not _can_drop_digits(type):
+        return
     for path, leaf, v in _typed_leaves(values, type):
-        is_date_type = pa.types.is_date32(leaf) or pa.types.is_date64(leaf)
-        if not (isinstance(v, datetime) or _is_datetime64(v)) or not (
-            is_date_type or (pa.types.is_timestamp(leaf) and leaf.unit != "ns")
-        ):
+        if not (isinstance(v, datetime) or _is_datetime64(v)):
             continue
         subject = _has_subject(_wall_where(column, path))
-        if is_date_type:
+        if not pa.types.is_timestamp(leaf):
             raise TimeValueError(f"{subject} datetimes; the requested {leaf} type stores dates, convert them to dates.")
         if _fraction_attos(v) % _ATTOS[leaf.unit]:
             if leaf.unit == "us":
@@ -382,7 +398,9 @@ def _check_explicit_type(values: Any, type: pa.DataType, column: str | None) -> 
 
 def _check_nanosecond_range(values: Any, where: str) -> None:
     for v in values:
-        _epoch_count(v, True, where)
+        plain = isinstance(v, datetime) and not _is_foreign(v, "pandas", "Timestamp")
+        if plain or (_is_datetime64(v) and _numpy_count(v, "")[1] != "ns"):
+            _epoch_count(v, True, where)
 
 
 def _needs_epoch_build(values: Any) -> bool:

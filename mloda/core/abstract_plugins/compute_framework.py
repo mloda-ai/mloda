@@ -354,7 +354,7 @@ class ComputeFramework(ABC):
             cause=Cause.BACKEND,
             name="nan_is_null",
             reason="holds NaN as null: a float column that holds both reads them as one",
-            docs="https://mloda-ai.github.io/mloda/in_depth/divergence-records/#frameworks-that-hold-nan-as-null",
+            docs="https://mloda-ai.github.io/mloda/in_depth/divergence-records/",
         )
         return (stamped(record, DivergenceSource.COMPUTE_FRAMEWORK, cls.get_class_name()),)
 

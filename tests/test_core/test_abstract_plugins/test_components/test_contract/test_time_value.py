@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from mloda.core.abstract_plugins.components.contract import comparison_contract
+from mloda.core.abstract_plugins.components.contract import comparison_contract, time_value
 from mloda.core.abstract_plugins.components.contract.time_rule import TimeRule
 from mloda.core.abstract_plugins.components.contract.time_value import (
     EPOCH_DATE,
@@ -252,6 +252,11 @@ _KINDS: list[tuple[str, Callable[[], object], TimeKind | None]] = [
 @pytest.mark.parametrize(("make", "expected"), [(m, e) for _, m, e in _KINDS], ids=[i for i, _, _ in _KINDS])
 def test_time_kind(make: Callable[[], object], expected: TimeKind | None) -> None:
     assert time_kind(make()) is expected
+
+
+def test_time_enums_have_one_definition() -> None:
+    assert time_value.TimeUnit is comparison_contract.TimeUnit
+    assert time_value.TimeKind is comparison_contract.TimeKind
 
 
 def test_time_unit_members() -> None:

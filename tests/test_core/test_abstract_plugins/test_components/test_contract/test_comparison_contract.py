@@ -152,7 +152,7 @@ class TestRequireCompatibleTimezone:
 
     def test_date_vs_instant_raises(self) -> None:
         contract = ComparisonContract(required=frozenset({SemanticDimension.TEMPORAL}))
-        with pytest.raises(TimeValueError):
+        with pytest.raises(TimeValueError, match="both naive or both aware"):
             contract.require_compatible(ColumnSemantics(ColumnKind.DATE), ColumnSemantics(ColumnKind.INSTANT), "a", "b")
 
     @pytest.mark.parametrize(
@@ -168,11 +168,6 @@ class TestRequireCompatibleTimezone:
         assert "left_d" in message
         assert "right_t" in message
         assert "timestamp" in message
-
-    def test_date_vs_instant_keeps_the_awareness_message(self) -> None:
-        contract = ComparisonContract(required=frozenset({SemanticDimension.TEMPORAL}))
-        with pytest.raises(TimeValueError, match="both naive or both aware"):
-            contract.require_compatible(ColumnSemantics(ColumnKind.DATE), ColumnSemantics(ColumnKind.INSTANT), "a", "b")
 
     @pytest.mark.parametrize("other", [ColumnKind.DATE, ColumnKind.TIME_OF_DAY, ColumnKind.DURATION])
     def test_date_vs_non_timestamp_passes(self, other: ColumnKind) -> None:

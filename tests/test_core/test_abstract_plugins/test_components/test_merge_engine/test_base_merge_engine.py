@@ -9,6 +9,7 @@ from typing import Any
 from mloda.core.abstract_plugins.components.contract.comparison_contract import (
     ColumnKind,
     ColumnSemantics,
+    TimeUnit,
     TimeValueError,
 )
 from mloda.core.abstract_plugins.components.link import AsOfJoinConfig
@@ -867,9 +868,9 @@ _EQUI_TYPES = [
     (JoinType.RIGHT, "merge_right", "right"),
     (JoinType.OUTER, "merge_full_outer", "outer"),
 ]
-_INSTANT = ColumnSemantics(ColumnKind.INSTANT, unit="us", zone="UTC")  # type: ignore[arg-type]
-_INSTANT_B = ColumnSemantics(ColumnKind.INSTANT, unit="ms", zone="Europe/Berlin")  # type: ignore[arg-type]
-_WALL = ColumnSemantics(ColumnKind.WALL_TIME, unit="us")  # type: ignore[arg-type]
+_INSTANT = ColumnSemantics(ColumnKind.INSTANT, unit=TimeUnit.MICROSECOND, zone="UTC")
+_INSTANT_B = ColumnSemantics(ColumnKind.INSTANT, unit=TimeUnit.MILLISECOND, zone="Europe/Berlin")
+_WALL = ColumnSemantics(ColumnKind.WALL_TIME, unit=TimeUnit.MICROSECOND)
 _INT = ColumnSemantics(ColumnKind.NUMBER, is_integer=True)
 
 
@@ -899,15 +900,37 @@ class TestAlignTimeKeys:
         assert "aligned" in seen_left
         assert "aligned" in seen_right
 
-    @pytest.mark.parametrize("jointype, direct, joined", _EQUI_TYPES, ids=lambda v: str(v))
-    def test_equi_join_without_temporal_pairs_aligns_nothing(
-        self, jointype: JoinType, direct: str, joined: str
-    ) -> None:
+    @pytest.mark.parametrize("jointype", [t[0] for t in _EQUI_TYPES], ids=lambda v: str(v))
+    def test_equi_join_without_temporal_pairs_aligns_nothing(self, jointype: JoinType) -> None:
         engine = _AlignEngine()
         idx = Index(("k",))
         engine.merge({"k": _INT}, {"k": _INT}, make_merge_link(jointype, idx, idx))
-        assert all(call == [] for call in engine.align_calls)
-        assert len(engine.align_calls) <= 1
+        assert engine.align_calls == [[]]
+
+    def test_pair_with_a_missing_column_is_skipped(self) -> None:
+        engine = _AlignEngine()
+        left = {"lt": _INSTANT, "lw": _WALL}
+        right = {"rt": _INSTANT_B}
+        engine._align_pairs(left, right, [("lt", "rt"), ("lw", "rw"), ("gone", "rt")])
+        assert engine.align_calls == [[("lt", "rt")]]
+
+    def test_pair_with_unknown_semantics_is_skipped(self) -> None:
+        engine = _AlignEngine()
+        left = {"lt": _INSTANT, "lu": None}
+        right = {"rt": _INSTANT_B, "ru": _INSTANT}
+        engine._align_pairs(left, right, [("lt", "rt"), ("lu", "ru")])
+        assert engine.align_calls == [[("lt", "rt")]]
+
+    def test_override_without_a_classifier_returns_frames_unchanged(self) -> None:
+        class _NoClassifier(_AlignEngine):
+            column_classifier = None  # type: ignore[assignment]
+
+        engine = _NoClassifier()
+        left, right = {"lt": _INSTANT}, {"rt": _INSTANT}
+        out_left, out_right = engine._align_pairs(left, right, [("lt", "rt")])
+        assert out_left is left
+        assert out_right is right
+        assert engine.align_calls == []
 
     def test_asof_aligns_the_time_pair_and_temporal_by_keys(self) -> None:
         engine = _AlignEngine()

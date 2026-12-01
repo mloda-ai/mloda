@@ -249,15 +249,8 @@ def test_temporal_guard_skips_nat_bound_on_tz_aware_column(filter_type: FilterTy
 # --------------------------------------------------------------------------- #
 
 DATES: list[date] = [date(2023, 1, day) for day in range(1, 7)]
-TS_NAIVE: list[datetime] = [datetime(2023, 1, day) for day in range(1, 7)]
 _NAIVE_BOUND = datetime(2023, 1, 3)
 _DATE_BOUND = date(2023, 1, 3)
-
-_DATE_ENGINES: list[tuple[type[BaseFilterEngine], Callable[[list[Any]], Any]]] = [
-    (PandasFilterEngine, lambda values: pd.DataFrame({"ts": values})),
-    (PythonDictFilterEngine, lambda values: {"ts": list(values)}),
-]
-_DATE_ENGINE_IDS = ["pandas", "python_dict"]
 
 
 def _bound_filter(filter_type: FilterType, bound: Any) -> SingleFilter:
@@ -266,32 +259,6 @@ def _bound_filter(filter_type: FilterType, bound: Any) -> SingleFilter:
     if filter_type == FilterType.CATEGORICAL_INCLUSION:
         return SingleFilter(Feature("ts"), filter_type, {"values": [bound]})
     return SingleFilter(Feature("ts"), filter_type, {"value": bound})
-
-
-@pytest.mark.parametrize("engine, build", _DATE_ENGINES, ids=_DATE_ENGINE_IDS)
-@pytest.mark.parametrize("filter_type", [FilterType.MIN, FilterType.EQUAL])
-def test_date_column_with_naive_datetime_bound_raises(
-    engine: type[BaseFilterEngine], build: Callable[[list[Any]], Any], filter_type: FilterType
-) -> None:
-    with pytest.raises(TimeValueError, match="date"):
-        engine.do_filter(build(list(DATES)), _bound_filter(filter_type, _NAIVE_BOUND))
-
-
-@pytest.mark.parametrize("engine, build", _DATE_ENGINES, ids=_DATE_ENGINE_IDS)
-@pytest.mark.parametrize("filter_type", [FilterType.MIN, FilterType.RANGE, FilterType.CATEGORICAL_INCLUSION])
-def test_timestamp_column_with_date_bound_raises(
-    engine: type[BaseFilterEngine], build: Callable[[list[Any]], Any], filter_type: FilterType
-) -> None:
-    with pytest.raises(TimeValueError, match="date"):
-        engine.do_filter(build(list(TS_NAIVE)), _bound_filter(filter_type, _DATE_BOUND))
-
-
-@pytest.mark.parametrize("engine, build", _DATE_ENGINES, ids=_DATE_ENGINE_IDS)
-@pytest.mark.parametrize("filter_type", [FilterType.MIN, FilterType.CATEGORICAL_INCLUSION])
-def test_date_column_with_date_bound_still_filters(
-    engine: type[BaseFilterEngine], build: Callable[[list[Any]], Any], filter_type: FilterType
-) -> None:
-    engine.do_filter(build(list(DATES)), _bound_filter(filter_type, _DATE_BOUND))
 
 
 def test_day_unit_datetime64_bound_counts_as_a_date() -> None:

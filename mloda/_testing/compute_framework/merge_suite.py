@@ -548,6 +548,9 @@ _EQUI_INSTANT_CASES: list[tuple[str, _Spec, _Spec, datetime, datetime, bool]] = 
     ("join_us_ms", _US, ("ms", "UTC"), _T8, _T8, True),
     ("join_us_ns_aware", _US, ("ns", "UTC"), _T8, _T8, True),
     ("join_us_ns_naive", ("us", None), ("ns", None), _T8.replace(tzinfo=None), _T8.replace(tzinfo=None), True),
+    ("join_same_aware", _US, _US, _T8, _T8, True),
+    ("join_same_naive", ("us", None), ("us", None), _T8.replace(tzinfo=None), _T8.replace(tzinfo=None), True),
+    ("join_differing_key_names", _US, ("ms", "Europe/Berlin"), _T8, _T8, True),
     (
         "join_dst_repeated_hour",
         ("us", "Europe/Berlin"),
@@ -569,10 +572,15 @@ _AsofZoneCase = tuple[
 ]
 _ASOF_AROUND_8 = [_T8 - _HOUR, _T8 + _HOUR]
 _ASOF_DST_RIGHT = [_REPEATED_FIRST, _REPEATED_SECOND]
+_NAIVE_US = ("us", None)
+_T8_NAIVE = _T8.replace(tzinfo=None)
+_ASOF_AROUND_8_NAIVE = [_T8_NAIVE - _HOUR, _T8_NAIVE + _HOUR]
 _ASOF_ZONE_CASES: list[_AsofZoneCase] = [
     ("asof_utc_berlin", _US, _BERLIN_US, False, "backward", None, _T8, _ASOF_AROUND_8, 8),
     ("asof_us_ms", _US, ("ms", "UTC"), False, "backward", None, _T8, _ASOF_AROUND_8, 8),
     ("asof_us_ns_aware", _US, ("ns", "UTC"), False, "backward", None, _T8, _ASOF_AROUND_8, 8),
+    ("asof_us_ns_naive", _NAIVE_US, ("ns", None), False, "backward", None, _T8_NAIVE, _ASOF_AROUND_8_NAIVE, 8),
+    ("asof_us_ms_naive", _NAIVE_US, ("ms", None), False, "backward", None, _T8_NAIVE, _ASOF_AROUND_8_NAIVE, 8),
     ("asof_by_key_zones", None, None, True, "backward", None, 10, [5, 15], 8),
     (
         "asof_dst_backward",
@@ -790,11 +798,12 @@ class MergeEngineSuite(ComputeFrameworkSuite, suite_base=True):
     ) -> None:
         """Timestamp keys of differing zone or unit match when they are the same instant, for every join type."""
         self.skip_unsupported_case(case_id)
-        left = adapter.from_arrow(_arrow_table({"ts": (left_spec, [left_value]), "lv": (None, [1])}))
-        right = adapter.from_arrow(_arrow_table({"ts": (right_spec, [right_value]), "rv": (None, [2])}))
-        index = Index(("ts",))
+        left_key, right_key = ("ts_l", "ts_r") if case_id == "join_differing_key_names" else ("ts", "ts")
+        left = adapter.from_arrow(_arrow_table({left_key: (left_spec, [left_value]), "lv": (None, [1])}))
+        right = adapter.from_arrow(_arrow_table({right_key: (right_spec, [right_value]), "rv": (None, [2])}))
+        link = make_merge_link(JoinType[join_name], Index((left_key,)), Index((right_key,)))
 
-        rows = self.rows(adapter, merge_engine.merge(left, right, make_merge_link(JoinType[join_name], index, index)))
+        rows = self.rows(adapter, merge_engine.merge(left, right, link))
 
         expected_rows = 1 if matches else {"INNER": 0, "LEFT": 1, "RIGHT": 1, "OUTER": 2}[join_name]
         assert len(rows) == expected_rows, rows

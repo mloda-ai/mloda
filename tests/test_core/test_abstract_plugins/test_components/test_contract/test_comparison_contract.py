@@ -403,6 +403,10 @@ class TestZoneName:
         monkeypatch.setattr(comparison_contract, "_known_zones", lambda: frozenset())
 
         assert comparison_contract.zone_name("UTC") == "UTC"
+        with pytest.raises(TimeValueError):
+            comparison_contract.zone_name("Etc/UTC")
+        with pytest.raises(TimeValueError):
+            comparison_contract.zone_name("GMT")
 
     @pytest.mark.parametrize(
         "make, expected",

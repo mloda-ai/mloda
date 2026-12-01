@@ -139,6 +139,8 @@ plugin does not re-implement parsing, epoch math or zone lookup.
 | `elapsed(later, earlier)` | The true elapsed time, correct across a repeated hour |
 | `check_time_column(values, column, field)` | Raises naming the column on a date/datetime, naive/aware or two-zone mix; returns the `TimeUnit` the cells need, or `None` when there is nothing to check |
 
+An IANA key needs a time zone database, either the system one or the `tzdata` package, which mloda installs on Windows; `UTC` and `+HH:MM` offsets resolve without one.
+
 `check_time_column` covers top-level cells only: nested list and struct cells, and a column whose first non-gap value is not temporal, are not checked (the Arrow walkers still check zones in nested cells).
 
 The strict ISO profile is `YYYY-MM-DD[(T| )HH:MM[:SS[.f]][Z|(+|-)HH:MM]]`, with one to nine fraction digits (the

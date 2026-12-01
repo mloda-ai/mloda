@@ -23,6 +23,16 @@ def column_semantics(df: "pd.DataFrame", column: str) -> ColumnSemantics:
     if isinstance(dtype, pd.ArrowDtype):
         return column_semantics_from_arrow(dtype.pyarrow_dtype)
 
+    if pd.api.types.is_object_dtype(dtype):
+        if len(df) == 0:
+            return ColumnSemantics(is_ordered=True, is_temporal=False)
+        from datetime import datetime
+
+        if pd.api.types.infer_dtype(df[column], skipna=True) == "date" and not any(
+            isinstance(v, datetime) for v in df[column].dropna()
+        ):
+            return ColumnSemantics(is_ordered=True, is_temporal=True, kind="date")
+
     is_bool = pd.api.types.is_bool_dtype(dtype)
     is_numeric = bool(pd.api.types.is_numeric_dtype(dtype)) and not is_bool
     is_datetime = bool(pd.api.types.is_datetime64_any_dtype(dtype))

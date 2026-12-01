@@ -238,6 +238,16 @@ def test_pyarrow_date_reference_column_uses_calendar_months() -> None:
     assert _as_floats(result) == [1.0, 11.0, 110.0, 1100.0]
 
 
+def test_pandas_object_date_reference_column_uses_calendar_months() -> None:
+    dates = [datetime.date(2023, 1, 31), datetime.date(2023, 2, 28), datetime.date(2023, 3, 1)]
+    dates.append(datetime.date(2023, 3, 31))
+    df = pd.DataFrame({"value": [1, 10, 100, 1000], REFERENCE_TIME: dates})
+    result = PandasTimeWindow._perform_window_operation(
+        df, "sum", TimeWindowFeatureGroup._window_span(1, "month"), ["value"], REFERENCE_TIME
+    )
+    assert _as_floats(result) == [1.0, 11.0, 110.0, 1100.0]
+
+
 @pytest.mark.parametrize(("size", "unit"), [(30, "day"), (1, "month")])
 def test_window_reaching_before_the_earliest_instant(size: int, unit: str) -> None:
     df = pd.DataFrame({"value": [1, 10], REFERENCE_TIME: pd.to_datetime(["1677-10-01", "1677-10-20"])})

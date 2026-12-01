@@ -5,6 +5,7 @@ and timezone reporting through ``ColumnSemantics``.
 """
 
 import logging
+from datetime import date, datetime
 from typing import Any
 
 import pytest
@@ -34,8 +35,15 @@ class TestPandasColumnSemantics:
                 "ts_aware": naive.tz_localize("UTC"),
                 "num": [1, 2],
                 "s": ["a", "b"],
+                "d": [date(2021, 1, 1), date(2021, 1, 2)],
             }
         )
+
+    def test_d(self, df: Any) -> None:
+        sem = column_semantics(df, "d")
+        assert sem.is_ordered is True
+        assert sem.is_temporal is True
+        assert sem.is_tz_aware is False
 
     def test_ts_naive(self, df: Any) -> None:
         sem = column_semantics(df, "ts_naive")
@@ -142,11 +150,28 @@ class TestPandasColumnKind:
             pytest.param(
                 lambda: pd.Series(pd.array([0], dtype=pd.ArrowDtype(pa.time64("us")))), "time", id="arrow_time_of_day"
             ),
+            pytest.param(lambda: pd.Series([date(2021, 1, 1), date(2021, 1, 2)]), "date", id="object_date"),
+            pytest.param(lambda: pd.Series([date(2021, 1, 1), None]), "date", id="object_date_none"),
+            pytest.param(lambda: pd.Series([date(2021, 1, 1), pd.NaT]), "date", id="object_date_nat"),
+            pytest.param(lambda: pd.Series([date(2021, 1, 1), datetime(2021, 1, 2)]), None, id="object_date_datetime"),
+            pytest.param(lambda: pd.Series([date(2021, 1, 1), "2021-01-02"]), None, id="object_date_str"),
+            pytest.param(lambda: pd.Series([None, None], dtype=object), None, id="object_all_none"),
+            pytest.param(lambda: pd.Series([], dtype=object), None, id="object_zero_rows"),
         ],
     )
     def test_kind(self, series: Any, kind: str | None) -> None:
         df = pd.DataFrame({"c": series()})
         assert column_semantics(df, "c").kind == kind
+
+    @pytest.mark.parametrize(
+        ("values", "ordered"),
+        [([], True), ([None, None], False)],
+        ids=["object_zero_rows", "object_all_none_with_rows"],
+    )
+    def test_object_column_ordered_only_when_empty(self, values: list[Any], ordered: bool) -> None:
+        sem = column_semantics(pd.DataFrame({"c": pd.Series(values, dtype=object)}), "c")
+        assert sem.is_ordered is ordered
+        assert sem.is_temporal is False
 
     @pytest.mark.parametrize(
         "series, expected",

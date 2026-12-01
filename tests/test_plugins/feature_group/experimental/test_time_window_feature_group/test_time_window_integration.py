@@ -12,6 +12,7 @@ from mloda.provider import ComputeFramework, DefaultOptionKeys, FeatureSet
 from mloda.user import mloda
 from mloda.user import Feature
 from mloda.user import Options
+from mloda.user import ParallelizationMode
 from mloda_plugins.feature_group.experimental.aggregated_feature_group.base import AggregatedFeatureGroup
 from mloda_plugins.feature_group.experimental.aggregated_feature_group.pandas import (
     PandasAggregation as PandasAggregation,
@@ -24,6 +25,8 @@ from mloda_plugins.feature_group.experimental.time_window.pandas import PandasTi
 from mloda_plugins.feature_group.experimental.time_window.pyarrow import PyArrowTimeWindow as PyArrowTimeWindow
 
 from tests.test_core.test_abstract_plugins.test_components.test_input_data.toy_source_group import column_values
+from tests.test_core.test_runtime.forced_step_order import force_step_order
+from tests.test_core.test_tooling.mloda_test_runner import MlodaTestRunner
 from tests.test_plugins.integration_plugins.test_data_creator import ATestDataCreator
 from tests.test_plugins.feature_group.experimental.test_time_window_feature_group.test_time_window_utils import (
     PandasTimeWindowTestDataCreator,
@@ -215,6 +218,10 @@ class TimeWindowZonedSourceCreator(ATestDataCreator):
         return cls.get_raw_data()
 
 
+def _has_time_rule(step: Any) -> bool:
+    return any("time_rule" in f.options.group for f in step.features.features)
+
+
 @pytest.mark.parametrize("framework", [PandasDataFrame, PyArrowTable], ids=lambda fw: fw.__name__)
 @pytest.mark.parametrize(
     ("name", "expected"),
@@ -229,15 +236,43 @@ def test_zoned_column_day_is_calendar_and_24_hours_is_elapsed(
 
 
 @pytest.mark.parametrize("framework", [PandasDataFrame, PyArrowTable], ids=lambda fw: fw.__name__)
-def test_one_request_holds_the_same_window_under_two_rules(framework: type[ComputeFramework]) -> None:
+@pytest.mark.parametrize("mode", [ParallelizationMode.SYNC, ParallelizationMode.MULTIPROCESSING], ids=lambda m: m.name)
+def test_one_request_holds_the_same_window_under_two_rules(
+    framework: type[ComputeFramework],
+    mode: ParallelizationMode,
+    request: pytest.FixtureRequest,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     name = "tw_zoned_x__sum_1_day_window"
     default_rule = Feature(name)
     fixed_rule = Feature(name, Options(group={"time_rule": {"calendar_units": "fixed_length"}}))
     plugins = PluginCollector.enabled_feature_groups({TimeWindowZonedSourceCreator, TimeWindowFeatureGroup})
-    results = mloda.run_all([default_rule, fixed_rule], compute_frameworks=[framework], plugin_collector=plugins)
+    modes = {mode}
+    if mode == ParallelizationMode.SYNC:
+        results = mloda.run_all(
+            [default_rule, fixed_rule],
+            compute_frameworks=[framework],
+            plugin_collector=plugins,
+            parallelization_modes=modes,
+        )
+    else:
+        flight_server = request.getfixturevalue("flight_server")
+        default_window = lambda step: name in step.features.get_all_names() and not _has_time_rule(step)  # noqa: E731
+        with force_step_order(monkeypatch, _has_time_rule, default_window) as forced:
+            results = mloda.run_all(
+                [default_rule, fixed_rule],
+                compute_frameworks=[framework],
+                plugin_collector=plugins,
+                flight_server=flight_server,
+                parallelization_modes=modes,
+            )
     assert len(results) == 2
     assert column_values([results.frame_for(default_rule)], name) == [1, 10]
     assert column_values([results.frame_for(fixed_rule)], name) == [1, 11]
+    if mode == ParallelizationMode.MULTIPROCESSING:
+        assert forced.held_x_passes > 0
+        assert forced.released_without_y
+        MlodaTestRunner.assert_flight_server_clean(modes, flight_server)
 
 
 def test_a_time_rule_in_the_context_is_refused_at_prepare() -> None:

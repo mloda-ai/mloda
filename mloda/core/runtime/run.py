@@ -766,11 +766,6 @@ class ExecutionOrchestrator:
         if not isinstance(step, FeatureGroupStep):
             return None
 
-        # A worker process owns one cfw and drains its command queue in order, so steps dispatched
-        # to it are already serialized.
-        if runs_in_worker(self._register_modes, step.get_parallelization_mode()):
-            return None
-
         class_name = step.compute_framework.get_class_name()
 
         # See CfwManager.resolve_cfw_uuid_by_tfs_ids for the shared fallback chain.
@@ -791,7 +786,8 @@ class ExecutionOrchestrator:
         Checks if a step can be run. If it can, add it to the currently_running_steps set.
 
         A cfw instance holds a single data slot and is shared by every step of a chain within one
-        framework, so at most one feature group step may occupy it at a time.
+        framework, so at most one feature group step may occupy it at a time, and a step run in a worker
+        process holds its frame until the parent has read the result from the frame's Flight table.
         An own-frame step occupies its source frame, since its own frame does not exist yet.
         """
 
@@ -825,7 +821,7 @@ class ExecutionOrchestrator:
         Marks a step as finished and releases the cfw it occupied.
 
         The release happens here, not when the worker finishes, because the result is read off
-        cfw.data in _process_step_result, which runs immediately before this call.
+        cfw.data (or the worker frame's Flight table) in _process_step_result, which runs just before this call.
         """
         with self._step_lock:
             currently_running_steps.difference_update(step_uuid)

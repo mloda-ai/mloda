@@ -4,7 +4,6 @@ from collections.abc import Callable
 from datetime import datetime
 from typing import Any, cast
 
-import duckdb
 import numpy as np
 import pandas as pd
 import pyarrow as pa
@@ -13,6 +12,7 @@ import pytest
 
 from mloda_plugins.compute_framework.base_implementations.duckdb.duckdb_relation import (
     DuckdbRelation,
+    _DUCKDB_1X,
 )
 from mloda_plugins.compute_framework.base_implementations.duckdb.duckdb_type_semantics import is_tz_aware_type
 from mloda._testing.compute_framework.relation_suite import SqlRelationWindowSuite
@@ -470,7 +470,7 @@ class TestDuckdbRelation(SqlRelationWindowSuite):
         assert naive.to_arrow_table().column("n").cast(pa.int64()).to_pylist() == [1_700_000_000_123_456_789]
 
         aware_table = pa.table({"aw": value.cast(pa.timestamp("ns", tz="UTC"))})
-        if duckdb.__version__.startswith("1."):
+        if _DUCKDB_1X:
             with pytest.raises(TimeValueError, match="aw") as raised:
                 DuckdbRelation.from_arrow(connection, aware_table)
             assert "sub-microsecond" in str(raised.value)

@@ -118,11 +118,17 @@ class TestSqliteIsoTextFilterGuard:
             (NAIVE, datetime(2024, 3, 1, tzinfo=UTC)),
             (OFFSET, datetime(2024, 3, 1)),
             (Z_SUFFIX, datetime(2024, 3, 1)),
+            (OFFSET, np.datetime64("2024-03-01T00:00:00")),
         ],
-        ids=["naive_text_aware_bound", "offset_text_naive_bound", "z_text_naive_bound"],
+        ids=[
+            "naive_text_aware_bound",
+            "offset_text_naive_bound",
+            "z_text_naive_bound",
+            "offset_text_naive_numpy_bound",
+        ],
     )
     def test_datetime_bound_against_other_awareness_raises(
-        self, connection: sqlite3.Connection, values: list[str], bound: datetime
+        self, connection: sqlite3.Connection, values: list[str], bound: Any
     ) -> None:
         rel = SqliteRelation.from_dict(connection, {"ts": values})
         with pytest.raises(ValueError, match=_TZ_MISMATCH):
@@ -130,11 +136,15 @@ class TestSqliteIsoTextFilterGuard:
 
     @pytest.mark.parametrize(
         "values, bound",
-        [(NAIVE, datetime(2024, 3, 1)), (OFFSET, datetime(2024, 3, 1, tzinfo=UTC))],
-        ids=["naive", "aware"],
+        [
+            (NAIVE, datetime(2024, 3, 1)),
+            (OFFSET, datetime(2024, 3, 1, tzinfo=UTC)),
+            (NAIVE, np.datetime64("2024-03-01T00:00:00")),
+        ],
+        ids=["naive", "aware", "naive_text_naive_numpy_bound"],
     )
     def test_datetime_bound_with_matching_awareness_passes(
-        self, connection: sqlite3.Connection, values: list[str], bound: datetime
+        self, connection: sqlite3.Connection, values: list[str], bound: Any
     ) -> None:
         rel = SqliteRelation.from_dict(connection, {"ts": values})
         assert SqliteFilterEngine.do_filter(rel, self._min(bound)) is not None
@@ -145,8 +155,3 @@ class TestSqliteIsoTextFilterGuard:
     ) -> None:
         rel = SqliteRelation.from_dict(connection, {"ts": ["not a date", "also not"]})
         assert SqliteFilterEngine.do_filter(rel, self._min(bound)) is not None
-
-    def test_naive_numpy_bound_against_aware_text_raises(self, connection: sqlite3.Connection) -> None:
-        rel = SqliteRelation.from_dict(connection, {"ts": OFFSET})
-        with pytest.raises(ValueError, match=_TZ_MISMATCH):
-            SqliteFilterEngine.do_filter(rel, self._min(np.datetime64("2024-03-01T00:00:00")))

@@ -574,10 +574,9 @@ source. A required `in_features` does not count, because it is always supplied o
 group that inherits the mixin's `match_feature_group_criteria` and declares such a mapping is a
 universal matcher: it claims features it was never meant to.
 
-At class definition the mixin warns about this, naming the class and the escape hatch. A key that is
-unconditionally required, or conditionally required via `required_when`, gates the match, so the
-mapping is not warned. For the remaining all-default mappings, universality is confirmed by calling
-the resolved matcher with an unrelated, separator-free name and a synthetic `in_features` source: a genuinely
+At class definition the mixin warns about this, naming the class and the escape hatch. A key other than
+`in_features` that is unconditionally required, or any key with `required_when`, gates the match, so
+the mapping is not warned. For the remaining mappings, universality is confirmed by calling the resolved matcher with an unrelated, separator-free name and a synthetic `in_features` source: a genuinely
 discriminating `match_feature_group_criteria` is not warned, while a pass-through override that only
 delegates to the base still is.
 

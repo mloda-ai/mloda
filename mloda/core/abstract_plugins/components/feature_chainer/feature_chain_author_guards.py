@@ -221,7 +221,8 @@ def warn_universal_optional_matcher(owner: type[Any]) -> None:
     """Warn when a PROPERTY_MAPPING requires nothing but in_features and inherits the universal matcher (#771).
 
     Such a mapping matches any feature name given a source through in_features. Skipped when the class sets
-    ALLOW_UNIVERSAL_MATCHER = True, or when another key is required or conditionally required (required_when).
+    ALLOW_UNIVERSAL_MATCHER = True, when a key other than in_features is unconditionally required, or when
+    any key (in_features included) has a required_when predicate.
     Universality is confirmed by calling the resolved matcher with an unrelated, separator-free name and a
     synthetic in_features source, so a genuine custom matcher is exempt and a pass-through override is not.
     """
@@ -241,9 +242,8 @@ def warn_universal_optional_matcher(owner: type[Any]) -> None:
         # probing it would raise (#771).
         if spec.required_when is not None:
             return
-        # A key that declares no default (and, per the check above, no required_when) is
-        # unconditionally required and already discriminates on the configuration path.
-        # in_features is always supplied on the configuration path, so requiring it does not discriminate.
+        # A key with no default is unconditionally required and discriminates, except in_features,
+        # which is always supplied on the configuration path.
         if key != DefaultOptionKeys.in_features and not FeatureChainParser._can_skip_required_check(spec):
             return
     matcher = getattr(owner, "match_feature_group_criteria", None)
@@ -267,9 +267,9 @@ def warn_universal_optional_matcher(owner: type[Any]) -> None:
     logger.warning(
         "%s declares a PROPERTY_MAPPING with no unconditionally required key besides in_features and "
         "inherits the universal configuration matcher: once in_features supplies a source it matches any feature "
-        "name. Add a required key other than in_features (a PropertySpec with no default, or a required_when "
-        "predicate that fires), or "
-        "set ALLOW_UNIVERSAL_MATCHER = True to declare the universal match intentional.",
+        "name. Add a required key other than in_features (a PropertySpec with no default, or a "
+        "required_when predicate that fires), set NAME_ONLY_MATCH = True to claim only names its "
+        "patterns own, or set ALLOW_UNIVERSAL_MATCHER = True to declare the universal match intentional.",
         owner.__name__,
     )
 

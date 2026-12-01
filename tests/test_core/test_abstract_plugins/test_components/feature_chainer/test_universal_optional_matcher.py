@@ -5,7 +5,7 @@ pattern, and inherits the mixin's configuration matcher will match ANY feature n
 in_features source. That silent over-matching is what this diagnostic warns about at
 class-definition time. The warning names the escape hatch ``ALLOW_UNIVERSAL_MATCHER`` and the class.
 
-Authors silence it legitimately by: declaring an unconditionally-required key, supplying a genuinely
+Authors silence it legitimately by: declaring an unconditionally-required key other than in_features, supplying a genuinely
 discriminating ``match_feature_group_criteria``, gating with ``required_when`` predicates that fire
 for empty options, or opting in with ``ALLOW_UNIVERSAL_MATCHER = True``.
 
@@ -336,10 +336,16 @@ class TestUniversalMatcherDoesNotWarn:
 
     @pytest.mark.parametrize(
         "case_id",
-        ["required_plus_required", "required_when_sibling", "probe_rejecting_spec", "name_only"],
+        [
+            "required_plus_required",
+            "required_when_sibling",
+            "in_features_required_when",
+            "probe_rejecting_spec",
+            "name_only",
+        ],
     )
     def test_in_features_required_shapes_no_warn(self, case_id: str, caplog: pytest.LogCaptureFixture) -> None:
-        """in_features-required groups that are still selective: other key, required_when, reject, name-only."""
+        """Shapes exempt from the warning: other key, required_when (sibling or on in_features), reject, name-only."""
         src_spec = PropertySpec("Source feature", context=True)
         attrs: dict[str, Any] = {}
         if case_id == "required_plus_required":
@@ -352,6 +358,15 @@ class TestUniversalMatcherDoesNotWarn:
                 DefaultOptionKeys.in_features: src_spec,
                 "cond_u3295": PropertySpec(
                     "conditional", default=None, required_when=(lambda options: options.get("flag_u3295") is None)
+                ),
+            }
+        elif case_id == "in_features_required_when":
+            mapping = {
+                DefaultOptionKeys.in_features: PropertySpec(
+                    "Source feature",
+                    context=True,
+                    default=None,
+                    required_when=(lambda options: options.get("flag_u3295") is None),
                 ),
             }
         elif case_id == "probe_rejecting_spec":
@@ -368,7 +383,8 @@ class TestUniversalMatcherDoesNotWarn:
         with caplog.at_level(logging.WARNING):
             cls: Any = type(class_name, (FeatureChainParserMixin, FeatureGroup), {"PROPERTY_MAPPING": mapping, **attrs})
 
-        assert cls.match_feature_group_criteria(UNRELATED_NAME_U771, _source_only_options()) is False
+        if case_id != "in_features_required_when":  # exempt by mapping shape, not by match outcome
+            assert cls.match_feature_group_criteria(UNRELATED_NAME_U771, _source_only_options()) is False
         assert not _universal_matcher_warnings(caplog, class_name)
 
     def test_name_only_match_no_warn(self, caplog: pytest.LogCaptureFixture) -> None:
@@ -605,5 +621,5 @@ class TestUniversalMatcherMotivation:
         assert any(
             not FeatureChainParser._can_skip_required_check(spec)
             for key, spec in AggregatedFeatureGroup.PROPERTY_MAPPING.items()
-            if key not in (DefaultOptionKeys.in_features, "in_features")
+            if key != DefaultOptionKeys.in_features
         ), "AggregatedFeatureGroup must keep a required key besides in_features so it is not a universal matcher"

@@ -4,6 +4,8 @@ from __future__ import annotations
 import sqlite3
 from collections.abc import Sequence
 from datetime import timedelta
+
+from mloda.core.abstract_plugins.components.contract.time_value import duration_micros
 from typing import Any
 
 from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnSemantics
@@ -241,7 +243,7 @@ class SqliteMergeEngine(SqlBaseMergeEngine):
         ]
         on_conds.append(f"{rkey} {op} {lkey}")
         if isinstance(asof_config.tolerance, timedelta):
-            tol_us = asof_config.tolerance // timedelta(microseconds=1)
+            tol_us = duration_micros(asof_config.tolerance)
             on_conds.append(f"ABS({lkey} - {rkey}) <= {tol_us}")
         elif asof_config.tolerance is not None:
             on_conds.append(f"ABS({lkey} - {rkey}) <= {float(asof_config.tolerance)}")

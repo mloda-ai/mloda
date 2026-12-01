@@ -1,4 +1,6 @@
 from datetime import timedelta
+
+from mloda.core.abstract_plugins.components.contract.time_value import duration_micros
 from typing import Any
 
 from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnSemantics
@@ -79,7 +81,7 @@ class DuckDBMergeEngine(SqlBaseMergeEngine):
         tolerance = asof_config.tolerance
         qlt, qrt_on = f"L.{quote_ident(lt)}", f"R.{quote_ident(rmap[rt])}"
         if isinstance(tolerance, timedelta):
-            interval = f"to_microseconds({tolerance // timedelta(microseconds=1)})"
+            interval = f"to_microseconds({duration_micros(tolerance)})"
             if asof_config.direction == "backward":
                 conds.append(f"{qrt_on} >= {qlt} - {interval}")
             else:

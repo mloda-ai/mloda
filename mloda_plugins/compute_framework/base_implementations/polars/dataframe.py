@@ -1,5 +1,7 @@
 from collections.abc import Mapping, Sequence
-from datetime import UTC
+from datetime import UTC, timedelta
+
+from mloda.core.abstract_plugins.components.contract.time_value import zone_info
 from typing import Any
 from mloda.core.abstract_plugins.components.data_types import DataType
 from mloda.core.abstract_plugins.hook_context import OutputSchema
@@ -29,12 +31,16 @@ except ImportError:
     pl = None  # type: ignore[assignment]
 
 
+_HOUR = timedelta(hours=1)
+
+
 def _polars_zone(zone: str) -> str:
-    """Map a whole-hour "+HH:MM" offset to its Etc/GMT zone (inverted sign); other names pass through."""
-    if zone[:1] in "+-" and zone[3:] == ":00":
-        hours = int(zone[1:3])
-        return "UTC" if hours == 0 else f"Etc/GMT{'-' if zone[0] == '+' else '+'}{hours}"
-    return zone
+    """Map a whole-hour fixed offset to its Etc/GMT zone (inverted sign); other names pass through."""
+    offset = zone_info(zone).utcoffset(None)
+    if offset is None or offset % _HOUR:
+        return zone
+    hours = offset // _HOUR
+    return "UTC" if not hours else f"Etc/GMT{-hours:+d}"
 
 
 def _with_polars_zone(dtype: Any, zones: dict[tuple[Any, ...], str], path: tuple[Any, ...] = ()) -> Any:

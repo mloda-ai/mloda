@@ -136,7 +136,7 @@ class BaseMergeEngine(ABC):
         return self._align_pairs(left_data, right_data, pairs)
 
     def _align_time_keys(self, left_data: Any, right_data: Any, pairs: list[tuple[str, str]]) -> tuple[Any, Any]:
-        """Cast each key pair to the left column's zone and the finer unit; engines whose native joins need identical key types override it."""
+        """Cast key pairs to the left zone and the finer unit; override if the native join needs identical key types."""
         return left_data, right_data
 
     def _align_pairs(self, left_data: Any, right_data: Any, pairs: list[tuple[str, str]]) -> tuple[Any, Any]:

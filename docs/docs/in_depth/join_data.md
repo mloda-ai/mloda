@@ -390,7 +390,7 @@ The merge can implement:
 
 Third-party engines rename their `merge_inner`, `merge_left`, `merge_right`, `merge_full_outer`, `merge_append` and `merge_union` overrides to the underscore hooks, and `merge()` raises `TypeError` on a join whose public method is still overridden. A direct `merge_inner`, `merge_left`, `merge_right` or `merge_full_outer` call runs the index-length check and, with a `column_classifier`, the timezone guard.
 
-An engine whose native join needs identical key types also overrides `_align_time_keys(left_data, right_data, pairs)`: it gets every key pair (and, for as-of joins, the time-column pair) whose two columns are both aware or both naive timestamps, casts both columns to the left column's zone and the finer unit, and returns the two frames. Without it, keys in different zones or units reach the native join unchanged.
+An engine whose native join needs identical key types also overrides `_align_time_keys(left_data, right_data, pairs)`, which casts each aware or naive timestamp key pair (and the as-of time pair) to the left column's zone and the finer unit and returns both frames. Without it, such keys reach the native join unchanged.
 
 `BaseMergeEngine.merge` dispatches on `link.jointype`; `_merge_asof` receives `link.asof_config` as a fifth argument, after the checks. `merge()` routes each join to its public method (`merge_inner`, ..., `merge_asof`), which runs the checks before the engine's hook.
 

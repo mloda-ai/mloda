@@ -58,7 +58,15 @@ class PandasMergeEngine(BaseMergeEngine):
         }
         if asof_config.tolerance is not None:
             kwargs["tolerance"] = asof_config.tolerance
-        return self.pd_merge_asof()(
+        left_is_date = self._column_semantics(left_sorted, lt).kind == "date"
+        right_is_date = self._column_semantics(right_sorted, rt).kind == "date"
+        left_dates = left_sorted[lt]
+        right_dtype = right_sorted[rt].dtype
+        if left_is_date:
+            left_sorted = left_sorted.assign(**{lt: self._dates_to_datetime(left_dates)})
+        if right_is_date:
+            right_sorted = right_sorted.assign(**{rt: self._dates_to_datetime(right_sorted[rt])})
+        result = self.pd_merge_asof()(
             left_sorted,
             right_sorted,
             left_on=lt,
@@ -67,6 +75,26 @@ class PandasMergeEngine(BaseMergeEngine):
             right_by=by_right,
             **kwargs,
         )
+        if left_is_date:
+            result[lt] = pd.Series(left_dates.array, index=result.index)
+        if right_is_date and lt != rt:
+            result[rt] = self._datetime_to_dates(result[rt], right_dtype)
+        return result
+
+    @staticmethod
+    def _dates_to_datetime(series: Any) -> Any:
+        """Convert a date column to datetime64[s], which cannot overflow for date(9999, 12, 31)."""
+        import numpy as np
+
+        values = np.where(series.isna().to_numpy(dtype=bool), None, series.astype(object).to_numpy())
+        return pd.Series(np.array(list(values), dtype="datetime64[D]").astype("datetime64[s]"), index=series.index)
+
+    @staticmethod
+    def _datetime_to_dates(series: Any, dtype: Any) -> Any:
+        if isinstance(dtype, pd.ArrowDtype):
+            return series.astype(dtype)
+        days = series.to_numpy().astype("datetime64[D]")
+        return pd.Series(days.astype(object), index=series.index, dtype=object)
 
     def get_column_names(self, data: Any) -> list[str] | None:
         return [str(c) for c in data.columns]

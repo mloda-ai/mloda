@@ -17,6 +17,8 @@ checks onto the shared ComparisonContract:
 
 from __future__ import annotations
 
+import datetime
+
 import pandas as pd
 import pyarrow as pa
 import pytest
@@ -114,6 +116,21 @@ class TestPandasForecastingReferenceTimeContract:
         feature_set.add(Feature("sales__linear_forecast_7day", options))
 
         with pytest.raises(ValueError, match="time_filter"):
+            PandasForecasting.calculate(ForecastingFeatureGroup, df, feature_set, None)
+
+    def test_date_reference_time_raises_naming_column(self) -> None:
+        """An object-date reference-time column raises ValueError naming the column."""
+        options = Options({DefaultOptionKeys.reference_time: "time_filter"})
+        df = pd.DataFrame(
+            {
+                "time_filter": [datetime.date(2025, 1, d) for d in range(1, 6)],
+                "sales": [1.0, 2.0, 3.0, 4.0, 5.0],
+            }
+        )
+        feature_set = FeatureSet()
+        feature_set.add(Feature("sales__linear_forecast_7day", options))
+
+        with pytest.raises(ValueError, match=r"time_filter.*timestamp"):
             PandasForecasting.calculate(ForecastingFeatureGroup, df, feature_set, None)
 
     def test_tz_aware_reference_time_accepted_guard(self) -> None:

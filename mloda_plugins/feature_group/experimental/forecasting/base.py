@@ -232,7 +232,13 @@ class ForecastingFeatureGroup(TimeReferenceMixin, FeatureChainParserMixin, Opera
         reference_time_column = cls.get_reference_time_column(_options)
         rule = cls.get_time_rule(_options)
 
-        cls._validate_reference_time_column(column_semantics(data, reference_time_column), reference_time_column)
+        reference_semantics = column_semantics(data, reference_time_column)
+        cls._validate_reference_time_column(reference_semantics, reference_time_column)
+        if reference_semantics.kind == "date":
+            raise ValueError(
+                f"Reference time column '{reference_time_column}' holds dates; "
+                "forecasting needs a timestamp column, cast it to a timestamp."
+            )
 
         # Store the original clean data
         original_data = data

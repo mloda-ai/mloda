@@ -4,14 +4,14 @@ Tests for PandasMergeEngine.merge_asof (point-in-time / as-of join).
 Consumes the shared AsofMergeEngineSuite.
 """
 
-from datetime import timedelta
+from datetime import date, timedelta
 from typing import Any
 
+import pyarrow as pa
 import pytest
 
 from mloda._testing.compute_framework.merge_suite import AsofMergeEngineSuite, _norm, make_merge_link
-from mloda._testing.framework_adapter import FrameworkAdapter, PandasAdapter
-from mloda.provider import Cause
+from mloda._testing.framework_adapter import PandasAdapter
 from mloda.provider import FeatureGroup
 from mloda.user import FeatureName
 from mloda.user import Index
@@ -45,24 +45,34 @@ class TestPandasAsofMergeEngine(AsofMergeEngineSuite):
     """Unit tests for PandasMergeEngine.merge_asof."""
 
     adapter_class = PandasAdapter
-    switched_off = {
-        "test_timedelta_tolerance_date": Cause.NOT_IMPLEMENTED,
-        "test_timedelta_max_date": Cause.NOT_IMPLEMENTED,
-        "test_date_vs_timestamp_raises": Cause.NOT_IMPLEMENTED,
-        "test_number_tolerance_on_date_raises": Cause.NOT_IMPLEMENTED,
-    }
 
-    @pytest.mark.skip(reason="A date column is object dtype in pandas, which is not an ordered as-of time column")
-    def test_number_tolerance_on_date_raises(self, *args: Any, **kwargs: Any) -> None: ...
+    @pytest.mark.parametrize("arrow_backed", [False, True], ids=["object_date", "arrow_date32"])
+    def test_date_columns_keep_values_and_dtype_after_join(self, arrow_backed: bool) -> None:
+        """Left dates stay on their own rows (unsorted input), right dates keep dtype, unmatched is null."""
+        left_dates = [date(2021, 1, 10), date(9999, 12, 31), date(2021, 1, 5), date(2020, 1, 1)]
+        right_dates = [date(2021, 1, 4), date(2021, 1, 9)]
+        left = pd.DataFrame({"k": [1, 1, 1, 1], "t": left_dates, "lv": [1, 2, 3, 4]})
+        right = pd.DataFrame({"k": [1, 1], "rt": right_dates, "rv": [10, 20]})
+        if arrow_backed:
+            left["t"] = left["t"].astype(pd.ArrowDtype(pa.date32()))
+            right["rt"] = right["rt"].astype(pd.ArrowDtype(pa.date32()))
+        left_dtype, right_dtype = left["t"].dtype, right["rt"].dtype
 
-    @pytest.mark.skip(reason="A date column is object dtype in pandas, which is not an ordered as-of time column")
-    def test_timedelta_tolerance_date(self, adapter: FrameworkAdapter, merge_engine: Any) -> None: ...
+        cfg = AsOfJoinConfig(left_time_column="t", right_time_column="rt", direction="backward")
+        result = PandasMergeEngine().merge(
+            left, right, make_merge_link(JoinType.ASOF, Index(("k",)), Index(("k",)), cfg)
+        )
 
-    @pytest.mark.skip(reason="A date column is object dtype in pandas, which is not an ordered as-of time column")
-    def test_timedelta_max_date(self, adapter: FrameworkAdapter, merge_engine: Any) -> None: ...
-
-    @pytest.mark.skip(reason="A date column is object dtype in pandas, which is not an ordered as-of time column")
-    def test_date_vs_timestamp_raises(self, *args: Any, **kwargs: Any) -> None: ...
+        assert result["t"].dtype == left_dtype
+        assert result["rt"].dtype == right_dtype
+        rows = {int(r["lv"]): r for _, r in result.iterrows()}
+        assert {lv: rows[lv]["t"] for lv in rows} == dict(zip([1, 2, 3, 4], left_dates))
+        assert [rows[lv]["rt"] for lv in (1, 2, 3)] == [date(2021, 1, 9), date(2021, 1, 9), date(2021, 1, 4)]
+        assert [rows[lv]["rv"] for lv in (1, 2, 3)] == [20, 20, 10]
+        unmatched = rows[4]["rt"]
+        assert pd.isna(unmatched)
+        if not arrow_backed:
+            assert unmatched is None
 
     def test_boolean_time_column_raises_value_error(self) -> None:
         """A boolean time column is not orderable for an as-of join. pandas would otherwise pass

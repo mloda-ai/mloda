@@ -35,7 +35,7 @@ ASOF_CAPABILITY_MATRIX: dict[str, dict[str, bool]] = {
         "exclude_exact": True,
         "timedelta_naive": True,
         "timedelta_aware": True,
-        "timedelta_date": False,
+        "timedelta_date": True,
         "timedelta_duration": True,
     },
     "polars": {
@@ -84,7 +84,6 @@ ASOF_CAPABILITY_MATRIX: dict[str, dict[str, bool]] = {
 _RAISE_MATCH = {
     "nearest": "nearest",
     "exclude_exact": "allow_exact_matches",
-    "timedelta_date": "(datetime|numeric)",
     "timedelta_duration": "(?i)duration",
 }
 

@@ -146,11 +146,12 @@ class TestPyArrowAsofMergeEngine(AsofMergeEngineSuite):
         right = pa.Table.from_pydict({"k": [1, 1], "t": [8, 15], "rv": ["A", "B"]})
 
         engine = PyArrowMergeEngine()
+        tolerance: Any = np.int64(5)
         cfg = AsOfJoinConfig(
             left_time_column="t",
             right_time_column="t",
             direction="backward",
-            tolerance=np.int64(5),
+            tolerance=tolerance,
         )
         result = engine.merge(left, right, make_merge_link(JoinType.ASOF, Index(("k",)), Index(("k",)), cfg))
         rows = result.to_pylist()

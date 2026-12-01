@@ -150,6 +150,24 @@ If nothing can produce a name, mloda stops and says why instead of guessing.
 
 ---
 
+<!--
+Hidden on purpose: this section stays commented out until the docs site publishes its own llms.txt.
+Then remove this comment and the closing marker below to show it.
+
+## For AI agents
+
+Working with mloda from a coding agent? Point it at:
+
+- [`llms.txt`](https://mloda.ai/llms.txt): a short map of the docs and repositories.
+- [Agent Skills](https://github.com/mloda-ai/mloda-skills): use mloda and write plugins.
+- [Plugin guides](https://github.com/mloda-ai/mloda-registry/tree/main/docs/guides): step-by-step patterns for FeatureGroups, ComputeFrameworks and Extenders.
+- [MCP server](#connect-your-ai-assistant-via-mcp): let an assistant search and plan requests as tools.
+
+`AGENTS.md` in this repository is for agents that change mloda itself, not for agents that use it.
+
+---
+-->
+
 ## Ecosystem
 
 - [mloda-registry](https://github.com/mloda-ai/mloda-registry): plugins and plugin guides

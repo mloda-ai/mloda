@@ -8,13 +8,12 @@ from __future__ import annotations
 from collections.abc import Mapping
 from datetime import UTC, datetime, tzinfo
 from typing import Any
-
-from mloda.core.abstract_plugins.components.contract.time_value import zone_info
 from mloda.core.abstract_plugins.components.contract.comparison_contract import (
     TimeValueError,
     unnameable_zone,
     zone_name,
 )
+from mloda.core.abstract_plugins.components.contract.time_value import zone_info
 from mloda_plugins.compute_framework.base_implementations.python_dict.python_dict_utils import (
     _PLAIN_TYPES,
     is_nat,

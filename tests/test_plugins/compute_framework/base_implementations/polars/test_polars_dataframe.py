@@ -78,22 +78,19 @@ class TestPolarsDataFrameComputeFramework:
         expected = PolarsDataFrame.pl_dataframe()({"existing_column": [4, 5, 6], "new_column": [1, 2, 3]})
         assert result.equals(expected)
 
-    @pytest.mark.parametrize("hours, expected_zone", [(5, "Etc/GMT-5"), (-3, "Etc/GMT+3")])
-    def test_transform_whole_hour_offset_maps_to_etc_gmt_zone(self, hours: int, expected_zone: str) -> None:
+    @pytest.mark.parametrize("hours, expected_zone", [(5, "Etc/GMT-5"), (-3, "Etc/GMT+3"), (0, "UTC")])
+    def test_transform_whole_hour_offset_maps_to_etc_gmt_zone(
+        self, pl_dataframe: PolarsDataFrame, hours: int, expected_zone: str
+    ) -> None:
         tz = timezone(timedelta(hours=hours))
         values = [datetime(2024, 1, 1, 12, 0, tzinfo=tz), None, datetime(2024, 6, 1, 8, 30, tzinfo=tz)]
-        frame = PolarsDataFrame(mode=ParallelizationMode.SYNC, children_if_root=frozenset())
 
-        result = frame.transform({"zoned": values}, ["zoned"])
+        result = pl_dataframe.transform({"zoned": values}, ["zoned"])
 
         assert result.schema["zoned"].time_zone == expected_zone
         out = result["zoned"].to_list()
-        assert out[1] is None
-        for got, want in zip(out, values):
-            if want is None:
-                continue
-            assert got == want
-            assert got.utcoffset() == want.utcoffset()
+        assert out == values
+        assert [v and v.utcoffset() for v in out] == [v and v.utcoffset() for v in values]
 
     def test_transform_invalid_data(self, pl_dataframe: PolarsDataFrame) -> None:
         with pytest.raises(ValueError):

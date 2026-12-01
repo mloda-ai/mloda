@@ -359,6 +359,8 @@ def zone_info(name: str) -> tzinfo:
     """The zone of a canonical name: UTC, a +HH:MM offset or an IANA key; the inverse of zone_name."""
     if not isinstance(name, str):
         raise _wrong_kind(name, "a zone name")
+    if name == "UTC":
+        return UTC
     shape = _OFFSET_NAME.fullmatch(name)
     canonical = _text_zone_name(name) if shape or name[:1] not in "+-" else None
     if canonical is None:

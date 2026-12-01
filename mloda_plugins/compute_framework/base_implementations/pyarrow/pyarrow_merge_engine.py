@@ -3,11 +3,10 @@ from __future__ import annotations
 
 import numbers
 from datetime import timedelta
-
-from mloda.core.abstract_plugins.components.contract.time_value import duration_micros
 from typing import Any
 
 from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnSemantics
+from mloda.core.abstract_plugins.components.contract.time_value import duration_micros
 from mloda.core.abstract_plugins.components.link import AsOfJoinConfig
 from mloda.user import Index
 from mloda.user import JoinType

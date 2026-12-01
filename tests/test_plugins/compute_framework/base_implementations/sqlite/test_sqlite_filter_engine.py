@@ -365,8 +365,20 @@ class TestSqliteTemporalFilters:
             "20250601T090000+0000",
             np.datetime64("2025-06-01T09:00:00.000000001", "ns"),
             np.datetime64("10000-01-01", "D"),
+            datetime.timedelta(hours=1),
+            np.timedelta64(1, "h"),
+            datetime.time(9, 0),
         ],
-        ids=["int", "non_iso_text", "basic_form_text", "np_sub_microsecond", "np_out_of_range"],
+        ids=[
+            "int",
+            "non_iso_text",
+            "basic_form_text",
+            "np_sub_microsecond",
+            "np_out_of_range",
+            "timedelta",
+            "np_timedelta",
+            "naive_time",
+        ],
     )
     @pytest.mark.parametrize(
         "filter_type",

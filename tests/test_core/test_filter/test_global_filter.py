@@ -214,6 +214,10 @@ class TestGlobalFilterTimeTravel:
         with pytest.raises(ValueError):
             self.global_filter._normalize_to_utc(time_without_tz)
 
+        np = pytest.importorskip("numpy")
+        with pytest.raises(ValueError):
+            self.global_filter._normalize_to_utc(np.datetime64("2023-01-01T00:00:00"))
+
     def test_normalize_to_utc_sub_microsecond_timestamp_raises(self) -> None:
         """A pandas Timestamp bound with nanosecond digits cannot be held exactly and must raise."""
         pd = pytest.importorskip("pandas")

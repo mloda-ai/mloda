@@ -148,7 +148,7 @@ class TestSeparatorRejected:
 class TestIsIso8601String:
     """``is_iso8601_string`` is a fast single-value ISO-8601 date/datetime probe.
 
-    It uses the same shape rules as the private ``_parse_iso`` classifier: it requires a
+    It shares the strict ISO profile of ``parse_iso_or_none``: it requires a
     dash-bearing extended calendar date and rejects bare-digit codes, week dates, ordinal
     dates and any non-str input. It lets the sqlite value sampler fast-reject genuine
     string ID join keys after a single probed value, avoiding a full bounded sample query.

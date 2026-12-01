@@ -438,6 +438,12 @@ class TestSqliteRelation(SqlRelationWindowSuite):
         connection.execute(f"INSERT INTO {quote_ident(rel.table_name)} VALUES ('2025-06-01')")  # nosec
         assert rel.to_arrow_table().column("when_ts").to_pylist() == [datetime.datetime(2025, 6, 1)]
 
+    def test_datetime_text_in_date_column_raises_naming_the_column(self, connection: sqlite3.Connection) -> None:
+        rel = SqliteRelation.from_arrow(connection, pa.table({"day_col": pa.array([], pa.date32())}))
+        connection.execute(f"INSERT INTO {quote_ident(rel.table_name)} VALUES ('2025-06-01T08:00:00')")  # nosec
+        with pytest.raises(ValueError, match="day_col"):
+            rel.to_arrow_table()
+
     def test_filter_aware_datetime_param_keeps_its_offset_text(self, connection: sqlite3.Connection) -> None:
         texts = pa.array(["2025-06-01T09:00:00+02:00", "2025-06-01T07:00:00+00:00"], pa.string())
         rel = SqliteRelation.from_arrow(connection, pa.table({"id": [1, 2], "s": texts}))

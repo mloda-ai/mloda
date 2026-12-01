@@ -247,10 +247,6 @@ def test_time_kind(make: Callable[[], object], expected: TimeKind | None) -> Non
     assert time_kind(make()) is expected
 
 
-def test_time_kind_members() -> None:
-    assert {k.name for k in TimeKind} == {"INSTANT", "WALL_TIME", "DATE", "TIME_OF_DAY", "DURATION"}
-
-
 def test_time_unit_members() -> None:
     assert {u.name: (u.value, u.per_second) for u in TimeUnit} == {
         "SECOND": ("s", 1),

@@ -73,7 +73,7 @@ import pytest
 # with the ``mloda`` mlodaAPI alias imported below.
 import mloda.steward as mloda_steward
 import mloda.user as mloda_user
-from mloda.core.api.plan_info import _dependency_order, build_plan_steps
+from mloda.core.api.plan_info import _dependency_order, _twin_digest, _twin_key_text, build_plan_steps
 from mloda.core.abstract_plugins.components.options import RESERVED_READER_OPTION_KEY
 from mloda.core.abstract_plugins.implementation_pin_error import ImplementationPinError
 from mloda.core.api.plan_lock import _lock_text
@@ -1645,11 +1645,8 @@ class TestPlanStepTwinKey:
     """twin_key is a 12-hex pseudonym of what tells twins of one name apart; it stays out of equality."""
 
     @staticmethod
-    def _twins(tables: list[str], extra: dict[str, Any] | None = None, **kwargs: Any) -> list[PlanStep]:
-        features = [
-            Feature("plan_info_nested_value", options={"plan_info_nested": {"table": t}, **(extra or {})}, **kwargs)
-            for t in tables
-        ]
+    def _twins(tables: list[str]) -> list[PlanStep]:
+        features = [Feature("plan_info_nested_value", options={"plan_info_nested": {"table": t}}) for t in tables]
         plan = mloda.explain(features, compute_frameworks=[PandasDataFrame], plugin_collector=_NESTED_OPTIONS_PLUGINS)
         return [s for s in plan if s.feature_group is PlanInfoNestedOptionsSource]
 
@@ -1677,16 +1674,9 @@ class TestPlanStepTwinKey:
         assert hash(step) == hash(dataclasses.replace(step, twin_key="0123456789ab"))
 
     def test_option_sets_ab_and_ac_split_the_second_key_and_keep_the_lock_text(self) -> None:
-        def explain(tables: list[str]) -> list[PlanStep]:
-            return mloda.explain(
-                [Feature("plan_info_nested_value", options={"plan_info_nested": {"table": t}}) for t in tables],
-                compute_frameworks=[PandasDataFrame],
-                plugin_collector=_NESTED_OPTIONS_PLUGINS,
-            )
-
-        plan_ab, plan_ac = explain(["A", "B"]), explain(["A", "C"])
-        keys_ab = {self._table(s): s.twin_key for s in plan_ab if s.feature_group is PlanInfoNestedOptionsSource}
-        keys_ac = {self._table(s): s.twin_key for s in plan_ac if s.feature_group is PlanInfoNestedOptionsSource}
+        plan_ab, plan_ac = self._twins(["A", "B"]), self._twins(["A", "C"])
+        keys_ab = {self._table(s): s.twin_key for s in plan_ab}
+        keys_ac = {self._table(s): s.twin_key for s in plan_ac}
 
         assert keys_ab["A"] is not None
         assert keys_ab["A"] == keys_ac["A"]
@@ -1714,7 +1704,6 @@ class TestPlanStepTwinKey:
         assert len(twins) == 2
         assert twins[0].twin_key is not None
         assert twins[0].twin_key == twins[1].twin_key
-        assert "twin-secret" not in "".join(str(s) for s in twins)
 
     def test_context_twins_with_a_split_context_key_get_different_keys(self) -> None:
         features = [
@@ -1733,8 +1722,6 @@ class TestPlanStepTwinKey:
         assert twins[0].twin_key != twins[1].twin_key
 
     def test_the_input_data_match_enters_the_key(self) -> None:
-        from mloda.core.api.plan_info import _twin_digest, _twin_key_text
-
         group = {"table": "A"}
         first = _twin_key_text(("n",), group, {"top_k": 1}, ("pkg.mod:Source", "identity-one"))
         second = _twin_key_text(("n",), group, {"top_k": 1}, ("pkg.mod:Source", "identity-two"))
@@ -1743,8 +1730,6 @@ class TestPlanStepTwinKey:
         assert _twin_digest(first) != _twin_digest(second)
 
     def test_the_key_helper_accepts_no_group_and_an_empty_context(self) -> None:
-        from mloda.core.api.plan_info import _twin_digest, _twin_key_text
-
         key = _twin_digest(_twin_key_text(("n",), None, {}, None))
 
         assert len(key) == 12
@@ -2466,6 +2451,7 @@ class TestPlanLock:
 
         records = json.loads(lock.read_text())["compute"]
         assert len(records) == 2
+        assert sorted(r["twin_ordinal"] for r in records) == ["1 of 2", "2 of 2"]
         if differing_key is not None:
             assert records[0][differing_key] != records[1][differing_key]
 

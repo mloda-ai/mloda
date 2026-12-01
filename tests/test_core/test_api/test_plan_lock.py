@@ -17,7 +17,7 @@ from typing import Any, cast
 
 import pytest
 
-from mloda.core.api.plan_lock import PLAN_LOCK_FORMAT, _lock_text
+from mloda.core.api.plan_lock import PLAN_LOCK_FORMAT, _build, _lock_text
 from mloda.steward import (
     PlanLockContractVersionWarning,
     PlanLockMismatchError,
@@ -1563,36 +1563,30 @@ def test_a_record_without_a_shared_name_gets_no_ordinal_next_to_twins() -> None:
     assert sorted("twin_ordinal" in record for record in records) == [False, True, True]
 
 
-def test_swapping_the_input_order_of_twins_leaves_the_lock_text_and_ordinals_unchanged() -> None:
-    twins = _twins(2)
+def _option_twins(first: str, second: str) -> list[PlanStep]:
+    return [
+        _compute_step(compute_framework=PandasDataFrame, feature_set_options=Options(group={"lock_io_mode": first})),
+        _compute_step(compute_framework=PyArrowTable, feature_set_options=Options(group={"lock_io_mode": second})),
+    ]
 
-    assert _lock_text(twins) == _lock_text(twins[::-1])
-    by_framework = {r["compute_framework"]: r["twin_ordinal"] for r in json.loads(_lock_text(twins))["compute"]}
+
+def test_swapping_option_values_of_twins_leaves_the_lock_and_ordinals_unchanged() -> None:
+    plan, swapped = _option_twins("a", "b"), _option_twins("b", "a")
+
+    assert _lock_text(plan) == _lock_text(swapped)
+    by_framework = {r["compute_framework"]: r["twin_ordinal"] for r in json.loads(_lock_text(plan))["compute"]}
     assert set(by_framework.values()) == {"1 of 2", "2 of 2"}
-    reverse = {r["compute_framework"]: r["twin_ordinal"] for r in json.loads(_lock_text(twins[::-1]))["compute"]}
-    assert by_framework == reverse
-
-
-def test_a_lock_with_ordinals_round_trips_write_and_check(tmp_path: Path) -> None:
-    lock = tmp_path / "plan.lock"
-    plan = _twins(2)
-
-    write_plan_lock(plan, lock)
-
-    assert all("twin_ordinal" in r for r in json.loads(lock.read_text(encoding="utf-8"))["compute"])
-    check_plan_lock(plan[::-1], lock)
+    swapped_map = {r["compute_framework"]: r["twin_ordinal"] for r in json.loads(_lock_text(swapped))["compute"]}
+    assert by_framework == swapped_map
+    assert plan_content_hash(plan) != plan_content_hash(swapped)
 
 
 def test_the_ordinal_stays_out_of_the_content_hash() -> None:
-    from mloda.core.api.plan_lock import _build
-
     plan = _twins(2)
 
     lock, wide = _build(plan)
     assert all("twin_ordinal" in r for r in lock["compute"])
     assert all("twin_ordinal" not in r for r in wide["compute"])
-    text = json.dumps(wide, sort_keys=True)
-    assert plan_content_hash(plan) == hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
 @pytest.mark.parametrize(

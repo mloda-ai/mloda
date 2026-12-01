@@ -570,8 +570,9 @@ This guard, the name-path presence guard, and the class-definition diagnostics b
 A key is unconditionally required only when it declares no `default` and no `required_when`. A
 `PROPERTY_MAPPING` with only declared-default keys (and, as the degenerate case, an empty mapping)
 has no such key, so on the configuration path it matches any feature name once `in_features` supplies a
-source. A required `in_features` does not count, because it is always supplied on that path. A feature group that inherits the mixin's `match_feature_group_criteria` and declares such a
-mapping is a universal matcher: it claims features it was never meant to.
+source. A required `in_features` does not count, because it is always supplied on that path. A feature
+group that inherits the mixin's `match_feature_group_criteria` and declares such a mapping is a
+universal matcher: it claims features it was never meant to.
 
 At class definition the mixin warns about this, naming the class and the escape hatch. A key that is
 unconditionally required, or conditionally required via `required_when`, gates the match, so the
@@ -581,9 +582,9 @@ discriminating `match_feature_group_criteria` is not warned, while a pass-throug
 delegates to the base still is.
 
 Set `ALLOW_UNIVERSAL_MATCHER = True` on the class to declare the universal match intentional and
-silence the warning. Otherwise give a key other than `in_features` no `default` (making it unconditionally required), or a
-`required_when` predicate that fires when the option is absent. A group with no discriminator option
-can instead set `NAME_ONLY_MATCH = True` to claim only names its patterns own.
+silence the warning. Otherwise give a key other than `in_features` no `default` (making it
+unconditionally required), or a `required_when` predicate that fires when the option is absent. A group
+with no discriminator option can instead set `NAME_ONLY_MATCH = True` to claim only names its patterns own.
 
 ## Declaring the source contract
 

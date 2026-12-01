@@ -1,6 +1,6 @@
 """Definition-time diagnostic for a "universal configuration matcher" PROPERTY_MAPPING (issue #771).
 
-A FeatureGroup whose PROPERTY_MAPPING has no unconditionally-required key besides in_features, declares no capturing
+A FeatureGroup whose PROPERTY_MAPPING requires nothing but in_features, declares no capturing
 pattern, and inherits the mixin's configuration matcher will match ANY feature name given only an
 in_features source. That silent over-matching is what this diagnostic warns about at
 class-definition time. The warning names the escape hatch ``ALLOW_UNIVERSAL_MATCHER`` and the class.
@@ -339,7 +339,7 @@ class TestUniversalMatcherDoesNotWarn:
         ["required_plus_required", "required_when_sibling", "probe_rejecting_spec", "name_only"],
     )
     def test_in_features_required_shapes_no_warn(self, case_id: str, caplog: pytest.LogCaptureFixture) -> None:
-        """An in_features-required group that is not universal (other required key, required_when, reject, name-only)."""
+        """in_features-required groups that are still selective: other key, required_when, reject, name-only."""
         src_spec = PropertySpec("Source feature", context=True)
         attrs: dict[str, Any] = {}
         if case_id == "required_plus_required":

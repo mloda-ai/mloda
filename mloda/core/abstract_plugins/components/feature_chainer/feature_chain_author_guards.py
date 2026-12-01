@@ -218,14 +218,12 @@ def warn_captureless_without_binding(owner: type[Any]) -> None:
 
 
 def warn_universal_optional_matcher(owner: type[Any]) -> None:
-    """Nudge authors whose PROPERTY_MAPPING has no required key besides in_features and inherits the universal configuration matcher (#771).
+    """Warn when a PROPERTY_MAPPING requires nothing but in_features and inherits the universal matcher (#771).
 
-    With no unconditionally required key besides in_features, the configuration path matches any feature name given
-    a source supplied through in_features. Warn unless the class opts in with ALLOW_UNIVERSAL_MATCHER = True.
-    A key that is unconditionally required, or conditionally required via required_when, gates the match, so the
-    mapping is not warned. Universality is confirmed behaviorally: the resolved matcher is called
-    with an unrelated, separator-free name and a synthetic in_features source, which exempts a genuine custom matcher
-    while still catching a pass-through override that delegates to the universal base.
+    Such a mapping matches any feature name given a source through in_features. Skipped when the class sets
+    ALLOW_UNIVERSAL_MATCHER = True, or when another key is required or conditionally required (required_when).
+    Universality is confirmed by calling the resolved matcher with an unrelated, separator-free name and a
+    synthetic in_features source, so a genuine custom matcher is exempt and a pass-through override is not.
     """
     if getattr(owner, "ALLOW_UNIVERSAL_MATCHER", False):
         return

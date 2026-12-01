@@ -12,6 +12,7 @@ import pytest
 
 from mloda_plugins.compute_framework.base_implementations.duckdb.duckdb_relation import (
     DuckdbRelation,
+    _DUCKDB_1X,
 )
 from mloda_plugins.compute_framework.base_implementations.duckdb.duckdb_type_semantics import is_tz_aware_type
 from mloda._testing.compute_framework.relation_suite import SqlRelationWindowSuite
@@ -462,6 +463,20 @@ class TestDuckdbRelation(SqlRelationWindowSuite):
 
         with pytest.raises(TimeValueError, match="bad_col"):
             DuckdbRelation.from_arrow(connection, table)
+
+    def test_from_arrow_sub_microsecond_digits_by_zone_awareness(self, connection: Any) -> None:
+        value = pa.array([1_700_000_000_123_456_789], type=pa.timestamp("ns"))
+        naive = DuckdbRelation.from_arrow(connection, pa.table({"n": value}))
+        assert naive.to_arrow_table().column("n").cast(pa.int64()).to_pylist() == [1_700_000_000_123_456_789]
+
+        aware_table = pa.table({"aw": value.cast(pa.timestamp("ns", tz="UTC"))})
+        if _DUCKDB_1X:
+            with pytest.raises(TimeValueError, match="aw") as raised:
+                DuckdbRelation.from_arrow(connection, aware_table)
+            assert "sub-microsecond" in str(raised.value)
+        else:
+            aware = DuckdbRelation.from_arrow(connection, aware_table)
+            assert aware.to_arrow_table().column("aw").cast(pa.int64()).to_pylist() == [1_700_000_000_123_456_789]
 
     @pytest.mark.parametrize("large_buffer", [False, True], ids=["default", "large_buffer"])
     @pytest.mark.parametrize(

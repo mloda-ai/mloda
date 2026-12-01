@@ -2,6 +2,7 @@ from collections.abc import Sequence
 from typing import Any
 
 from mloda_plugins.compute_framework.base_implementations.pandas import pandas_type_semantics
+from mloda.core.abstract_plugins.components.contract.time_value import check_time_column
 from mloda.core.abstract_plugins.components.data_types import DataType
 from mloda.provider import BaseFilterEngine, BaseMaskEngine, BaseMergeEngine, ComputeFramework, OutputSchema
 from mloda.user import FeatureName
@@ -38,6 +39,14 @@ _PANDAS_FOLDS: dict[tuple[str, int | None], DataType] = {
 def _kind_and_size(dtype: Any) -> tuple[str, int | None]:
     numpy_dtype = getattr(dtype, "numpy_dtype", dtype)
     return getattr(numpy_dtype, "kind", ""), getattr(numpy_dtype, "itemsize", None)
+
+
+def _checked_time_columns(frame: Any, names: Sequence[str] | None = None) -> Any:
+    """Raise on mixed time cells in the object-dtype columns (all, or the named ones); return the frame."""
+    for position, name in enumerate(frame.columns):
+        if (names is None or name in names) and str(frame.dtypes.iloc[position]) == "object":
+            check_time_column(frame.iloc[:, position], str(name))
+    return frame
 
 
 class PandasDataFrame(ComputeFramework):
@@ -108,7 +117,9 @@ class PandasDataFrame(ComputeFramework):
             return None
         if any(len(values) != len(data) for values in columns.values()):
             return None
-        return data.assign(**{name: list(values) for name, values in columns.items()})
+        return _checked_time_columns(
+            data.assign(**{name: list(values) for name, values in columns.items()}), list(columns)
+        )
 
     def _extract_column_dtype(self, data: Any, column_name: str) -> str | None:
         dtype = self._first_column_dtype(data, column_name)
@@ -194,7 +205,7 @@ class PandasDataFrame(ComputeFramework):
 
         if isinstance(data, dict):
             """Initial data: Transform dict to table"""
-            return self.pd_dataframe().from_dict(data)
+            return _checked_time_columns(self.pd_dataframe().from_dict(data))
 
         if isinstance(data, self.pd_series()):
             """Added data: Add column to table"""
@@ -204,12 +215,14 @@ class PandasDataFrame(ComputeFramework):
                 if feature_name in self.data.columns:
                     raise ValueError(f"Feature {feature_name} already exists in the dataframe")
 
+                if str(data.dtype) == "object":
+                    check_time_column(data, str(feature_name))
                 self.data[feature_name] = data
-                return self.data
+                return _checked_time_columns(self.data, [feature_name])
             raise ValueError(f"Only one feature can be added at a time: {feature_names}")
 
         if isinstance(data, list) and all(isinstance(item, dict) for item in data):
-            return self.pd_dataframe()(data)
+            return _checked_time_columns(self.pd_dataframe()(data))
 
         raise ValueError(f"Data {type(data)} is not supported by {self.__class__.__name__}")
 

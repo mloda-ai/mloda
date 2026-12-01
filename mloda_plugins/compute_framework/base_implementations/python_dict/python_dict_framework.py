@@ -5,6 +5,7 @@ import decimal
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 from mloda_plugins.compute_framework.base_implementations.python_dict import python_dict_type_semantics
+from mloda.core.abstract_plugins.components.contract.time_value import check_time_column
 from mloda.core.abstract_plugins.components.data_types import DataType
 from mloda.core.abstract_plugins.components.merge.base_merge_engine import BaseMergeEngine
 from mloda_plugins.compute_framework.base_implementations.python_dict.python_dict_merge_engine import (
@@ -110,7 +111,7 @@ class PythonDictFramework(ComputeFramework):
     def _append_columns(self, data: Any, columns: dict[str, Any]) -> Any | None:
         if not isinstance(data, dict):
             return None
-        validate_columnar_dict(columns)
+        self._validate_columnar_dict(columns)
         if row_count(columns) != row_count(data):
             return None
         return {**data, **columns}
@@ -194,7 +195,10 @@ class PythonDictFramework(ComputeFramework):
 
     @staticmethod
     def _validate_columnar_dict(data: dict[str, Any]) -> None:
-        """Delegate to the shared ``validate_columnar_dict``, the single source of the columnar contract."""
+        """Reject mixed time columns, then apply the shared columnar contract."""
+        for name, values in data.items():
+            if isinstance(values, (list, tuple)) or hasattr(values, "dtype"):
+                check_time_column(values, str(name))
         validate_columnar_dict(data)
 
     def validate_native_data(self, data: Any) -> None:
@@ -240,7 +244,9 @@ class PythonDictFramework(ComputeFramework):
 
         if isinstance(data, list):
             # List of row dicts -> pivot to columnar. Keys must be homogeneous across rows.
-            return rows_to_columnar(data)
+            columnar = rows_to_columnar(data)
+            self._validate_columnar_dict(columnar)
+            return columnar
 
         raise ValueError(f"Data type {type(data)} is not supported by {self.__class__.__name__}")
 

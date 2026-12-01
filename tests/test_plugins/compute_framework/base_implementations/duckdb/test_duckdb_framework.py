@@ -285,6 +285,7 @@ class TestDuckDBAppendColumnsSuite(AppendColumnsSuite):
     adapter_class = DuckDBAdapter
     needs_pinned_frame = True
     case_folds_names = True
+    holds_aware_nanoseconds = duckdb is None or not duckdb.__version__.startswith("1.")
 
     def single_column(self, values: list[Any]) -> Any | None:
         return values

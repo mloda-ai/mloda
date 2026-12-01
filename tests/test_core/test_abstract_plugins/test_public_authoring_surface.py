@@ -59,6 +59,7 @@ class TestAuthoringSurfaceIsExported:
             "format_iso",
             "localize",
             "elapsed",
+            "check_time_column",
         ],
     )
     def test_name_is_public(self, name: str) -> None:

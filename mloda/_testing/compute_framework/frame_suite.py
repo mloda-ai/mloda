@@ -14,7 +14,7 @@ from mloda._testing.framework_adapter import FrameworkAdapter
 from mloda._testing.source import reclaim
 from mloda._testing.typed_data import TypedTestData
 from mloda.core.abstract_plugins.compute_framework import ComputeFramework
-from mloda.provider import DataCreatorFeatureGroup
+from mloda.provider import DataCreatorFeatureGroup, TimeValueError
 from mloda.user import DataType
 
 __all__ = ["AppendColumnsSuite", "EmptyResultSuite"]
@@ -99,6 +99,12 @@ class AppendColumnsSuite(ComputeFrameworkSuite, suite_base=True):
     aspect = "append columns"
     needs_pinned_frame: ClassVar[bool] = False
     case_folds_names: ClassVar[bool] = False
+    holds_nanoseconds: ClassVar[bool] = True
+    """The backend keeps digits below the microsecond; otherwise it raises naming the column."""
+    holds_aware_nanoseconds: ClassVar[bool] = True
+    """The backend keeps digits below the microsecond on aware columns too; otherwise it raises naming the column."""
+    holds_sub_hour_offsets: ClassVar[bool] = True
+    """The backend keeps a UTC offset with minutes; otherwise it raises naming the column and zone."""
 
     def _serves(self, adapter: FrameworkAdapter, framework: type[ComputeFramework]) -> bool:
         return True
@@ -111,6 +117,10 @@ class AppendColumnsSuite(ComputeFrameworkSuite, suite_base=True):
     def single_column(self, values: list[Any]) -> Any | None:
         """Return the framework's single-column type holding ``values``; None when it has no such branch."""
         return None
+
+    def time_values(self, adapter: FrameworkAdapter, result: Any, column: str) -> list[Any]:
+        """Read a temporal column keeping nanoseconds; override where the default read drops them."""
+        return self.column_values(adapter, result, column)
 
     def joined_frame(self, adapter: FrameworkAdapter) -> Any | None:
         """Override where the backend holds a lazy join plan; None means no separate plan."""
@@ -301,42 +311,27 @@ class AppendColumnsSuite(ComputeFrameworkSuite, suite_base=True):
         assert self.column_values(adapter, result, "A") == values
         assert self.column_values(adapter, result, "a") == self.column_values(adapter, appendable, "a")
 
-    @pytest.mark.parametrize("kind", ["single_zone", "mixed_zones", "sub_hour_offset", "naive_and_aware"])
+    @pytest.mark.parametrize("kind", ["single_zone", "sub_hour_offset"])
     def test_append_aware_column_keeps_instants_and_zone(
         self, adapter: FrameworkAdapter, framework_instance: Any, kind: str
     ) -> None:
         appendable = self._appendable(adapter)
         rows = self.row_count(adapter, appendable)
-        zone = ZoneInfo("America/New_York")
-        start = datetime(2023, 3, 11, 12, 0, tzinfo=zone)
+        start = datetime(2023, 3, 11, 12, 0, tzinfo=ZoneInfo("America/New_York"))
         if kind == "single_zone":
             values = [None if i % 2 else start + timedelta(days=i) for i in range(rows)]
-            zones = ["America/New_York"]
-        elif kind == "sub_hour_offset":
+        else:
             offset = timezone(timedelta(hours=5, minutes=30))
             values = [None if i % 2 else (start + timedelta(days=i)).replace(tzinfo=offset) for i in range(rows)]
-            zones = ["+05:30"]
-        elif kind == "naive_and_aware":
-            values = [
-                None if i % 2 else (start + timedelta(days=i)).replace(tzinfo=zone if i % 4 == 0 else None)
-                for i in range(rows)
-            ]
-            zones = ["naive", "aware"]
-        else:
-            kolkata = ZoneInfo("Asia/Kolkata")
-            values = [
-                None if i % 2 else (start + timedelta(days=i)).replace(tzinfo=zone if i % 4 == 0 else kolkata)
-                for i in range(rows)
-            ]
-            zones = ["America/New_York", "Asia/Kolkata"]
 
-        try:
-            result = framework_instance._append_columns(appendable, {"zoned": values})
-        except ValueError as error:
-            assert "zoned" in str(error)
-            for name in zones:
-                assert name in str(error)
+        if kind == "sub_hour_offset" and not self.holds_sub_hour_offsets:
+            with pytest.raises(ValueError) as raised:
+                framework_instance._append_columns(appendable, {"zoned": values})
+            assert "zoned" in str(raised.value)
+            assert "+05:30" in str(raised.value)
             return
+
+        result = framework_instance._append_columns(appendable, {"zoned": values})
 
         assert result is not None
         got = self.column_values(adapter, result, "zoned")
@@ -348,3 +343,86 @@ class AppendColumnsSuite(ComputeFrameworkSuite, suite_base=True):
             assert read == want
             assert read.utcoffset() == want.utcoffset()
             assert (read.tzinfo is None) == (want.tzinfo is None)
+
+    @pytest.mark.parametrize("container", ["list", "tuple", "object_ndarray", "object_series"])
+    @pytest.mark.parametrize(
+        "kind, words",
+        [
+            ("naive_and_aware", ["naive", "aware"]),
+            ("mixed_zones", ["America/New_York", "Asia/Kolkata"]),
+            ("date_datetime", ["date"]),
+        ],
+    )
+    def test_append_mixed_time_column_raises(
+        self, adapter: FrameworkAdapter, framework_instance: Any, kind: str, words: list[str], container: str
+    ) -> None:
+        appendable = self._appendable(adapter)
+        start = datetime(2023, 3, 11, 12, 0)
+        new_york = start.replace(tzinfo=ZoneInfo("America/New_York"))
+        values: list[Any]
+        if kind == "naive_and_aware":
+            values = [new_york, None, start]
+        elif kind == "mixed_zones":
+            values = [new_york, None, start.replace(tzinfo=ZoneInfo("Asia/Kolkata"))]
+        else:
+            values = [start.date(), None, start]
+        built: Any = values
+        if container == "tuple":
+            built = tuple(values)
+        elif container == "object_ndarray":
+            built = pytest.importorskip("numpy").array(values, dtype=object)
+        elif container == "object_series":
+            built = pytest.importorskip("pandas").Series(values, dtype=object)
+
+        with pytest.raises(TimeValueError) as raised:
+            framework_instance._append_columns(appendable, {"zoned": built})
+
+        assert "zoned" in str(raised.value)
+        for word in words:
+            assert word in str(raised.value)
+
+    @pytest.mark.parametrize(
+        "kind", ["timestamp_naive", "timestamp_aware", "datetime64_cells", "whole_microsecond_cells"]
+    )
+    def test_append_sub_microsecond_column(self, adapter: FrameworkAdapter, framework_instance: Any, kind: str) -> None:
+        np = pytest.importorskip("numpy")
+        pd = pytest.importorskip("pandas")
+        appendable = self._appendable(adapter)
+        digits = ["2024-01-01 12:00:00.123456789", "2024-06-01 00:00:00.000000001"]
+        if kind == "timestamp_aware":
+            wanted = [
+                pd.Timestamp(digits[0], tz="America/New_York"),
+                None,
+                pd.Timestamp(digits[1], tz="America/New_York"),
+            ]
+            built: Any = list(wanted)
+        elif kind == "whole_microsecond_cells":
+            wanted = [pd.Timestamp("2024-01-01 12:00:00.123456"), None, pd.Timestamp("2024-06-01 00:00:00.000001")]
+            built = [None if w is None else np.datetime64(w.isoformat(), "ns") for w in wanted]
+        else:
+            wanted = [pd.Timestamp(digits[0]), None, pd.Timestamp(digits[1])]
+            built = list(wanted)
+            if kind == "datetime64_cells":
+                built = [None if w is None else np.datetime64(w.isoformat(), "ns") for w in wanted]
+
+        raises = (kind != "whole_microsecond_cells" and not self.holds_nanoseconds) or (
+            kind == "timestamp_aware" and not self.holds_aware_nanoseconds
+        )
+        if raises:
+            with pytest.raises(TimeValueError) as raised:
+                framework_instance._append_columns(appendable, {"ts": built})
+            assert "ts" in str(raised.value)
+            assert "sub-microsecond" in str(raised.value)
+            return
+
+        result = framework_instance._append_columns(appendable, {"ts": built})
+
+        assert result is not None
+        got = self.time_values(adapter, result, "ts")
+        assert len(got) == len(wanted)
+        for read, want in zip(got, wanted):
+            if want is None:
+                assert read is None or pd.isna(read)
+                continue
+            assert pd.Timestamp(read).value == want.value
+            assert pd.Timestamp(read).utcoffset() == want.utcoffset()

@@ -21,6 +21,7 @@ from mloda.core.abstract_plugins.components.contract.time_value import (
     TimeKind,
     TimeUnit,
     TimeValueError,
+    check_time_column,
     date_from_epoch_days,
     duration_from_micros,
     duration_micros,
@@ -39,6 +40,7 @@ from mloda.core.abstract_plugins.components.contract.time_value import (
     zone_info,
     zone_name,
 )
+from tests.helpers.time_zones import MyZone
 from tests.test_core.test_optional_pyarrow._pyarrow_blocker import run_blocked
 
 BERLIN = ZoneInfo("Europe/Berlin")
@@ -617,13 +619,124 @@ def test_elapsed_rejects_mixed_and_non_datetimes(later: object, earlier: object)
         elapsed(later, earlier)  # type: ignore[arg-type]
 
 
+# ------------------------------------------------------- check_time_column
+
+_NY = ZoneInfo("America/New_York")
+_KOL = ZoneInfo("Asia/Kolkata")
+_AWARE = datetime(2025, 6, 1, 12, tzinfo=_NY)
+_NAIVE = datetime(2025, 6, 1, 12)
+
+
+@pytest.mark.parametrize(
+    ("values", "column", "field", "words"),
+    [
+        ([_AWARE, None, _NAIVE], "t", None, ["Column 't'", "naive", "aware"]),
+        ([_AWARE, datetime(2025, 6, 1, tzinfo=_KOL)], "t", None, ["Column 't'", "America/New_York", "Asia/Kolkata"]),
+        (
+            "two_unnameable",
+            "t",
+            None,
+            ["column 't'", "MYZONE"],
+        ),
+        (
+            [date(2025, 6, 1), _NAIVE],
+            "t",
+            None,
+            ["Column 't' mixes dates and datetimes; make them all dates or all datetimes."],
+        ),
+        ([_NAIVE, date(2025, 6, 1)], "t", None, ["Column 't' mixes dates and datetimes"]),
+        ([_AWARE, _NAIVE], "t", "f", ["Column 't' field 'f'", "naive", "aware"]),
+        ([date(2025, 6, 1), _NAIVE], None, "f", ["Field 'f' mixes dates and datetimes"]),
+        ([_AWARE, _NAIVE], None, None, ["Values mix naive and aware"]),
+        ("np_naive_aware", "t", None, ["Column 't'", "naive", "aware"]),
+        ("np_date_datetime64", "t", None, ["Column 't' mixes dates and datetimes"]),
+    ],
+    ids=[
+        "naive-aware",
+        "two-zones",
+        "two-unnameable-zones",
+        "date-datetime",
+        "datetime-date",
+        "field",
+        "field-only",
+        "no-column",
+        "datetime64-aware",
+        "date-datetime64",
+    ],
+)
+def test_check_time_column_raises_naming_column(
+    values: Any, column: str | None, field: str | None, words: list[str]
+) -> None:
+    if values == "two_unnameable":
+        values = [datetime(2025, 6, 1, tzinfo=MyZone()), datetime(2025, 6, 1, tzinfo=MyZone())]
+    elif values == "np_naive_aware":
+        values = [_np().datetime64("2025-06-01T12:00"), _AWARE]
+    elif values == "np_date_datetime64":
+        values = [date(2025, 6, 1), _np().datetime64("2025-06-01T12:00")]
+
+    with pytest.raises(TimeValueError) as raised:
+        check_time_column(values, column, field)
+
+    for word in words:
+        assert word in str(raised.value)
+
+
+def _check_cases() -> list[Any]:
+    return [
+        ("typed", lambda: _pd().Series(["2025-06-01"], dtype="datetime64[ns]"), None),
+        ("typed-int", lambda: _np().array([1, 2]), None),
+        ("empty", lambda: [], None),
+        ("gaps", lambda: [None, _pd().NaT, _np().datetime64("NaT"), _pd().NA, float("nan")], None),
+        ("first-non-temporal", lambda: ["a", _AWARE, _NAIVE], None),
+        ("first-int", lambda: [1, _AWARE, _NAIVE], None),
+        ("nested", lambda: [[_AWARE, _NAIVE], {"k": _NAIVE}], None),
+        ("later-non-temporal", lambda: [_NAIVE, "x", 3], TimeUnit.MICROSECOND),
+        ("gaps-then-cells", lambda: [None, float("nan"), _pd().NaT, _NAIVE, _NAIVE], TimeUnit.MICROSECOND),
+        (
+            "same-zone-distinct-tzinfo",
+            lambda: [_AWARE, datetime(2025, 6, 2, tzinfo=ZoneInfo.no_cache("America/New_York"))],
+            TimeUnit.MICROSECOND,
+        ),
+        (
+            "single-unnameable-zone",
+            lambda: [datetime(2025, 6, 1, tzinfo=timezone(timedelta(hours=1), "odd"))],
+            TimeUnit.MICROSECOND,
+        ),
+        ("tuple", lambda: (None, _AWARE), TimeUnit.MICROSECOND),
+        ("object-ndarray", lambda: _np().array([_NAIVE, None], dtype=object), TimeUnit.MICROSECOND),
+        ("object-series", lambda: _pd().Series([_NAIVE, None], dtype=object), TimeUnit.MICROSECOND),
+        ("dates", lambda: [date(2025, 6, 1), None], TimeUnit.MICROSECOND),
+        ("datetime64-us", lambda: [_np().datetime64("2025-06-01T12:00:00.123456")], TimeUnit.MICROSECOND),
+        (
+            "datetime64-ns-whole-us",
+            lambda: [_np().datetime64("2025-06-01T12:00:00.123456000", "ns")],
+            TimeUnit.MICROSECOND,
+        ),
+        ("timestamp-ns", lambda: [_pd().Timestamp("2025-06-01 12:00:00.000000001")], TimeUnit.NANOSECOND),
+        (
+            "timestamp-aware-ns",
+            lambda: [_pd().Timestamp("2025-06-01 12:00:00.000000001", tz="UTC"), None],
+            TimeUnit.NANOSECOND,
+        ),
+        ("datetime64-ns", lambda: [None, _np().datetime64("2025-06-01T12:00:00.123456789")], TimeUnit.NANOSECOND),
+        ("later-cell-ns", lambda: [_NAIVE, _pd().Timestamp("2025-06-01 12:00:00.000000001")], TimeUnit.NANOSECOND),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("build", "expected"), [(c[1], c[2]) for c in _check_cases()], ids=[c[0] for c in _check_cases()]
+)
+def test_check_time_column_result(build: Callable[[], Any], expected: TimeUnit | None) -> None:
+    assert check_time_column(build(), "t") is expected
+
+
 # --------------------------------------------------- stdlib only (no numpy)
 
 _BLOCKED_BODY: str = """
 from datetime import UTC, date, datetime, timedelta
 
 from mloda.core.abstract_plugins.components.contract.time_value import (
-    elapsed, format_iso, instant_micros, normalize_time_value, parse_iso, time_kind, zone_info,
+    check_time_column, elapsed, format_iso, instant_micros, normalize_time_value, parse_iso, time_kind, zone_info,
 )
 
 assert time_kind(datetime(2025, 6, 1)).name == "WALL_TIME"
@@ -633,6 +746,8 @@ assert format_iso(parse_iso("2025-06-01T09:30:15+02:00")) == "2025-06-01T07:30:1
 assert instant_micros(datetime(1970, 1, 1, tzinfo=UTC)) == 0
 assert elapsed(datetime(2025, 1, 2, tzinfo=UTC), datetime(2025, 1, 1, tzinfo=UTC)) == timedelta(days=1)
 assert zone_info("Europe/Berlin").key == "Europe/Berlin"
+assert check_time_column([datetime(2025, 1, 1), None, datetime(2025, 1, 2)]).name == "MICROSECOND"
+assert check_time_column(["a", None]) is None
 print("OK")
 """
 

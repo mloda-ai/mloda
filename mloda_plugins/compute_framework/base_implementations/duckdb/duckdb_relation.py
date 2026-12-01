@@ -16,7 +16,10 @@ except ImportError:
 
 from mloda.core.abstract_plugins.components.contract.comparison_contract import TimeValueError
 from mloda_plugins.compute_framework.base_implementations.duckdb.duckdb_type_semantics import is_tz_aware_type
-from mloda_plugins.compute_framework.base_implementations.pyarrow.arrow_build import _with_zone
+from mloda_plugins.compute_framework.base_implementations.pyarrow.arrow_build import (
+    _with_zone,
+    assert_arrow_microsecond_precision,
+)
 from mloda_plugins.compute_framework.base_implementations.pyarrow.arrow_build import arrow_table as arrow_table_from
 from mloda_plugins.compute_framework.base_implementations.sql.sql_base_relation import SqlBaseRelation
 from mloda_plugins.compute_framework.base_implementations.sql.sql_utils import (
@@ -45,6 +48,8 @@ __all__ = [
 
 
 _Zones = Mapping[tuple[str, ...], str]
+
+_DUCKDB_1X = duckdb is not None and duckdb.__version__.startswith("1.")
 
 
 def _tz_paths(duckdb_type: Any, path: tuple[str, ...] = ()) -> set[tuple[str, ...]]:
@@ -430,6 +435,13 @@ class DuckdbRelation(SqlBaseRelation):
     def from_arrow(cls, connection: duckdb.DuckDBPyConnection, arrow_table: pa.Table) -> "DuckdbRelation":
         ensure_distinct_identifiers(arrow_table.column_names, "from_arrow")
         zones = {f.name: z for f in arrow_table.schema if (z := _zones_of(f.type, f.name))}
+        if _DUCKDB_1X:
+            aware_ns = [
+                f.name
+                for f in arrow_table.schema
+                if pa.types.is_timestamp(f.type) and f.type.unit == "ns" and f.type.tz
+            ]
+            assert_arrow_microsecond_precision(arrow_table.select(aware_ns), "DuckDB 1.x")
         return cls(connection, connection.from_arrow(arrow_table), zones)
 
     @classmethod

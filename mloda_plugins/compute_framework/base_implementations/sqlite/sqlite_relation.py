@@ -125,7 +125,7 @@ def _assert_arrow_no_durations(arrow_table: pa.Table) -> None:
 def _assert_dict_microsecond_precision(data: dict[str, list[Any]]) -> None:
     """Reject time columns whose cells need digits below the microsecond."""
     for column, values in data.items():
-        if check_time_column(values, column) is TimeUnit.NANOSECOND:
+        if check_time_column(list(values), column) is TimeUnit.NANOSECOND:
             raise sub_microsecond_error(column, "SQLite")
 
 

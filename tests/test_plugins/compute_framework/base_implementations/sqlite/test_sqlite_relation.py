@@ -1110,8 +1110,14 @@ class TestSqliteDatetimeAdapter:
 
     @pytest.mark.parametrize(
         "builder,tz",
-        [("from_arrow", None), ("from_arrow", "UTC"), ("from_dict", None), ("from_dict_datetime64", None)],
-        ids=["arrow", "arrow_tz", "dict", "dict_datetime64"],
+        [
+            ("from_arrow", None),
+            ("from_arrow", "UTC"),
+            ("from_dict", None),
+            ("from_dict_datetime64", None),
+            ("from_dict_series", None),
+        ],
+        ids=["arrow", "arrow_tz", "dict", "dict_datetime64", "dict_series"],
     )
     def test_sub_microsecond_timestamp_raises_naming_column_and_leaves_no_table(
         self, connection: sqlite3.Connection, builder: str, tz: str | None
@@ -1124,11 +1130,12 @@ class TestSqliteDatetimeAdapter:
         cells: list[Any] = [pd.Timestamp("2024-01-01"), None, pd.Timestamp("2024-01-02 00:00:00.000000001")]
         if builder == "from_dict_datetime64":
             cells = [np.datetime64("2024-01-01"), None, np.datetime64("2024-01-02T00:00:00.000000001")]
+        column: Any = pd.Series(cells, dtype="datetime64[ns]") if builder == "from_dict_series" else cells
         with pytest.raises(ValueError) as error:
             if builder == "from_arrow":
                 SqliteRelation.from_arrow(connection, pa.table({"ts": arrow}))
             else:
-                SqliteRelation.from_dict(connection, {"ts": cells})
+                SqliteRelation.from_dict(connection, {"ts": column})
         assert "ts" in str(error.value)
         assert "sub-microsecond" in str(error.value)
         assert connection.execute("SELECT name FROM sqlite_temp_master WHERE type = 'table'").fetchall() == []

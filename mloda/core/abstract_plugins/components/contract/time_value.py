@@ -7,13 +7,13 @@ from __future__ import annotations
 
 import calendar
 import re
-from collections.abc import Iterable
+from collections.abc import Collection
 from datetime import UTC, date, datetime, time, timedelta, timezone, tzinfo
 from enum import Enum
 from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo
 
-from .comparison_contract import TimeValueError, _text_zone_name, zone_name, zone_name_or_none
+from .comparison_contract import TimeValueError, _text_zone_name, unnameable_zone, zone_name, zone_name_or_none
 
 if TYPE_CHECKING:
     from .time_rule import TimeRule
@@ -387,30 +387,36 @@ def _has_sub_microsecond(value: object) -> bool:
     return _is_foreign(value, "pandas", "Timestamp") and bool(getattr(value, "nanosecond", 0))
 
 
-def check_time_column(values: Iterable[object], column: str | None = None, field: str | None = None) -> TimeUnit | None:
+def check_time_column(
+    values: Collection[object], column: str | None = None, field: str | None = None
+) -> TimeUnit | None:
     """Raise TimeValueError on a date/datetime, naive/aware or two-zone mix; the unit the cells need, else None."""
     dtype = getattr(values, "dtype", None)
     if dtype is not None and str(dtype) != "object":
         return None
     has_date = has_datetime = has_naive = has_aware = nanoseconds = False
-    zones: list[tzinfo] = []
+    zones: dict[int, tzinfo] = {}
     first = True
     for value in values:
-        if _is_gap(value):
-            continue
-        is_numpy = _is_foreign(value, "numpy", "datetime64")
-        if first and not (isinstance(value, date) or is_numpy):
-            return None
+        cls = type(value)
+        is_numpy = False
+        if cls is not datetime and cls is not date:
+            if _is_gap(value):
+                continue
+            is_numpy = _is_foreign(value, "numpy", "datetime64")
+            if first and not (isinstance(value, date) or is_numpy):
+                return None
         first = False
-        if isinstance(value, datetime) or is_numpy:
+        if cls is datetime or is_numpy or isinstance(value, datetime):
             has_datetime = True
-            if isinstance(value, datetime) and value.tzinfo is not None:
-                has_aware = True
-                if value.tzinfo not in zones:
-                    zones.append(value.tzinfo)
-            else:
+            tz = None if is_numpy else value.tzinfo  # type: ignore[attr-defined]
+            if tz is None:
                 has_naive = True
-            nanoseconds = nanoseconds or _has_sub_microsecond(value)
+            else:
+                has_aware = True
+                zones.setdefault(id(tz), tz)
+            if cls is not datetime:
+                nanoseconds = nanoseconds or _has_sub_microsecond(value)
         elif isinstance(value, date):
             has_date = True
     if has_date and has_datetime:
@@ -418,10 +424,21 @@ def check_time_column(values: Iterable[object], column: str | None = None, field
     if has_naive and has_aware:
         raise _naive_aware_mix(column, field)
     if len(zones) > 1:
-        names = sorted({name for tz in zones if (name := zone_name_or_none(tz)) is not None})
+        names = set()
+        for tz in zones.values():
+            if (name := zone_name_or_none(tz)) is None:
+                raise unnameable_zone(tz, _where(column, field))
+            names.add(name)
         if len(names) > 1:
-            raise _mixed_zones(names, column, field)
+            raise _mixed_zones(sorted(names), column, field)
     return TimeUnit.NANOSECOND if nanoseconds else None if first else TimeUnit.MICROSECOND
+
+
+def _where(column: str | None, field: str | None) -> str:
+    where = "" if column is None else f" in column {column!r}"
+    if field is not None:
+        where += f" field {field!r}" if column is not None else f" in field {field!r}"
+    return where
 
 
 _OFFSET_NAME = re.compile(r"([+-])([0-9]{2}):([0-9]{2})")

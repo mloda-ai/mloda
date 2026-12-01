@@ -6,7 +6,7 @@ With PYARROW_IGNORE_TIMEZONE=1 plain pyarrow reads the wall time of an aware dat
 from __future__ import annotations
 
 from collections.abc import Mapping
-from datetime import UTC, datetime, tzinfo
+from datetime import UTC, date, datetime, tzinfo
 from typing import Any
 from mloda.core.abstract_plugins.components.contract.comparison_contract import (
     TimeValueError,
@@ -15,8 +15,9 @@ from mloda.core.abstract_plugins.components.contract.comparison_contract import 
 )
 from mloda.core.abstract_plugins.components.contract.time_value import (
     TimeUnit,
-    _mixed_zones,
     _has_sub_microsecond,
+    _is_gap,
+    _mixed_zones,
     _naive_aware_mix,
     check_time_column,
     zone_info,
@@ -26,7 +27,7 @@ from mloda_plugins.compute_framework.base_implementations.python_dict.python_dic
     is_nat,
 )
 
-_FAST_TYPES = _PLAIN_TYPES | {float}
+_FAST_TYPES = _PLAIN_TYPES | {float, datetime, date}
 
 try:
     import pyarrow as pa
@@ -36,11 +37,10 @@ except ImportError:
     pc = None  # type: ignore[assignment, unused-ignore]
 
 
-def sub_microsecond_error(column: str | None, holder: str) -> TimeValueError:
+def sub_microsecond_error(column: str | None, holder: str, stores: str = "microseconds") -> TimeValueError:
     subject = "Values have" if column is None else f"Column {column!r} has"
     return TimeValueError(
-        f"{subject} timestamps with sub-microsecond digits; {holder} stores microseconds, "
-        "round them to microseconds first."
+        f"{subject} timestamps with sub-microsecond digits; {holder} stores {stores}, round them to {stores} first."
     )
 
 
@@ -209,12 +209,31 @@ def _has_sub_microsecond_cell(values: Any) -> bool:
     return any(_has_sub_microsecond(v) for v in values if not is_gap(v))
 
 
+_UNIT_NAMES = {"s": "seconds", "ms": "milliseconds", "us": "microseconds"}
+
+
+def _gaps_to_none(values: Any) -> list[Any]:
+    """Copy as a list with every gap the core recognises (None, NaT, pd.NA, NaN) as None."""
+    return [None if type(v) is not datetime and _is_gap(v) else v for v in values]
+
+
 def arrow_array(values: Any, type: pa.DataType | None = None, column: str | None = None) -> pa.Array:
     """Build an array; aware datetimes, flat, in nested lists or in struct fields, keep their instants and zone."""
     timed = type is None and (isinstance(values, (list, tuple)) or is_object_container(values))
-    unit = check_time_column(values, column) if timed else None
-    if unit is not None and not isinstance(values, (list, tuple)):
-        values = list(values)
+    return _build_array(values, type, column, check_time_column(values, column) if timed else None)
+
+
+def _build_array(values: Any, type: pa.DataType | None, column: str | None, unit: TimeUnit | None) -> pa.Array:
+    if unit is not None:
+        values = _gaps_to_none(values)
+    if (
+        type is not None
+        and pa.types.is_timestamp(type)
+        and type.unit != "ns"
+        and (isinstance(values, (list, tuple)) or is_object_container(values))
+        and _has_sub_microsecond_cell(values)
+    ):
+        raise sub_microsecond_error(column, f"the requested {type} type", _UNIT_NAMES[type.unit])
     if isinstance(values, (list, tuple)):
         if type is None:
             zone = aware_zone(values, column)
@@ -222,8 +241,6 @@ def arrow_array(values: Any, type: pa.DataType | None = None, column: str | None
             if aware or unit is TimeUnit.NANOSECOND:
                 type = pa.timestamp("ns" if unit is TimeUnit.NANOSECOND else "us", tz=zone)
         else:
-            if pa.types.is_timestamp(type) and type.unit != "ns" and _has_sub_microsecond_cell(values):
-                raise sub_microsecond_error(column, f"the requested {type} type")
             aware = _aware_values(values, column) is not None
         if aware:
             utc_values = [None if is_gap(v) else v.astimezone(UTC) for v in values]
@@ -250,10 +267,13 @@ def arrow_table(data: Mapping[str, Any]) -> pa.Table:
     columns = {}
     for name, col in data.items():
         try:
-            timed = isinstance(col, (list, tuple)) or (
-                is_object_container(col) and check_time_column(col, name) is not None
-            )
-            columns[name] = arrow_array(col, column=name) if timed else pa.table({name: col}).column(0)
+            unit = check_time_column(col, name) if is_object_container(col) else None
+            if isinstance(col, (list, tuple)):
+                columns[name] = arrow_array(col, column=name)
+            elif unit is not None:
+                columns[name] = _build_array(col, None, name, unit)
+            else:
+                columns[name] = pa.table({name: col}).column(0)
         except (pa.ArrowInvalid, pa.ArrowTypeError, pa.ArrowNotImplementedError, OverflowError) as error:
             raise ValueError(f"Column {name!r}: {error}") from error
     lengths = {name: len(col) for name, col in columns.items()}

@@ -456,9 +456,33 @@ class TestArrowBuild:
     def test_table_object_series_without_times_builds_as_pa_table(self, series: Any) -> None:
         assert _builders().arrow_table({"c": series}).equals(pa.table({"c": series}))
 
-    def test_array_explicit_microsecond_type_rejects_nanosecond_digits(self) -> None:
+    @pytest.mark.parametrize("gap", [np.nan, pd.NA], ids=["nan", "pd_na"])
+    @pytest.mark.parametrize("zone", [None, "America/New_York"])
+    @pytest.mark.parametrize("container", ["list", "object_series"])
+    def test_table_temporal_column_with_float_gaps_builds_none(
+        self, container: str, zone: str | None, gap: Any
+    ) -> None:
+        stamp = datetime(2024, 1, 1, tzinfo=ZoneInfo(zone) if zone else None)
+        cells = [stamp, gap]
+        column: Any = cells if container == "list" else pd.Series(cells, dtype=object)
+
+        table = _builders().arrow_table({"c": column})
+
+        assert table.column("c").to_pylist() == [stamp, None]
+
+    @pytest.mark.parametrize("container", ["list", "object_series"])
+    def test_array_temporal_column_with_nan_gap_builds_none(self, container: str) -> None:
+        cells = [datetime(2024, 1, 1), np.nan]
+        values: Any = cells if container == "list" else pd.Series(cells, dtype=object)
+
+        assert _builders().arrow_array(values).to_pylist() == [datetime(2024, 1, 1), None]
+
+    @pytest.mark.parametrize("container", ["list", "object_series"])
+    def test_array_explicit_microsecond_type_rejects_nanosecond_digits(self, container: str) -> None:
+        stamps = [pd.Timestamp("2024-01-01 00:00:00.000000001")]
+        values: Any = stamps if container == "list" else pd.Series(stamps, dtype=object)
         with pytest.raises(TimeValueError) as err:
-            _builders().arrow_array([pd.Timestamp("2024-01-01 00:00:00.000000001")], pa.timestamp("us"), column="t")
+            _builders().arrow_array(values, pa.timestamp("us"), column="t")
         assert "t" in str(err.value)
         assert "sub-microsecond" in str(err.value)
 
@@ -1133,6 +1157,49 @@ class TestPolarsBuildsDatetime64Cells:
         assert table.schema.field("t").type == pa.timestamp("ns")
         assert table.column("t").cast(pa.int64()).to_pylist() == [pd.Timestamp(plain).value, stamp.value]
 
+    @pytest.mark.parametrize("build", _POLARS_ENTRY_POINTS, ids=lambda f: f.__name__.lstrip("_"))
+    @pytest.mark.parametrize("gap", [np.nan, pd.NA], ids=["nan", "pd_na"])
+    @pytest.mark.parametrize("container", ["list", "object_series"])
+    @pytest.mark.parametrize("ns", [False, True], ids=["us", "ns"])
+    def test_temporal_column_with_float_gaps_builds_none(
+        self, build: Callable[[dict[str, list[Any]]], Any], gap: Any, container: str, ns: bool
+    ) -> None:
+        stamp = pd.Timestamp("2024-01-01 00:00:00.000000001") if ns else pd.Timestamp("2024-01-01")
+        cells = [stamp, gap]
+        column: Any = cells if container == "list" else pd.Series(cells, dtype=object)
+
+        table = build({"t": column})
+
+        want = stamp.value if ns else stamp.value // 1000
+        assert table.column("t").cast(pa.int64()).to_pylist() == [want, None]
+
+    @pytest.mark.parametrize("build", _POLARS_ENTRY_POINTS, ids=lambda f: f.__name__.lstrip("_"))
+    def test_year_3000_with_nanosecond_digits_raises_naming_column(
+        self, build: Callable[[dict[str, list[Any]]], Any]
+    ) -> None:
+        cells = [np.datetime64("3000-01-01", "us"), pd.Timestamp("2024-01-01 00:00:00.000000001")]
+        with pytest.raises(TimeValueError) as error:
+            build({"wide": cells})
+        assert "wide" in str(error.value)
+        assert "nanosecond" in str(error.value)
+
+    @pytest.mark.parametrize("build", _POLARS_ENTRY_POINTS, ids=lambda f: f.__name__.lstrip("_"))
+    def test_picosecond_cell_below_nanosecond_raises_naming_column(
+        self, build: Callable[[dict[str, list[Any]]], Any]
+    ) -> None:
+        with pytest.raises(TimeValueError) as error:
+            build({"ps": [np.datetime64(1001, "ps"), np.datetime64(2000, "ps")]})
+        assert "ps" in str(error.value)
+
+    @pytest.mark.parametrize("build", _POLARS_ENTRY_POINTS, ids=lambda f: f.__name__.lstrip("_"))
+    def test_year_3000_timestamp_with_datetime64_builds_at_microseconds(
+        self, build: Callable[[dict[str, list[Any]]], Any]
+    ) -> None:
+        table = build({"t": [pd.Timestamp("3000-01-01"), np.datetime64("2024-01-01")]})
+
+        assert table.schema.field("t").type == pa.timestamp("us")
+        assert table.column("t").to_pylist() == [datetime(3000, 1, 1), datetime(2024, 1, 1)]
+
 
 class TestEntryPointsRejectUnnameableZones:
     @pytest.mark.parametrize(
@@ -1175,7 +1242,7 @@ class TestEntryPointsRejectUnnameableZones:
         for text in ["zoned", *texts]:
             assert text in str(error.value)
 
-    @pytest.mark.parametrize("kind", ["mixed", "aware_naive", "naive_aware", "date_datetime"])
+    @pytest.mark.parametrize("kind", ["mixed", "keyless", "custom", "aware_naive", "naive_aware", "date_datetime"])
     @pytest.mark.parametrize(
         "build",
         [
@@ -1194,10 +1261,25 @@ class TestEntryPointsRejectUnnameableZones:
             values, texts = [NOON_NY.date(), _NAIVE], ["date"]
         else:
             values, texts = bad_zone_values(kind)
+        if kind in {"keyless", "custom"}:  # one unnameable zone alone passes; two distinct zones must not
+            second = values[1]
+            assert isinstance(second, datetime)
+            values = [values[0], second.replace(tzinfo=NY)]
+            texts = []
         with pytest.raises(TimeValueError) as error:
             build({"zoned": values})
         for text in ["zoned", *texts]:
             assert text in str(error.value)
+
+    def test_pandas_series_transform_leaves_rejected_column_off_the_frame(self) -> None:
+        from mloda_plugins.compute_framework.base_implementations.pandas.dataframe import PandasDataFrame
+
+        framework = PandasDataFrame(mode=ParallelizationMode.SYNC, children_if_root=frozenset())
+        framework.data = pd.DataFrame({"id": [0, 1]})
+        values, _ = bad_zone_values("aware_naive")
+        with pytest.raises(TimeValueError):
+            framework.transform(pd.Series(values, dtype=object), ["zoned"])
+        assert "zoned" not in framework.data.columns
 
     @pytest.mark.parametrize("build", _POLARS_ENTRY_POINTS, ids=lambda f: f.__name__.lstrip("_"))
     @pytest.mark.parametrize(

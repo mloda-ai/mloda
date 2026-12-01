@@ -215,6 +215,8 @@ class PandasDataFrame(ComputeFramework):
                 if feature_name in self.data.columns:
                     raise ValueError(f"Feature {feature_name} already exists in the dataframe")
 
+                if str(data.dtype) == "object":
+                    check_time_column(data, str(feature_name))
                 self.data[feature_name] = data
                 return _checked_time_columns(self.data, [feature_name])
             raise ValueError(f"Only one feature can be added at a time: {feature_names}")

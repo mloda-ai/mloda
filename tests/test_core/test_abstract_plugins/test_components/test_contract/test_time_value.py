@@ -40,6 +40,7 @@ from mloda.core.abstract_plugins.components.contract.time_value import (
     zone_info,
     zone_name,
 )
+from tests.helpers.time_zones import MyZone
 from tests.test_core.test_optional_pyarrow._pyarrow_blocker import run_blocked
 
 BERLIN = ZoneInfo("Europe/Berlin")
@@ -632,6 +633,12 @@ _NAIVE = datetime(2025, 6, 1, 12)
         ([_AWARE, None, _NAIVE], "t", None, ["Column 't'", "naive", "aware"]),
         ([_AWARE, datetime(2025, 6, 1, tzinfo=_KOL)], "t", None, ["Column 't'", "America/New_York", "Asia/Kolkata"]),
         (
+            "two_unnameable",
+            "t",
+            None,
+            ["column 't'", "MYZONE"],
+        ),
+        (
             [date(2025, 6, 1), _NAIVE],
             "t",
             None,
@@ -647,6 +654,7 @@ _NAIVE = datetime(2025, 6, 1, 12)
     ids=[
         "naive-aware",
         "two-zones",
+        "two-unnameable-zones",
         "date-datetime",
         "datetime-date",
         "field",
@@ -659,7 +667,9 @@ _NAIVE = datetime(2025, 6, 1, 12)
 def test_check_time_column_raises_naming_column(
     values: Any, column: str | None, field: str | None, words: list[str]
 ) -> None:
-    if values == "np_naive_aware":
+    if values == "two_unnameable":
+        values = [datetime(2025, 6, 1, tzinfo=MyZone()), datetime(2025, 6, 1, tzinfo=MyZone())]
+    elif values == "np_naive_aware":
         values = [_np().datetime64("2025-06-01T12:00"), _AWARE]
     elif values == "np_date_datetime64":
         values = [date(2025, 6, 1), _np().datetime64("2025-06-01T12:00")]

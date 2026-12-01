@@ -320,6 +320,8 @@ Override `_append_columns(data, columns)` to append a non-root dict result to th
 
 A single returned column (a list or Series) follows the same rule: on such a framework `transform` raises a `ValueError` naming the feature unless the frame is pinned. The fix is to return the column inside the frame the feature group received, in the framework's own data type. A frame counts as pinned when it was built from a dict, converted by a transformer in a step or at a framework transfer, appended onto a pinned frame, filtered from one, or passed unchanged through a same-framework hop from a pinned frame. The output of a framework's own `transform()` for a non-native result is treated as pinned too, so it must not reorder rows. A feature group that returns its own native frame leaves it unpinned for the next feature group on that frame.
 
+Override the classmethod `seed_frame(data)` to give a row-replacing step an own frame that shares data with its source but is isolated from later changes on either side. The default returns `None`, which hands the step the source frame itself.
+
 ## Data Transformation
 
 The `transform` method converts data between frameworks through the registered transformers; see [Framework Transformers](framework-transformers.md).

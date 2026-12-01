@@ -73,6 +73,10 @@ class SqliteFramework(ComputeFramework):
     def connection_of(cls, data: Any) -> Any | None:
         return data.connection if isinstance(data, SqliteRelation) else None
 
+    @classmethod
+    def seed_frame(cls, data: Any) -> Any:
+        return data
+
     @staticmethod
     def is_available() -> bool:
         """sqlite3 is stdlib, but the relation and merge engine speak Arrow, so pyarrow decides."""

@@ -131,6 +131,10 @@ class PolarsDataFrame(ComputeFramework):
     INSTALL_HINT = 'pip install "mloda[polars]"'
     column_classifier = polars_type_semantics.column_semantics
 
+    @classmethod
+    def seed_frame(cls, data: Any) -> Any:
+        return data.clone()
+
     @staticmethod
     def is_available() -> bool:
         """Check if Polars is installed and available."""

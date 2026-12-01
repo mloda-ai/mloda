@@ -4,7 +4,7 @@ from decimal import Decimal
 from typing import Any
 import pytest
 from mloda._testing.compute_framework.dtype_suite import DataTypeValidatorSuite, DtypeExtractionSuite
-from mloda._testing.compute_framework.frame_suite import AppendColumnsSuite, EmptyResultSuite
+from mloda._testing.compute_framework.frame_suite import AppendColumnsSuite, EmptyResultSuite, SeedSuite
 from mloda._testing.framework_adapter import DuckDBAdapter, FrameworkAdapter
 from mloda_plugins.compute_framework.base_implementations.duckdb.duckdb_framework import DuckDBFramework
 from mloda_plugins.compute_framework.base_implementations.duckdb.duckdb_relation import DuckdbRelation
@@ -294,6 +294,13 @@ class TestDuckDBAppendColumnsSuite(AppendColumnsSuite):
         left = adapter.from_arrow(pa.table({"a": [1, 2, 3]})).set_alias("l")
         right = adapter.from_arrow(pa.table({"a": [3, 1, 2], "b": [30, 10, 20]})).set_alias("r")
         return left.join(right, "a")
+
+
+class TestDuckDBSeedSuite(SeedSuite):
+    adapter_class = DuckDBAdapter
+
+    def change_in_place(self, data: Any, column: str, values: list[Any]) -> Any:
+        return data.append_column(column, values)
 
 
 from mloda._testing.compute_framework.connection_suite import ConnectionPickSuite  # noqa: E402

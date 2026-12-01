@@ -59,6 +59,10 @@ class PythonDictFramework(ComputeFramework):
     column_classifier = python_dict_type_semantics.column_semantics
 
     @classmethod
+    def seed_frame(cls, data: Any) -> Any:
+        return dict(data)
+
+    @classmethod
     def expected_data_framework(cls) -> Any:
         return dict
 

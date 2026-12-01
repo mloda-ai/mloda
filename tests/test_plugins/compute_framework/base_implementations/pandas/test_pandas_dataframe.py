@@ -9,10 +9,11 @@ import pyarrow as pa
 import pytest
 
 from mloda._testing.compute_framework.dtype_suite import DataTypeValidatorSuite, DtypeExtractionSuite
-from mloda._testing.compute_framework.frame_suite import AppendColumnsSuite, EmptyResultSuite
+from mloda._testing.compute_framework.frame_suite import AppendColumnsSuite, EmptyResultSuite, SeedSuite
 from mloda._testing.framework_adapter import PandasAdapter
 from mloda.provider import Cause
 from mloda.user import DataType, FeatureName, ParallelizationMode
+import mloda_plugins.compute_framework.base_implementations.pandas.dataframe as pandas_dataframe_module
 from mloda_plugins.compute_framework.base_implementations.pandas.dataframe import PandasDataFrame
 from tests.helpers.availability_test_helper import (
     assert_unavailable_when_import_blocked,
@@ -193,6 +194,27 @@ class TestPandasAppendColumnsSuite(AppendColumnsSuite):
 
     def single_column(self, values: list[Any]) -> Any | None:
         return pd.Series(values)
+
+
+class TestPandasSeedSuite(SeedSuite):
+    adapter_class = PandasAdapter
+
+    def change_in_place(self, data: Any, column: str, values: list[Any]) -> Any:
+        data[column] = values
+        return data
+
+
+@pytest.mark.parametrize("copy_on_write, shares_memory", [(True, True), (False, False)])
+def test_pandas_seed_copy_depth_follows_copy_on_write(
+    monkeypatch: pytest.MonkeyPatch, copy_on_write: bool, shares_memory: bool
+) -> None:
+    monkeypatch.setattr(pandas_dataframe_module, "_copy_on_write", lambda: copy_on_write)
+    source = pd.DataFrame({"a": [1, 2, 3]})
+
+    seed = PandasDataFrame.seed_frame(source)
+
+    assert seed is not source
+    assert bool(np.shares_memory(source["a"].to_numpy(), seed["a"].to_numpy())) is shares_memory
 
 
 @pytest.mark.skipif(pd is None, reason="Pandas is not installed. Skipping this test.")

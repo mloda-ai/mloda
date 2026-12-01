@@ -1,5 +1,6 @@
 """FeatureGroupStep execute behavior."""
 
+from typing import Any
 from unittest.mock import MagicMock
 from uuid import uuid4
 
@@ -12,7 +13,8 @@ from mloda.core.abstract_plugins.compute_framework import ComputeFramework
 from mloda.core.abstract_plugins.feature_group import FeatureGroup
 from mloda.core.core.step.feature_group_step import FeatureGroupStep
 from mloda.core.runtime.worker.multiprocessing_worker import _handle_command_result
-from mloda.user import Feature, Options
+from mloda.user import Feature, Options, ParallelizationMode
+from mloda.user.python_dict import PythonDictFramework
 
 
 class MockFeatureGroup(FeatureGroup):
@@ -82,3 +84,33 @@ def test_frozen_step_sets_reject_in_place_writes() -> None:
         step.required_uuids.add(uuid4())
     with pytest.raises(FrozenPlanError):
         step.tfs_ids.add(uuid4())
+
+
+class _NoSeedFramework(ComputeFramework):
+    """A framework without a seed_frame override."""
+
+    @staticmethod
+    def expected_data_framework() -> Any:
+        return dict
+
+
+@pytest.mark.parametrize("framework", [_NoSeedFramework, PythonDictFramework], ids=["no-seed", "seeding"])
+@pytest.mark.parametrize("source_pinned", [True, False], ids=["pinned", "unpinned"])
+def test_source_data_seed_and_pin(framework: type[ComputeFramework], source_pinned: bool) -> None:
+    step = FeatureGroupStep(MockFeatureGroup, FeatureSet(), set(), ComputeFramework)
+    source = {"a": [1, 2]}
+    from_cfw = framework(mode=ParallelizationMode.SYNC, children_if_root=frozenset())
+    from_cfw.data = source
+    from_cfw._pinned_frame = source if source_pinned else None
+    cfw = framework(mode=ParallelizationMode.SYNC, children_if_root=frozenset())
+
+    handed = step._source_data(cfw, from_cfw, None)
+
+    if framework is _NoSeedFramework:
+        assert handed is source
+        assert cfw._pinned_frame is None
+        return
+    assert handed is not source
+    assert handed == source
+    assert (cfw._pinned_frame is handed) is source_pinned
+    assert (cfw._pinned_frame is None) is not source_pinned

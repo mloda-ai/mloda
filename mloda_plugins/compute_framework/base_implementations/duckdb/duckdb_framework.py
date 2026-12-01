@@ -111,6 +111,10 @@ class DuckDBFramework(ComputeFramework):
     def connection_of(cls, data: Any) -> Any | None:
         return data.connection if isinstance(data, DuckdbRelation) else None
 
+    @classmethod
+    def seed_frame(cls, data: Any) -> Any:
+        return data
+
     @staticmethod
     def is_available() -> bool:
         """duckdb alone is not enough: data only enters the framework through Arrow (transform() from a

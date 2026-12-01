@@ -124,7 +124,13 @@ class FeatureGroupStep(Step):
     ) -> Any:
         """The input frame of an own-frame step: in-process data, or a worker-owned source's flight table."""
         if isinstance(from_cfw, ComputeFramework):
-            return from_cfw.get_data()
+            source = from_cfw.get_data()
+            seeded = cfw.seed_frame(source)
+            if seeded is None:
+                return source
+            if source is from_cfw._pinned_frame:
+                cfw._set_pinned_data(seeded)
+            return seeded
         if isinstance(from_cfw, UUID) and location:
             return cfw.download_frame(location, from_cfw)
         raise ValueError(internal_invariant_error("an own-frame step has no source frame to read", f"step={self.uuid}"))

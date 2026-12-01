@@ -7,7 +7,7 @@ import pyarrow as pa
 import pytest
 
 from mloda._testing.compute_framework.dtype_suite import DataTypeValidatorSuite, DtypeExtractionSuite
-from mloda._testing.compute_framework.frame_suite import AppendColumnsSuite, EmptyResultSuite
+from mloda._testing.compute_framework.frame_suite import AppendColumnsSuite, EmptyResultSuite, SeedSuite
 from mloda.provider import Cause
 from mloda._testing.framework_adapter import FrameworkAdapter, SqliteAdapter
 from mloda.user import DataType, FeatureName, ParallelizationMode
@@ -323,6 +323,13 @@ class TestSqliteAppendColumnsSuite(AppendColumnsSuite):
         left = adapter.from_arrow(pa.table({"a": [1, 2, 3]})).set_alias("l")
         right = adapter.from_arrow(pa.table({"a": [3, 1, 2], "b": [30, 10, 20]})).set_alias("r")
         return left.join(right, "a")
+
+
+class TestSqliteSeedSuite(SeedSuite):
+    adapter_class = SqliteAdapter
+
+    def change_in_place(self, data: Any, column: str, values: list[Any]) -> Any:
+        return data.append_column(column, values)
 
 
 class TestSqliteIsMissingColumnError:

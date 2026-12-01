@@ -13,6 +13,7 @@ from uuid import UUID
 
 import pytest
 
+from mloda.core.core.step.feature_group_step import FeatureGroupStep
 from mloda.core.runtime.run import ExecutionOrchestrator
 
 StepMatcher = Callable[[Any], bool]
@@ -29,8 +30,6 @@ class ForcedOrder:
 
     held_x_passes: int = 0
     y_dispatched: bool = False
-    y_reported_while_x_held: bool = False
-    x_held_while_y_in_flight: bool = False
     released_without_y: bool = False
     _y_uuids: set[UUID] = field(default_factory=set)
     _pass: int = 0
@@ -50,13 +49,13 @@ def force_step_order(monkeypatch: pytest.MonkeyPatch, is_x: StepMatcher, is_y: S
         return original_pass(self, *args, **kwargs)
 
     def _execute_step(self: ExecutionOrchestrator, step: Any) -> None:
-        if is_y(step):
+        if isinstance(step, FeatureGroupStep) and is_y(step):
             state.y_dispatched = True
             state._y_uuids.add(step.uuid)
         original_execute(self, step)
 
     def _process_step_result(self: ExecutionOrchestrator, step: Any) -> Any:
-        if not is_x(step):
+        if not (isinstance(step, FeatureGroupStep) and is_x(step)):
             return original_process(self, step)
 
         self.worker_manager.poll_result_queues()
@@ -66,11 +65,9 @@ def force_step_order(monkeypatch: pytest.MonkeyPatch, is_x: StepMatcher, is_y: S
 
         y_reported = bool(state._y_uuids) and state._y_uuids <= set(reported)
         if y_reported:
-            state.y_reported_while_x_held = state.held_x_passes > 0
             return original_process(self, step)
 
         if state.y_dispatched:
-            state.x_held_while_y_in_flight = True
             state.held_x_passes += 1
             return False
 

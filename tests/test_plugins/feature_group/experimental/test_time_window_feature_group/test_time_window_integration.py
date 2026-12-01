@@ -257,7 +257,8 @@ def test_one_request_holds_the_same_window_under_two_rules(
         )
     else:
         flight_server = request.getfixturevalue("flight_server")
-        with force_step_order(monkeypatch, _has_time_rule, lambda step: not _has_time_rule(step)):
+        default_window = lambda step: name in step.features.get_all_names() and not _has_time_rule(step)  # noqa: E731
+        with force_step_order(monkeypatch, _has_time_rule, default_window) as forced:
             results = mloda.run_all(
                 [default_rule, fixed_rule],
                 compute_frameworks=[framework],
@@ -265,10 +266,13 @@ def test_one_request_holds_the_same_window_under_two_rules(
                 flight_server=flight_server,
                 parallelization_modes=modes,
             )
-        MlodaTestRunner.assert_flight_server_clean(modes, flight_server)
     assert len(results) == 2
     assert column_values([results.frame_for(default_rule)], name) == [1, 10]
     assert column_values([results.frame_for(fixed_rule)], name) == [1, 11]
+    if mode == ParallelizationMode.MULTIPROCESSING:
+        assert forced.held_x_passes > 0
+        assert forced.released_without_y
+        MlodaTestRunner.assert_flight_server_clean(modes, flight_server)
 
 
 def test_a_time_rule_in_the_context_is_refused_at_prepare() -> None:

@@ -191,15 +191,12 @@ class TestForcedFinishOrderUnderMultiprocessing:
     ) -> None:
         name_a = ForcedOrderGroupA.get_class_name()
         name_b = ForcedOrderGroupB.get_class_name()
-        expected = _rows_by_column(_run_forced_order_request({ParallelizationMode.SYNC}, flight_server, stream))
-        assert expected[name_a] == [1, 2, 3]
-        assert expected[name_b] == [2, 3]
-
         modes = {ParallelizationMode.MULTIPROCESSING}
         with force_step_order(monkeypatch, by_feature_name(name_a), by_feature_name(name_b)) as forced:
             actual = _rows_by_column(_run_forced_order_request(modes, flight_server, stream))
 
+        assert actual[name_a] == [1, 2, 3]
+        assert actual[name_b] == [2, 3]
         assert forced.held_x_passes > 0
         assert forced.released_without_y
-        assert actual == expected
         MlodaTestRunner.assert_flight_server_clean(modes, flight_server)

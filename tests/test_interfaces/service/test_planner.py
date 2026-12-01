@@ -2977,6 +2977,12 @@ class PlannerDeniedTwinNameMcp7(StubFeatureGroup):
     SUPPORTED_NAMES: ClassVar[frozenset[str]] = frozenset({"twin_x"})
 
 
+class PlannerDeniedTwinInputMcp7(StubFeatureGroup):
+    """Denied group that supports 'twin_src', the input name of the twins."""
+
+    SUPPORTED_NAMES: ClassVar[frozenset[str]] = frozenset({"twin_src"})
+
+
 class TestColumnCollision:
     @staticmethod
     def _refused(tmp_path: Path, features: list[dict[str, Any]], *groups: type[FeatureGroup]) -> dict[str, Any]:
@@ -3019,6 +3025,19 @@ class TestColumnCollision:
 
         _error(result, "policy_denied")
         assert reached == ["options"]
+
+    def test_a_denied_input_name_is_the_policy_denial_and_is_not_leaked(self, tmp_path: Path) -> None:
+        settings = dataclasses.replace(
+            _settings(tmp_path, compute_frameworks=("NoSeedPyArrowTable",), allow_options=("mode",)),
+            deny_feature_groups=(DENIED, "PlannerDeniedTwinInputMcp7"),
+        )
+        features = [{"name": "twin_x", "options": {"mode": "a"}}, {"name": "twin_x", "options": {"mode": "b"}}]
+        base = _base(TwinSource, TwinAppend, PlannerDeniedTwinInputMcp7)
+
+        result = _planner(settings, base=base).explain({"features": features})
+
+        _error(result, "policy_denied")
+        assert "twin_src" not in json.dumps(result)
 
     def test_consumer_of_one_twin_next_to_the_other_keeps_the_pointers_apart(self, tmp_path: Path) -> None:
         features = [{"name": "twin_c", "options": {"mode": "a"}}, {"name": "twin_x", "options": {"mode": "b"}}]

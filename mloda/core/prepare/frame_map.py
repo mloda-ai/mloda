@@ -30,6 +30,18 @@ def root_frames_of(
     return found
 
 
+def direct_ancestors(uuid: UUID, ancestors_of: dict[UUID, set[UUID]]) -> set[UUID]:
+    """Transitive reduction of uuid's ancestors; assumes a transitively closed mapping."""
+    ancestors = ancestors_of.get(uuid, set())
+    covered: set[UUID] = set()
+    direct: set[UUID] = set()
+    for ancestor in sorted(ancestors, key=lambda a: len(ancestors_of.get(a, ())), reverse=True):
+        if ancestor not in covered:
+            direct.add(ancestor)
+            covered |= ancestors_of.get(ancestor, set())
+    return direct
+
+
 @dataclass(frozen=True)
 class Collision:
     name: str
@@ -55,14 +67,7 @@ class FrameMap:
         self._frames: dict[UUID, frozenset[Frame]] = {}
 
     def direct_parents(self, uuid: UUID) -> set[UUID]:
-        ancestors = self._ancestors.get(uuid, set())
-        covered: set[UUID] = set()
-        direct: set[UUID] = set()
-        for ancestor in sorted(ancestors, key=lambda a: len(self._ancestors.get(a, ())), reverse=True):
-            if ancestor not in covered:
-                direct.add(ancestor)
-                covered |= self._ancestors.get(ancestor, set())
-        return direct
+        return direct_ancestors(uuid, self._ancestors)
 
     def _is_root(self, step: FeatureGroupStep) -> bool:
         return not any(self._ancestors.get(uuid) for uuid in step.get_uuids())
@@ -78,14 +83,13 @@ class FrameMap:
             if serving:
                 frames.add(("join", serving))
             parents = {p for uuid in step.get_uuids() for p in self.direct_parents(uuid)}
-            for parent in {self._owner[p] for p in parents if p in self._owner} - {step}:
-                if serving:
-                    break
-                inner = self.frames_of(parent)
-                if parent.compute_framework is step.compute_framework:
-                    frames |= inner
-                else:
-                    frames |= {("hop", f, step.compute_framework) for f in inner}
+            if not serving:
+                for parent in {self._owner[p] for p in parents if p in self._owner} - {step}:
+                    inner = self.frames_of(parent)
+                    if parent.compute_framework is step.compute_framework:
+                        frames |= inner
+                    else:
+                        frames |= {("hop", f, step.compute_framework) for f in inner}
         result = frozenset(frames) or frozenset({("step", step.uuid)})
         self._frames[step.uuid] = result
         return result

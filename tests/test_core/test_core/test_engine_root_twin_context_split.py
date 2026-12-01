@@ -14,6 +14,7 @@ from mloda.provider import DataCreatorFeatureGroup, FeatureGroup, FeatureSet
 from mloda.user import ColumnCollisionError, Feature, FeatureName, Options, PluginCollector, mloda
 from mloda_plugins.compute_framework.base_implementations.pyarrow.table import PyArrowTable
 from mloda_plugins.compute_framework.base_implementations.python_dict.python_dict_framework import PythonDictFramework
+from tests.helpers.column_twin_groups import TwinAppend, TwinSource
 from tests.test_core.test_abstract_plugins.name_bound_fixtures import make_root_fg
 from tests.test_plugins.integration_plugins.chainer.chainer_context_feature import ChainedContextFeatureGroupTest
 from tests.test_plugins.integration_plugins.chainer.chainer_test_feature import (
@@ -178,6 +179,21 @@ def test_two_direct_root_twins_with_differing_context_raise() -> None:
 
     assert isinstance(raised.value, ColumnCollisionError)
     assert raised.value.reason == "context"
+
+
+def test_context_twin_refusal_names_the_input_of_the_twins() -> None:
+    twins = [Feature("twin_x", Options(context={"mode": m})) for m in ("a", "b")]
+
+    with pytest.raises(ColumnCollisionError) as raised:
+        mloda.prepare(
+            twins,
+            compute_frameworks=[PyArrowTable],
+            plugin_collector=PluginCollector.enabled_feature_groups({TwinSource, TwinAppend}),
+        )
+
+    assert raised.value.reason == "context"
+    assert raised.value.inputs
+    assert raised.value.inputs == ("twin_src",)
 
 
 @pytest.mark.parametrize("framework", [PythonDictFramework, PyArrowTable], ids=["python_dict", "pyarrow"])

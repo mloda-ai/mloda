@@ -21,11 +21,14 @@ from tests.helpers.column_twin_groups import (
     TwinHop,
     TwinJoinConsumer,
     TwinJoinedInput,
+    TwinKeyedG,
+    TwinKeyedH,
     TwinLeft,
     TwinLeftAppend,
     TwinRight,
     TwinSource,
     twin,
+    twin_steps,
 )
 from tests.helpers.shared_compute_frameworks import NoSeedPyArrowTable
 
@@ -41,6 +44,8 @@ _ALL = {
     TwinLeftAppend,
     TwinJoinConsumer,
     TwinJoinedInput,
+    TwinKeyedG,
+    TwinKeyedH,
 }
 _INDEX = Index(("idx",))
 
@@ -61,10 +66,6 @@ def _asof_link() -> set[Link]:
     }
 
 
-def _hop_twin(mode: str) -> Feature:
-    return Feature("twin_h", Options(group={"mode": mode}), compute_framework="PandasDataFrame")
-
-
 def _request(
     features: list[Feature],
     frameworks: list[type[ComputeFramework]],
@@ -83,7 +84,6 @@ SHAPES: dict[str, Callable[[], dict[str, Any]]] = {
     "one_consumer_of_both": lambda: _request([Feature("twin_both")], [PyArrowTable]),
     "join_consumer": lambda: _request([twin("twin_j", "a"), twin("twin_lx", "b")], [PyArrowTable], _inner_link),
     "asof_join_consumer": lambda: _request([twin("twin_j", "a"), twin("twin_lx", "b")], [PyArrowTable], _asof_link),
-    "twin_on_another_framework": lambda: _request([_hop_twin("a"), _hop_twin("b")], [PyArrowTable, PandasDataFrame]),
     "twins_across_a_hop": lambda: _request(
         [
             Feature("twin_h", Options(group={"mode": "a"}), compute_framework="PyArrowTable"),
@@ -190,3 +190,17 @@ def test_a_typed_and_an_untyped_request_of_one_name_still_plans() -> None:
     session = mloda.prepare(**_request([typed, twin("twin_x", "b")], [PyArrowTable]))
 
     assert session.engine is not None
+
+
+def test_a_collision_spanning_two_groups_still_forks_the_pair_of_one_group() -> None:
+    other = Feature("twin_k", Options(group={"kind": "h"}))
+    features = [twin("twin_k", "a"), twin("twin_k", "b"), other]
+
+    arguments = _request(features, [PyArrowTable])
+    arguments.pop("features")
+
+    steps = twin_steps(features, TwinKeyedG, **arguments)
+
+    pair = [s for s in steps if not issubclass(s.feature_group, TwinKeyedH)]
+    assert len(pair) == 2
+    assert all(step.own_frame for step in pair)

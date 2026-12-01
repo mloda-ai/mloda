@@ -13,7 +13,8 @@ import pytest
 
 from mloda.core.core.step.feature_group_step import FeatureGroupStep
 from mloda.provider import ComputeFramework, DataCreatorFeatureGroup, FeatureGroup, FeatureSet
-from mloda.user import DataAccessCollection, Feature, FeatureName, Features, Options, ParallelizationMode
+from mloda.user import DataAccessCollection, Feature, FeatureName, Features, Index, JoinSpec, Link, Options
+from mloda.user import ParallelizationMode
 from mloda.user import PluginCollector, mloda
 from mloda_plugins.compute_framework.base_implementations.duckdb.duckdb_framework import DuckDBFramework
 from mloda_plugins.compute_framework.base_implementations.pandas.dataframe import PandasDataFrame
@@ -27,8 +28,15 @@ from tests.helpers.column_twin_groups import (
     TwinAppend,
     TwinAppendExclude,
     TwinAppendSpec,
+    TwinArrowSource,
+    TwinHop,
+    TwinJoinedInput,
+    TwinLeft,
+    TwinLeftAppend,
     TwinPartsGroup,
+    TwinRight,
     TwinSource,
+    read_column,
     expected as twin_values,
     twin,
     twin_steps,
@@ -328,6 +336,25 @@ def _mode_step(mode: str) -> Any:
     )
 
 
+def _hop_twin(mode: str) -> Feature:
+    return Feature("twin_h", Options(group={"mode": mode}), compute_framework="PandasDataFrame")
+
+
+def _forked_join_run(framework: type[ComputeFramework]) -> tuple[list[FeatureGroupStep], Any, list[Feature]]:
+    index = Index(("idx",))
+    features = [twin("twin_lx", "a"), twin("twin_lx", "b"), twin("twin_jx", "c")]
+    arguments: dict[str, Any] = {
+        "compute_frameworks": [framework],
+        "plugin_collector": PluginCollector.enabled_feature_groups(
+            {TwinLeft, TwinRight, TwinLeftAppend, TwinJoinedInput}
+        ),
+        "links": {Link.inner(JoinSpec(TwinLeft, index), JoinSpec(TwinRight, index))},
+        "parallelization_modes": {_SYNC},
+    }
+    steps = twin_steps(features, TwinLeftAppend, **arguments)
+    return steps, mloda.run_all(features, **arguments), features
+
+
 class TestForkedTwins:
     @pytest.mark.parametrize(("framework", "mode"), _FORK_CASES)
     def test_two_twins_return_the_frames_a_single_request_returns(
@@ -418,6 +445,34 @@ class TestForkedTwins:
         assert y_a["twin_y"] == twin_values("a")
         assert x_b["twin_x"] == twin_values("b")
         assert list(x_b) == list(alone)
+
+    @pytest.mark.parametrize("framework", [PyArrowTable, PandasDataFrame], ids=lambda f: f.__name__)
+    def test_direct_twins_fork_next_to_an_unrelated_join(self, framework: type[ComputeFramework]) -> None:
+        steps, results, features = _forked_join_run(framework)
+
+        assert len(steps) == 2
+        assert all(step.own_frame for step in steps)
+        assert read_column(results.frame_for(features[0]), "twin_lx") == twin_values("a")
+        assert read_column(results.frame_for(features[1]), "twin_lx") == twin_values("b")
+
+    @pytest.mark.parametrize("mode", [_SYNC, ParallelizationMode.THREADING], ids=lambda m: m.name)
+    def test_same_framework_twins_over_a_hop_fork(self, mode: ParallelizationMode) -> None:
+        features = [_hop_twin("a"), _hop_twin("b")]
+        arguments: dict[str, Any] = {
+            "compute_frameworks": [PyArrowTable, PandasDataFrame],
+            "plugin_collector": PluginCollector.enabled_feature_groups({TwinArrowSource, TwinHop}),
+            "parallelization_modes": {mode},
+        }
+
+        steps = twin_steps(features, TwinHop, **arguments)
+        twins.CALLS.clear()
+        results = mloda.run_all(features, **arguments)
+
+        assert len(steps) == 2
+        assert all(step.own_frame for step in steps)
+        assert read_column(results.frame_for(features[0]), "twin_h") == twin_values("a")
+        assert read_column(results.frame_for(features[1]), "twin_h") == twin_values("b")
+        assert twins.CALLS == ["twin_asrc"]
 
 
 def _results_in_order(

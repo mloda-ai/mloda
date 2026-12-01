@@ -163,6 +163,26 @@ class TwinAppend(_TwinBase):
         return {"twin_x", "twin_y"}
 
 
+class TwinKeyedG(_TwinBase):
+    """Appending group of 'twin_k' for requests without the 'kind' option."""
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"twin_k"}
+
+    @classmethod
+    def match_feature_group_criteria(cls, feature_name: Any, options: Any, data_access_collection: Any = None) -> bool:
+        return str(feature_name) == "twin_k" and options.get("kind") is None
+
+
+class TwinKeyedH(TwinKeyedG):
+    """Appending group of 'twin_k' for requests with kind='h': writes the column of TwinKeyedG's twins."""
+
+    @classmethod
+    def match_feature_group_criteria(cls, feature_name: Any, options: Any, data_access_collection: Any = None) -> bool:
+        return str(feature_name) == "twin_k" and options.get("kind") == "h"
+
+
 class TwinAppendExclude(_TwinBase):
     """The input is declared with forward_group_exclude={'mode'}."""
 

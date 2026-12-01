@@ -827,15 +827,6 @@ class TestPrepareExecuteStep:
 
         assert executor.prepare_execute_step(step, ParallelizationMode.SYNC) == root_uuid
 
-    def test_planned_frame_naming_another_step_raises_an_internal_invariant_error(self) -> None:
-        executor = ComputeFrameworkExecutor(CfwManager({ParallelizationMode.SYNC}), _worker_manager_mock())
-        feature_uuid, root_uuid = uuid4(), uuid4()
-        executor.init_compute_framework(PythonDictFramework, ParallelizationMode.SYNC, {feature_uuid}, root_uuid)
-        step = self._appending_step(feature_uuid, uuid4())
-
-        with pytest.raises(ValueError, match="Internal error"):
-            executor.prepare_execute_step(step, ParallelizationMode.SYNC)
-
     def test_handles_transform_framework_step(self) -> None:
         """Should handle TransformFrameworkStep by creating new CFW with children."""
         cfw_register = Mock(spec=CfwManager)

@@ -3,6 +3,7 @@ import logging
 from copy import copy, deepcopy
 from dataclasses import replace
 from datetime import UTC, datetime
+from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from typing import Any, Callable, Generator, NoReturn, cast
 from uuid import UUID
@@ -1434,10 +1435,12 @@ class mlodaAPI:
         steps = {step.step_uuid: step for step in plan}
         known = [item for item in items if item[0] in steps]
 
-        def bases(uuid: UUID) -> set[str]:
-            return {name.split("~")[0] for name in steps[uuid].requested_feature_names}
-
-        twins = [item for item in known if any(o[0] != item[0] and bases(o[0]) & bases(item[0]) for o in known)]
+        bases = {item[0]: {name.split("~")[0] for name in steps[item[0]].requested_feature_names} for item in known}
+        users: dict[str, set[UUID]] = defaultdict(set)
+        for uuid, names in bases.items():
+            for name in names:
+                users[name].add(uuid)
+        twins = [item for item in known if any(users[n] != {item[0]} for n in bases[item[0]])]
         if len(twins) < 2:
             return items
         handles = dict(self._connection_handles)

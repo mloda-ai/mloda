@@ -1126,6 +1126,17 @@ class Engine:
                                 feature_group=group_class.get_class_name(),
                                 option_keys=tuple(keys),
                                 compute_framework=framework.get_class_name(),
+                                inputs=tuple(
+                                    sorted(
+                                        {
+                                            str(m.name)
+                                            for c in self.feature_group_collection.values()
+                                            for m in c
+                                            if m.uuid
+                                            in (parents or set()) | (self.feature_link_parents.get(b.uuid) or set())
+                                        }
+                                    )
+                                ),
                                 resolving_paths=(a.resolving_path, b.resolving_path),
                                 planned_names=(name,),
                                 reason="context",

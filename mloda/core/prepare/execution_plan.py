@@ -35,7 +35,7 @@ from mloda.core.prepare.declared_sides import (
 from mloda.core.prepare.join_decision import AppendOrUnionSides, DeclinedJoin, JoinDecision
 from mloda.core.prepare.joinstep_collection import JoinStepCollection
 from mloda.core.prepare.column_collision import resolve_column_collisions, stamp_planned_frames
-from mloda.core.prepare.frame_map import root_frames_of
+from mloda.core.prepare.frame_map import direct_ancestors as _direct_ancestors, root_frames_of
 from mloda.core.prepare.graph.graph import Graph
 from mloda.core.prepare.graph.properties import NodeProperties
 from mloda.core.prepare.stable_text import stable_text
@@ -822,15 +822,7 @@ class ExecutionPlan:
     @staticmethod
     def direct_ancestors(uuid: UUID, ancestors_of: dict[UUID, set[UUID]]) -> set[UUID]:
         """Transitive reduction of uuid's ancestors; assumes a transitively closed mapping."""
-        ancestors = ancestors_of.get(uuid, set())
-        covered: set[UUID] = set()
-        direct: set[UUID] = set()
-        for ancestor in sorted(ancestors, key=lambda a: len(ancestors_of.get(a, ())), reverse=True):
-            if ancestor in covered:
-                continue
-            direct.add(ancestor)
-            covered |= ancestors_of.get(ancestor, set())
-        return direct
+        return _direct_ancestors(uuid, ancestors_of)
 
     def _split_by_variant_conflicts(
         self,

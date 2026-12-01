@@ -595,7 +595,8 @@ class Planner:
         return error_result("validation_failed", detail["message"], [detail])
 
     def _collision_result(self, error: ColumnCollisionError, request_names: Sequence[str]) -> dict[str, Any]:
-        denied = self._denied([("/features", n) for n in error.planned_names])
+        leaked = [*error.planned_names, *error.inputs, *(n for path in error.resolving_paths for n in path)]
+        denied = self._denied([("/features", n) for n in dict.fromkeys(str(n) for n in leaked)])
         if denied is not None:
             return denied
         message = sanitize_text(str(error), 4 * MAX_NAME_LENGTH)
@@ -605,7 +606,7 @@ class Planner:
                 "problem": "column_collision",
                 "message": message,
             }
-            for index in _collision_indices(error, request_names)
+            for index in dict.fromkeys(i if i >= 0 else -1 for i in _collision_indices(error, request_names))
         ]
         return error_result("validation_failed", message, details)
 

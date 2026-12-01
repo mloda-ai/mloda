@@ -10,7 +10,7 @@ from mloda.core.abstract_plugins.components.hashable_dict import _deep_equal
 from mloda.core.abstract_plugins.compute_framework import ComputeFramework
 from mloda.core.core.step.feature_group_step import FeatureGroupStep
 from mloda.core.core.step.join_step import JoinStep
-from mloda.core.prepare.frame_map import Collision, FrameMap, build_frame_map
+from mloda.core.prepare.frame_map import Collision, Frame, FrameMap, build_frame_map
 from mloda.core.prepare.graph.graph import Graph
 
 _FORKABLE_SHAPES = frozenset({"direct"})
@@ -90,8 +90,9 @@ def _raise_on_artifact_twins(steps: Sequence[FeatureGroupStep], graph: Graph, fm
             raise _error(twins, name, name, graph, fmap, "artifact", detail)
 
 
-def _data_types_error(collision: Collision, graph: Graph, fmap: FrameMap) -> ColumnCollisionError | None:
-    twins = list(collision.steps)
+def _data_types_error(
+    collision: Collision, twins: Sequence[FeatureGroupStep], graph: Graph, fmap: FrameMap
+) -> ColumnCollisionError | None:
     types = sorted({str(f.data_type) for f in _twin_features(twins, collision.feature) if f.data_type is not None})
     if len(types) < 2:
         return None
@@ -99,21 +100,22 @@ def _data_types_error(collision: Collision, graph: Graph, fmap: FrameMap) -> Col
     return _error(twins, collision.feature, collision.name, graph, fmap, "data_types", detail)
 
 
-def _is_direct(twins: Sequence[FeatureGroupStep], steps: Sequence[Any], graph: Graph, fmap: FrameMap) -> bool:
-    """Every twin is a leaf, and all twins sit on one root frame that no JoinStep touches."""
+def _twin_frames(twins: Sequence[FeatureGroupStep], fmap: FrameMap) -> set[Frame]:
+    return set().union(*(fmap.frames_of(t) for t in twins))
+
+
+def _shape(twins: Sequence[FeatureGroupStep], steps: Sequence[Any], graph: Graph, fmap: FrameMap) -> str | None:
+    """ "direct" when every twin is a leaf on one root or hop frame and no JoinStep touches the twins' own features."""
     if any(graph.adjacency_list.get(u) for t in twins for u in t.get_uuids()):
-        return False
-    frames = set().union(*(fmap.frames_of(t) for t in twins))
-    if len(frames) != 1:
-        return False
-    (frame,) = frames
-    if frame[0] != "step":
-        return False
-    frame_uuid = frame[1]
-    root = {u for s in steps if isinstance(s, FeatureGroupStep) and s.uuid == frame_uuid for u in s.get_uuids()}
-    return not any(
-        (j.destination_framework_uuids | j.source_framework_uuids) & root for j in steps if isinstance(j, JoinStep)
-    )
+        return None
+    frames = _twin_frames(twins, fmap)
+    if len(frames) != 1 or next(iter(frames))[0] not in ("step", "hop"):
+        return None
+    own = {u for t in twins for u in t.get_uuids()}
+    for join in (j for j in steps if isinstance(j, JoinStep)):
+        if (join.destination_framework_uuids | join.source_framework_uuids | join.carriers) & own:
+            return None
+    return "direct"
 
 
 def _has_seed(framework: type[ComputeFramework]) -> bool:
@@ -126,23 +128,34 @@ def resolve_column_collisions(steps: Sequence[Any], graph: Graph) -> None:
     fg_steps = [s for s in steps if isinstance(s, FeatureGroupStep)]
     _raise_on_artifact_twins(fg_steps, graph, fmap)
     for collision in fmap.collisions():
-        twins = list(collision.steps)
-        if len({t.feature_group for t in twins}) > 1:
-            continue
-        typed = _data_types_error(collision, graph, fmap)
-        if typed is not None:
-            raise typed
-        if not _differing_keys(_twin_features(twins, collision.feature))[0]:
-            continue  # context-only twins are the engine's concern (_reject_twins_sharing_a_frame)
-        if not _is_direct(twins, steps, graph, fmap):
-            detail = f"The plan cannot fork this consumer shape yet. {_REMEDY}"
-        elif not _has_seed(twins[0].compute_framework):
-            detail = "Implement ComputeFramework.seed_frame to let the framework fork the frame."
+        by_group: dict[Any, list[FeatureGroupStep]] = defaultdict(list)
+        for twin in collision.steps:
+            by_group[twin.feature_group].append(twin)
+        for twins in by_group.values():
+            if len(twins) > 1:
+                _resolve_twins(collision, twins, steps, graph, fmap)
+
+
+def _resolve_twins(
+    collision: Collision, twins: list[FeatureGroupStep], steps: Sequence[Any], graph: Graph, fmap: FrameMap
+) -> None:
+    typed = _data_types_error(collision, twins, graph, fmap)
+    if typed is not None:
+        raise typed
+    if not _differing_keys(_twin_features(twins, collision.feature))[0]:
+        return  # context-only twins are the engine's concern (_reject_twins_sharing_a_frame)
+    if _shape(twins, steps, graph, fmap) not in _FORKABLE_SHAPES:
+        if len(_twin_frames(twins, fmap)) > 1:
+            detail = f"The twins sit on different frames, so the plan cannot fork them. {_REMEDY}"
         else:
-            for twin in twins:
-                twin.own_frame = True
-            continue
-        raise _error(twins, collision.feature, collision.name, graph, fmap, "options", detail)
+            detail = f"The plan cannot fork this consumer shape yet. {_REMEDY}"
+    elif not _has_seed(twins[0].compute_framework):
+        detail = "Implement ComputeFramework.seed_frame to let the framework fork the frame."
+    else:
+        for twin in twins:
+            twin.own_frame = True
+        return
+    raise _error(twins, collision.feature, collision.name, graph, fmap, "options", detail)
 
 
 def stamp_planned_frames(pre_tfs: Sequence[Any], final: Sequence[Any], graph: Graph) -> None:

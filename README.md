@@ -64,11 +64,8 @@ output, then show me how to request one of my own columns by name.
 ### Connect your AI assistant (MCP)
 
 ```bash
-pip install "mloda[mcp]"
-```
-
-```bash
-claude mcp add mloda -- mloda-mcp
+pip install "mloda[mcp]"           # Install the MCP extra
+claude mcp add mloda -- mloda-mcp  # Add the server to Claude Code
 ```
 
 Or let your coding agent set it up with this prompt:

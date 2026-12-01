@@ -442,6 +442,11 @@ class TestToxConfig:
         defaults = {key: re.sub(r"^\{env:.*:([^:}]*)\}$", r"\1", value) for key, value in setenv.items()}
         return setenv, defaults, parser.get(sections[0], "commands", fallback="")
 
+    def test_default_env_checks_the_skip_count(self) -> None:
+        """The base [testenv] must default CHECK_SKIP_COUNT to 1 (README badge guard and skip pin rely on it)."""
+        setenv = self._tox_parser().get("testenv", "setenv", fallback="")
+        assert re.search(r"^\s*CHECK_SKIP_COUNT\s*=\s*\{env:CHECK_SKIP_COUNT:1\}\s*$", setenv, re.M), setenv
+
     def test_mcp_env_fails_when_its_smoke_test_is_skipped(self) -> None:
         """The mcp env runs one stdio smoke test; a failed `mcp` import must not skip it into a green run."""
         setenv, defaults, _ = self._env_setenv_defaults("mcp")
@@ -608,10 +613,11 @@ class TestReadmeTestCountBadge:
         "readme",
         [
             "# Title\nno badge here\n",
-            '<img src="https://img.shields.io/badge/tests-27000%2B-brightgreen">',
-            '<img src="https://img.shields.io/badge/tests-27%2C000-brightgreen">',
+            '<img alt="Tests: 27000+" src="https://img.shields.io/badge/tests-27000%2B-brightgreen">',
+            '<img alt="Tests: 27,000" src="https://img.shields.io/badge/tests-27%2C000-brightgreen">',
+            '<img alt="Tests: 25,000+" src="https://img.shields.io/badge/tests-27%2C000%2B-brightgreen">',
         ],
-        ids=["missing", "no-separator", "no-plus"],
+        ids=["missing", "no-separator", "no-plus", "alt-mismatch"],
     )
     def test_readme_badge_floor_rejects_a_missing_or_malformed_badge(self, readme: str) -> None:
         with pytest.raises(AssertionError):

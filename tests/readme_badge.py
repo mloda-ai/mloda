@@ -3,7 +3,7 @@
 import re
 from urllib.parse import unquote
 
-_BADGE = re.compile(r"img\.shields\.io/badge/tests-([^-\"'\s]+)-[a-z]+")
+_BADGE = re.compile(r"<img alt=\"Tests: ([^\"]*)\" src=\"https://img\.shields\.io/badge/tests-([^-\"'\s]+)-[a-z]+\"")
 _MESSAGE = re.compile(r"\d{1,3}(,\d{3})*\+")
 
 
@@ -11,7 +11,10 @@ def readme_badge_floor(readme: str) -> int:
     """Return the integer floor from the shields.io tests badge."""
     match = _BADGE.search(readme)
     assert match is not None, "README.md has no img.shields.io/badge/tests-<count>-<color> badge"
-    message = unquote(match.group(1))
+    message = unquote(match.group(2))
+    assert match.group(1) == message, (
+        f"README tests badge alt text {match.group(1)!r} must equal the URL message {message!r}"
+    )
     assert _MESSAGE.fullmatch(message), f"README tests badge message {message!r} must look like '27,000+'"
     return int(message[:-1].replace(",", ""))
 

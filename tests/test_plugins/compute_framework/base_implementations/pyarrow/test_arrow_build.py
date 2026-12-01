@@ -553,6 +553,45 @@ class TestArrowBuild:
         assert "t" in str(err.value)
         assert word in str(err.value)
 
+    @pytest.mark.parametrize(
+        "leaf_type, shape",
+        [
+            (pa.timestamp("ns"), "list"),
+            (pa.timestamp("ns", tz="UTC"), "list"),
+            (pa.timestamp("ns"), "struct"),
+        ],
+        ids=["list_naive", "list_aware", "struct_naive"],
+    )
+    @pytest.mark.parametrize("digits", [1, 456789123], ids=["one_ns", "us_and_ns"])
+    def test_assert_microsecond_precision_raises_for_nested_ns_digits(
+        self, leaf_type: pa.DataType, shape: str, digits: int
+    ) -> None:
+        stamp = pa.array([digits], pa.int64()).cast(leaf_type)[0]
+        if shape == "list":
+            nested = pa.array([[stamp, None]], pa.list_(leaf_type))
+        else:
+            nested = pa.array([{"a": stamp}], pa.struct([("a", leaf_type)]))
+        table = pa.table({"t": nested})
+
+        with pytest.raises(TimeValueError) as err:
+            _builders().assert_arrow_microsecond_precision(table, "Holder")
+
+        assert "t" in str(err.value)
+        assert "sub-microsecond" in str(err.value)
+
+    @pytest.mark.parametrize("shape", ["list", "struct", "list_of_struct"])
+    def test_assert_microsecond_precision_passes_nested_whole_microseconds(self, shape: str) -> None:
+        stamp = pa.array([123456000], pa.int64()).cast(pa.timestamp("ns"))[0]
+        nested: Any
+        if shape == "list":
+            nested = pa.array([[stamp, None]], pa.list_(pa.timestamp("ns")))
+        elif shape == "struct":
+            nested = pa.array([{"a": stamp}], pa.struct([("a", pa.timestamp("ns"))]))
+        else:
+            nested = pa.array([[{"a": stamp}]], pa.list_(pa.struct([("a", pa.timestamp("ns"))])))
+
+        _builders().assert_arrow_microsecond_precision(pa.table({"t": nested}), "Holder")
+
 
 class TestArrowBuildUnchanged:
     """Naive, non-datetime, empty and all-null columns behave exactly like pa.array."""

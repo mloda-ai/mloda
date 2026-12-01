@@ -5,7 +5,7 @@ With PYARROW_IGNORE_TIMEZONE=1 plain pyarrow reads the wall time of an aware dat
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Iterator, Mapping
 from datetime import UTC, date, datetime, tzinfo
 from typing import Any
 from mloda.core.abstract_plugins.components.contract.comparison_contract import (
@@ -17,12 +17,14 @@ from mloda.core.abstract_plugins.components.contract.time_value import (
     TimeUnit,
     _ATTOS,
     _epoch_count,
+    _has_sub_microsecond,
     _is_foreign,
     _is_gap,
     _numpy_count,
     _mixed_zones,
     _naive_aware_mix,
     check_time_column,
+    time_leaves,
     zone_info,
 )
 from mloda_plugins.compute_framework.base_implementations.python_dict.python_dict_utils import (
@@ -48,14 +50,25 @@ def sub_microsecond_error(column: str | None, holder: str, stores: str = "micros
 
 
 def assert_arrow_microsecond_precision(table: pa.Table, holder: str) -> None:
-    """Reject top-level ns timestamp columns holding digits below the microsecond."""
+    """Reject ns timestamp columns, also inside lists and structs, holding digits below the microsecond."""
     for column in table.column_names:
-        col = table.column(column)
-        if not (pa.types.is_timestamp(col.type) and col.type.unit == "ns"):
-            continue
-        truncated = pc.cast(pc.cast(col, pa.timestamp("us", col.type.tz), safe=False), col.type)
-        if pc.any(pc.not_equal(truncated, col)).as_py():
-            raise sub_microsecond_error(column, holder)
+        for col in _ns_leaves(table.column(column)):
+            truncated = pc.cast(pc.cast(col, pa.timestamp("us", col.type.tz), safe=False), col.type)
+            if pc.any(pc.not_equal(truncated, col)).as_py():
+                raise sub_microsecond_error(column, holder)
+
+
+def _ns_leaves(col: Any) -> Iterator[Any]:
+    """The timestamp[ns] arrays at the leaves of a column, descending list, large list and struct children."""
+    dtype = col.type
+    if pa.types.is_timestamp(dtype):
+        if dtype.unit == "ns":
+            yield col
+    elif pa.types.is_list(dtype) or pa.types.is_large_list(dtype):
+        yield from _ns_leaves(pc.list_flatten(col))
+    elif pa.types.is_struct(dtype):
+        for index in range(dtype.num_fields):
+            yield from _ns_leaves(pc.struct_field(col, [index]))
 
 
 def is_object_container(values: Any) -> bool:
@@ -133,7 +146,10 @@ def _walk(values: Any, path: tuple[Any, ...], dtype: Any, groups: dict[Any, list
 def datetime_fields(values: Any, dtype: Any = None) -> dict[tuple[Any, ...], tuple[str | None, list[datetime]]]:
     """Datetime leaves per struct-field path with the path's display name; paths with other leaves are dropped."""
     groups: dict[tuple[Any, ...], list[datetime]] = {}
-    _walk(values, (), dtype, groups, set())
+    if dtype is None:
+        groups = {p: g for p, g in time_leaves(values).items() if all(isinstance(v, datetime) for v in g)}
+    else:
+        _walk(values, (), dtype, groups, set())
     return {path: (".".join(map(str, path)) if path else None, group) for path, group in groups.items()}
 
 
@@ -148,25 +164,55 @@ def utc_copy(values: Any) -> Any:
     return values.astimezone(UTC) if isinstance(values, datetime) and values.tzinfo is not None else values
 
 
+def _map_leaves(
+    dtype: pa.DataType, leaf: Callable[[pa.DataType, tuple[str, ...]], pa.DataType], path: tuple[str, ...] = ()
+) -> pa.DataType:
+    """Rebuild ``dtype`` with every timestamp leaf replaced by ``leaf(type, path)``."""
+    if pa.types.is_timestamp(dtype):
+        return leaf(dtype, path)
+    if pa.types.is_list(dtype):
+        return pa.list_(_map_leaves(dtype.value_type, leaf, path))
+    if pa.types.is_large_list(dtype):
+        return pa.large_list(_map_leaves(dtype.value_type, leaf, path))
+    if pa.types.is_struct(dtype):
+        return pa.struct([pa.field(f.name, _map_leaves(f.type, leaf, (*path, f.name))) for f in dtype])
+    if pa.types.is_map(dtype):
+        key = _map_leaves(dtype.key_type, leaf, (*path, "key"))
+        item = _map_leaves(dtype.item_type, leaf, (*path, "value"))
+        return pa.map_(key, item, keys_sorted=dtype.keys_sorted)
+    return dtype
+
+
+def has_aware_ns_leaf(dtype: pa.DataType) -> bool:
+    """True when a timestamp[ns, tz] sits at the type or at any list, struct or map leaf."""
+    found: list[bool] = []
+
+    def leaf(stamp: pa.DataType, at: tuple[str, ...]) -> pa.DataType:
+        found.append(stamp.unit == "ns" and bool(stamp.tz))
+        return stamp
+
+    _map_leaves(dtype, leaf)
+    return any(found)
+
+
 def _with_zone(
     dtype: pa.DataType, zones: dict[tuple[str, ...], str], path: tuple[str, ...] = (), *, aware_only: bool = False
 ) -> pa.DataType:
     """Stamp ``zones`` on timestamp leaves; with ``aware_only`` naive leaves stay naive."""
-    if pa.types.is_timestamp(dtype):
-        return pa.timestamp(dtype.unit, tz=zones[path]) if path in zones and (dtype.tz or not aware_only) else dtype
-    if pa.types.is_list(dtype):
-        return pa.list_(_with_zone(dtype.value_type, zones, path, aware_only=aware_only))
-    if pa.types.is_large_list(dtype):
-        return pa.large_list(_with_zone(dtype.value_type, zones, path, aware_only=aware_only))
-    if pa.types.is_struct(dtype):
-        return pa.struct(
-            [pa.field(f.name, _with_zone(f.type, zones, (*path, f.name), aware_only=aware_only)) for f in dtype]
-        )
-    if pa.types.is_map(dtype):
-        key = _with_zone(dtype.key_type, zones, (*path, "key"), aware_only=aware_only)
-        item = _with_zone(dtype.item_type, zones, (*path, "value"), aware_only=aware_only)
-        return pa.map_(key, item, keys_sorted=dtype.keys_sorted)
-    return dtype
+
+    def leaf(stamp: pa.DataType, at: tuple[str, ...]) -> pa.DataType:
+        return pa.timestamp(stamp.unit, tz=zones[at]) if at in zones and (stamp.tz or not aware_only) else stamp
+
+    return _map_leaves(dtype, leaf, path)
+
+
+def _with_unit(dtype: pa.DataType, nanosecond_paths: set[tuple[str, ...]]) -> pa.DataType:
+    """Give the timestamp leaves at ``nanosecond_paths`` the ns unit, keeping their zone."""
+
+    def leaf(stamp: pa.DataType, at: tuple[str, ...]) -> pa.DataType:
+        return pa.timestamp("ns", tz=stamp.tz) if at in nanosecond_paths else stamp
+
+    return _map_leaves(dtype, leaf)
 
 
 def _aware_values(values: Any, column: str | None = None, field: str | None = None) -> list[datetime] | None:
@@ -296,9 +342,14 @@ def _build_array(values: Any, type: pa.DataType | None, column: str | None, unit
                     return pa.array(utc_copy(values), type=type)
             else:
                 zones = {p: z for p, (n, g) in fields.items() if (z := aware_zone(g, column, n)) is not None}
-                if zones:
-                    arr = pa.array(utc_copy(values))
-                    return arr.cast(_with_zone(arr.type, zones))
+                ns_paths = {p for p, (_, g) in fields.items() if any(_has_sub_microsecond(v) for v in g)}
+                if zones or ns_paths:
+                    utc_values = utc_copy(values)
+                    arr = pa.array(utc_values)
+                    zoned = _with_zone(arr.type, zones)
+                    if ns_paths:
+                        return pa.array(utc_values, type=_with_unit(zoned, ns_paths))
+                    return arr.cast(zoned)
         if has_gap(values):
             values = null_gaps(values)
     return pa.array(values, type=type)

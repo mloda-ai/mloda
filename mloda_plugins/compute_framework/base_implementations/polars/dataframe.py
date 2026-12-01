@@ -3,6 +3,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from mloda.core.abstract_plugins.components.contract.time_value import (
     _epoch_count,
+    _has_sub_microsecond,
     _is_gap,
     TimeUnit,
     check_time_column,
@@ -20,6 +21,8 @@ from mloda_plugins.compute_framework.base_implementations.attribute_column_read 
 from mloda_plugins.compute_framework.base_implementations.polars.polars_filter_engine import PolarsFilterEngine
 from mloda_plugins.compute_framework.base_implementations.polars.polars_mask_engine import PolarsMaskEngine
 from mloda_plugins.compute_framework.base_implementations.pyarrow.arrow_build import (
+    _with_zone,
+    arrow_array,
     aware_zone,
     datetime_fields,
     has_gap,
@@ -171,12 +174,18 @@ class PolarsDataFrame(ComputeFramework):
             if isinstance(values, (list, tuple)):
                 first = next((v for v in values if not is_gap(v)), None)
                 zones = {}
+                nanoseconds = False
                 if isinstance(first, (list, tuple, dict)):
                     for path, (field, group) in datetime_fields(values).items():
                         zone = aware_zone(group, name, field)
                         if zone is not None:
                             reject_sub_hour_zone(name, zone, field=field)
                             zones[path] = _polars_zone(zone)
+                        nanoseconds = nanoseconds or any(_has_sub_microsecond(v) for v in group)
+                if nanoseconds:
+                    built = arrow_array(values, column=name)
+                    series[name] = pl.Series(name, built.cast(_with_zone(built.type, zones)))
+                    continue
                 if zones:
                     nested = pl.Series(name, utc_copy(values))
                     series[name] = nested.cast(_with_polars_zone(nested.dtype, zones))

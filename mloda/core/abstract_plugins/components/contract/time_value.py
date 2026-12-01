@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import calendar
 import re
-from collections.abc import Collection
+from collections.abc import Collection, Iterable
 from datetime import UTC, date, datetime, time, timedelta, timezone, tzinfo
 from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo
@@ -397,10 +397,36 @@ def _has_sub_microsecond(value: object) -> bool:
     return _is_foreign(value, "pandas", "Timestamp") and bool(getattr(value, "nanosecond", 0))
 
 
+def _collect_leaves(values: Iterable[object], path: tuple[str, ...], groups: dict[tuple[str, ...], list[Any]]) -> None:
+    for value in values:
+        if isinstance(value, list | tuple):
+            _collect_leaves(value, path, groups)
+        elif isinstance(value, dict):
+            for key, item in value.items():
+                _collect_leaves([item], (*path, str(key)), groups)
+        elif not _is_gap(value):
+            groups.setdefault(path, []).append(value)
+
+
+def time_leaves(values: Iterable[object]) -> dict[tuple[str, ...], list[Any]]:
+    """Non-gap leaves of nested list, tuple and dict cells per path; dict keys extend the path."""
+    groups: dict[tuple[str, ...], list[Any]] = {}
+    _collect_leaves(values, (), groups)
+    return groups
+
+
+def _check_nested(values: Collection[object], column: str | None) -> None:
+    for path, group in time_leaves(values).items():
+        check_time_column(group, column, ".".join(path) if path else None)
+
+
 def check_time_column(
     values: Collection[object], column: str | None = None, field: str | None = None
 ) -> TimeUnit | None:
-    """Raise TimeValueError on a date/datetime, naive/aware or two-zone mix; the unit the cells need, else None."""
+    """Raise TimeValueError on a date/datetime, naive/aware or two-zone mix; the unit the cells need, else None.
+
+    Nested list, tuple and dict cells are checked per leaf path and give None.
+    """
     dtype = getattr(values, "dtype", None)
     if dtype is not None and str(dtype) != "object":
         return None
@@ -413,6 +439,9 @@ def check_time_column(
         if cls is not datetime and cls is not date:
             if _is_gap(value):
                 continue
+            if first and isinstance(value, list | tuple | dict):
+                _check_nested(values, column)
+                return None
             is_numpy = _is_foreign(value, "numpy", "datetime64")
             if first and not (isinstance(value, date) or is_numpy):
                 return None

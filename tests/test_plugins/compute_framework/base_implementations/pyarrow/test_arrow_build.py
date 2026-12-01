@@ -257,8 +257,9 @@ class TestArrowBuild:
             ([5], pa.list_(pa.timestamp("s"))),
             ([{"a": 1}], pa.list_(pa.timestamp("s"))),
             (["x"], pa.struct([("a", pa.timestamp("s"))])),
+            ([5], pa.map_(pa.int64(), pa.timestamp("s"))),
         ],
-        ids=["ragged_depth", "scalar_and_list", "int_for_list", "dict_for_list", "string_for_struct"],
+        ids=["ragged_depth", "scalar_and_list", "int_for_list", "dict_for_list", "string_for_struct", "int_for_map"],
     )
     def test_nested_shape_mismatch_raises_arrow_error(self, values: list[Any], target: pa.DataType | None) -> None:
         with pytest.raises(pa.ArrowException):
@@ -291,6 +292,11 @@ class TestArrowBuild:
                 pa.map_(pa.int64(), pa.timestamp("ms")),
                 [[(1, datetime(2024, 1, 1, 0, 0, 0, 5000))]],
             ),
+            (
+                [{"a": date(2024, 1, 1), "extra": _FINER_S}],
+                pa.struct([("a", pa.date32())]),
+                [{"a": date(2024, 1, 1)}],
+            ),
         ],
         ids=[
             "seconds",
@@ -302,6 +308,7 @@ class TestArrowBuild:
             "list_date32",
             "struct_extra_key",
             "map_ms",
+            "struct_extra_key_finer_digits",
         ],
     )
     def test_explicit_coarser_type_wins_when_digits_fit(
@@ -640,6 +647,18 @@ class TestArrowBuild:
                 "milliseconds",
                 "Column 't' field 'a' has",
             ),
+            (
+                [[(1, _FINER_S)]],
+                pa.map_(pa.int64(), pa.timestamp("s")),
+                "seconds",
+                "Column 't' field 'value' has",
+            ),
+            (
+                [{"a": np.datetime64("2024-01-01T00:00:00.000000001", "ns")}],
+                pa.struct([("a", pa.timestamp("us"))]),
+                "sub-microsecond",
+                "Column 't' field 'a' has",
+            ),
         ],
         ids=[
             "list_with_none",
@@ -656,6 +675,8 @@ class TestArrowBuild:
             "nested_struct_date64",
             "list_us_np_ns",
             "struct_ms_pd_ns",
+            "map_pair_entries",
+            "struct_us_np_ns",
         ],
     )
     def test_array_explicit_nested_type_rejects_finer_digits(
@@ -1653,8 +1674,9 @@ class TestBuildsDatetime64Cells:
     ) -> None:
         with pytest.raises(TimeValueError) as error:
             build({"wide": cells})
-        assert "wide" in str(error.value)
-        assert "nanosecond" in str(error.value)
+        message = str(error.value)
+        assert "Column 'wide'" in message
+        assert "nanosecond range" in message
 
     @pytest.mark.parametrize("build", _POLARS_ENTRY_POINTS, ids=lambda f: f.__name__.lstrip("_"))
     def test_picosecond_cell_below_nanosecond_raises_naming_column(

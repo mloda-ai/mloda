@@ -10,7 +10,7 @@ import sqlite3
 import time
 import zoneinfo
 from collections.abc import Callable, Iterator
-from datetime import UTC, datetime, timedelta, timezone, tzinfo
+from datetime import UTC, date, datetime, timedelta, timezone, tzinfo
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -253,6 +253,29 @@ class TestArrowBuild:
         assert _utc(arr.to_pylist()) == _utc(values)
 
     @pytest.mark.parametrize(
+        "values, target",
+        [
+            ([datetime(2024, 1, 1, 12, 0, 5), None], pa.timestamp("s")),
+            ([datetime(2024, 1, 1, 12, 0, 5, 123000)], pa.timestamp("ms")),
+            ([pd.Timestamp("2024-01-01 12:00:05")], pa.timestamp("s")),
+            ([date(2024, 1, 1), None], pa.date32()),
+        ],
+        ids=["seconds", "milliseconds", "pd_seconds", "date32"],
+    )
+    def test_explicit_coarser_type_wins_when_digits_fit(self, values: list[Any], target: pa.DataType) -> None:
+        arr = _builders().arrow_array(values, type=target, column="t")
+        assert arr.type == target
+        want = [v.to_pydatetime() if isinstance(v, pd.Timestamp) else v for v in values]
+        assert arr.to_pylist() == want
+
+    def test_explicit_aware_seconds_type_wins_when_digits_fit(self) -> None:
+        target = pa.timestamp("s", tz="UTC")
+        values = [_UTC_NOON.replace(second=5)]
+        arr = _builders().arrow_array(values, type=target, column="t")
+        assert arr.type == target
+        assert arr.to_pylist() == values
+
+    @pytest.mark.parametrize(
         "values, target, field",
         [
             ([_NAIVE, _UTC_NOON], pa.timestamp("us", tz="UTC"), None),
@@ -478,13 +501,57 @@ class TestArrowBuild:
         assert _builders().arrow_array(values).to_pylist() == [datetime(2024, 1, 1), None]
 
     @pytest.mark.parametrize("container", ["list", "object_series"])
-    def test_array_explicit_microsecond_type_rejects_nanosecond_digits(self, container: str) -> None:
-        stamps = [pd.Timestamp("2024-01-01 00:00:00.000000001")]
-        values: Any = stamps if container == "list" else pd.Series(stamps, dtype=object)
+    @pytest.mark.parametrize(
+        "cell, target, word",
+        [
+            (pd.Timestamp("2024-01-01 00:00:00.000000001"), pa.timestamp("us"), "sub-microsecond"),
+            (np.datetime64("2024-01-01T00:00:00.000000001", "ns"), pa.timestamp("us"), "sub-microsecond"),
+            (datetime(2024, 1, 1, 0, 0, 0, 5), pa.timestamp("s"), "seconds"),
+            (datetime(2024, 1, 1, 0, 0, 0, 5), pa.timestamp("ms"), "milliseconds"),
+            (datetime(2024, 1, 1, 0, 0, 0, 1500), pa.timestamp("ms"), "milliseconds"),
+            (pd.Timestamp("2024-01-01 00:00:00.001"), pa.timestamp("s"), "seconds"),
+            (pd.Timestamp("2024-01-01 00:00:00.000001"), pa.timestamp("ms"), "milliseconds"),
+            (pd.Timestamp("2024-01-01 00:00:00.000000001"), pa.timestamp("ms"), "milliseconds"),
+            (np.datetime64("2024-01-01T00:00:00.001", "ms"), pa.timestamp("s"), "seconds"),
+            (np.datetime64("2024-01-01T00:00:00.000001", "us"), pa.timestamp("ms"), "milliseconds"),
+            (np.datetime64("2024-01-01T00:00:00.000000001", "ns"), pa.timestamp("s"), "seconds"),
+            (datetime(2024, 1, 1, tzinfo=UTC).replace(microsecond=5), pa.timestamp("s", tz="UTC"), "seconds"),
+            (datetime(2024, 1, 1, 12), pa.date32(), "date"),
+            (datetime(2024, 1, 1, 12), pa.date64(), "date"),
+            (pd.Timestamp("2024-01-01 12:00"), pa.date32(), "date"),
+            (pd.Timestamp("2024-01-01 12:00"), pa.date64(), "date"),
+            (np.datetime64("2024-01-01T12:00:00", "s"), pa.date32(), "date"),
+            (np.datetime64("2024-01-01T12:00:00", "s"), pa.date64(), "date"),
+        ],
+        ids=[
+            "pd_ns_vs_us",
+            "np_ns_vs_us",
+            "datetime_us_vs_s",
+            "datetime_us_vs_ms",
+            "datetime_1500us_vs_ms",
+            "pd_ms_vs_s",
+            "pd_us_vs_ms",
+            "pd_ns_vs_ms",
+            "np_ms_vs_s",
+            "np_us_vs_ms",
+            "np_ns_vs_s",
+            "aware_us_vs_s",
+            "datetime_vs_date32",
+            "datetime_vs_date64",
+            "pd_vs_date32",
+            "pd_vs_date64",
+            "np_vs_date32",
+            "np_vs_date64",
+        ],
+    )
+    def test_array_explicit_coarser_type_rejects_finer_digits(
+        self, container: str, cell: Any, target: pa.DataType, word: str
+    ) -> None:
+        values: Any = [cell] if container == "list" else pd.Series([cell], dtype=object)
         with pytest.raises(TimeValueError) as err:
-            _builders().arrow_array(values, pa.timestamp("us"), column="t")
+            _builders().arrow_array(values, target, column="t")
         assert "t" in str(err.value)
-        assert "sub-microsecond" in str(err.value)
+        assert word in str(err.value)
 
 
 class TestArrowBuildUnchanged:
@@ -908,6 +975,26 @@ _ENTRY_POINTS: list[Callable[[dict[str, list[Any]]], Any]] = [
     _duckdb_append_columns,
 ]
 
+
+def _arrow_table(data: dict[str, list[Any]]) -> Any:
+    return _builders().arrow_table(data)
+
+
+def _arrow_array_columns(data: dict[str, list[Any]]) -> Any:
+    return pa.table({name: _builders().arrow_array(values, column=name) for name, values in data.items()})
+
+
+_DATETIME64_ENTRY_POINTS: list[Callable[[dict[str, list[Any]]], Any]] = [
+    *_POLARS_ENTRY_POINTS,
+    _python_dict,
+    _duckdb_from_dict,
+    _duckdb_framework,
+    _iceberg_framework,
+    _pyarrow_framework,
+    _arrow_table,
+    _arrow_array_columns,
+]
+
 # SQLite has no list or struct cells.
 _NESTED_ENTRY_POINTS = [build for build in _ENTRY_POINTS if build is not _sqlite_from_dict]
 
@@ -1104,8 +1191,8 @@ def test_dict_build_nested_nat_matches_none(
     assert got.column("t").to_pylist() == want.column("t").to_pylist()
 
 
-class TestPolarsBuildsDatetime64Cells:
-    @pytest.mark.parametrize("build", _POLARS_ENTRY_POINTS, ids=lambda f: f.__name__.lstrip("_"))
+class TestBuildsDatetime64Cells:
+    @pytest.mark.parametrize("build", _DATETIME64_ENTRY_POINTS, ids=lambda f: f.__name__.lstrip("_"))
     @pytest.mark.parametrize(
         "cell, expected",
         [
@@ -1114,50 +1201,107 @@ class TestPolarsBuildsDatetime64Cells:
             (np.datetime64("2024-03-05T01:02:03.123456", "us"), datetime(2024, 3, 5, 1, 2, 3, 123456)),
             (np.datetime64("2024-03-05T01:02:03.123", "ms"), datetime(2024, 3, 5, 1, 2, 3, 123000)),
             (np.datetime64("3000-01-01T00:00:00", "us"), datetime(3000, 1, 1)),
+            (np.datetime64("2024-03", "M"), datetime(2024, 3, 1)),
+            (np.datetime64("2024", "Y"), datetime(2024, 1, 1)),
         ],
-        ids=["days", "seconds", "microseconds", "milliseconds", "year_3000"],
+        ids=["days", "seconds", "microseconds", "milliseconds", "year_3000", "months", "years"],
     )
     def test_cells_without_nanosecond_digits_keep_their_value(
         self, build: Callable[[dict[str, list[Any]]], Any], cell: Any, expected: datetime
     ) -> None:
-        table = build({"t": [cell, None]})
+        table = _arrow_of(build({"t": [cell, None]}))
 
         assert table.column("t").to_pylist() == [expected, None]
 
-    @pytest.mark.parametrize("build", _POLARS_ENTRY_POINTS, ids=lambda f: f.__name__.lstrip("_"))
+    @pytest.mark.parametrize("build", _DATETIME64_ENTRY_POINTS, ids=lambda f: f.__name__.lstrip("_"))
     def test_cells_with_nanosecond_digits_are_held_exactly(self, build: Callable[[dict[str, list[Any]]], Any]) -> None:
         cell = np.datetime64("2024-03-05T01:02:03.123456789", "ns")
 
-        table = build({"t": [cell, None]})
+        table = _arrow_of(build({"t": [cell, None]}))
 
         assert table.schema.field("t").type == pa.timestamp("ns")
         assert table.column("t").cast(pa.int64()).to_pylist() == [cell.astype("int64"), None]
 
-    @pytest.mark.parametrize("build", _POLARS_ENTRY_POINTS, ids=lambda f: f.__name__.lstrip("_"))
+    @pytest.mark.parametrize("build", _DATETIME64_ENTRY_POINTS, ids=lambda f: f.__name__.lstrip("_"))
     def test_object_series_of_nanosecond_timestamps_is_held_exactly(
         self, build: Callable[[dict[str, list[Any]]], Any]
     ) -> None:
         stamp = pd.Timestamp("2024-03-05T01:02:03.123456789")
         series = pd.Series([stamp, None], dtype=object)
 
-        table = build({"t": series})
+        table = _arrow_of(build({"t": series}))
 
         assert table.schema.field("t").type == pa.timestamp("ns")
         assert table.column("t").cast(pa.int64()).to_pylist() == [stamp.value, None]
 
-    @pytest.mark.parametrize("build", _POLARS_ENTRY_POINTS, ids=lambda f: f.__name__.lstrip("_"))
+    @pytest.mark.parametrize("build", _DATETIME64_ENTRY_POINTS, ids=lambda f: f.__name__.lstrip("_"))
     def test_plain_datetime_mixed_with_nanosecond_timestamp_is_held_exactly(
         self, build: Callable[[dict[str, list[Any]]], Any]
     ) -> None:
         plain = datetime(2024, 3, 5, 1, 2, 3, 123456)
         stamp = pd.Timestamp("2024-03-05T01:02:03.123456789")
 
-        table = build({"t": [plain, stamp]})
+        table = _arrow_of(build({"t": [plain, stamp]}))
 
         assert table.schema.field("t").type == pa.timestamp("ns")
         assert table.column("t").cast(pa.int64()).to_pylist() == [pd.Timestamp(plain).value, stamp.value]
 
-    @pytest.mark.parametrize("build", _POLARS_ENTRY_POINTS, ids=lambda f: f.__name__.lstrip("_"))
+    @pytest.mark.parametrize("build", _DATETIME64_ENTRY_POINTS, ids=lambda f: f.__name__.lstrip("_"))
+    @pytest.mark.parametrize("coarse", ["D", "M", "Y"])
+    def test_coarse_cell_mixed_with_nanosecond_timestamp_is_held_exactly(
+        self, build: Callable[[dict[str, list[Any]]], Any], coarse: str
+    ) -> None:
+        day: Any = np.datetime64("2024-03-05" if coarse == "D" else "2024-03" if coarse == "M" else "2024", coarse)  # type: ignore[call-overload]
+        stamp = pd.Timestamp("2024-03-05T01:02:03.123456789")
+
+        table = _arrow_of(build({"t": [day, stamp]}))
+
+        assert table.schema.field("t").type == pa.timestamp("ns")
+        assert table.column("t").cast(pa.int64()).to_pylist() == [
+            day.astype("datetime64[ns]").astype("int64"),
+            stamp.value,
+        ]
+
+    @pytest.mark.parametrize("build", _DATETIME64_ENTRY_POINTS, ids=lambda f: f.__name__.lstrip("_"))
+    @pytest.mark.parametrize("coarse", ["D", "M", "Y"])
+    def test_coarse_cell_mixed_with_plain_datetime_builds_wall_time(
+        self, build: Callable[[dict[str, list[Any]]], Any], coarse: str
+    ) -> None:
+        day: Any = np.datetime64("2024-03-05" if coarse == "D" else "2024-03" if coarse == "M" else "2024", coarse)  # type: ignore[call-overload]
+        plain = datetime(2024, 3, 5, 1, 2, 3, 123456)
+        first = {"D": datetime(2024, 3, 5), "M": datetime(2024, 3, 1), "Y": datetime(2024, 1, 1)}[coarse]
+
+        table = _arrow_of(build({"t": [day, plain]}))
+
+        assert table.column("t").to_pylist() == [first, plain]
+
+    @pytest.mark.parametrize("build", _DATETIME64_ENTRY_POINTS, ids=lambda f: f.__name__.lstrip("_"))
+    def test_microsecond_cell_mixed_with_plain_datetime_builds_exactly(
+        self, build: Callable[[dict[str, list[Any]]], Any]
+    ) -> None:
+        cell = np.datetime64("2024-03-05T01:02:03.123456", "us")
+        plain = datetime(2024, 3, 6, 4, 5, 6, 654321)
+
+        table = _arrow_of(build({"t": [cell, plain]}))
+
+        assert table.column("t").to_pylist() == [datetime(2024, 3, 5, 1, 2, 3, 123456), plain]
+
+    @pytest.mark.parametrize("build", _DATETIME64_ENTRY_POINTS, ids=lambda f: f.__name__.lstrip("_"))
+    def test_microsecond_cell_mixed_with_nanosecond_timestamp_is_held_exactly(
+        self, build: Callable[[dict[str, list[Any]]], Any]
+    ) -> None:
+        cell = np.datetime64("2024-03-05T01:02:03.123456", "us")
+        stamp = pd.Timestamp("2024-03-05T01:02:03.123456789")
+
+        table = _arrow_of(build({"t": [cell, stamp]}))
+
+        assert table.schema.field("t").type == pa.timestamp("ns")
+        assert table.column("t").cast(pa.int64()).to_pylist() == [
+            cell.astype("datetime64[ns]").astype("int64"),
+            stamp.value,
+        ]
+
+    @pytest.mark.parametrize("build", _DATETIME64_ENTRY_POINTS, ids=lambda f: f.__name__.lstrip("_"))
     @pytest.mark.parametrize("gap", [np.nan, pd.NA], ids=["nan", "pd_na"])
     @pytest.mark.parametrize("container", ["list", "object_series"])
     @pytest.mark.parametrize("ns", [False, True], ids=["us", "ns"])
@@ -1168,7 +1312,7 @@ class TestPolarsBuildsDatetime64Cells:
         cells = [stamp, gap]
         column: Any = cells if container == "list" else pd.Series(cells, dtype=object)
 
-        table = build({"t": column})
+        table = _arrow_of(build({"t": column}))
 
         want = stamp.value if ns else stamp.value // 1000
         assert table.column("t").cast(pa.int64()).to_pylist() == [want, None]
@@ -1195,7 +1339,7 @@ class TestPolarsBuildsDatetime64Cells:
     def test_year_3000_timestamp_with_datetime64_builds_at_microseconds(
         self, build: Callable[[dict[str, list[Any]]], Any]
     ) -> None:
-        table = build({"t": [pd.Timestamp("3000-01-01"), np.datetime64("2024-01-01")]})
+        table = _arrow_of(build({"t": [pd.Timestamp("3000-01-01"), np.datetime64("2024-01-01")]}))
 
         assert table.schema.field("t").type == pa.timestamp("us")
         assert table.column("t").to_pylist() == [datetime(3000, 1, 1), datetime(2024, 1, 1)]

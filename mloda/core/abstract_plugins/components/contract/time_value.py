@@ -150,6 +150,33 @@ def _numpy_micros(value: Any, where: str) -> int:
     return micros
 
 
+_TARGET = {True: "nanosecond", False: "microsecond"}
+
+
+def _epoch_count(value: Any, nanoseconds: bool, name: str) -> int | None:
+    """Exact integer epoch count of one cell: UTC for aware, wall for naive; None for a gap."""
+    if _is_gap(value):
+        return None
+    if getattr(value, "nanosecond", None) is not None:
+        value = value.asm8
+    if _is_foreign(value, "numpy", "datetime64"):
+        count, unit = _numpy_count(value, name)
+        if unit in ("Y", "M"):
+            count, unit = _numpy_count(value.astype("datetime64[D]"), name)
+        result, rest = divmod(count * _ATTOS[unit], 10**9 if nanoseconds else 10**12)
+        if rest:
+            raise TimeValueError(f"Column {name!r} value {value!r} has digits below the {_TARGET[nanoseconds]}.")
+    else:
+        micros = wall_micros(value) if value.tzinfo is None else instant_micros(value)
+        result = micros * 1000 if nanoseconds else micros
+    if not -(2**63) < result < 2**63:
+        raise TimeValueError(
+            f"Column {name!r} value {value!r} is outside the {_TARGET[nanoseconds]} range"
+            + (" (years 1677 to 2262)." if nanoseconds else ".")
+        )
+    return result
+
+
 def _numpy_wall(value: Any, where: str) -> datetime:
     count, unit = _numpy_count(value, where)
     if unit in ("Y", "M"):

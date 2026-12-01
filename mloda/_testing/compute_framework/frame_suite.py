@@ -381,6 +381,41 @@ class AppendColumnsSuite(ComputeFrameworkSuite, suite_base=True):
         for word in words:
             assert word in str(raised.value)
 
+    @pytest.mark.parametrize("unit", ["D", "M", "Y", "D_and_date"])
+    def test_append_coarse_datetime64_column(
+        self, adapter: FrameworkAdapter, framework_instance: Any, unit: str
+    ) -> None:
+        """Day, month and year datetime64 cells are naive wall-time datetimes; a date beside one raises."""
+        np = pytest.importorskip("numpy")
+        pd = pytest.importorskip("pandas")
+        appendable = self._appendable(adapter)
+        if unit == "D_and_date":
+            mixed = [np.datetime64("2024-03-05", "D"), None, datetime(2024, 3, 6).date()]
+            with pytest.raises(TimeValueError) as raised:
+                framework_instance._append_columns(appendable, {"day": mixed})
+            assert "day" in str(raised.value)
+            assert "date" in str(raised.value)
+            return
+        texts = {"D": ("2024-03-05", "2025-12-31"), "M": ("2024-03", "2025-12"), "Y": ("2024", "2025")}[unit]
+        wanted = {
+            "D": [datetime(2024, 3, 5), None, datetime(2025, 12, 31)],
+            "M": [datetime(2024, 3, 1), None, datetime(2025, 12, 1)],
+            "Y": [datetime(2024, 1, 1), None, datetime(2025, 1, 1)],
+        }[unit]
+        built = [np.datetime64(texts[0], unit), None, np.datetime64(texts[1], unit)]
+
+        result = framework_instance._append_columns(appendable, {"day": built})
+
+        assert result is not None
+        got = self.time_values(adapter, result, "day")
+        assert len(got) == len(wanted)
+        for read, want in zip(got, wanted):
+            if want is None:
+                assert read is None or pd.isna(read)
+                continue
+            assert pd.Timestamp(read) == pd.Timestamp(want)
+            assert pd.Timestamp(read).utcoffset() is None
+
     @pytest.mark.parametrize(
         "kind", ["timestamp_naive", "timestamp_aware", "datetime64_cells", "whole_microsecond_cells"]
     )

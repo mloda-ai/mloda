@@ -15,8 +15,11 @@ from mloda.core.abstract_plugins.components.contract.comparison_contract import 
 )
 from mloda.core.abstract_plugins.components.contract.time_value import (
     TimeUnit,
-    _has_sub_microsecond,
+    _ATTOS,
+    _epoch_count,
+    _is_foreign,
     _is_gap,
+    _numpy_count,
     _mixed_zones,
     _naive_aware_mix,
     check_time_column,
@@ -205,11 +208,52 @@ def aware_zone(values: Any, column: str | None = None, field: str | None = None)
     return names[0]
 
 
-def _has_sub_microsecond_cell(values: Any) -> bool:
-    return any(_has_sub_microsecond(v) for v in values if not is_gap(v))
-
-
 _UNIT_NAMES = {"s": "seconds", "ms": "milliseconds", "us": "microseconds"}
+_ATTOS_PER_UNIT = {"s": 10**18, "ms": 10**15, "us": 10**12}
+_COARSE_NUMPY_UNITS = ("D", "M", "Y", "W")
+
+
+def _is_datetime64(value: Any) -> bool:
+    return _is_foreign(value, "numpy", "datetime64")
+
+
+def _fraction_attos(value: Any) -> int:
+    """The sub-second part of a datetime, pd.Timestamp or np.datetime64 cell in attoseconds."""
+    if _is_datetime64(value):
+        count, unit = _numpy_count(value, "")
+        return count * _ATTOS[unit] % 10**18 if unit in _ATTOS else 0
+    return int(value.microsecond * 10**12 + getattr(value, "nanosecond", 0) * 10**9)
+
+
+def _check_explicit_type(values: Any, type: pa.DataType, column: str | None) -> None:
+    """Reject datetime cells whose digits the explicit timestamp unit or date type would drop."""
+    is_date_type = pa.types.is_date32(type) or pa.types.is_date64(type)
+    is_coarse_stamp = pa.types.is_timestamp(type) and type.unit != "ns"
+    if not (is_date_type or is_coarse_stamp):
+        return
+    subject = "Values have" if column is None else f"Column {column!r} has"
+    for v in values:
+        if is_gap(v) or not (isinstance(v, datetime) or _is_datetime64(v)):
+            continue
+        if is_date_type:
+            raise TimeValueError(f"{subject} datetimes; the requested {type} type stores dates, convert them to dates.")
+        if _fraction_attos(v) % _ATTOS_PER_UNIT[type.unit]:
+            if type.unit == "us":
+                raise sub_microsecond_error(column, f"the requested {type} type", _UNIT_NAMES[type.unit])
+            name = _UNIT_NAMES[type.unit]
+            raise TimeValueError(
+                f"{subject} timestamps with digits finer than {name}; the requested {type} type stores {name}, "
+                f"round them to {name} first."
+            )
+
+
+def _needs_epoch_build(values: Any) -> bool:
+    """True for datetime64 cells pa.array cannot build: a coarse unit, or a mix with other cells."""
+    cells = [v for v in values if v is not None]
+    stamps = [v for v in cells if _is_datetime64(v)]
+    if not stamps:
+        return False
+    return len(stamps) < len(cells) or any(_numpy_count(v, "")[1] in _COARSE_NUMPY_UNITS for v in stamps)
 
 
 def _gaps_to_none(values: Any) -> list[Any]:
@@ -226,15 +270,13 @@ def arrow_array(values: Any, type: pa.DataType | None = None, column: str | None
 def _build_array(values: Any, type: pa.DataType | None, column: str | None, unit: TimeUnit | None) -> pa.Array:
     if unit is not None:
         values = _gaps_to_none(values)
-    if (
-        type is not None
-        and pa.types.is_timestamp(type)
-        and type.unit != "ns"
-        and (isinstance(values, (list, tuple)) or is_object_container(values))
-        and _has_sub_microsecond_cell(values)
-    ):
-        raise sub_microsecond_error(column, f"the requested {type} type", _UNIT_NAMES[type.unit])
+    if type is not None and (isinstance(values, (list, tuple)) or is_object_container(values)):
+        _check_explicit_type(values, type, column)
     if isinstance(values, (list, tuple)):
+        if type is None and unit is not None and _needs_epoch_build(values):
+            nanoseconds = unit is TimeUnit.NANOSECOND
+            counts = [_epoch_count(v, nanoseconds, column or "") for v in values]
+            return pa.array(counts, pa.int64()).cast(pa.timestamp("ns" if nanoseconds else "us"))
         if type is None:
             zone = aware_zone(values, column)
             aware = zone is not None

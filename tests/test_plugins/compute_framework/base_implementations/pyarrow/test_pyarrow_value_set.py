@@ -4,7 +4,9 @@ from collections.abc import Iterator
 from datetime import UTC, datetime
 from typing import Any
 
+import pandas as pd
 import pyarrow as pa
+import pyarrow.compute as pc
 import pytest
 
 from mloda_plugins.compute_framework.base_implementations.pyarrow.pyarrow_value_set import value_set
@@ -35,6 +37,20 @@ class TestPyArrowValueSet:
         values = [datetime(2023, 3, 11, 12, 0), datetime(2023, 3, 11, 12, 0, tzinfo=UTC)]
         with pytest.raises(ValueError, match="naive and aware"):
             value_set(pa.array([1], type=pa.timestamp("us", tz="UTC")), values)
+
+    @pytest.mark.parametrize(
+        "value, matches",
+        [
+            (datetime(2023, 3, 11, 12, 0, 5, tzinfo=UTC), True),
+            (datetime(2023, 3, 11, 12, 0, 5, 1, tzinfo=UTC), False),
+            (pd.Timestamp("2023-03-11 12:00:05.000000001", tz="UTC"), False),
+        ],
+        ids=["exact", "microseconds", "nanoseconds"],
+    )
+    def test_aware_seconds_column_matches_exactly_without_truncating(self, value: Any, matches: bool) -> None:
+        column = pa.array([datetime(2023, 3, 11, 12, 0, 5, tzinfo=UTC)], type=pa.timestamp("s", tz="UTC"))
+        found = pc.is_in(column, value_set=value_set(column, [value]))
+        assert found.to_pylist() == [matches]
 
     @pytest.mark.parametrize("values", [["a", "b"], [None, None]], ids=["values", "all_none"])
     def test_single_pass_iterable_is_consumed_once(self, values: list[Any]) -> None:

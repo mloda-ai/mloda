@@ -127,6 +127,9 @@ class PlanStep:
     ``api_data_set``: the api_data set a compute step reads, else None; excluded from equality.
     ``artifact_inputs``: the sorted feature names of a compute step whose group declares ``artifact()``, else ();
     excluded from equality.
+    ``twin_key``: a compute step's 12-hex pseudonym of what tells twins of one feature name apart (names, scrubbed group
+    options and split-context values, input data match), else None; a pseudonym (a low-entropy value can be found
+    by trying values), not an address; excluded from equality.
 
     ``bound_credential_handle``: the handle a compute step's source binds ("<unnamed>", "<pointer>" for placeholders),
     else None; excluded from equality.
@@ -179,6 +182,7 @@ class PlanStep:
     allowed_variants: tuple[str, ...] = ()
     api_data_set: str | None = field(default=None, compare=False)
     artifact_inputs: tuple[str, ...] = field(default=(), compare=False)
+    twin_key: str | None = field(default=None, compare=False)
     _data_access_identity: str | None = field(default=None, compare=False)
     _data_access_identity_is_fallback: bool | None = field(default=None, compare=False)
     _neutral: bool = field(default=False, compare=False)
@@ -303,6 +307,43 @@ def match_digests(group: Mapping[Any, Any]) -> dict[Any, str]:
     }
 
 
+def _masked_group(group: Mapping[str, Any], feature_group: "type[FeatureGroup] | None") -> dict[str, Any]:
+    handle_keys = credential_handle_keys(feature_group) if feature_group is not None else {}
+    kept = {k: v for k, v in group.items() if k in handle_keys and isinstance(v, str)}
+    masked: dict[str, Any] = _mask_secret_keys({k: v for k, v in group.items() if k not in kept})
+    return {**masked, **kept}
+
+
+def _twin_key_text(
+    feature_names: Collection[str],
+    group: Mapping[str, Any] | None,
+    context: Mapping[str, Any] | None,
+    source: tuple[str, str | None] | None,
+) -> str:
+    """The digest input of a twin key: names, masked group options, masked split-context values, source match."""
+    return stable_text((sorted(feature_names), group or {}, context or {}, source))
+
+
+def _twin_digest(text: str) -> str:
+    return hashlib.sha256(text.encode()).hexdigest()[:12]
+
+
+def _check_twin_keys(plan: list[PlanStep], texts: dict[int, str]) -> None:
+    seen: dict[tuple[str, str], str] = {}
+    for index, step in enumerate(plan):
+        if step.step_kind != "compute":
+            continue
+        for name in step.feature_names:
+            text = seen.setdefault((name, step.twin_key or ""), texts[index])
+            if text != texts[index]:
+                raise ValueError(
+                    internal_invariant_error(
+                        "two twins of one feature name share a twin key but differ in what the key digests.",
+                        f"feature={name}, twin_key={step.twin_key}",
+                    )
+                )
+
+
 def build_plan_steps(
     execution_plan: Iterable[TransformFrameworkStep | JoinStep | FeatureGroupStep],
     resolved_join_plan: "ResolvedJoinPlan | None" = None,
@@ -325,6 +366,7 @@ def build_plan_steps(
     )
 
     plan: list[PlanStep] = []
+    twin_texts: dict[int, str] = {}
     raw_steps = list(execution_plan)
 
     def leaves(handle: str | None) -> str | None:
@@ -427,6 +469,17 @@ def build_plan_steps(
             hash_options = snapshot
             if snapshot is not None and snapshot.group.get(CONNECTION_HANDLE_OPTION) in auto_handles:
                 hash_options = Options(group={**snapshot.group, CONNECTION_HANDLE_OPTION: "<unnamed>"})
+            twin_text = _twin_key_text(
+                feature_names,
+                None if hash_options is None else _masked_group(hash_options.group, step.feature_group),
+                None
+                if options is None
+                else snapshot_group(
+                    {k: options.context[k] for k in sorted(options.split_context_keys) if k in options.context}
+                ),
+                None if match is None else (_class_path(match[0]), identity),
+            )
+            twin_texts[len(plan)] = twin_text
             impl = step.features.implementation
             path = implementation_path(step.feature_group, impl, match)
             plan.append(
@@ -452,6 +505,7 @@ def build_plan_steps(
                     if match is not None and isinstance(match[1].access, ApiDataRef)
                     else None,
                     artifact_inputs=feature_names if step.feature_group.artifact() is not None else (),
+                    twin_key=_twin_digest(twin_text),
                     _match_digests=match_digests(options.group) if options else {},
                     _match_key_id=_key_id(),
                     input_feature_edges={
@@ -540,6 +594,7 @@ def build_plan_steps(
         else:
             raise ValueError(f"Element {step} is not a valid element.")
 
+    _check_twin_keys(plan, twin_texts)
     return _dependency_order(raw_steps, plan)
 
 

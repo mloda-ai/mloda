@@ -73,7 +73,7 @@ import pytest
 # with the ``mloda`` mlodaAPI alias imported below.
 import mloda.steward as mloda_steward
 import mloda.user as mloda_user
-from mloda.core.api.plan_info import _dependency_order, build_plan_steps
+from mloda.core.api.plan_info import _dependency_order, _twin_digest, _twin_key_text, build_plan_steps
 from mloda.core.abstract_plugins.components.options import RESERVED_READER_OPTION_KEY
 from mloda.core.abstract_plugins.implementation_pin_error import ImplementationPinError
 from mloda.core.api.plan_lock import _lock_text
@@ -671,6 +671,7 @@ class TestPlanStepDataclass:
             "allowed_variants",
             "api_data_set",
             "artifact_inputs",
+            "twin_key",
         ]
 
     def test_join_keys_defaults_to_none(self) -> None:
@@ -1640,6 +1641,114 @@ class TestPlanStepFeatureSetOptions:
         assert hash(step) == hash(without_options)
 
 
+class TestPlanStepTwinKey:
+    """twin_key is a 12-hex pseudonym of what tells twins of one name apart; it stays out of equality."""
+
+    @staticmethod
+    def _twins(tables: list[str]) -> list[PlanStep]:
+        features = [Feature("plan_info_nested_value", options={"plan_info_nested": {"table": t}}) for t in tables]
+        plan = mloda.explain(features, compute_frameworks=[PandasDataFrame], plugin_collector=_NESTED_OPTIONS_PLUGINS)
+        return [s for s in plan if s.feature_group is PlanInfoNestedOptionsSource]
+
+    @staticmethod
+    def _table(step: PlanStep) -> str:
+        assert step.feature_set_options is not None
+        return str(step.feature_set_options.group["plan_info_nested"]["table"])
+
+    def test_compute_steps_carry_a_12_hex_key_and_join_and_transform_steps_none(self) -> None:
+        plan = _prepare_cross_framework_join_session().resolved_plan()
+
+        assert {s.step_kind for s in plan} >= {"compute", "join", "transform"}
+        for step in plan:
+            if step.step_kind == "compute":
+                assert step.twin_key is not None
+                assert len(step.twin_key) == 12
+                assert set(step.twin_key) <= set("0123456789abcdef")
+            else:
+                assert step.twin_key is None
+
+    def test_twin_key_is_excluded_from_equality(self) -> None:
+        step = TestPlanStepRequestedAndInjectedFields._compute_step()
+
+        assert step == dataclasses.replace(step, twin_key="0123456789ab")
+        assert hash(step) == hash(dataclasses.replace(step, twin_key="0123456789ab"))
+
+    def test_option_sets_ab_and_ac_split_the_second_key_and_keep_the_lock_text(self) -> None:
+        plan_ab, plan_ac = self._twins(["A", "B"]), self._twins(["A", "C"])
+        keys_ab = {self._table(s): s.twin_key for s in plan_ab}
+        keys_ac = {self._table(s): s.twin_key for s in plan_ac}
+
+        assert keys_ab["A"] is not None
+        assert keys_ab["A"] == keys_ac["A"]
+        assert keys_ab["B"] != keys_ac["C"]
+        assert keys_ab["A"] != keys_ab["B"]
+        assert _lock_text(plan_ab) == _lock_text(plan_ac)
+        records = json.loads(_lock_text(plan_ab))["compute"]
+        assert len(records) == 2
+        assert records[0] != records[1]
+
+    def test_twins_that_differ_only_in_a_secret_value_plan_share_a_key_and_hide_the_secret(self) -> None:
+        plan = mloda.explain(
+            [
+                Feature(
+                    "plan_info_nested_value",
+                    options={"plan_info_nested": {"table": "A"}, "api_key": f"twin-secret-{n}"},
+                )
+                for n in ("one", "two")
+            ],
+            compute_frameworks=[PandasDataFrame],
+            plugin_collector=_NESTED_OPTIONS_PLUGINS,
+        )
+        twins = [s for s in plan if s.feature_group is PlanInfoNestedOptionsSource]
+
+        assert len(twins) == 2
+        assert twins[0].twin_key is not None
+        assert twins[0].twin_key == twins[1].twin_key
+
+    def test_context_twins_with_a_split_context_key_get_different_keys(self) -> None:
+        features = [
+            Feature(
+                "plan_info_nested_value",
+                Options(group={"plan_info_nested": {"table": "A"}}, context={"top_k": top_k}),
+                split_context_keys={"top_k"},
+            )
+            for top_k in (1, 2)
+        ]
+
+        plan = mloda.explain(features, compute_frameworks=[PandasDataFrame], plugin_collector=_NESTED_OPTIONS_PLUGINS)
+        twins = [s for s in plan if s.feature_group is PlanInfoNestedOptionsSource]
+
+        assert len(twins) == 2
+        assert twins[0].twin_key != twins[1].twin_key
+
+    def test_the_input_data_match_enters_the_key(self) -> None:
+        group = {"table": "A"}
+        first = _twin_key_text(("n",), group, {"top_k": 1}, ("pkg.mod:Source", "identity-one"))
+        second = _twin_key_text(("n",), group, {"top_k": 1}, ("pkg.mod:Source", "identity-two"))
+
+        assert first != second
+        assert _twin_digest(first) != _twin_digest(second)
+
+    def test_the_key_helper_accepts_no_group_and_an_empty_context(self) -> None:
+        key = _twin_digest(_twin_key_text(("n",), None, {}, None))
+
+        assert len(key) == 12
+        assert set(key) <= set("0123456789abcdef")
+
+    def test_a_key_collision_between_twins_raises_the_internal_invariant_error(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr("mloda.core.api.plan_info._twin_digest", lambda text: "0" * 12)
+
+        with pytest.raises(ValueError, match="Internal error") as raised:
+            self._twins(["twin-val-alpha", "twin-val-beta"])
+
+        message = str(raised.value)
+        assert "plan_info_nested_value" in message
+        assert "0" * 12 in message
+        assert "twin-val" not in message
+
+
 # ---------------------------------------------------------------------------
 # data_access_identity
 # ---------------------------------------------------------------------------
@@ -2342,6 +2451,7 @@ class TestPlanLock:
 
         records = json.loads(lock.read_text())["compute"]
         assert len(records) == 2
+        assert sorted(r["twin_ordinal"] for r in records) == ["1 of 2", "2 of 2"]
         if differing_key is not None:
             assert records[0][differing_key] != records[1][differing_key]
 
@@ -2363,6 +2473,18 @@ class TestPlanLock:
         )
         assert {row[3] for row in order if row[1] == "LockProbeAnyFramework"} == {"pinned"}
 
+        twin_keys = json.loads(outputs[0]["twin_keys"])
+        assert twin_keys
+        assert all(isinstance(row[3], str) and len(row[3]) == 12 for row in twin_keys)
+        assert all(set(row[3]) <= set("0123456789abcdef") for row in twin_keys)
+        any_rows = [row for row in twin_keys if row[0] == "LockProbeAnyFramework"]
+        assert len(any_rows) == 3
+        pandas_keys = [row[3] for row in any_rows if row[1] == "PandasDataFrame"]
+        assert len(pandas_keys) == 2
+        assert len(set(pandas_keys)) == 2
+        arrow_key = next(row[3] for row in any_rows if row[1] == "PyArrowTable")
+        assert arrow_key in pandas_keys
+
         content = json.loads(outputs[0]["lock"])
         assert len(content["compute"]) > 1
         assert len(content["joins"]) >= 1
@@ -2375,6 +2497,11 @@ class TestPlanLock:
         assert consumer_edges
         assert consumer_edges[0]["LockProbeConsumer"] == ["lock_probe_left_val", "lock_probe_right_val"]
         assert all(record["join_keys"] == ["lock_probe_jid=lock_probe_jid"] for record in content["joins"])
+        for record in content["compute"]:
+            is_any = record["feature_group"].endswith(":LockProbeAnyFramework")
+            assert ("twin_ordinal" in record) == is_any
+        ordinals = sorted(r["twin_ordinal"] for r in content["compute"] if "twin_ordinal" in r)
+        assert ordinals == ["1 of 3", "2 of 3", "3 of 3"]
 
         assert outputs[0]["structure_hash"] != "None"
         assert outputs[0]["structure_hash"] == outputs[0]["expected_structure_hash"]

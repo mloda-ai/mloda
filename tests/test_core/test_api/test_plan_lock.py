@@ -17,7 +17,7 @@ from typing import Any, cast
 
 import pytest
 
-from mloda.core.api.plan_lock import PLAN_LOCK_FORMAT, _lock_text
+from mloda.core.api.plan_lock import PLAN_LOCK_FORMAT, _build, _lock_text
 from mloda.steward import (
     PlanLockContractVersionWarning,
     PlanLockMismatchError,
@@ -1519,3 +1519,89 @@ def test_a_real_plain_group_plan_warns_when_its_contract_version_changes(
     monkeypatch.setattr(ToyWorkerFG, "CONTRACT_VERSION", 2, raising=False)
     with pytest.warns(PlanLockContractVersionWarning, match="ToyWorkerFG"):
         check_plan_lock([_explain_compute_step(ToyWorkerFG)], lock)
+
+
+# ---------------------------------------------------------------------------
+# twin ordinal
+# ---------------------------------------------------------------------------
+
+_TWIN_FRAMEWORKS = [PandasDataFrame, PyArrowTable, PythonDictFramework]
+
+
+def _twins(count: int) -> list[PlanStep]:
+    return [_compute_step(compute_framework=framework) for framework in _TWIN_FRAMEWORKS[:count]]
+
+
+def _stripped(record: dict[str, Any]) -> str:
+    return json.dumps({k: v for k, v in record.items() if k != "twin_ordinal"}, sort_keys=True)
+
+
+@pytest.mark.parametrize("count", [2, 3])
+def test_twin_records_of_one_group_get_ordinals_that_follow_the_record_text(count: int) -> None:
+    records = json.loads(_lock_text(_twins(count)))["compute"]
+
+    assert len(records) == count
+    ordered = sorted(records, key=_stripped)
+    assert [r["twin_ordinal"] for r in ordered] == [f"{i} of {count}" for i in range(1, count + 1)]
+    assert len({json.dumps(r, sort_keys=True) for r in records}) == count
+
+
+def test_records_of_different_groups_sharing_a_name_get_no_ordinal() -> None:
+    plan = [_compute_step(), _compute_step(feature_group=ToyWorkerFG)]
+
+    records = json.loads(_lock_text(plan))["compute"]
+
+    assert len(records) == 2
+    assert all("twin_ordinal" not in record for record in records)
+
+
+def test_a_record_without_a_shared_name_gets_no_ordinal_next_to_twins() -> None:
+    plan = [*_twins(2), _compute_step(feature_names=("lock_io_other",))]
+
+    records = json.loads(_lock_text(plan))["compute"]
+
+    assert sorted("twin_ordinal" in record for record in records) == [False, True, True]
+
+
+def _option_twins(first: str, second: str) -> list[PlanStep]:
+    return [
+        _compute_step(compute_framework=PandasDataFrame, feature_set_options=Options(group={"lock_io_mode": first})),
+        _compute_step(compute_framework=PyArrowTable, feature_set_options=Options(group={"lock_io_mode": second})),
+    ]
+
+
+def test_swapping_option_values_of_twins_leaves_the_lock_and_ordinals_unchanged() -> None:
+    plan, swapped = _option_twins("a", "b"), _option_twins("b", "a")
+
+    assert _lock_text(plan) == _lock_text(swapped)
+    by_framework = {r["compute_framework"]: r["twin_ordinal"] for r in json.loads(_lock_text(plan))["compute"]}
+    assert set(by_framework.values()) == {"1 of 2", "2 of 2"}
+    swapped_map = {r["compute_framework"]: r["twin_ordinal"] for r in json.loads(_lock_text(swapped))["compute"]}
+    assert by_framework == swapped_map
+    assert plan_content_hash(plan) != plan_content_hash(swapped)
+
+
+def test_the_ordinal_stays_out_of_the_content_hash() -> None:
+    plan = _twins(2)
+
+    lock, wide = _build(plan)
+    assert all("twin_ordinal" in r for r in lock["compute"])
+    assert all("twin_ordinal" not in r for r in wide["compute"])
+
+
+@pytest.mark.parametrize(
+    ("name_sets", "expected"),
+    [
+        ([("lock_io_a", "lock_io_b"), ("lock_io_b", "lock_io_c"), ("lock_io_c",)], {"1 of 3", "2 of 3", "3 of 3"}),
+        ([("lock_io_a", "lock_io_b"), ("lock_io_c",)], set()),
+    ],
+    ids=["chained_names_form_one_set", "disjoint_names_get_none"],
+)
+def test_twin_sets_follow_shared_names_across_records(name_sets: list[tuple[str, ...]], expected: set[str]) -> None:
+    plan = [_compute_step(feature_names=names, requested_feature_names=names) for names in name_sets]
+
+    records = json.loads(_lock_text(plan))["compute"]
+
+    assert len(records) == len(name_sets)
+    assert {r["twin_ordinal"] for r in records if "twin_ordinal" in r} == expected
+    assert sum("twin_ordinal" in r for r in records) == len(expected)

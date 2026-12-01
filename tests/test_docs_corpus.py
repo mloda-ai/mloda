@@ -2,10 +2,12 @@
 
 import pytest
 
+import tests.docs_corpus as docs_corpus
 from tests.docs_corpus import (
     DOCS_ROOT,
     ILLUSTRATIVE_TAG,
     OUTPUT_TAG,
+    PYTHON_BLOCK_PATTERN,
     REPO_ROOT,
     RUNNABLE_TAG,
     blank_fenced_lines,
@@ -44,6 +46,19 @@ def test_fence_tag_constants() -> None:
     assert RUNNABLE_TAG == "python"
     assert ILLUSTRATIVE_TAG == "py"
     assert OUTPUT_TAG == "text"
+
+
+def test_highlighted_output_info_constant() -> None:
+    """GitHub highlights by the first word, so output fenced as ```python output renders as Python."""
+    info = getattr(docs_corpus, "HIGHLIGHTED_OUTPUT_INFO", None)
+    assert info == f"{RUNNABLE_TAG} output", (
+        f"tests/docs_corpus.py must expose HIGHLIGHTED_OUTPUT_INFO = '{RUNNABLE_TAG} output', got {info!r}"
+    )
+
+
+def test_python_block_pattern_skips_highlighted_output() -> None:
+    text = "```python\nprint(1)\n```\n\n```python output\n1\n```\n"
+    assert PYTHON_BLOCK_PATTERN.findall(text) == ["print(1)\n"]
 
 
 @pytest.mark.parametrize("info", PYTHON_LOOKING_INFO_STRINGS)

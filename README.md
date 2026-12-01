@@ -1,21 +1,119 @@
-# [mloda.ai](https://mloda.ai): Open Data Access for ML & AI
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/logo-dark.webp">
+    <img alt="mloda" src="docs/assets/readme/logo-light.webp" height="56">
+  </picture>
+</p>
 
-[![Website](https://img.shields.io/badge/website-mloda.ai-blue.svg)](https://mloda.ai)
-[![Documentation](https://img.shields.io/badge/docs-github.io-blue.svg)](https://mloda-ai.github.io/mloda/)
-[![PyPI version](https://badge.fury.io/py/mloda.svg)](https://badge.fury.io/py/mloda)
-[![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](https://github.com/mloda-ai/mloda/blob/main/LICENSE)
-[![Tests](https://img.shields.io/badge/tests-2800%2B-green.svg)](https://github.com/mloda-ai/mloda)
+<h1 align="center">Empower AI agents to access the data they actually need.</h1>
 
-> **Declarative data access for AI agents. Describe what you need - mloda delivers it.**
+<p align="center">
+mloda is an open-source, deterministic data layer between your AI agents and your data sources. Instead of writing SQL and
+glue code on the fly, your agent asks for what it needs, and mloda reads and transforms the data with logic your team
+verified once. Every run is traceable and auditable, and everything runs on your own infrastructure.
+</p>
+
+<p align="center">
+  <a href="https://pypi.org/project/mloda/"><img alt="PyPI" src="https://img.shields.io/pypi/v/mloda?logo=pypi&logoColor=white&label=PyPI"></a>
+  <a href="https://pepy.tech/projects/mloda"><img alt="PyPI Downloads" src="https://static.pepy.tech/personalized-badge/mloda?period=total&units=INTERNATIONAL_SYSTEM&left_color=GREY&right_color=GREEN&left_text=downloads"></a>
+  <a href="https://pypi.org/project/mloda/"><img alt="Python versions" src="https://img.shields.io/pypi/pyversions/mloda?logo=python&logoColor=white"></a>
+  <a href="https://github.com/mloda-ai/mloda/actions/workflows/ci.yaml"><img alt="CI" src="https://github.com/mloda-ai/mloda/actions/workflows/ci.yaml/badge.svg?branch=main"></a>
+  <a href="https://github.com/mloda-ai/mloda/blob/main/LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-blue"></a>
+  <a href="https://github.com/mloda-ai/mloda/tree/main/tests"><img alt="Tests: 25,000+" src="https://img.shields.io/badge/tests-25%2C000%2B-brightgreen"></a>
+</p>
+
+<p align="center">
+  <a href="https://mloda.ai">Website</a> ·
+  <a href="https://mloda-ai.github.io/mloda/">Docs</a> ·
+  <a href="https://www.linkedin.com/company/mloda">LinkedIn</a> ·
+  <a href="https://github.com/mloda-ai/mloda-skills">Agent Skills</a> ·
+  <a href="https://github.com/mloda-ai/mloda-registry">Plugin registry</a>
+</p>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/doctor-comic-dark.gif">
+    <img alt="Comic. On a ward round, a doctor asks: should I change my patient's insulin? Without mloda, the AI says increase it by 2 units, cannot say why, and there is no data trace. With mloda, the AI says glucose averaged 147.5, above target, and shows its data trace: readings 110, 150, missing, 180, the gap filled from 12:00, computed by the verified calculation glucose__ffill_imputed__avg_aggr. The doctor is happy: verified once, for every patient, so she only checks the result and its trace. Write it once. Verify it once. Reuse it for every patient." src="docs/assets/readme/doctor-comic-light.gif" width="820">
+  </picture>
+</p>
+
+---
+
+## Get started
 
 ```bash
-pip install mloda
-uvx mloda demo   # or try it first without installing anything
+pip install mloda   # Install with pip
+uvx mloda demo      # Or try the demo with uv
 ```
 
-## 30-Second Example
+Or let your coding agent set it up with this prompt:
 
-Your AI describes what it needs. mloda figures out how to get it:
+```text
+Add the Python library mloda to this project with its package manager. Install the mloda
+Agent Skills from https://github.com/mloda-ai/mloda-skills. Run `mloda demo`, explain the
+output, then show me how to request one of my own columns by name.
+```
+
+### Connect your AI assistant via MCP
+
+```bash
+pip install "mloda[mcp]"           # Install the MCP extra
+claude mcp add mloda -- mloda-mcp  # Add the server to Claude Code
+```
+
+Or let your coding agent set it up with this prompt:
+
+```text
+Set up the mloda MCP server by following https://mloda-ai.github.io/mloda/in_depth/mcp-server/.
+Add mloda with its `mcp` extra to this project using the project's package manager, then register
+`mloda-mcp` by its absolute path in my MCP client, for this project only. Ask me which client I use
+if you can't tell, and ask before editing any config outside this project. Keep the default plan
+mode; do not enable execute mode. Done when the client shows the server connected and the
+`mloda_search_features` tool lists features; if that needs a restart, tell me what to check.
+```
+
+The MCP server starts in plan mode: your agent can find features and plan requests, but nothing runs until you set
+`mode = "execute"`. To work with your own data, list your sources in `mloda.toml` and pass it with `--config`; see the
+[MCP docs](https://mloda-ai.github.io/mloda/in_depth/mcp-server/). If `mloda-mcp` is not on your PATH, use its full
+path in the command above.
+
+---
+
+## How it works
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/layer-dark.png">
+    <img alt="Inside your infrastructure, databases, files, APIs and documents all connect to mloda, one access point whose FeatureGroups are verified once and which makes a plan for every run. Agents, reports and notebooks ask for income__sum_aggr and get 270,000 plus its data trace." src="docs/assets/readme/layer-light.png" width="820">
+  </picture>
+  <br>
+  <em>Many data sources, one access point: agents ask mloda for a feature and get the answer with its data trace.</em>
+</p>
+
+### Plugins
+
+Everything in mloda is a plugin, and every plugin is one of three kinds:
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/plugins-kinds-dark.png">
+    <img alt="A plugin is a FeatureGroup (a data source or an operation), a ComputeFramework (an engine to run on) or an Extender (adds behavior around steps, such as logging, audit or access gates)." src="docs/assets/readme/plugins-kinds-light.png" width="760">
+  </picture>
+</p>
+
+📦 **Reuse what exists:** the [built-in FeatureGroups](https://github.com/mloda-ai/mloda/tree/main/mloda_plugins/feature_group)
+and the [community plugins](https://github.com/mloda-ai/mloda-registry#plugins).
+
+🛠️ **Create your own plugin:** start from [mloda-plugin-template](https://github.com/mloda-ai/mloda-plugin-template).
+
+### Example
+
+<a id="30-second-example"></a>
+
+<details>
+<summary><b>Ask for a feature by name</b></summary>
+
+`income__sum_aggr` and `age__avg_aggr` are not in the data. mloda finds a FeatureGroup that can produce each name and runs it:
 
 ```python
 from mloda.user import PluginLoader, mloda
@@ -33,277 +131,36 @@ result = mloda.run_all(
 print(result)
 ```
 
-```text
+```python output
 [{'customer_id': ['C001', 'C002', 'C003', 'C004', 'C005'], 'income': [50000, 75000, None, 60000, 85000]}, {'age__avg_aggr': [37.5, 37.5, 37.5, 37.5, 37.5], 'income__sum_aggr': [270000, 270000, 270000, 270000, 270000]}]
 ```
 
-Copy, paste, run. mloda resolves dependencies, chains plugins, delivers data.
+The aggregation FeatureGroup ships with mloda. It skips missing values, so the sum covers the four incomes that exist.
+If nothing can produce a name, mloda stops and says why instead of guessing.
 
-The same request also runs on pandas, PyArrow or Polars. Install its extra (for example `pip install "mloda[pandas]"`) and set `compute_frameworks=["PandasDataFrame"]`.
-
----
-
-## What mloda Does
-
-```
-┌─────────────────────────────────────────────────────────────────┐
-│                      DATA USERS                                 │
-│  AI Agents  •  ML Pipelines  •  Data Science  •  Analytics      │
-└───────────────────────────┬─────────────────────────────────────┘
-                            │ describe what they need
-                            ▼
-                    ┌───────────────┐
-                    │     mloda     │  ← resolves HOW from WHAT
-                    │   [Plugins]   │
-                    └───────────────┘
-                            │ delivers trusted data
-                            ▼
-┌─────────────────────────────────────────────────────────────────┐
-│                     DATA SOURCES                                │
-│  Databases  •  APIs  •  Files  •  Any source via plugins        │
-└─────────────────────────────────────────────────────────────────┘
-```
+</details>
 
 ---
 
-## Why mloda?
+## When to use mloda
 
-| You want to... | mloda gives you... |
-|----------------|-------------------|
-| Give AI agents data access | Declarative API - agents describe WHAT, not HOW |
-| Trace every result | Built-in lineage back to source |
-| Reuse across projects | Plugins work anywhere - notebook to production |
-| Mix data sources | One interface for DBs, APIs, files, anything |
-
----
-
-## How mloda is Different
-
-mloda separates **WHAT** you need from **HOW** to get it - through plugins. Existing tools solve parts of this, but none bridge the full gap:
-
-| Category | Products | What it does | Why it's not enough |
-|----------|----------|--------------|---------------------|
-| Feature Stores | Feast, Tecton, Featureform | Store + serve features | Infrastructure-tied, storage-only |
-| Semantic Layers | dbt Semantic Layer, Cube | Declarative metrics | SQL-only, centralized |
-| DAG Frameworks | Hamilton, Kedro | Dataflows as code | Function-first, no plugin abstraction |
-| Data Catalogs | DataHub, Atlan | Metadata & discovery | No execution, no contracts |
-| ORMs | SQLAlchemy, Django ORM | Database abstraction | Single database, no ML lifecycle |
-
-**mloda is the connection layer** - separating WHAT you compute from HOW you compute it. Plugins define transformations. Users describe requirements. mloda resolves the pipeline.
-
----
-
-## Plugins: The Building Blocks
-
-mloda's architecture follows three roles: **providers** (define plugins), **users** (access data), and **stewards** (govern execution). The module structure reflects this: `mloda.provider`, `mloda.user`, `mloda.steward`.
-
-mloda uses three types of plugins:
-
-| Type | What it does |
-|------|--------------|
-| **FeatureGroup** | Defines data transformations |
-| **ComputeFramework** | Execution backend (Pandas, Spark, etc.) |
-| **Extender** | Hooks for logging, validation, monitoring |
-
-Most of the time, you'll work with **FeatureGroups** - Python classes that define how to access and transform data.
-
-**Why plugins?**
-- **Steps, not pipelines** - Build transformations. mloda wires them together.
-- **Small and testable** - Each plugin is a focused unit. Easy to test, easy to debug.
-- **AI-friendly** - Small, template-like structures. Let AI generate plugins for you.
-- **Share what isn't secret** - Your pipeline runs steps a,b,c,d. Steps b,c,d have no proprietary logic? Share them across projects, teams, even organizations.
-- **Experiment to production** - Same plugins in your notebook and your cluster. No rewrite.
-- **Stand on shoulders** - Combine community plugins with your own. Build on what exists.
-
----
-
-## AI Use Case Patterns
-
-### 1. LLM Tool Function
-
-Give LLMs deterministic data access - they declare what, mloda handles how:
-
-```python
-from mloda.user import PluginLoader, load_features_from_config, mloda
-PluginLoader.all()
-
-# LLM generates this JSON (no Python code needed)
-llm_output = '''
-[
-    "customer_id",
-    {"name": "income__sum_aggr"},
-    {"name": "age__avg_aggr"},
-    {"name": "total_spend", "options": {"aggregation_type": "sum", "in_features": "income"}}
-]
-'''
-
-# mloda parses JSON into Feature objects
-features = load_features_from_config(llm_output, format="json")
-
-result = mloda.run_all(
-    features=features,
-    compute_frameworks=["PandasDataFrame"],
-    api_data={"SampleData": {
-        "customer_id": ["C001", "C002", "C003"],
-        "income": [50000, 75000, 90000],
-        "age": [25, 35, 45]
-    }}
-)
-```
-
-**LLM-friendly:** The agent only declares what it needs - mloda handles the rest.
-
-### 2. Context Window Assembly
-
-Gather context from multiple sources declaratively - mloda validates and delivers. Why not let an AI agent do it?
-
-*Example: This shows the API pattern. Requires custom FeatureGroup implementations for your data sources.*
-
-```py
-from mloda.user import Feature, mloda
-
-# Build complete context from multiple sources
-features = [
-    Feature(name="system_instructions", options={"template": "support_agent"}),
-    Feature(name="user_profile", options={"user_id": user_id, "include_preferences": True}),
-    Feature(name="knowledge_base", options={"query": user_query, "top_k": 5}),
-    Feature(name="conversation_history", options={"limit": 20, "summarize_old": True}),
-    Feature(name="available_tools", options={"category": "customer_service"}),
-    Feature(name="output_format", options={"format": "markdown", "max_length": 500}),
-]
-
-result = mloda.run_all(
-    features=features,
-    compute_frameworks=["PythonDictFramework"],
-    api_data={"UserQuery": {"query": [user_query]}}
-)
-
-# Each feature resolved via its plugin, validated
-```
-
-### 3. RAG with Feature Chaining
-
-Build RAG pipelines declaratively - mloda chains the steps for you.
-
-*Example: This shows the chaining syntax. Requires custom FeatureGroup implementations for retrieval and processing.*
-
-```py
-# String-based chaining: query -> validate -> retrieve -> redact
-Feature(name="user_query__injection_checked__retrieved__pii_redacted")
-
-# Configuration-based chaining: explicit pipeline
-Feature(
-    name="safe_context",
-    options=Options(context={
-        "in_features": "documents__retrieved__pii_redacted",
-        "redact_types": ["email", "phone", "ssn"]
-    })
-)
-```
-
-mloda resolves the full chain - you declare the end result, not the steps.
-
-**Automatic dependency resolution:** You only declare what you need. If `pii_redacted` depends on `retrieved` which depends on `documents`, just ask for `pii_redacted` - mloda traces back and resolves the full chain.
-
-Beyond string-based chaining, you can declare dependencies directly via `input_features()`. Each plugin states what it needs, mloda resolves the rest. Because resolution depends on which plugins are registered, the same request can have different chain lengths per environment: realtime might resolve `income` straight from a live source, while a RAG pipeline routes it through ETL, validation, and enrichment first. The calling code stays the same:
-
-```py
-class RiskAssessment(FeatureGroup):
-    def input_features(self, options, feature_name):
-        return {Feature("debt_to_income"), Feature("age"), Feature("employment_years")}
-
-class DebtToIncome(FeatureGroup):
-    def input_features(self, options, feature_name):
-        return {Feature("debt"), Feature("income")}
-
-# Request only risk_assessment. mloda auto-resolves:
-#   risk_assessment -> debt_to_income -> {debt, income}
-#                   -> age, employment_years
-result = mloda.run_all(features=[Feature(name="risk_assessment")], ...)
-```
-
----
-
-## Compute Frameworks
-
-Mix multiple backends in a single pipeline: mloda routes each feature to the right framework (see [Compute Frameworks](https://mloda-ai.github.io/mloda/chapter1/compute-frameworks/)).
-
-Add your own frameworks - mloda is extensible.
-
----
-
-## Extenders
-
-Wrap plugin execution for logging, validation, or lineage tracking:
-
-```py
-import time
-from mloda.steward import Extender, ExtenderHook
-
-class LogExecutionTime(Extender):
-    def wraps(self):
-        return {ExtenderHook.FEATURE_GROUP_CALCULATE_FEATURE}
-
-    def __call__(self, func, *args, **kwargs):
-        start = time.time()
-        result = func(*args, **kwargs)
-        print(f"Took {time.time() - start:.2f}s")
-        return result
-
-# Use it
-result = mloda.run_all(features, function_extender={LogExecutionTime()})
-```
-
-Built-in and custom extenders give you full lineage - trace any result back to its source.
-
----
-
-## When to Use mloda
-
-**Use mloda when:**
-- Your agents need data from multiple sources
-- You want consistent, validated data access
-- You need traceability (audit, debugging)
-- Multiple agents share the same data patterns
-
-**Don't use mloda for:**
-- Single database, simple queries → use an ORM
-- One-off scripts → just write the code
-- Real-time streaming (<5ms) → use Kafka/Flink
-
----
-
-## Documentation
-
-- **[Getting Started](https://mloda-ai.github.io/mloda/chapter1/installation/)** - Installation and first steps
-- **[Plugin Development](https://mloda-ai.github.io/mloda/chapter1/feature-groups/)** - Build your own plugins
-- **[API Reference](https://mloda-ai.github.io/mloda/in_depth/mloda-api/)** - Complete API docs
-- **[Plugin Development Guides](https://github.com/mloda-ai/mloda-registry/tree/main/docs/guides)** - 40+ pattern guides in mloda-registry, also intended as context for coding agents
+| ✅ Use mloda when | ❌ Skip it when |
+|---|---|
+| • agents need data from several sources<br>• results must be traceable<br>• several agents or apps share the same logic | • one database with simple queries (use an ORM)<br>• a one-off script |
 
 ---
 
 ## Ecosystem
 
-Most plugins currently live in `mloda_plugins/` within this repository. The goal is to gradually migrate them to standalone packages in the registry.
-
-| Repository | Description |
-|------------|-------------|
-| [mloda-registry](https://github.com/mloda-ai/mloda-registry) | Official plugin packages and plugin development guides |
-| [mloda-plugin-template](https://github.com/mloda-ai/mloda-plugin-template) | Cookiecutter template for creating standalone plugins |
+- [mloda-registry](https://github.com/mloda-ai/mloda-registry): plugins and plugin guides
+- [mloda-skills](https://github.com/mloda-ai/mloda-skills): Agent Skills for coding agents
+- [rag_integration](https://github.com/mloda-ai/rag_integration): RAG pipelines
+- [mloda-plugin-govdata](https://github.com/mloda-ai/mloda-plugin-govdata): German open government data
+- [open-kgo](https://github.com/mloda-ai/open-kgo): knowledge graphs and ontologies
 
 ---
 
 ## Contributing
 
-We welcome contributions.
-
-**Plugin development:** see the [mloda-registry guides](https://github.com/mloda-ai/mloda-registry/tree/main/docs/guides) (step-by-step), or scaffold a new package with the [mloda-plugin-template](https://github.com/mloda-ai/mloda-plugin-template).
-
-**Core framework:** start with [`good first issue`](https://github.com/mloda-ai/mloda/labels/good%20first%20issue) or [`help wanted`](https://github.com/mloda-ai/mloda/labels/help%20wanted). See [CONTRIBUTING.md](CONTRIBUTING.md) for setup, the PR workflow and code style, and the [Code of Conduct](CODE_OF_CONDUCT.md).
-
-- [GitHub Issues](https://github.com/mloda-ai/mloda/issues/) - report bugs or request features
-- [Development Guide](https://mloda-ai.github.io/mloda/development/) - in-depth contributor docs
-
----
-
-> Think data pipelines should be reusable across projects? ⭐ the repo so others find mloda.
+mloda is open source under the [Apache-2.0 license](LICENSE). Contributions are welcome, see
+[CONTRIBUTING.md](CONTRIBUTING.md). If mloda helps you, ⭐ star the repository.

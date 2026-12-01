@@ -367,6 +367,10 @@ class TestStampedScrub:
         assert "hunter2" in (raw.docs or "")
         assert "hunter2" in repr(raw)
 
+    def test_the_docs_query_and_fragment_are_dropped(self) -> None:
+        raw = _record(cause=Cause.OTHER, docs="https://h.example/p/?a=b#sec")
+        assert stamped(raw, DivergenceSource.FEATURE_GROUP, None).docs == "https://h.example/p/"
+
     def test_absent_variant_and_docs_stay_none(self) -> None:
         copy = stamped(_record(), DivergenceSource.FEATURE_GROUP, None)
         assert copy.variant is None

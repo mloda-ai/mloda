@@ -13,7 +13,7 @@ A divergence record says where a feature group or one of its Implementations dif
 | `reason` | One printable line; `describe()` returns `not implemented` for a reasonless `not_implemented` record, while the surfaces carry an empty reason. |
 | `subtypes` / `outputs` | The subtypes or output parts it covers; both empty means the whole plugin. |
 | `variant` | The rule variant name, on `variant` records only. |
-| `docs` | Further explanation, required for cause `other`. |
+| `docs` | Further explanation, required for cause `other`. A URL loses its query and fragment when stamped, so it links to a page, not a section. |
 | `name` | An optional lower snake case machine key, such as `nan_is_null`; `None` when unset. |
 
 Text fields are credential-scrubbed when stamped. A group may also declare `CONTRACT_VERSION`, an int of at least 1 naming the version of the reference contract it follows.

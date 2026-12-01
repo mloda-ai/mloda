@@ -22,7 +22,7 @@ from mloda.provider import Cause, FeatureSet, DataCreatorFeatureGroup
 from mloda.user import DataAccessCollection, DataType, GlobalFilter, Index, Options, PluginCollector, mloda
 
 from mloda.core.abstract_plugins.components.feature import Feature
-from mloda.core.abstract_plugins.components.divergence import DivergenceKind, DivergenceSource
+from mloda.core.abstract_plugins.components.divergence import Divergence, DivergenceKind, DivergenceSource, stamped
 from mloda.core.abstract_plugins.components.feature_name import FeatureName
 from mloda.core.abstract_plugins.components.framework_transformer.base_transformer import BaseTransformer
 from mloda.core.abstract_plugins.components.framework_transformer.cfw_transformer import ComputeFrameworkTransformer
@@ -318,12 +318,26 @@ def test_nan_is_null_per_shipped_framework(module: str, name: str, _requirement:
     assert record.cause is Cause.BACKEND
     assert record.name == "nan_is_null"
     assert (record.subtypes, record.outputs, record.variant) == (frozenset(), frozenset(), None)
-    assert record.docs
+    assert record.docs == "https://mloda-ai.github.io/mloda/in_depth/divergence-records/"
 
 
 def test_nan_is_null_is_false_on_the_base_class() -> None:
     assert ComputeFramework.nan_is_null() is False
     assert ComputeFramework.divergence_records() == ()
+
+
+def test_the_declared_nan_is_null_docs_link_survives_stamping(monkeypatch: pytest.MonkeyPatch) -> None:
+    declared: list[Divergence] = []
+
+    def recording_stamped(record: Divergence, source: DivergenceSource, framework: str | None) -> Divergence:
+        declared.append(record)
+        return stamped(record, source, framework)
+
+    monkeypatch.setattr("mloda.core.abstract_plugins.compute_framework.stamped", recording_stamped)
+
+    (record,) = PandasDataFrame.divergence_records()
+
+    assert [d.docs for d in declared] == [record.docs]
 
 
 def test_a_truthy_non_bool_nan_is_null_still_yields_the_record() -> None:

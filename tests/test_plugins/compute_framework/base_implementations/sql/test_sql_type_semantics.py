@@ -94,5 +94,18 @@ class TestSqlColumnKind:
     def test_kind(self, arrow_type: Any, kind: str | None) -> None:
         assert column_semantics_from_arrow(arrow_type()).kind == kind
 
+    @pytest.mark.parametrize(
+        "arrow_type, expected",
+        [
+            pytest.param(lambda: pa.int32(), True, id="int"),
+            pytest.param(lambda: pa.uint8(), True, id="uint"),
+            pytest.param(lambda: pa.float64(), False, id="float"),
+            pytest.param(lambda: pa.bool_(), False, id="bool"),
+            pytest.param(lambda: pa.duration("us"), False, id="duration"),
+        ],
+    )
+    def test_is_integer(self, arrow_type: Any, expected: bool) -> None:
+        assert column_semantics_from_arrow(arrow_type()).is_integer is expected
+
     def test_iso_text_value_sample_has_no_kind(self) -> None:
         assert column_semantics_from_arrow(pa.large_string(), value_sample=["2024-01-01T00:00:00"]).kind is None

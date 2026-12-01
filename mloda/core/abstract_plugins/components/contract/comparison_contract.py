@@ -28,6 +28,7 @@ class ColumnSemantics:
     never ordered, also when every value parses as ISO-8601; such a column can still be
     ``is_temporal``. It does not promise that the engine's as-of join accepts every ordered column.
     ``kind``: numeric, date, timestamp, duration or time (time of day); None when unknown or not one of these.
+    ``is_integer``: the column's type is an integer type (never bool, never an interval).
     """
 
     is_ordered: bool
@@ -35,6 +36,7 @@ class ColumnSemantics:
     is_tz_aware: bool = False
     tz: str | None = None
     kind: ColumnKind | None = None
+    is_integer: bool = False
 
     def __post_init__(self) -> None:
         if self.tz is not None:

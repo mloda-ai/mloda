@@ -80,3 +80,16 @@ class TestPyArrowColumnKind:
     def test_kind(self, arrow_type: Any, kind: str | None) -> None:
         table = pa.table({"c": pa.array([], arrow_type())})
         assert column_semantics(table, "c").kind == kind
+
+    @pytest.mark.parametrize(
+        "arrow_type, expected",
+        [
+            pytest.param(lambda: pa.int64(), True, id="int"),
+            pytest.param(lambda: pa.float64(), False, id="float"),
+            pytest.param(lambda: pa.decimal128(5, 2), False, id="decimal"),
+            pytest.param(lambda: pa.bool_(), False, id="bool"),
+        ],
+    )
+    def test_is_integer(self, arrow_type: Any, expected: bool) -> None:
+        table = pa.table({"c": pa.array([], arrow_type())})
+        assert column_semantics(table, "c").is_integer is expected

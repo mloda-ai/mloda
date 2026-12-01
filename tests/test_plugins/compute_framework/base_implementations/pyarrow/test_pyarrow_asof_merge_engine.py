@@ -1,5 +1,5 @@
 """
-Tests for PyArrowMergeEngine.merge_asof (point-in-time / as-of join).
+Tests for PyArrowMergeEngine as-of join (point-in-time / as-of join).
 
 Consumes the shared AsofMergeEngineSuite.
 """
@@ -30,7 +30,7 @@ except ImportError:
 
 
 class TestPyArrowAsofMergeEngine(AsofMergeEngineSuite):
-    """Unit tests for PyArrowMergeEngine.merge_asof."""
+    """Unit tests for PyArrowMergeEngine as-of join."""
 
     adapter_class = PyArrowAdapter
     switched_off = {
@@ -117,9 +117,9 @@ class TestPyArrowAsofMergeEngine(AsofMergeEngineSuite):
             PyArrowMergeEngine().merge(left, right, make_merge_link(JoinType.ASOF, index, index, cfg))
 
     def test_tolerance_float_rejected(self) -> None:
-        """A non-integer float tolerance cannot be expressed as an Acero integer span -> ValueError."""
-        left = pa.Table.from_pydict({"k": [1], "t": [10], "lv": [100]})
-        right = pa.Table.from_pydict({"k": [1, 1], "t": [8, 15], "rv": ["A", "B"]})
+        """A non-integer float tolerance on float columns cannot be an Acero integer span -> ValueError."""
+        left = pa.Table.from_pydict({"k": [1], "t": [10.0], "lv": [100]})
+        right = pa.Table.from_pydict({"k": [1, 1], "t": [8.0, 15.0], "rv": ["A", "B"]})
 
         engine = PyArrowMergeEngine()
         cfg = AsOfJoinConfig(
@@ -140,20 +140,13 @@ class TestPyArrowAsofMergeEngine(AsofMergeEngineSuite):
         result = PyArrowMergeEngine().merge(left, right, make_merge_link(JoinType.ASOF, index, index, cfg))
         assert [row["rv"] for row in result.to_pylist()] == [7]
 
-    @pytest.mark.parametrize(
-        "tolerance",
-        [
-            pytest.param(5.0, id="float"),
-            pytest.param(np.int64(5), id="np_int64"),
-            pytest.param(np.float32(5.0), id="np_float32"),
-        ],
-    )
-    def test_tolerance_float_integer_valued_accepted(self, tolerance: Any) -> None:
-        """An integer-valued float or NumPy scalar tolerance must be accepted and behave like the int."""
+    def test_tolerance_float_integer_valued_accepted(self) -> None:
+        """A NumPy integer scalar tolerance must be accepted and behave like the int."""
         left = pa.Table.from_pydict({"k": [1], "t": [10], "lv": [100]})
         right = pa.Table.from_pydict({"k": [1, 1], "t": [8, 15], "rv": ["A", "B"]})
 
         engine = PyArrowMergeEngine()
+        tolerance: Any = np.int64(5)
         cfg = AsOfJoinConfig(
             left_time_column="t",
             right_time_column="t",

@@ -53,6 +53,7 @@ class TestDataclassDefaults:
             "is_tz_aware",
             "tz",
             "kind",
+            "is_integer",
         }
         assert {m.name for m in SemanticDimension} == {"ORDERED", "TEMPORAL"}
 

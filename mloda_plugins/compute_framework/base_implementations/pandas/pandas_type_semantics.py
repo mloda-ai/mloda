@@ -46,6 +46,7 @@ def column_semantics(df: "pd.DataFrame", column: str) -> ColumnSemantics:
         is_tz_aware=isinstance(dtype, pd.DatetimeTZDtype),
         tz=tz,
         kind=kind,
+        is_integer=bool(pd.api.types.is_integer_dtype(dtype)) and not is_bool,
     )
 
 

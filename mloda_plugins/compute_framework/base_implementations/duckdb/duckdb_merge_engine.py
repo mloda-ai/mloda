@@ -37,7 +37,7 @@ class DuckDBMergeEngine(SqlBaseMergeEngine):
             unioned = unioned.distinct()
         return DuckdbRelation(self.framework_connection, unioned, DuckdbRelation._kept_zones(left_data, right_data))
 
-    def merge_asof(
+    def _merge_asof(
         self,
         left_data: Any,
         right_data: Any,

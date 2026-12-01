@@ -48,6 +48,7 @@ def column_semantics(data: Any, column: str) -> ColumnSemantics:
         is_tz_aware=is_tz_aware,
         tz=tz,
         kind=kind,
+        is_integer=kind == "numeric" and "int" in type_id,
     )
 
 

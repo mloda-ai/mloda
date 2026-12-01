@@ -141,3 +141,16 @@ class TestSparkColumnKind:
     )
     def test_kind(self, make_type: Any, kind: str | None) -> None:
         assert column_semantics(_stub_frame(c=(make_type, {})), "c").kind == kind
+
+    @pytest.mark.parametrize(
+        "make_type, expected",
+        [
+            pytest.param(lambda t: t.LongType(), True, id="long"),
+            pytest.param(lambda t: t.IntegerType(), True, id="int"),
+            pytest.param(lambda t: t.DoubleType(), False, id="double"),
+            pytest.param(lambda t: t.DecimalType(10, 2), False, id="decimal"),
+            pytest.param(lambda t: t.BooleanType(), False, id="bool"),
+        ],
+    )
+    def test_is_integer(self, make_type: Any, expected: bool) -> None:
+        assert column_semantics(_stub_frame(c=(make_type, {})), "c").is_integer is expected

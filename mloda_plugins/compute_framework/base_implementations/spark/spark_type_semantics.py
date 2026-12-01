@@ -12,6 +12,7 @@ from mloda.core.abstract_plugins.components.contract.comparison_contract import 
 try:
     from pyspark.sql.types import (
         ByteType,
+        IntegralType,
         ShortType,
         IntegerType,
         LongType,
@@ -75,4 +76,5 @@ def column_semantics(sdf: Any, column: str) -> ColumnSemantics:
         is_temporal=is_temporal,
         tz=tz,
         kind=kind,
+        is_integer=isinstance(data_type, IntegralType),
     )

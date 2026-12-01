@@ -39,6 +39,7 @@ def column_semantics(df: Any, column: str) -> ColumnSemantics:
         is_temporal=is_temporal,
         tz=tz,
         kind=kind,
+        is_integer=bool(dtype.is_integer()),
     )
 
 

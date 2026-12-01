@@ -45,7 +45,7 @@ class PolarsMergeEngine(BaseMergeEngine):
         combined = self.merge_append(left_data, right_data, left_index, right_index)
         return combined.unique()
 
-    def merge_asof(
+    def _merge_asof(
         self,
         left_data: Any,
         right_data: Any,

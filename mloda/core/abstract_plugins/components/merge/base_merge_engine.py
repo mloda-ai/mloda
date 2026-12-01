@@ -1,3 +1,5 @@
+import dataclasses
+import math
 from abc import ABC
 from datetime import timedelta
 from typing import Any, final
@@ -9,6 +11,10 @@ from mloda.core.abstract_plugins.components.contract.comparison_contract import 
 )
 from mloda.core.abstract_plugins.components.index.index import Index
 from mloda.core.abstract_plugins.components.link import AsOfJoinConfig, JoinType, Link
+
+
+_MAX_INT64 = 2**63 - 1
+_MAX_TOLERANCE = timedelta(microseconds=_MAX_INT64)
 
 
 class BaseMergeEngine(ABC):
@@ -64,6 +70,18 @@ class BaseMergeEngine(ABC):
     def merge_union(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
         raise ValueError(f"JoinType union is not yet implemented in {self.__class__.__name__}")
 
+    def _merge_asof(
+        self,
+        left_data: Any,
+        right_data: Any,
+        left_index: Index,
+        right_index: Index,
+        asof_config: AsOfJoinConfig,
+    ) -> Any:
+        """Engine hook, called by merge_asof() with checked input and a normalized config."""
+        raise ValueError(f"JoinType asof is not yet implemented in {self.__class__.__name__}")
+
+    @final
     def merge_asof(
         self,
         left_data: Any,
@@ -72,19 +90,41 @@ class BaseMergeEngine(ABC):
         right_index: Index,
         asof_config: AsOfJoinConfig,
     ) -> Any:
-        """Receives input already validated by merge(); call merge(), not this."""
-        raise ValueError(f"JoinType asof is not yet implemented in {self.__class__.__name__}")
+        """Runs the as-of checks, then the engine's _merge_asof."""
+        self.check_import()
+        self._check_index_lengths(left_index, right_index)
+        if type(self)._merge_asof is BaseMergeEngine._merge_asof:
+            return self._merge_asof(left_data, right_data, left_index, right_index, asof_config)
+        self._check_asof_columns_present(left_data, right_data, asof_config)
+        if type(self)._column_semantics is BaseMergeEngine._column_semantics:
+            if asof_config.coerce_time_columns:
+                raise ValueError(
+                    f"{self.__class__.__name__} does not support coerce_time_columns; "
+                    f"cannot coerce as-of time column '{asof_config.left_time_column}'."
+                )
+        else:
+            left_data, right_data, asof_config = self.validate_asof_time_columns(left_data, right_data, asof_config)
+        if isinstance(asof_config.tolerance, timedelta) and asof_config.tolerance > _MAX_TOLERANCE:
+            # No gap the backends can express is that large.
+            asof_config = dataclasses.replace(asof_config, tolerance=None)
+        return self._merge_asof(left_data, right_data, left_index, right_index, asof_config)
+
+    @staticmethod
+    def _check_index_lengths(left_index: Index, right_index: Index) -> None:
+        if len(left_index.index) != len(right_index.index):
+            raise ValueError(
+                f"Left and right index lengths must match for join. "
+                f"Left has {len(left_index.index)} columns {left_index.index}, "
+                f"right has {len(right_index.index)} columns {right_index.index}."
+            )
 
     def validate_asof_time_columns(
         self, left_data: Any, right_data: Any, asof_config: AsOfJoinConfig
-    ) -> tuple[Any, Any]:
-        """Guard that as-of time columns are ordered (datetime / numeric / timedelta).
+    ) -> tuple[Any, Any, AsOfJoinConfig]:
+        """Check that as-of time columns are ordered, naming the offending column in the ValueError.
 
-        Raises a clear ValueError naming the offending column instead of letting the
-        backend surface a cryptic low-level dtype error. This is the opt-in coercion
-        seam of issue #513: with asof_config.coerce_time_columns, a non-ordered side is
-        replaced via _coerce_asof_time_column and the (possibly transformed) pair is
-        returned.
+        With asof_config.coerce_time_columns, a non-ordered side is replaced via _coerce_asof_time_column.
+        Returns both sides and the config, whose number tolerance is floored on two integer columns.
         """
         sides = {"left": left_data, "right": right_data}
         cols = {"left": asof_config.left_time_column, "right": asof_config.right_time_column}
@@ -112,7 +152,15 @@ class BaseMergeEngine(ABC):
             sems["left"], sems["right"], cols["left"], cols["right"]
         )
         self._validate_asof_tolerance(left_kind or right_kind, asof_config, cols["left"], cols["right"])
-        return sides["left"], sides["right"]
+        tolerance = asof_config.tolerance
+        if (
+            sems["left"].is_integer
+            and sems["right"].is_integer
+            and tolerance is not None
+            and not isinstance(tolerance, timedelta)
+        ):
+            asof_config = dataclasses.replace(asof_config, tolerance=min(math.floor(tolerance), _MAX_INT64))
+        return sides["left"], sides["right"], asof_config
 
     @staticmethod
     def _validate_asof_tolerance(kind: str | None, asof_config: AsOfJoinConfig, left_col: str, right_col: str) -> None:
@@ -222,12 +270,7 @@ class BaseMergeEngine(ABC):
         right_index = link.right_index
 
         if jointype not in (JoinType.APPEND, JoinType.UNION):
-            if len(left_index.index) != len(right_index.index):
-                raise ValueError(
-                    f"Left and right index lengths must match for join. "
-                    f"Left has {len(left_index.index)} columns {left_index.index}, "
-                    f"right has {len(right_index.index)} columns {right_index.index}."
-                )
+            self._check_index_lengths(left_index, right_index)
 
         if jointype in (JoinType.INNER, JoinType.LEFT, JoinType.RIGHT, JoinType.OUTER):
             self._validate_equi_join_time_columns(left_data, right_data, left_index, right_index)
@@ -247,17 +290,12 @@ class BaseMergeEngine(ABC):
         elif jointype == JoinType.ASOF:
             if link.asof_config is None:
                 raise ValueError("ASOF join requires a Link carrying an asof_config.")
-            if type(self).merge_asof is BaseMergeEngine.merge_asof:
-                return self.merge_asof(left_data, right_data, left_index, right_index, link.asof_config)
-            self._check_asof_columns_present(left_data, right_data, link.asof_config)
-            if type(self)._column_semantics is BaseMergeEngine._column_semantics:
-                if link.asof_config.coerce_time_columns:
-                    raise ValueError(
-                        f"{self.__class__.__name__} does not support coerce_time_columns; "
-                        f"cannot coerce as-of time column '{link.asof_config.left_time_column}'."
+            for klass in type(self).__mro__:
+                if klass is not BaseMergeEngine and "merge_asof" in vars(klass):
+                    raise TypeError(
+                        f"{klass.__name__} overrides merge_asof; implement _merge_asof instead "
+                        f"(merge_asof runs the as-of checks first)."
                     )
-            else:
-                left_data, right_data = self.validate_asof_time_columns(left_data, right_data, link.asof_config)
             return self.merge_asof(left_data, right_data, left_index, right_index, link.asof_config)
         else:
             raise ValueError(f"JoinType {jointype} is not yet implemented {self.__class__.__name__}")

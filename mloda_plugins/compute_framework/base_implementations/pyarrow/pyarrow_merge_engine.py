@@ -193,7 +193,7 @@ class PyArrowMergeEngine(BaseMergeEngine):
         """
         raise ValueError(f"JoinType union is not yet implemented in {self.__class__.__name__}")
 
-    def merge_asof(
+    def _merge_asof(
         self,
         left_data: Any,
         right_data: Any,

@@ -110,3 +110,17 @@ class TestPolarsColumnKind:
     def test_kind(self, dtype: Any, kind: str | None, lazy: bool) -> None:
         df = pl.DataFrame({"c": pl.Series("c", [], dtype=dtype())})
         assert column_semantics(df.lazy() if lazy else df, "c").kind == kind
+
+    @pytest.mark.parametrize(
+        "dtype, expected",
+        [
+            pytest.param(lambda: pl.Int64, True, id="int"),
+            pytest.param(lambda: pl.UInt8, True, id="uint"),
+            pytest.param(lambda: pl.Float64, False, id="float"),
+            pytest.param(lambda: pl.Boolean, False, id="bool"),
+        ],
+    )
+    @pytest.mark.parametrize("lazy", [False, True])
+    def test_is_integer(self, dtype: Any, expected: bool, lazy: bool) -> None:
+        df = pl.DataFrame({"c": pl.Series("c", [], dtype=dtype())})
+        assert column_semantics(df.lazy() if lazy else df, "c").is_integer is expected

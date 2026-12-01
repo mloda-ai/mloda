@@ -57,7 +57,7 @@ class SparkMergeEngine(BaseMergeEngine):
         """Union two DataFrames (removes duplicates), aligning columns by name."""
         return left_data.unionByName(right_data, allowMissingColumns=True).distinct()
 
-    def merge_asof(
+    def _merge_asof(
         self,
         left_data: Any,
         right_data: Any,

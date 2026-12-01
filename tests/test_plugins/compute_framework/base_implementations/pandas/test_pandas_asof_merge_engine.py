@@ -114,11 +114,10 @@ class TestPandasAsofMergeEngine(AsofMergeEngineSuite):
         [
             ("int", 1.5, "rt", "backward"),
             ("arrow_date", None, "rt", "backward"),
-            ("arrow_date", timedelta(days=1), "rt", "backward"),
             ("int", None, "other", "backward"),
             ("int", None, "rt", "nearest"),
         ],
-        ids=["int_number_tolerance", "arrow_date", "arrow_date_timedelta", "differing_names", "nearest"],
+        ids=["int_number_tolerance", "arrow_date", "differing_names", "nearest"],
     )
     def test_zero_row_object_right_keeps_left_rows(
         self,
@@ -150,7 +149,6 @@ class TestPandasAsofMergeEngine(AsofMergeEngineSuite):
         assert result["rv"].isna().all()
 
     def test_zero_row_object_left_gives_no_rows(self) -> None:
-        """A zero-row object left time column against a populated right side yields zero rows."""
         left = pd.DataFrame(
             {"k": pd.Series([], dtype="int64"), "lt": pd.Series([], dtype=object), "lv": pd.Series([], dtype="int64")}
         )

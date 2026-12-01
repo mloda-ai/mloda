@@ -169,7 +169,6 @@ class TestPandasColumnKind:
         ids=["object_zero_rows", "object_all_none_with_rows"],
     )
     def test_object_column_ordered_only_when_empty(self, values: list[Any], ordered: bool) -> None:
-        """A zero-row object column reports ordered, not temporal; all-None rows stay non-ordered."""
         sem = column_semantics(pd.DataFrame({"c": pd.Series(values, dtype=object)}), "c")
         assert sem.is_ordered is ordered
         assert sem.is_temporal is False

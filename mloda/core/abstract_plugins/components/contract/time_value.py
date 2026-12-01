@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import calendar
 import re
-from collections.abc import Collection
+from collections.abc import Collection, Iterable
 from datetime import UTC, date, datetime, time, timedelta, timezone, tzinfo
 from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo
@@ -148,6 +148,33 @@ def _numpy_micros(value: Any, where: str) -> int:
     if rest:
         raise _sub_microsecond(value, where)
     return micros
+
+
+_TARGET = {True: "nanosecond", False: "microsecond"}
+
+
+def _epoch_count(value: Any, nanoseconds: bool, name: str) -> int | None:
+    """Exact integer epoch count of one cell: UTC for aware, wall for naive; None for a gap."""
+    if _is_gap(value):
+        return None
+    if getattr(value, "nanosecond", None) is not None:
+        value = value.asm8
+    if _is_foreign(value, "numpy", "datetime64"):
+        count, unit = _numpy_count(value, name)
+        if unit in ("Y", "M"):
+            count, unit = _numpy_count(value.astype("datetime64[D]"), name)
+        result, rest = divmod(count * _ATTOS[unit], 10**9 if nanoseconds else 10**12)
+        if rest:
+            raise TimeValueError(f"Column {name!r} value {value!r} has digits below the {_TARGET[nanoseconds]}.")
+    else:
+        micros = wall_micros(value) if value.tzinfo is None else instant_micros(value)
+        result = micros * 1000 if nanoseconds else micros
+    if not -(2**63) < result < 2**63:
+        raise TimeValueError(
+            f"Column {name!r} value {value!r} is outside the {_TARGET[nanoseconds]} range"
+            + (" (years 1677 to 2262)." if nanoseconds else ".")
+        )
+    return result
 
 
 def _numpy_wall(value: Any, where: str) -> datetime:
@@ -370,10 +397,61 @@ def _has_sub_microsecond(value: object) -> bool:
     return _is_foreign(value, "pandas", "Timestamp") and bool(getattr(value, "nanosecond", 0))
 
 
+_PLAIN_LEAVES = frozenset({int, str, bool, bytes})
+
+
+def _add_leaf(
+    value: object,
+    temporal: bool,
+    path: tuple[str, ...],
+    groups: dict[tuple[str, ...], list[Any]],
+    dead: set[tuple[str, ...]],
+) -> None:
+    if temporal or path in groups:
+        groups.setdefault(path, []).append(value)
+    else:
+        dead.add(path)
+
+
+def _collect_leaves(
+    values: Iterable[object],
+    path: tuple[str, ...],
+    groups: dict[tuple[str, ...], list[Any]],
+    dead: set[tuple[str, ...]],
+) -> None:
+    for value in values:
+        if path in dead:
+            return
+        cls = type(value)
+        if cls is datetime or cls is date:
+            groups.setdefault(path, []).append(value)
+        elif cls in _PLAIN_LEAVES or (cls is float and value == value):
+            _add_leaf(value, False, path, groups, dead)
+        elif isinstance(value, list | tuple):
+            _collect_leaves(value, path, groups, dead)
+        elif isinstance(value, dict):
+            for key, item in value.items():
+                _collect_leaves((item,), (*path, str(key)), groups, dead)
+        elif not _is_gap(value):
+            _add_leaf(value, isinstance(value, date) or _is_foreign(value, "numpy", "datetime64"), path, groups, dead)
+
+
+def time_leaves(values: Iterable[object]) -> dict[tuple[str, ...], list[Any]]:
+    """Leaves of nested list, tuple and dict cells per path, led by a temporal leaf; dict keys extend the path."""
+    groups: dict[tuple[str, ...], list[Any]] = {}
+    _collect_leaves(values, (), groups, set())
+    return groups
+
+
+def _check_nested(values: Collection[object], column: str | None) -> None:
+    for path, group in time_leaves(values).items():
+        check_time_column(group, column, ".".join(path) if path else None)
+
+
 def check_time_column(
     values: Collection[object], column: str | None = None, field: str | None = None
 ) -> TimeUnit | None:
-    """Raise TimeValueError on a date/datetime, naive/aware or two-zone mix; the unit the cells need, else None."""
+    """Raise TimeValueError on a date/datetime, naive/aware or two-zone mix; return the unit needed, else None."""
     dtype = getattr(values, "dtype", None)
     if dtype is not None and str(dtype) != "object":
         return None
@@ -386,6 +464,9 @@ def check_time_column(
         if cls is not datetime and cls is not date:
             if _is_gap(value):
                 continue
+            if first and isinstance(value, list | tuple | dict):
+                _check_nested(values, column)
+                return None
             is_numpy = _is_foreign(value, "numpy", "datetime64")
             if first and not (isinstance(value, date) or is_numpy):
                 return None

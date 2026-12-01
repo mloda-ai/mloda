@@ -627,6 +627,7 @@ _NY = ZoneInfo("America/New_York")
 _KOL = ZoneInfo("Asia/Kolkata")
 _AWARE = datetime(2025, 6, 1, 12, tzinfo=_NY)
 _NAIVE = datetime(2025, 6, 1, 12)
+_DATE = date(2025, 6, 1)
 
 
 @pytest.mark.parametrize(
@@ -652,6 +653,37 @@ _NAIVE = datetime(2025, 6, 1, 12)
         ([_AWARE, _NAIVE], None, None, ["Values mix naive and aware"]),
         ("np_naive_aware", "t", None, ["Column 't'", "naive", "aware"]),
         ("np_date_datetime64", "t", None, ["Column 't' mixes dates and datetimes"]),
+        ("nested_np_day_and_date", "t", None, ["Column 't' mixes dates and datetimes"]),
+        ([[_AWARE, _NAIVE], {"k": _NAIVE}], "t", None, ["Column 't' mixes naive and aware"]),
+        ([[_DATE, _NAIVE]], "t", None, ["Column 't' mixes dates and datetimes"]),
+        ([[_NAIVE], None, [_DATE]], "t", None, ["Column 't' mixes dates and datetimes"]),
+        ([[_NAIVE, None], [_AWARE]], "t", None, ["Column 't' mixes naive and aware"]),
+        ([(_NAIVE, _AWARE)], "t", None, ["Column 't' mixes naive and aware"]),
+        ([[[_NAIVE], [_AWARE]]], "t", None, ["Column 't' mixes naive and aware"]),
+        (
+            [[_AWARE], [datetime(2025, 6, 1, tzinfo=_KOL)]],
+            "t",
+            None,
+            ["Column 't' mixes time zones", "America/New_York", "Asia/Kolkata"],
+        ),
+        ([None, [_NAIVE, _AWARE]], "t", None, ["Column 't' mixes naive and aware"]),
+        ([{"k": _DATE}, {"k": _NAIVE}], "t", None, ["Column 't' field 'k' mixes dates and datetimes"]),
+        ([{"k": _NAIVE}, None, {"k": _AWARE}], "t", None, ["Column 't' field 'k' mixes naive and aware"]),
+        (
+            [{"k": _AWARE}, {"k": datetime(2025, 6, 1, tzinfo=_KOL)}],
+            "t",
+            None,
+            ["Column 't' field 'k' mixes time zones", "America/New_York", "Asia/Kolkata"],
+        ),
+        (
+            [{"a": {"b": _NAIVE}}, {"a": {"b": _AWARE}}],
+            "t",
+            None,
+            ["Column 't' field 'a.b' mixes naive and aware"],
+        ),
+        ([{"a": [_NAIVE, _AWARE]}], "t", None, ["Column 't' field 'a' mixes naive and aware"]),
+        ([[{"k": _NAIVE}, {"k": _AWARE}]], "t", None, ["Column 't' field 'k' mixes naive and aware"]),
+        ([{"k": _NAIVE, "m": _DATE}, {"k": _NAIVE, "m": _NAIVE}], "t", None, ["field 'm' mixes dates and datetimes"]),
     ],
     ids=[
         "naive-aware",
@@ -664,6 +696,22 @@ _NAIVE = datetime(2025, 6, 1, 12)
         "no-column",
         "datetime64-aware",
         "date-datetime64",
+        "nested-day-datetime64-and-date",
+        "nested",
+        "list-date-datetime",
+        "list-gap-row-date-datetime",
+        "list-rows-naive-aware",
+        "tuple-naive-aware",
+        "list-of-lists-naive-aware",
+        "list-two-zones",
+        "none-first-then-list",
+        "struct-date-datetime",
+        "struct-naive-aware",
+        "struct-two-zones",
+        "struct-path-joined",
+        "struct-list-field",
+        "list-of-structs",
+        "struct-second-field",
     ],
 )
 def test_check_time_column_raises_naming_column(
@@ -675,6 +723,8 @@ def test_check_time_column_raises_naming_column(
         values = [_np().datetime64("2025-06-01T12:00"), _AWARE]
     elif values == "np_date_datetime64":
         values = [date(2025, 6, 1), _np().datetime64("2025-06-01T12:00")]
+    elif values == "nested_np_day_and_date":
+        values = [[_np().datetime64("2024-01-01", "D")], [date(2024, 1, 1)]]
 
     with pytest.raises(TimeValueError) as raised:
         check_time_column(values, column, field)
@@ -691,7 +741,22 @@ def _check_cases() -> list[Any]:
         ("gaps", lambda: [None, _pd().NaT, _np().datetime64("NaT"), _pd().NA, float("nan")], None),
         ("first-non-temporal", lambda: ["a", _AWARE, _NAIVE], None),
         ("first-int", lambda: [1, _AWARE, _NAIVE], None),
-        ("nested", lambda: [[_AWARE, _NAIVE], {"k": _NAIVE}], None),
+        ("nested-consistent-lists", lambda: [[_NAIVE, None], [_NAIVE]], None),
+        ("nested-consistent-aware", lambda: [[_AWARE, _AWARE], (_AWARE,)], None),
+        ("nested-consistent-structs", lambda: [{"a": _NAIVE, "b": _AWARE}, {"a": _NAIVE, "b": _AWARE}], None),
+        ("nested-list-and-struct-paths", lambda: [[_AWARE], {"k": _NAIVE}], None),
+        ("nested-non-temporal-list", lambda: [["a", 1], ["b"]], None),
+        ("nested-non-temporal-struct", lambda: [{"k": "x"}, {"k": 2}], None),
+        ("nested-first-leaf-non-temporal", lambda: [["a", _AWARE, _NAIVE]], None),
+        ("nested-first-leaf-float-later-mixed", lambda: [[1.5, _AWARE, _NAIVE]], None),
+        ("nested-struct-first-leaf-float-later-mixed", lambda: [{"k": 1.5}, {"k": _AWARE}, {"k": _NAIVE}], None),
+        ("nested-long-float-list", lambda: [[float(i) for i in range(5000)], None, [0.5]], None),
+        ("nested-dict-of-ints", lambda: [{"a": i, "b": i + 1} for i in range(5000)], None),
+        ("nested-empty-lists", lambda: [[], []], None),
+        ("nested-all-gaps", lambda: [[None, None], [None]], None),
+        ("nested-all-gap-struct", lambda: [{"k": None}, {"k": _pd().NaT}], None),
+        ("none-first-then-nested", lambda: [None, [_NAIVE, None]], None),
+        ("none-first-then-struct", lambda: [None, {"k": _AWARE}], None),
         ("later-non-temporal", lambda: [_NAIVE, "x", 3], TimeUnit.MICROSECOND),
         ("gaps-then-cells", lambda: [None, float("nan"), _pd().NaT, _NAIVE, _NAIVE], TimeUnit.MICROSECOND),
         (

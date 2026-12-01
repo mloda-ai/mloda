@@ -137,11 +137,11 @@ plugin does not re-implement parsing, epoch math or zone lookup.
 | `zone_name`, `zone_info` | A zone to its canonical name (`UTC`, `+HH:MM` or an IANA key) and back |
 | `localize(wall, zone, rule)` | A wall time in a zone to an instant under the gap and repeated knobs |
 | `elapsed(later, earlier)` | The true elapsed time, correct across a repeated hour |
-| `check_time_column(values, column, field)` | Raises naming the column on a date/datetime, naive/aware or two-zone mix; returns the `TimeUnit` the cells need, or `None` when there is nothing to check |
+| `check_time_column(values, column, field)` | Raises naming the column on a date/datetime, naive/aware or two-zone mix; returns the `TimeUnit` the cells need, or `None` when there is nothing to check or the column is nested (it is checked, and needs no unit) |
 
 An IANA key needs a time zone database, either the system one or the `tzdata` package, which mloda installs on Windows; `UTC` and `+HH:MM` offsets resolve without one.
 
-`check_time_column` covers top-level cells only: nested list and struct cells, and a column whose first non-gap value is not temporal, are not checked (the Arrow walkers still check zones in nested cells).
+`check_time_column` also checks nested list, tuple and struct cells, per field (a struct field is named by its path joined with `.`). A column or field whose first non-gap value is not temporal is not checked.
 
 The strict ISO profile is `YYYY-MM-DD[(T| )HH:MM[:SS[.f]][Z|(+|-)HH:MM]]`, with one to nine fraction digits (the
 digits below the microsecond must be zero) and ASCII digits only. Basic form, week and ordinal dates, lowercase `t` or
@@ -188,8 +188,13 @@ a sub-hour one such as `+05:30`, naming the column, the field (for struct fields
 Every framework's dict entry and appended columns raise a `TimeValueError` naming the column for a naive/aware, a
 two-zone or a date/datetime mix, whatever the container (list, tuple, NumPy array, pandas Series; typed containers are
 trusted). Sub-microsecond digits are kept where the frame holds nanoseconds (pandas, python_dict, pyarrow, polars,
-duckdb, iceberg's Arrow frame; the column becomes a nanosecond type there) and raise on SQLite and Spark (Spark checks
-top-level columns only). DuckDB 1.x keeps them for naive columns only and raises for aware ones. An explicit microsecond Arrow type with nanosecond digits raises.
+duckdb, iceberg's Arrow frame), also in nested leaves, and raise on SQLite and Spark. DuckDB 1.x keeps them for naive
+columns only and raises for aware ones. Day, week, month and year `np.datetime64` cells, also nested ones, become
+naive datetimes (the first of the month or year for M and Y), and raise if the conversion would drop digits; typed
+`datetime64[D]` containers keep their dtype. Explicit Arrow types are checked at the top level only, not inside lists
+or structs. An explicit date type rejects any datetime cell, and a second, millisecond or microsecond Arrow type raises
+naming the column if it would drop digits. An Arrow filter value with digits finer than the column's unit is compared
+exactly, so it matches no row instead of being truncated; a datetime filter value against a date column matches no row.
 
 `DataTypeValidatorSuite` checks this with a DST zone and a sub-hour offset. `AppendColumnsSuite` has one outcome per
 case: an appended DST-zone column keeps instants and zone, mixed columns raise naming the column, sub-microsecond digits

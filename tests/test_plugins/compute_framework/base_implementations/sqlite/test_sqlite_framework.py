@@ -315,6 +315,16 @@ class TestSqliteAppendColumnsSuite(AppendColumnsSuite):
     adapter_class = SqliteAdapter
     holds_nanoseconds = False
     case_folds_names = True
+    switched_off = {
+        "test_append_nested_sub_microsecond_column": Cause.BACKEND,
+        "test_append_nested_datetime64_column": Cause.BACKEND,
+    }
+
+    @pytest.mark.skip(reason="SQLite has no list or struct storage")
+    def test_append_nested_sub_microsecond_column(self, adapter: FrameworkAdapter, framework_instance: Any) -> None: ...
+
+    @pytest.mark.skip(reason="SQLite has no list or struct storage")
+    def test_append_nested_datetime64_column(self, adapter: FrameworkAdapter, framework_instance: Any) -> None: ...
 
     def single_column(self, values: list[Any]) -> Any | None:
         return values

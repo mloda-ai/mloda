@@ -436,12 +436,7 @@ class DuckdbRelation(SqlBaseRelation):
         ensure_distinct_identifiers(arrow_table.column_names, "from_arrow")
         zones = {f.name: z for f in arrow_table.schema if (z := _zones_of(f.type, f.name))}
         if _DUCKDB_1X:
-            aware_ns = [
-                f.name
-                for f in arrow_table.schema
-                if pa.types.is_timestamp(f.type) and f.type.unit == "ns" and f.type.tz
-            ]
-            assert_arrow_microsecond_precision(arrow_table.select(aware_ns), "DuckDB 1.x")
+            assert_arrow_microsecond_precision(arrow_table, "DuckDB 1.x", aware_only=True)
         return cls(connection, connection.from_arrow(arrow_table), zones)
 
     @classmethod

@@ -1,14 +1,14 @@
 """Tests for the polars ``column_semantics`` introspector.
 
 Covers DataFrame and LazyFrame inputs, naive/aware datetimes, numeric and string
-columns, and timezone reporting.
+columns, the Null dtype, and zone reporting.
 """
 
 import pytest
 from datetime import datetime
 from typing import Any
 
-from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnSemantics
+from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnKind, ColumnSemantics
 from mloda_plugins.compute_framework.base_implementations.polars.polars_type_semantics import column_semantics
 
 import logging
@@ -23,104 +23,49 @@ except ImportError:
 
 
 @pytest.mark.skipif(pl is None, reason="Polars is not installed. Skipping this test.")
-class TestPolarsColumnSemantics:
-    @pytest.fixture
-    def df(self) -> Any:
-        base = pl.DataFrame(
-            {
-                "ts_naive": [datetime(2021, 1, 1), datetime(2021, 1, 2)],
-                "num": [1, 2],
-                "s": ["a", "b"],
-            }
-        )
-        return base.with_columns(pl.col("ts_naive").dt.replace_time_zone("UTC").alias("ts_aware"))
-
-    def test_ts_naive(self, df: Any) -> None:
-        sem = column_semantics(df, "ts_naive")
-        assert isinstance(sem, ColumnSemantics)
-        assert sem.is_ordered is True
-        assert sem.is_temporal is True
-        assert sem.is_tz_aware is False
-
-    def test_ts_aware(self, df: Any) -> None:
-        sem = column_semantics(df, "ts_aware")
-        assert sem.is_ordered is True
-        assert sem.is_temporal is True
-        assert sem.is_tz_aware is True
-
-    def test_num(self, df: Any) -> None:
-        sem = column_semantics(df, "num")
-        assert sem.is_ordered is True
-        assert sem.is_temporal is False
-        assert sem.is_tz_aware is False
-
-    def test_s(self, df: Any) -> None:
-        sem = column_semantics(df, "s")
-        assert sem.is_ordered is False
-        assert sem.is_temporal is False
-        assert sem.is_tz_aware is False
-
-    def test_lazyframe_ts_aware(self, df: Any) -> None:
-        sem = column_semantics(df.lazy(), "ts_aware")
-        assert sem.is_temporal is True
-        assert sem.is_tz_aware is True
-
-    def test_lazyframe_num(self, df: Any) -> None:
-        sem = column_semantics(df.lazy(), "num")
-        assert sem.is_temporal is False
-        assert sem.is_ordered is True
-
-
-@pytest.mark.skipif(pl is None, reason="Polars is not installed. Skipping this test.")
 class TestPolarsColumnSemanticsZone:
-    def test_zoned_column_reports_tz(self) -> None:
+    def test_zoned_column_reports_zone(self) -> None:
         df = pl.DataFrame({"ts": [datetime(2021, 1, 1, 12)]}).with_columns(
             pl.col("ts").dt.replace_time_zone("America/New_York")
         )
         sem = column_semantics(df, "ts")
+        assert sem is not None
         assert sem.is_tz_aware is True
-        assert sem.tz == "America/New_York"
+        assert sem.zone == "America/New_York"
 
-    def test_lazyframe_reports_tz(self) -> None:
+    def test_lazyframe_reports_zone(self) -> None:
         df = pl.DataFrame({"ts": [datetime(2021, 1, 1, 12)]}).with_columns(pl.col("ts").dt.replace_time_zone("UTC"))
-        assert column_semantics(df.lazy(), "ts").tz == "UTC"
-
-    def test_naive_column_has_no_tz(self) -> None:
-        df = pl.DataFrame({"ts": [datetime(2021, 1, 1, 12)]})
-        assert column_semantics(df, "ts").tz is None
+        sem = column_semantics(df.lazy(), "ts")
+        assert sem is not None
+        assert sem.zone == "UTC"
 
 
 @pytest.mark.skipif(pl is None, reason="Polars is not installed. Skipping this test.")
 class TestPolarsColumnKind:
     @pytest.mark.parametrize(
-        "dtype, kind",
-        [
-            pytest.param(lambda: pl.Int64, "numeric", id="int"),
-            pytest.param(lambda: pl.Float64, "numeric", id="float"),
-            pytest.param(lambda: pl.Date, "date", id="date"),
-            pytest.param(lambda: pl.Datetime("us"), "timestamp", id="naive"),
-            pytest.param(lambda: pl.Datetime("us", "UTC"), "timestamp", id="aware"),
-            pytest.param(lambda: pl.Duration("us"), "duration", id="duration"),
-            pytest.param(lambda: pl.String, None, id="text"),
-            pytest.param(lambda: pl.Boolean, None, id="bool"),
-            pytest.param(lambda: pl.Time, "time", id="time_of_day"),
-        ],
-    )
-    @pytest.mark.parametrize("lazy", [False, True])
-    def test_kind(self, dtype: Any, kind: str | None, lazy: bool) -> None:
-        df = pl.DataFrame({"c": pl.Series("c", [], dtype=dtype())})
-        assert column_semantics(df.lazy() if lazy else df, "c").kind == kind
-
-    @pytest.mark.parametrize(
         "dtype, expected",
         [
-            pytest.param(lambda: pl.Int64, True, id="int"),
-            pytest.param(lambda: pl.UInt8, True, id="uint"),
-            pytest.param(lambda: pl.Float64, False, id="float"),
-            pytest.param(lambda: pl.Boolean, False, id="bool"),
+            pytest.param(lambda: pl.Int64, ColumnSemantics(ColumnKind.NUMBER, is_integer=True), id="int"),
+            pytest.param(lambda: pl.UInt8, ColumnSemantics(ColumnKind.NUMBER, is_integer=True), id="uint"),
+            pytest.param(lambda: pl.Float64, ColumnSemantics(ColumnKind.NUMBER), id="float"),
+            pytest.param(lambda: pl.Date, ColumnSemantics(ColumnKind.DATE), id="date"),
+            pytest.param(lambda: pl.Datetime("us"), ColumnSemantics(ColumnKind.WALL_TIME, unit="us"), id="naive"),
+            pytest.param(lambda: pl.Datetime("ms"), ColumnSemantics(ColumnKind.WALL_TIME, unit="ms"), id="naive_ms"),
+            pytest.param(lambda: pl.Datetime("ns"), ColumnSemantics(ColumnKind.WALL_TIME, unit="ns"), id="naive_ns"),
+            pytest.param(
+                lambda: pl.Datetime("us", "UTC"), ColumnSemantics(ColumnKind.INSTANT, unit="us", zone="UTC"), id="aware"
+            ),
+            pytest.param(lambda: pl.Duration("us"), ColumnSemantics(ColumnKind.DURATION, unit="us"), id="duration"),
+            pytest.param(lambda: pl.Duration("ns"), ColumnSemantics(ColumnKind.DURATION, unit="ns"), id="duration_ns"),
+            pytest.param(lambda: pl.String, ColumnSemantics(ColumnKind.TEXT), id="text"),
+            pytest.param(lambda: pl.Boolean, ColumnSemantics(ColumnKind.BOOLEAN), id="bool"),
+            pytest.param(lambda: pl.Time, ColumnSemantics(ColumnKind.TIME_OF_DAY, unit="ns"), id="time_of_day"),
+            pytest.param(lambda: pl.Binary, ColumnSemantics(ColumnKind.OTHER), id="binary"),
+            pytest.param(lambda: pl.List(pl.Int64), ColumnSemantics(ColumnKind.OTHER), id="list"),
+            pytest.param(lambda: pl.Null, None, id="null"),
         ],
     )
     @pytest.mark.parametrize("lazy", [False, True])
-    def test_is_integer(self, dtype: Any, expected: bool, lazy: bool) -> None:
+    def test_kind(self, dtype: Any, expected: ColumnSemantics | None, lazy: bool) -> None:
         df = pl.DataFrame({"c": pl.Series("c", [], dtype=dtype())})
-        assert column_semantics(df.lazy() if lazy else df, "c").is_integer is expected
+        assert column_semantics(df.lazy() if lazy else df, "c") == expected

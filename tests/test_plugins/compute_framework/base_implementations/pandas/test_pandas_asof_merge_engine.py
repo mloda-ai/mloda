@@ -4,7 +4,7 @@ Tests for PandasMergeEngine.merge_asof (point-in-time / as-of join).
 Consumes the shared AsofMergeEngineSuite.
 """
 
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any, Literal
 
 import pyarrow as pa
@@ -180,6 +180,17 @@ class TestPandasAsofMergeEngine(AsofMergeEngineSuite):
 
         with pytest.raises(TimeValueError, match="'lt'"):
             PandasMergeEngine().merge(left, right, make_merge_link(JoinType.ASOF, Index(("k",)), Index(("k",)), cfg))
+
+    def test_object_column_of_another_kind_is_refused_naming_the_column(self) -> None:
+        """An object column that is not dates (here aware datetimes) is refused; date columns join."""
+        aware = pd.Series([datetime(2025, 6, 1, tzinfo=UTC)], dtype=object)
+        left = pd.DataFrame({"k": [1], "t": aware, "lv": [1]})
+        right = pd.DataFrame({"k": [1], "t": aware, "rv": [7]})
+
+        engine = PandasMergeEngine()
+        cfg = AsOfJoinConfig(left_time_column="t", right_time_column="t")
+        with pytest.raises(TimeValueError, match=r"'t'.*object column"):
+            engine.merge(left, right, make_merge_link(JoinType.ASOF, Index(("k",)), Index(("k",)), cfg))
 
     def test_boolean_time_column_raises_value_error(self) -> None:
         """A boolean time column is not orderable for an as-of join. pandas would otherwise pass

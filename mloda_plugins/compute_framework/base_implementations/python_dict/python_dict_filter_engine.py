@@ -1,6 +1,5 @@
 import re
 from typing import Any, Callable, cast
-from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnSemantics
 from mloda.core.abstract_plugins.components.mask.null_or_nan import is_null_or_nan, split_null_or_nan
 from mloda.core.filter.filter_engine import BaseFilterEngine
 from mloda.core.filter.single_filter import SingleFilter
@@ -17,7 +16,7 @@ class PythonDictFilterEngine(BaseFilterEngine):
     without crashing (yields an empty keep set / passes through).
     """
 
-    provides_column_semantics = True
+    column_classifier = python_dict_type_semantics.column_semantics
 
     @classmethod
     def final_filters(cls) -> bool:
@@ -37,10 +36,6 @@ class PythonDictFilterEngine(BaseFilterEngine):
         column = data.get(column_name, [])
         keep = [i for i, value in enumerate(column) if predicate(value)]
         return {c: [data[c][i] for i in keep] for c in data}
-
-    @classmethod
-    def _column_semantics(cls, data: Any, column: str) -> ColumnSemantics:
-        return python_dict_type_semantics.column_semantics(data, column)
 
     @classmethod
     def do_range_filter(cls, data: Any, filter_feature: SingleFilter) -> Any:

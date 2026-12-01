@@ -126,7 +126,7 @@ _HAS_TYPE_CASES: list[tuple[Any, DataType, bool | None]] = [
     (lambda t: t.TimestampNTZType(), _D.TIMESTAMP_MICROS, True),
     (lambda t: t.TimestampNTZType(), _D.TIMESTAMP_MICROS_TZ, False),
     (lambda t: t.TimestampType(), _D.TIMESTAMP_MICROS_TZ, True),
-    (lambda t: t.TimestampType(), _D.TIMESTAMP_MICROS, None),
+    (lambda t: t.TimestampType(), _D.TIMESTAMP_MICROS, False),
     (lambda t: t.DecimalType(38, 18), _D.DECIMAL, True),
     (lambda t: t.DecimalType(10, 2), _D.DECIMAL, False),
     (lambda t: t.ArrayType(t.LongType()), _D.LIST, True),

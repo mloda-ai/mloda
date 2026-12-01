@@ -249,6 +249,17 @@ _NO_DUPLICATES = "Iceberg schemas cannot carry duplicate column names"
 
 class TestIcebergDtypeExtractionSuite(DtypeExtractionSuite):
     adapter_class = IcebergAdapter
+    unsupported_cases = {
+        "sem_ts_s": (Cause.BACKEND, "Iceberg timestamps are microseconds; s is widened"),
+        "sem_ts_ms": (Cause.BACKEND, "Iceberg timestamps are microseconds; ms is widened"),
+        "sem_ts_ns": (Cause.BACKEND, "Iceberg does not support nanosecond timestamps"),
+        "sem_ts_utc_ns": (Cause.BACKEND, "Iceberg does not support nanosecond timestamps"),
+        "sem_date64": (Cause.BACKEND, "Iceberg has no date64 type"),
+        "sem_time32": (Cause.BACKEND, "pyiceberg rejects time32"),
+        "sem_time64": (Cause.BACKEND, "pyiceberg rejects time64 ns"),
+        "sem_duration": (Cause.BACKEND, "Iceberg has no duration type"),
+        "sem_all_null": (Cause.BACKEND, "Iceberg format version 2 rejects the null type"),
+    }
     switched_off = {
         "test_extract_duplicate_column_dtype_returns_first_occurrence": Cause.BACKEND,
         "test_extract_duplicate_column_data_type_returns_first_occurrence": Cause.BACKEND,

@@ -1,8 +1,7 @@
-"""Bounded value sampling for sqlite ISO-TEXT datetime introspection (epic #518, follow-up).
+"""Bounded value sampling of sqlite ISO-8601 TEXT columns.
 
-sqlite stores datetimes as ISO-8601 TEXT, so schema-only introspection reports such
-columns as plain strings. Sampling a bounded set of non-null values lets the filter/merge
-engines classify ISO-TEXT datetime columns as temporal via value-inspection. Sampling is
+ISO text is not classified as temporal; the sample feeds the SQLite awareness guard,
+which reads whether the values carry a timezone. Sampling is
 staged: a single LIMIT 1 probe fast-rejects non-ISO string columns before the full LIMIT 100
 scan is issued.
 """

@@ -11,7 +11,6 @@ import numpy as np
 from pandas.api.indexers import BaseIndexer
 
 from mloda.provider import ComputeFramework, FeatureSet, Implementation
-from mloda_plugins.compute_framework.base_implementations.pandas import pandas_type_semantics
 from mloda.user.pandas import PandasDataFrame
 from mloda_plugins.feature_group.experimental.time_window.base import (
     TimeWindowFeatureGroup,
@@ -77,7 +76,7 @@ class PandasTimeWindow(Implementation[TimeWindowFeatureGroup]):
             perform=cls._perform_window_operation,
             add_column=cls._add_result_to_data,
             columns=cls.compute_framework.extract_column_names,
-            column_semantics=pandas_type_semantics.column_semantics,
+            column_semantics=PandasDataFrame.column_semantics,
         )
 
     @classmethod

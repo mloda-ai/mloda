@@ -1,11 +1,12 @@
-"""Cross-engine comparison contract (epic #518, Phase 0)."""
+"""Cross-engine comparison contract."""
 
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone, tzinfo
 from enum import Enum
 from functools import cache
-from typing import Literal
+from typing import Any
 from zoneinfo import ZoneInfo, available_timezones
 
 
@@ -16,32 +17,65 @@ class SemanticDimension(Enum):
     TEMPORAL = "temporal"
 
 
-ColumnKind = Literal["numeric", "date", "timestamp", "duration", "time"]
+class ColumnKind(Enum):
+    """What a column holds; the values read well in error messages."""
+
+    INSTANT = "instant"
+    WALL_TIME = "wall time"
+    DATE = "date"
+    TIME_OF_DAY = "time of day"
+    DURATION = "duration"
+    NUMBER = "number"
+    TEXT = "text"
+    BOOLEAN = "boolean"
+    OTHER = "other"
+
+
+_UNIT_KINDS = frozenset({ColumnKind.INSTANT, ColumnKind.WALL_TIME, ColumnKind.TIME_OF_DAY, ColumnKind.DURATION})
+_POINT_KINDS = frozenset({ColumnKind.INSTANT, ColumnKind.WALL_TIME, ColumnKind.DATE})
 
 
 @dataclass(frozen=True)
 class ColumnSemantics:
-    """Observed semantics of a single column.
+    """Observed semantics of a column (unit, zone of an INSTANT or None if unknown, is_integer for NUMBER)."""
 
-    ``is_ordered``: the column's type (for python_dict, the Python type of every non-null value) is a
-    quantity type such as a number, a date, a datetime or a duration; bool does not count. An engine may
-    report a zero-row column of unknown type as ordered. Text is never ordered, also when every value
-    parses as ISO-8601; such a column can still be ``is_temporal``. It does not promise that the engine's as-of join accepts every ordered column.
-    ``kind``: numeric, date, timestamp, duration or time (time of day); None when unknown or not one of these.
-    ``is_integer``: the column's type is an integer type (never bool, never an interval).
-    """
-
-    is_ordered: bool
-    is_temporal: bool
-    is_tz_aware: bool = False
-    tz: str | None = None
-    kind: ColumnKind | None = None
+    kind: ColumnKind
+    unit: str | None = None
+    zone: str | None = None
     is_integer: bool = False
 
     def __post_init__(self) -> None:
-        if self.tz is not None:
-            object.__setattr__(self, "tz", _text_zone_name(self.tz) or self.tz)
-            object.__setattr__(self, "is_tz_aware", True)
+        if self.zone is not None:
+            if self.kind is not ColumnKind.INSTANT:
+                raise ValueError(f"A zone is only valid on an instant, not on a {self.kind.value} column.")
+            object.__setattr__(self, "zone", _text_zone_name(self.zone) or self.zone)
+        if self.is_integer and self.kind is not ColumnKind.NUMBER:
+            raise ValueError(f"is_integer is only valid on a number, not on a {self.kind.value} column.")
+        if self.unit is not None and (self.kind not in _UNIT_KINDS or self.unit not in ("s", "ms", "us", "ns")):
+            raise ValueError(f"Invalid unit {self.unit!r} for a {self.kind.value} column.")
+
+    @property
+    def is_tz_aware(self) -> bool:
+        return self.kind is ColumnKind.INSTANT
+
+    @property
+    def is_temporal(self) -> bool:
+        return self.kind in _POINT_KINDS or self.kind in (ColumnKind.TIME_OF_DAY, ColumnKind.DURATION)
+
+    @property
+    def is_point_in_time(self) -> bool:
+        return self.kind in _POINT_KINDS
+
+    @property
+    def is_asof_key(self) -> bool:
+        return self.is_point_in_time or self.kind in (ColumnKind.DURATION, ColumnKind.NUMBER)
+
+    @property
+    def is_ordered(self) -> bool:
+        return self.is_asof_key or self.kind is ColumnKind.TIME_OF_DAY
+
+
+ColumnClassifier = Callable[[Any, str], ColumnSemantics | None]
 
 
 _OFFSET_TEXT = re.compile(r"([+-])(\d{2}):?(\d{2})")
@@ -49,6 +83,16 @@ _OFFSET_TEXT = re.compile(r"([+-])(\d{2}):?(\d{2})")
 
 class TimeValueError(ValueError):
     """A temporal rule violation; the message names the column (where known) and what to change."""
+
+
+_REMOVED_HOOKS = ("_column_semantics", "_schema_maybe_temporal", "provides_column_semantics")
+
+
+def classify(classifier: ColumnClassifier | None, owner: str, data: Any, column: str) -> ColumnSemantics | None:
+    """Classify a column; raises TimeValueError when the owner has no classifier."""
+    if classifier is None:
+        raise TimeValueError(f"{owner} has no column_classifier; it cannot classify '{column}'.")
+    return classifier(data, column)
 
 
 @cache

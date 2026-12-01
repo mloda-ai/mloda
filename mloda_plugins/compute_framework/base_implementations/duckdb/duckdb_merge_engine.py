@@ -1,7 +1,6 @@
 from datetime import timedelta
 from typing import Any
 
-from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnSemantics
 from mloda.core.abstract_plugins.components.contract.time_value import duration_micros
 from mloda.core.abstract_plugins.components.index.index import Index
 from mloda.core.abstract_plugins.components.link import AsOfJoinConfig
@@ -21,7 +20,7 @@ except ImportError:
 
 
 class DuckDBMergeEngine(SqlBaseMergeEngine):
-    provides_column_semantics = True
+    column_classifier = duckdb_type_semantics.column_semantics
 
     def check_import(self) -> None:
         if duckdb is None:
@@ -115,9 +114,6 @@ class DuckDBMergeEngine(SqlBaseMergeEngine):
                 f"manually (e.g. via TIMESTAMPTZ) before joining."
             )
         return data.project(f"* REPLACE (CAST({qc} AS TIMESTAMP) AS {qc})")
-
-    def _column_semantics(self, data: Any, column: str) -> ColumnSemantics:
-        return duckdb_type_semantics.column_semantics(data, column)
 
     def _set_alias(self, data: Any, alias: str) -> Any:
         return data.set_alias(alias)

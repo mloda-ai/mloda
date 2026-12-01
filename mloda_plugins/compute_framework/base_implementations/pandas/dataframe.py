@@ -1,6 +1,7 @@
 from collections.abc import Sequence
 from typing import Any
 
+from mloda_plugins.compute_framework.base_implementations.pandas import pandas_type_semantics
 from mloda.core.abstract_plugins.components.data_types import DataType
 from mloda.provider import BaseFilterEngine, BaseMaskEngine, BaseMergeEngine, ComputeFramework, OutputSchema
 from mloda.user import FeatureName
@@ -41,6 +42,7 @@ def _kind_and_size(dtype: Any) -> tuple[str, int | None]:
 
 class PandasDataFrame(ComputeFramework):
     INSTALL_HINT = 'pip install "mloda[pandas]"'
+    column_classifier = pandas_type_semantics.column_semantics
 
     @staticmethod
     def is_available() -> bool:

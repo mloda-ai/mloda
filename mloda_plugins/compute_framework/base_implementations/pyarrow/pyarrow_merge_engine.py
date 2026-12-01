@@ -5,7 +5,6 @@ import numbers
 from datetime import timedelta
 from typing import Any
 
-from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnSemantics
 from mloda.core.abstract_plugins.components.contract.time_value import duration_micros
 from mloda.core.abstract_plugins.components.link import AsOfJoinConfig
 from mloda.user import Index
@@ -25,7 +24,7 @@ except ImportError:
 
 
 class PyArrowMergeEngine(BaseMergeEngine):
-    provides_column_semantics = True
+    column_classifier = pyarrow_type_semantics.column_semantics
 
     @staticmethod
     def _normalize_string_types(table: pa.Table, key_columns: list[str]) -> pa.Table:
@@ -310,9 +309,6 @@ class PyArrowMergeEngine(BaseMergeEngine):
 
     def get_column_names(self, data: Any) -> list[str] | None:
         return list(data.column_names)
-
-    def _column_semantics(self, data: Any, column: str) -> ColumnSemantics:
-        return pyarrow_type_semantics.column_semantics(data, column)
 
     def join_logic(
         self, join_type: str, left_data: Any, right_data: Any, left_index: Index, right_index: Index, jointype: JoinType

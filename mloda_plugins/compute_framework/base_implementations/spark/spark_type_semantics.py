@@ -1,8 +1,7 @@
-"""Column-semantics introspector for pyspark DataFrames (epic #518, Phase 1).
+"""Column-semantics introspector for pyspark DataFrames.
 
-A ``TimestampType`` column is aware only when a transfer recorded its zone in the field
-metadata; otherwise it stays naive, as Spark's session-tz instants would raise false
-positives on naive filter bounds.
+A ``TimestampType`` column is an instant whose zone is the one a transfer recorded in the field
+metadata, else unknown; ``TimestampNTZType`` is a wall time.
 """
 
 from typing import Any
@@ -22,6 +21,10 @@ try:
         TimestampType,
         TimestampNTZType,
         DateType,
+        DayTimeIntervalType,
+        BooleanType,
+        StringType,
+        NullType,
     )
 
     _NUMERIC_TYPES: tuple[type, ...] = (
@@ -33,11 +36,9 @@ try:
         DoubleType,
         DecimalType,
     )
-    _TEMPORAL_TYPES: tuple[type, ...] = (TimestampType, TimestampNTZType, DateType)
 except ImportError:
     TimestampType = None
     _NUMERIC_TYPES = ()
-    _TEMPORAL_TYPES = ()
 
 
 TIME_ZONE_METADATA_KEY = "mloda.time_zone"
@@ -54,27 +55,24 @@ def is_float_column(sdf: Any, column: str) -> bool:
     return isinstance(sdf.schema[column].dataType, (FloatType, DoubleType))
 
 
-def column_semantics(sdf: Any, column: str) -> ColumnSemantics:
-    """Return the observed semantics of ``column`` in a pyspark DataFrame."""
+def column_semantics(sdf: Any, column: str) -> ColumnSemantics | None:
+    """Return the observed semantics of ``column`` in a pyspark DataFrame; None for a NullType column."""
     data_type = sdf.schema[column].dataType
 
-    is_numeric = isinstance(data_type, _NUMERIC_TYPES)
-    is_temporal = isinstance(data_type, _TEMPORAL_TYPES)
-    is_ordered = is_numeric or is_temporal
-    tz = time_zone(sdf, column) if isinstance(data_type, TimestampType) else None
-
-    kind: ColumnKind | None = None
+    if isinstance(data_type, TimestampType):
+        return ColumnSemantics(ColumnKind.INSTANT, unit="us", zone=time_zone(sdf, column))
+    if isinstance(data_type, TimestampNTZType):
+        return ColumnSemantics(ColumnKind.WALL_TIME, unit="us")
     if isinstance(data_type, DateType):
-        kind = "date"
-    elif is_temporal:
-        kind = "timestamp"
-    elif is_numeric:
-        kind = "numeric"
-
-    return ColumnSemantics(
-        is_ordered=is_ordered,
-        is_temporal=is_temporal,
-        tz=tz,
-        kind=kind,
-        is_integer=isinstance(data_type, IntegralType),
-    )
+        return ColumnSemantics(ColumnKind.DATE)
+    if isinstance(data_type, DayTimeIntervalType):
+        return ColumnSemantics(ColumnKind.DURATION, unit="us")
+    if isinstance(data_type, _NUMERIC_TYPES):
+        return ColumnSemantics(ColumnKind.NUMBER, is_integer=isinstance(data_type, IntegralType))
+    if isinstance(data_type, BooleanType):
+        return ColumnSemantics(ColumnKind.BOOLEAN)
+    if isinstance(data_type, StringType):
+        return ColumnSemantics(ColumnKind.TEXT)
+    if isinstance(data_type, NullType):
+        return None
+    return ColumnSemantics(ColumnKind.OTHER)

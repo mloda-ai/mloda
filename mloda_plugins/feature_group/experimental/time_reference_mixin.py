@@ -3,11 +3,7 @@
 from __future__ import annotations
 
 
-from mloda.core.abstract_plugins.components.contract.comparison_contract import (
-    ColumnSemantics,
-    ComparisonContract,
-    SemanticDimension,
-)
+from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnSemantics, TimeValueError
 from mloda.user import Options
 from mloda.provider import DefaultOptionKeys, TimeRule, property_spec
 
@@ -60,8 +56,9 @@ class TimeReferenceMixin:
         return TimeRule.from_option(options.get(cls.TIME_RULE) if options else None)
 
     @classmethod
-    def _validate_reference_time_column(cls, semantics: ColumnSemantics, reference_time_column: str) -> None:
-        """Validate the reference-time column against the shared temporal + ordered contract."""
-        ComparisonContract(required=frozenset({SemanticDimension.TEMPORAL, SemanticDimension.ORDERED})).validate(
-            semantics, reference_time_column
-        )
+    def _validate_reference_time_column(cls, semantics: ColumnSemantics | None, reference_time_column: str) -> None:
+        """The reference-time column must be a point in time; unknown semantics are rejected."""
+        if semantics is None or not semantics.is_point_in_time:
+            raise TimeValueError(
+                f"Reference time column '{reference_time_column}' must be a point in time (instant, wall time or date)."
+            )

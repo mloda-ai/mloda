@@ -1,6 +1,7 @@
 import logging
 from collections.abc import Sequence
 from typing import Any
+from mloda_plugins.compute_framework.base_implementations.spark import spark_type_semantics
 from mloda.core.abstract_plugins.components.data_types import DataType
 from mloda.provider import BaseMergeEngine
 from mloda_plugins.compute_framework.base_implementations.spark.spark_merge_engine import (
@@ -54,6 +55,7 @@ class SparkFramework(ComputeFramework):
     """
 
     INSTALL_HINT = 'pip install "mloda[spark]"'
+    column_classifier = spark_type_semantics.column_semantics
 
     def set_framework_connection_object(self, framework_connection_object: Any | None = None) -> None:
         """Use given SparkSession connection."""
@@ -144,17 +146,13 @@ class SparkFramework(ComputeFramework):
     def _extract_column_data_type(self, data: Any, column_name: str) -> DataType | None:
         if column_name not in data.columns:
             return None
-        from pyspark.sql.types import DecimalType, ShortType, TimestampType
-
-        from mloda_plugins.compute_framework.base_implementations.spark.spark_type_semantics import time_zone
+        from pyspark.sql.types import DecimalType, ShortType
 
         spark_type = data.schema[column_name].dataType
         if isinstance(spark_type, ShortType):
             return DataType.INT32
         if isinstance(spark_type, DecimalType):
             return DataType.DECIMAL
-        if isinstance(spark_type, TimestampType):
-            return DataType.TIMESTAMP_MICROS if time_zone(data, column_name) is None else DataType.TIMESTAMP_MICROS_TZ
         return self._spark_type_to_exact_data_type(spark_type)
 
     def _exact_column_data_type(self, data: Any, column_name: str) -> DataType | None:

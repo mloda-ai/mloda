@@ -5,14 +5,14 @@ Two hosts: one for the eager PolarsMergeEngine (pl.DataFrame), one for the
 lazy PolarsLazyMergeEngine (pl.LazyFrame).
 """
 
-from datetime import UTC, datetime, time, timedelta
+from datetime import UTC, datetime, time
 from typing import Any
 
 import pytest
 
-from mloda.core.abstract_plugins.components.contract.comparison_contract import TimeValueError
 from mloda._testing.compute_framework.merge_suite import AsofMergeEngineSuite, make_merge_link
 from mloda._testing.framework_adapter import FrameworkAdapter, PolarsAdapter, PolarsLazyAdapter
+from mloda.provider import TimeValueError
 from mloda.user import Index
 from mloda.core.abstract_plugins.components.link import AsOfJoinConfig, JoinType
 
@@ -78,6 +78,15 @@ class _PolarsAsofTzChecks:
             result = merge_engine.merge(left, right, make_merge_link(JoinType.ASOF, Index(("k",)), Index(("k",)), cfg))
             adapter.rows(result)
 
+    def test_asof_time_of_day_keys_raise(self, adapter: FrameworkAdapter, merge_engine: Any) -> None:
+        left = pl.DataFrame({"k": [1], "t": [time(1, 0, 10)], "lv": [1]}, schema_overrides={"t": pl.Time})
+        right = pl.DataFrame({"k": [1], "t": [time(1, 0, 8)], "rv": [7.0]}, schema_overrides={"t": pl.Time})
+        left, right = self._as_framework(adapter, left, right)
+        cfg = AsOfJoinConfig(left_time_column="t", right_time_column="t", direction="backward")
+        with pytest.raises(TimeValueError, match="time of day"):
+            result = merge_engine.merge(left, right, make_merge_link(JoinType.ASOF, Index(("k",)), Index(("k",)), cfg))
+            adapter.rows(result)
+
     def test_asof_both_tz_aware_succeeds(self, adapter: FrameworkAdapter, merge_engine: Any) -> None:
         left, right = self._as_framework(adapter, *_both_tz_aware())
         cfg = AsOfJoinConfig(left_time_column="t", right_time_column="t", direction="backward")
@@ -85,22 +94,6 @@ class _PolarsAsofTzChecks:
         rows = {row["lv"]: row["rv"] for row in adapter.rows(result)}
         assert rows[1] == 7.0
         assert rows[2] == 7.0
-
-    def test_asof_time_vs_datetime_raises_kind_mismatch(self, adapter: FrameworkAdapter, merge_engine: Any) -> None:
-        left = pl.DataFrame({"k": [1], "t": [time(0, 0, 10)], "lv": [1]})
-        right = pl.DataFrame({"k": [1], "t": [datetime(2021, 1, 1, 0, 0, 8)], "rv": [7.0]})
-        left, right = self._as_framework(adapter, left, right)
-        cfg = AsOfJoinConfig(left_time_column="t", right_time_column="t")
-        with pytest.raises(TimeValueError, match=r"'t' \(time\) and 't' \(timestamp\) differ in kind"):
-            merge_engine.merge(left, right, make_merge_link(JoinType.ASOF, Index(("k",)), Index(("k",)), cfg))
-
-    def test_asof_time_pair_with_timedelta_tolerance_raises(self, adapter: FrameworkAdapter, merge_engine: Any) -> None:
-        left = pl.DataFrame({"k": [1], "t": [time(0, 0, 10)], "lv": [1]})
-        right = pl.DataFrame({"k": [1], "t": [time(0, 0, 8)], "rv": [7.0]})
-        left, right = self._as_framework(adapter, left, right)
-        cfg = AsOfJoinConfig(left_time_column="t", right_time_column="t", tolerance=timedelta(seconds=5))
-        with pytest.raises(TimeValueError, match=r"are time columns; a tolerance needs"):
-            merge_engine.merge(left, right, make_merge_link(JoinType.ASOF, Index(("k",)), Index(("k",)), cfg))
 
 
 class TestPolarsAsofMergeEngine(_PolarsAsofTzChecks, AsofMergeEngineSuite):

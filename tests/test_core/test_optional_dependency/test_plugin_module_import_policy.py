@@ -32,7 +32,6 @@ _INPUT_DATA = "mloda_plugins.feature_group.input_data"
 
 # Module -> home extra (the future per-backend package). Only EAGER_MODULES import it unconditionally.
 MODULE_EXTRA: dict[str, str] = {
-    f"{_BACKENDS}.duckdb.duckdb_filter_engine": "duckdb",
     f"{_BACKENDS}.duckdb.duckdb_framework": "duckdb",
     f"{_BACKENDS}.duckdb.duckdb_mask_engine": "duckdb",
     f"{_BACKENDS}.duckdb.duckdb_merge_engine": "duckdb",
@@ -41,6 +40,7 @@ MODULE_EXTRA: dict[str, str] = {
     f"{_BACKENDS}.iceberg.iceberg_filter_engine": "iceberg",
     f"{_BACKENDS}.iceberg.iceberg_framework": "iceberg",
     f"{_BACKENDS}.iceberg.iceberg_pyarrow_transformer": "iceberg",
+    f"{_BACKENDS}.iceberg.iceberg_type_semantics": "iceberg",
     f"{_BACKENDS}.pandas.dataframe": "pandas",
     f"{_BACKENDS}.pandas.pandas_filter_engine": "pandas",
     f"{_BACKENDS}.pandas.pandas_mask_engine": "pandas",
@@ -72,14 +72,8 @@ MODULE_EXTRA: dict[str, str] = {
     f"{_BACKENDS}.spark.spark_merge_engine": "spark",
     f"{_BACKENDS}.spark.spark_pyarrow_transformer": "spark",
     f"{_BACKENDS}.spark.spark_type_semantics": "spark",
-    f"{_BACKENDS}.sql.sql_base_filter_engine": "pyarrow",
-    f"{_BACKENDS}.sql.sql_base_mask_engine": "pyarrow",
-    f"{_BACKENDS}.sql.sql_base_merge_engine": "pyarrow",
     f"{_BACKENDS}.sql.sql_base_pyarrow_transformer": "pyarrow",
-    f"{_BACKENDS}.sql.sql_base_relation": "pyarrow",
     f"{_BACKENDS}.sql.sql_type_semantics": "pyarrow",
-    f"{_BACKENDS}.sql.sql_utils": "pyarrow",
-    f"{_BACKENDS}.sql.sql_window": "pyarrow",
     f"{_BACKENDS}.sqlite.sqlite_filter_engine": "sqlite",
     f"{_BACKENDS}.sqlite.sqlite_instant": "sqlite",
     f"{_BACKENDS}.sqlite.sqlite_framework": "sqlite",
@@ -87,7 +81,6 @@ MODULE_EXTRA: dict[str, str] = {
     f"{_BACKENDS}.sqlite.sqlite_merge_engine": "sqlite",
     f"{_BACKENDS}.sqlite.sqlite_pyarrow_transformer": "sqlite",
     f"{_BACKENDS}.sqlite.sqlite_relation": "sqlite",
-    f"{_BACKENDS}.sqlite.sqlite_value_sample": "sqlite",
     f"{_EXPERIMENTAL}.aggregated_feature_group.pandas": "pandas",
     f"{_EXPERIMENTAL}.aggregated_feature_group.polars_lazy": "polars",
     f"{_EXPERIMENTAL}.aggregated_feature_group.pyarrow": "pyarrow",

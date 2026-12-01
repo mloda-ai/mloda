@@ -108,6 +108,11 @@ class TestPolarsDataFrameComputeFramework:
 
 class TestPolarsDtypeExtractionSuite(DtypeExtractionSuite):
     adapter_class = PolarsAdapter
+    unsupported_cases = {
+        "sem_ts_s": (Cause.BACKEND, "Polars widens timestamp[s] to ms"),
+        "sem_date64": (Cause.BACKEND, "Polars reads date64 as a Datetime"),
+        "sem_time32": (Cause.BACKEND, "Polars Time is nanosecond resolution"),
+    }
     switched_off = {
         "test_extract_duplicate_column_dtype_returns_first_occurrence": Cause.BACKEND,
         "test_extract_duplicate_column_data_type_returns_first_occurrence": Cause.BACKEND,

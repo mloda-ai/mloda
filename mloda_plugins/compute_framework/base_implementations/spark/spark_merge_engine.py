@@ -3,7 +3,7 @@ from datetime import timedelta
 from functools import reduce
 from typing import Any
 
-from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnSemantics
+from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnKind
 from mloda.core.abstract_plugins.components.link import AsOfJoinConfig
 from mloda.user import Index
 from mloda.provider import BaseMergeEngine
@@ -31,7 +31,7 @@ def spark_name_fold(data: Any) -> Callable[[str], str]:
 
 
 class SparkMergeEngine(BaseMergeEngine):
-    provides_column_semantics = True
+    column_classifier = spark_type_semantics.column_semantics
 
     def check_import(self) -> None:
         if DataFrame is None:
@@ -109,7 +109,8 @@ class SparkMergeEngine(BaseMergeEngine):
         tolerance = asof_config.tolerance
         right_time = F.col(f"{prefix}{rt}")
         if isinstance(tolerance, timedelta):
-            if self._column_semantics(left_data, lt).kind == "date":
+            left_sem = self._classify(left_data, lt)
+            if left_sem is not None and left_sem.kind is ColumnKind.DATE:
                 conditions.append(F.abs(F.datediff(F.col(lt), right_time)) <= tolerance / timedelta(days=1))
             elif asof_config.direction == "backward":
                 conditions.append(right_time >= F.col(lt) - F.lit(tolerance))
@@ -157,9 +158,6 @@ class SparkMergeEngine(BaseMergeEngine):
 
     def get_column_names(self, data: Any) -> list[str] | None:
         return list(data.columns)
-
-    def _column_semantics(self, data: Any, column: str) -> ColumnSemantics:
-        return spark_type_semantics.column_semantics(data, column)
 
     def _join_logic(
         self, join_type: str, left_data: Any, right_data: Any, left_index: Index, right_index: Index

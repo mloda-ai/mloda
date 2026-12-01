@@ -1,14 +1,14 @@
 """Tests for the spark ``column_semantics`` introspector.
 
-Covers timestamp/numeric/string columns. A TimestampType column is aware only when its
-field metadata records a zone under ``TIME_ZONE_METADATA_KEY``; TimestampNTZType stays naive.
+Covers timestamp/numeric/string columns. A TimestampType column is an INSTANT whose zone is the one
+recorded under ``TIME_ZONE_METADATA_KEY``, else unknown; TimestampNTZType is a WALL_TIME.
 """
 
 import pytest
 from datetime import datetime
 from typing import Any
 
-from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnSemantics
+from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnKind, ColumnSemantics
 from mloda_plugins.compute_framework.base_implementations.spark.spark_type_semantics import column_semantics
 
 # Import shared fixtures and availability flags from conftest.py
@@ -54,30 +54,17 @@ class TestSparkColumnSemantics:
         return spark_session.createDataFrame(rows, schema=schema)
 
     def test_ts_naive(self, sdf: Any) -> None:
-        sem = column_semantics(sdf, "ts_naive")
-        assert isinstance(sem, ColumnSemantics)
-        assert sem.is_ordered is True
-        assert sem.is_temporal is True
-        assert sem.is_tz_aware is False
+        assert column_semantics(sdf, "ts_naive") == ColumnSemantics(ColumnKind.WALL_TIME, unit="us")
 
     def test_ts_aware(self, sdf: Any) -> None:
-        # Without zone metadata a TimestampType column is reported naive; is_temporal stays True.
-        sem = column_semantics(sdf, "ts_aware")
-        assert sem.is_ordered is True
-        assert sem.is_temporal is True
-        assert sem.is_tz_aware is False
+        # Without zone metadata a TimestampType column is an INSTANT with an unknown zone.
+        assert column_semantics(sdf, "ts_aware") == ColumnSemantics(ColumnKind.INSTANT, unit="us")
 
     def test_num(self, sdf: Any) -> None:
-        sem = column_semantics(sdf, "num")
-        assert sem.is_ordered is True
-        assert sem.is_temporal is False
-        assert sem.is_tz_aware is False
+        assert column_semantics(sdf, "num") == ColumnSemantics(ColumnKind.NUMBER, is_integer=True)
 
     def test_s(self, sdf: Any) -> None:
-        sem = column_semantics(sdf, "s")
-        assert sem.is_ordered is False
-        assert sem.is_temporal is False
-        assert sem.is_tz_aware is False
+        assert column_semantics(sdf, "s") == ColumnSemantics(ColumnKind.TEXT)
 
 
 def _stub_frame(**fields: Any) -> Any:
@@ -92,23 +79,21 @@ def _stub_frame(**fields: Any) -> Any:
 
 
 class TestSparkZoneMetadata:
-    def test_recorded_zone_is_aware_with_tz(self) -> None:
+    def test_recorded_zone_is_instant_with_zone(self) -> None:
         frame = _stub_frame(ts=(lambda t: t.TimestampType(), {"mloda.time_zone": "America/New_York"}))
-        sem = column_semantics(frame, "ts")
-        assert sem.is_temporal is True
-        assert sem.is_tz_aware is True
-        assert sem.tz == "America/New_York"
+        assert column_semantics(frame, "ts") == ColumnSemantics(ColumnKind.INSTANT, unit="us", zone="America/New_York")
 
-    def test_no_metadata_is_unchanged(self) -> None:
+    def test_no_metadata_is_instant_with_unknown_zone(self) -> None:
         frame = _stub_frame(ts=(lambda t: t.TimestampType(), {}))
         sem = column_semantics(frame, "ts")
-        assert sem.is_temporal is True
-        assert sem.is_tz_aware is False
-        assert sem.tz is None
+        assert sem == ColumnSemantics(ColumnKind.INSTANT, unit="us")
+        assert sem is not None
+        assert sem.is_tz_aware is True
+        assert sem.zone is None
 
-    def test_ntz_column_stays_naive(self) -> None:
+    def test_ntz_column_is_wall_time(self) -> None:
         frame = _stub_frame(ts=(lambda t: t.TimestampNTZType(), {}))
-        assert column_semantics(frame, "ts").is_tz_aware is False
+        assert column_semantics(frame, "ts") == ColumnSemantics(ColumnKind.WALL_TIME, unit="us")
 
     def test_time_zone_reads_the_metadata_key(self) -> None:
         from mloda_plugins.compute_framework.base_implementations.spark import spark_type_semantics as mod
@@ -126,31 +111,29 @@ class TestSparkZoneMetadata:
 
 class TestSparkColumnKind:
     @pytest.mark.parametrize(
-        "make_type, kind",
-        [
-            pytest.param(lambda t: t.LongType(), "numeric", id="long"),
-            pytest.param(lambda t: t.IntegerType(), "numeric", id="int"),
-            pytest.param(lambda t: t.DoubleType(), "numeric", id="double"),
-            pytest.param(lambda t: t.DecimalType(10, 2), "numeric", id="decimal"),
-            pytest.param(lambda t: t.DateType(), "date", id="date"),
-            pytest.param(lambda t: t.TimestampType(), "timestamp", id="timestamp_ltz"),
-            pytest.param(lambda t: t.TimestampNTZType(), "timestamp", id="timestamp_ntz"),
-            pytest.param(lambda t: t.StringType(), None, id="text"),
-            pytest.param(lambda t: t.BooleanType(), None, id="bool"),
-        ],
-    )
-    def test_kind(self, make_type: Any, kind: str | None) -> None:
-        assert column_semantics(_stub_frame(c=(make_type, {})), "c").kind == kind
-
-    @pytest.mark.parametrize(
         "make_type, expected",
         [
-            pytest.param(lambda t: t.LongType(), True, id="long"),
-            pytest.param(lambda t: t.IntegerType(), True, id="int"),
-            pytest.param(lambda t: t.DoubleType(), False, id="double"),
-            pytest.param(lambda t: t.DecimalType(10, 2), False, id="decimal"),
-            pytest.param(lambda t: t.BooleanType(), False, id="bool"),
+            pytest.param(lambda t: t.LongType(), ColumnSemantics(ColumnKind.NUMBER, is_integer=True), id="long"),
+            pytest.param(lambda t: t.IntegerType(), ColumnSemantics(ColumnKind.NUMBER, is_integer=True), id="int"),
+            pytest.param(lambda t: t.DoubleType(), ColumnSemantics(ColumnKind.NUMBER), id="double"),
+            pytest.param(lambda t: t.DecimalType(10, 2), ColumnSemantics(ColumnKind.NUMBER), id="decimal"),
+            pytest.param(lambda t: t.DateType(), ColumnSemantics(ColumnKind.DATE), id="date"),
+            pytest.param(
+                lambda t: t.TimestampType(), ColumnSemantics(ColumnKind.INSTANT, unit="us"), id="timestamp_unrecorded"
+            ),
+            pytest.param(
+                lambda t: t.TimestampNTZType(), ColumnSemantics(ColumnKind.WALL_TIME, unit="us"), id="timestamp_ntz"
+            ),
+            pytest.param(lambda t: t.StringType(), ColumnSemantics(ColumnKind.TEXT), id="text"),
+            pytest.param(lambda t: t.BooleanType(), ColumnSemantics(ColumnKind.BOOLEAN), id="bool"),
+            pytest.param(lambda t: t.BinaryType(), ColumnSemantics(ColumnKind.OTHER), id="binary"),
+            pytest.param(lambda t: t.NullType(), None, id="null"),
         ],
     )
-    def test_is_integer(self, make_type: Any, expected: bool) -> None:
-        assert column_semantics(_stub_frame(c=(make_type, {})), "c").is_integer is expected
+    def test_semantics(self, make_type: Any, expected: ColumnSemantics | None) -> None:
+        assert column_semantics(_stub_frame(c=(make_type, {})), "c") == expected
+
+    def test_day_time_interval_is_a_duration(self) -> None:
+        sem = column_semantics(_stub_frame(c=(lambda t: t.DayTimeIntervalType(), {})), "c")
+        assert sem is not None
+        assert sem.kind is ColumnKind.DURATION

@@ -1,5 +1,6 @@
 from collections.abc import Sequence
 from typing import Any
+from mloda_plugins.compute_framework.base_implementations.pyarrow import pyarrow_type_semantics
 from mloda.core.abstract_plugins.components.data_types import DataType
 from mloda.provider import BaseMergeEngine
 from mloda.provider import BaseFilterEngine, BaseMaskEngine
@@ -59,6 +60,7 @@ def arrow_append_columns(data: Any, columns: dict[str, Any]) -> Any | None:
 
 class PyArrowTable(ComputeFramework):
     INSTALL_HINT = 'pip install "mloda[pyarrow]"'
+    column_classifier = pyarrow_type_semantics.column_semantics
 
     @staticmethod
     def is_available() -> bool:

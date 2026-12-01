@@ -575,6 +575,16 @@ class TestSparkFrameworkComputeFramework:
 
 class TestSparkDtypeExtractionSuite(DtypeExtractionSuite):
     adapter_class = SparkAdapter
+    unsupported_cases = {
+        "sem_ts_s": (Cause.BACKEND, "Spark holds timestamps as microseconds, not s"),
+        "sem_ts_ms": (Cause.BACKEND, "Spark holds timestamps as microseconds, not ms"),
+        "sem_ts_ns": (Cause.BACKEND, "Spark holds timestamps as microseconds, not ns"),
+        "sem_ts_utc_ns": (Cause.BACKEND, "Spark holds timestamps as microseconds, not ns"),
+        "sem_date64": (Cause.BACKEND, "Spark cannot take Arrow date64"),
+        "sem_time32": (Cause.BACKEND, "Spark has no time-of-day type"),
+        "sem_time64": (Cause.BACKEND, "Spark has no time-of-day type"),
+        "sem_duration": (Cause.BACKEND, "Spark cannot take Arrow duration"),
+    }
 
     @pytest.fixture
     def adapter(self, spark_session: Any) -> Iterator[FrameworkAdapter]:
@@ -808,7 +818,7 @@ _SPARK_FOLDS = [
     (lambda t: t.ShortType(), "INT32"),
     (lambda t: t.DecimalType(10, 2), "DECIMAL"),
     (lambda t: t.DecimalType(38, 18), "DECIMAL"),
-    (lambda t: t.TimestampType(), "TIMESTAMP_MICROS"),
+    (lambda t: t.TimestampType(), "TIMESTAMP_MICROS_TZ"),
     (lambda t: t.TimestampNTZType(), "TIMESTAMP_MICROS"),
 ]
 
@@ -822,24 +832,16 @@ def test_extract_column_data_type_folds_inexact_types_jvm_free(make_type: Any, e
     assert framework._extract_column_data_type(frame, "c") == DataType[expected]
 
 
-def test_extract_column_data_type_resolves_recorded_zone_jvm_free() -> None:
+@pytest.mark.parametrize("metadata", [{}, {"other": "x"}, {"mloda.time_zone": "America/New_York"}])
+def test_extract_column_data_type_timestamp_type_is_tz_jvm_free(metadata: dict[str, str]) -> None:
     from mloda.user import DataType
 
     t = _spark_types()
-    field = t.StructField("c", t.TimestampType(), metadata={"mloda.time_zone": "America/New_York"})
+    field = t.StructField("c", t.TimestampType(), metadata=metadata)
     frame = SimpleNamespace(columns=["c"], schema=t.StructType([field]))
     framework = SparkFramework(mode=ParallelizationMode.SYNC, children_if_root=frozenset())
     assert framework._extract_column_data_type(frame, "c") == DataType.TIMESTAMP_MICROS_TZ
-
-
-def test_extract_column_data_type_without_recorded_zone_stays_naive_jvm_free() -> None:
-    from mloda.user import DataType
-
-    t = _spark_types()
-    field = t.StructField("c", t.TimestampType(), metadata={"other": "x"})
-    frame = SimpleNamespace(columns=["c"], schema=t.StructType([field]))
-    framework = SparkFramework(mode=ParallelizationMode.SYNC, children_if_root=frozenset())
-    assert framework._extract_column_data_type(frame, "c") == DataType.TIMESTAMP_MICROS
+    assert framework._extract_column_data_type(frame, "c") == framework._exact_column_data_type(frame, "c")
 
 
 _SPARK_EXACT = [

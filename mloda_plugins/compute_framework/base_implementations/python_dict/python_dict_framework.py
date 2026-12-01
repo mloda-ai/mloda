@@ -4,6 +4,7 @@ import datetime
 import decimal
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
+from mloda_plugins.compute_framework.base_implementations.python_dict import python_dict_type_semantics
 from mloda.core.abstract_plugins.components.data_types import DataType
 from mloda.core.abstract_plugins.components.merge.base_merge_engine import BaseMergeEngine
 from mloda_plugins.compute_framework.base_implementations.python_dict.python_dict_merge_engine import (
@@ -53,6 +54,8 @@ class PythonDictFramework(ComputeFramework):
     ``{"a": []}`` is a valid schema-bearing zero-row frame (one known column). ``{}`` is
     the only schema-less value (zero columns).
     """
+
+    column_classifier = python_dict_type_semantics.column_semantics
 
     @classmethod
     def expected_data_framework(cls) -> Any:

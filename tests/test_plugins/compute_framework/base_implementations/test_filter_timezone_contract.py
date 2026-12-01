@@ -1,4 +1,4 @@
-"""Numeric range filters are untouched by the temporal guard; its opt-in skip and fail-loud paths."""
+"""Numeric range filters are untouched by the temporal guard; its classifier-driven paths."""
 
 import logging
 from collections.abc import Callable
@@ -10,7 +10,11 @@ import pytest
 
 import pandas as pd
 
-from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnSemantics
+from mloda.core.abstract_plugins.components.contract.comparison_contract import (
+    ColumnKind,
+    ColumnSemantics,
+    TimeValueError,
+)
 from mloda.provider import BaseFilterEngine
 from mloda.user import Feature, FilterType, SingleFilter
 
@@ -119,6 +123,10 @@ if POLARS_AVAILABLE:
 SPEC_IDS: list[str] = [spec.name for spec in SPECS]
 
 
+def _instant_classifier(data: Any, column: str) -> ColumnSemantics | None:
+    return ColumnSemantics(ColumnKind.INSTANT)
+
+
 def _min_filter(bound: Any) -> SingleFilter:
     return SingleFilter(Feature("ts"), FilterType.MIN, {"value": bound})
 
@@ -136,46 +144,76 @@ def test_numeric_range_filter_unaffected_by_tz_guard(spec: FrameworkSpec) -> Non
 
 
 # --------------------------------------------------------------------------- #
-# OPT-IN (Option B, epic #518 / PR #581): the temporal filter-bound guard is
-# opt-in. A filter engine that does NOT set ``provides_column_semantics`` must
-# never be forced to implement ``_column_semantics``; the guard is skipped.
+# The temporal filter-bound guard reads ``column_classifier``: a datetime bound
+# without one raises, a non-datetime bound never classifies, None skips.
 # --------------------------------------------------------------------------- #
 
-
-def test_temporal_filter_guard_skipped_without_opt_in() -> None:
-    """A BaseFilterEngine subclass WITHOUT the flag and WITHOUT ``_column_semantics``, given a
-    real ``datetime``-bound min filter, must SKIP the tz guard and reach ``do_min_filter``
-    (returning its result) rather than raising ``NotImplementedError`` from the base
-    ``_column_semantics`` hook.
-    """
-    sentinel = object()
-
-    class NoSemanticsFilterEngine(BaseFilterEngine):
-        @classmethod
-        def do_min_filter(cls, data: Any, filter_feature: SingleFilter) -> Any:
-            return sentinel
-
-    single_filter = _min_filter(MIN_BOUND_AWARE)
-    result = NoSemanticsFilterEngine.do_filter({"ts": list(TS_AWARE)}, single_filter)
-    assert result is sentinel
+_CLASSIFIED: list[str] = []
 
 
-def test_temporal_filter_guard_raises_when_opted_in_without_hook() -> None:
-    """A BaseFilterEngine subclass with ``provides_column_semantics = True`` but no
-    ``_column_semantics`` override must raise ``NotImplementedError`` naming
-    ``_column_semantics`` on a datetime-bound min filter (opt-in fail-loud preserved).
-    """
+def _recording_none_classifier(data: Any, column: str) -> ColumnSemantics | None:
+    _CLASSIFIED.append(column)
+    return None
 
-    class OptedInFilterEngine(BaseFilterEngine):
-        provides_column_semantics = True
 
+def test_temporal_filter_guard_raises_without_classifier() -> None:
+    """A datetime-bound filter on an engine without a column_classifier raises TimeValueError."""
+
+    class NoClassifierFilterEngine(BaseFilterEngine):
         @classmethod
         def do_min_filter(cls, data: Any, filter_feature: SingleFilter) -> Any:
             return data
 
-    single_filter = _min_filter(MIN_BOUND_AWARE)
-    with pytest.raises(NotImplementedError, match=r"_column_semantics"):
-        OptedInFilterEngine.do_filter({"ts": list(TS_AWARE)}, single_filter)
+    with pytest.raises(TimeValueError, match=r"NoClassifierFilterEngine.*column_classifier"):
+        NoClassifierFilterEngine.do_filter({"ts": list(TS_AWARE)}, _min_filter(MIN_BOUND_AWARE))
+
+
+def test_non_datetime_bound_never_classifies() -> None:
+    sentinel = object()
+    _CLASSIFIED.clear()
+
+    class RecordingFilterEngine(BaseFilterEngine):
+        column_classifier = _recording_none_classifier
+
+        @classmethod
+        def do_min_filter(cls, data: Any, filter_feature: SingleFilter) -> Any:
+            return sentinel
+
+    assert RecordingFilterEngine.do_filter({"ts": [1, 2, 3]}, _min_filter(2)) is sentinel
+    assert _CLASSIFIED == []
+
+
+def test_non_datetime_bound_without_classifier_passes() -> None:
+    sentinel = object()
+
+    class NoClassifierFilterEngine(BaseFilterEngine):
+        @classmethod
+        def do_min_filter(cls, data: Any, filter_feature: SingleFilter) -> Any:
+            return sentinel
+
+    assert NoClassifierFilterEngine.do_filter({"ts": [1, 2, 3]}, _min_filter(2)) is sentinel
+
+
+def test_datetime_bound_with_unknown_semantics_skips_the_guard() -> None:
+    sentinel = object()
+    _CLASSIFIED.clear()
+
+    class UnknownFilterEngine(BaseFilterEngine):
+        column_classifier = _recording_none_classifier
+
+        @classmethod
+        def do_min_filter(cls, data: Any, filter_feature: SingleFilter) -> Any:
+            return sentinel
+
+    assert UnknownFilterEngine.do_filter({"ts": list(TS_AWARE)}, _min_filter(MIN_BOUND_AWARE)) is sentinel
+    assert _CLASSIFIED == ["ts"]
+
+
+@pytest.mark.parametrize("hook", ["_column_semantics", "_schema_maybe_temporal", "provides_column_semantics"])
+def test_leftover_hook_raises_type_error_naming_column_classifier(hook: str) -> None:
+    value: Any = True if hook == "provides_column_semantics" else (lambda self, *a: None)
+    with pytest.raises(TypeError, match=r"column_classifier"):
+        type("LeftoverFilterEngine", (BaseFilterEngine,), {hook: value})
 
 
 @pytest.mark.parametrize(
@@ -191,11 +229,7 @@ def test_temporal_guard_skips_nat_bound_on_tz_aware_column(filter_type: FilterTy
     sentinel = object()
 
     class AwareSemanticsFilterEngine(BaseFilterEngine):
-        provides_column_semantics = True
-
-        @classmethod
-        def _column_semantics(cls, data: Any, column: str) -> ColumnSemantics:
-            return ColumnSemantics(is_ordered=True, is_temporal=True, is_tz_aware=True)
+        column_classifier = _instant_classifier
 
         @classmethod
         def do_equal_filter(cls, data: Any, filter_feature: SingleFilter) -> Any:

@@ -1,16 +1,21 @@
-"""Tests for ISO-8601 value inspection in the contract module.
+"""Tests for value inspection in the contract module.
 
-``iso8601_string_semantics`` classifies a bounded sample of strings as temporal
-``ColumnSemantics`` with the right timezone awareness (or ``None`` for empty,
-non-ISO or mixed samples); ``is_iso8601_string`` probes a single value.
+``iso8601_text_awareness`` reports whether a bounded sample of strings is ISO-8601 aware, naive or
+neither; ``values_semantics`` classifies Python values into a ``ColumnKind``; ``is_iso8601_string``
+probes a single value.
 """
 
+from datetime import UTC, date, datetime, time, timedelta, timezone, tzinfo
+from decimal import Decimal
 from typing import Any
 
-from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnSemantics
+import pytest
+
+from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnKind, ColumnSemantics
 from mloda.core.abstract_plugins.components.contract.value_inspection import (
     is_iso8601_string,
-    iso8601_string_semantics,
+    iso8601_text_awareness,
+    values_semantics,
 )
 
 
@@ -18,52 +23,38 @@ class TestReturnsNone:
     """The helper returns None when it cannot confidently classify a column."""
 
     def test_empty_iterable_returns_none(self) -> None:
-        assert iso8601_string_semantics([]) is None
+        assert iso8601_text_awareness([]) is None
 
     def test_all_none_returns_none(self) -> None:
-        assert iso8601_string_semantics([None, None]) is None
+        assert iso8601_text_awareness([None, None]) is None
 
     def test_plain_strings_return_none(self) -> None:
-        assert iso8601_string_semantics(["hello", "world"]) is None
+        assert iso8601_text_awareness(["hello", "world"]) is None
 
     def test_any_non_iso_value_returns_none(self) -> None:
-        assert iso8601_string_semantics(["2024-01-01T00:00:00", "not-a-date"]) is None
+        assert iso8601_text_awareness(["2024-01-01T00:00:00", "not-a-date"]) is None
 
     def test_non_string_values_return_none(self) -> None:
-        assert iso8601_string_semantics([5]) is None
-
-
-class TestNaiveDatetimeStrings:
-    """All-ISO naive datetime strings classify as temporal, not ordered, tz-naive."""
-
-    def test_naive_datetime_semantics(self) -> None:
-        sem = iso8601_string_semantics(["2024-01-01T00:00:00", "2024-06-01T12:30:00"])
-        assert isinstance(sem, ColumnSemantics)
-        assert sem.is_temporal is True
-        assert sem.is_ordered is False
-        assert sem.is_tz_aware is False
+        assert iso8601_text_awareness([5]) is None
 
 
 class TestTimezoneAwareness:
-    """Timezone awareness is derived from the parsed ISO strings."""
+    """Awareness is derived from the parsed ISO strings; mixed samples are not classifiable."""
 
-    def test_offset_is_tz_aware(self) -> None:
-        sem = iso8601_string_semantics(["2024-01-01T00:00:00+00:00"])
-        assert sem is not None
-        assert sem.is_temporal is True
-        assert sem.is_tz_aware is True
-
-    def test_trailing_z_is_tz_aware(self) -> None:
-        sem = iso8601_string_semantics(["2024-01-01T00:00:00Z"])
-        assert sem is not None
-        assert sem.is_temporal is True
-        assert sem.is_tz_aware is True
-
-    def test_date_only_is_temporal_and_naive(self) -> None:
-        sem = iso8601_string_semantics(["2024-01-01", "2024-02-01"])
-        assert sem is not None
-        assert sem.is_temporal is True
-        assert sem.is_tz_aware is False
+    @pytest.mark.parametrize(
+        "values, expected",
+        [
+            pytest.param(["2024-01-01T00:00:00", "2024-06-01T12:30:00"], False, id="naive"),
+            pytest.param(["2024-01-01", "2024-06-01"], False, id="date_only"),
+            pytest.param(["2024-01-01T00:00:00+00:00"], True, id="offset"),
+            pytest.param(["2024-01-01T00:00:00Z"], True, id="trailing_z"),
+            pytest.param(["2024-01-01T00:00:00+00:00", "2024-06-01T00:00:00Z"], True, id="all_aware"),
+            pytest.param(["2024-01-01T00:00:00+00:00", "2024-06-01T00:00:00"], None, id="aware_and_naive"),
+            pytest.param(["2024-01-01T00:00:00Z", "2024-06-01"], None, id="aware_and_date_only"),
+        ],
+    )
+    def test_awareness(self, values: list[str], expected: bool | None) -> None:
+        assert iso8601_text_awareness(values) is expected
 
 
 class TestNoneSkipping:
@@ -71,14 +62,11 @@ class TestNoneSkipping:
 
     def test_none_values_are_skipped(self) -> None:
         values: list[Any] = ["2024-01-01T00:00:00", None, "2024-02-01T00:00:00"]
-        sem = iso8601_string_semantics(values)
-        assert sem is not None
-        assert sem.is_temporal is True
-        assert sem.is_tz_aware is False
+        assert iso8601_text_awareness(values) is False
 
 
 class TestSeparatorlessFormsRejected:
-    """Bare-digit and week/ordinal forms must classify as non-temporal.
+    """Bare-digit and week/ordinal forms must not read as ISO.
 
     ``datetime.fromisoformat`` is lenient (accepts separator-less, week and basic forms).
     Requiring a dash-bearing calendar date avoids false-positive temporal
@@ -86,22 +74,22 @@ class TestSeparatorlessFormsRejected:
     """
 
     def test_bare_digits_return_none(self) -> None:
-        assert iso8601_string_semantics(["20240101"]) is None
+        assert iso8601_text_awareness(["20240101"]) is None
 
     def test_basic_datetime_returns_none(self) -> None:
-        assert iso8601_string_semantics(["20240101T000000"]) is None
+        assert iso8601_text_awareness(["20240101T000000"]) is None
 
     def test_week_date_returns_none(self) -> None:
-        assert iso8601_string_semantics(["2024-W01-1"]) is None
+        assert iso8601_text_awareness(["2024-W01-1"]) is None
 
     def test_ordinal_date_returns_none(self) -> None:
-        assert iso8601_string_semantics(["2024001"]) is None
+        assert iso8601_text_awareness(["2024001"]) is None
 
     def test_hour_only_time_returns_none(self) -> None:
-        assert iso8601_string_semantics(["2024-01-01T08"]) is None
+        assert iso8601_text_awareness(["2024-01-01T08"]) is None
 
     def test_offset_without_colon_returns_none(self) -> None:
-        assert iso8601_string_semantics(["2024-01-01T08:00:00+0200"]) is None
+        assert iso8601_text_awareness(["2024-01-01T08:00:00+0200"]) is None
 
     def test_extended_calendar_forms_still_accepted(self) -> None:
         for value, aware in [
@@ -110,39 +98,31 @@ class TestSeparatorlessFormsRejected:
             ("2024-01-01T00:00:00+00:00", True),
             ("2024-01-01T00:00:00Z", True),
         ]:
-            sem = iso8601_string_semantics([value])
-            assert sem is not None, value
-            assert sem.is_temporal is True
-            assert sem.is_tz_aware is aware
+            assert iso8601_text_awareness([value]) is aware, value
 
 
 class TestSeparatorRejected:
     """Only 'T' or a single space is a valid ISO-8601 date/time separator.
 
     fromisoformat is lenient on 3.11+ and accepts an arbitrary single character between the
-    date and the time (e.g. '_' or '/'), so such strings would falsely classify as temporal.
+    date and the time (e.g. '_' or '/'), so such strings would falsely read as ISO.
     The classifier requires the character at index 10 to be 'T' or ' ' when a time part exists.
     """
 
     def test_underscore_separator_returns_none(self) -> None:
-        assert iso8601_string_semantics(["2024-01-01_00:00:00"]) is None
+        assert iso8601_text_awareness(["2024-01-01_00:00:00"]) is None
 
     def test_slash_separator_returns_none(self) -> None:
-        assert iso8601_string_semantics(["2024-01-01/00:00:00"]) is None
+        assert iso8601_text_awareness(["2024-01-01/00:00:00"]) is None
 
     def test_letter_separator_returns_none(self) -> None:
-        assert iso8601_string_semantics(["2024-01-01x00:00:00"]) is None
+        assert iso8601_text_awareness(["2024-01-01x00:00:00"]) is None
 
     def test_space_separator_still_accepted(self) -> None:
-        sem = iso8601_string_semantics(["2024-01-01 00:00:00"])
-        assert sem is not None
-        assert sem.is_temporal is True
-        assert sem.is_tz_aware is False
+        assert iso8601_text_awareness(["2024-01-01 00:00:00"]) is False
 
     def test_t_separator_still_accepted(self) -> None:
-        sem = iso8601_string_semantics(["2024-01-01T00:00:00"])
-        assert sem is not None
-        assert sem.is_temporal is True
+        assert iso8601_text_awareness(["2024-01-01T00:00:00"]) is False
 
 
 class TestIsIso8601String:
@@ -194,49 +174,113 @@ class TestIsIso8601String:
         assert is_iso8601_string("2024-01-01 00:00:00") is True
 
 
-class TestMixedTimezoneAwareness:
-    """A sample mixing tz-aware and tz-naive/date-only values is not confidently classifiable."""
+class _UnnameableTz(tzinfo):
+    """A tzinfo no canonical zone name can be derived from."""
 
-    def test_aware_and_naive_return_none(self) -> None:
-        assert iso8601_string_semantics(["2024-01-01T00:00:00+00:00", "2024-06-01T00:00:00"]) is None
+    def utcoffset(self, dt: datetime | None) -> timedelta | None:
+        return timedelta(hours=1)
 
-    def test_aware_and_date_only_return_none(self) -> None:
-        assert iso8601_string_semantics(["2024-01-01T00:00:00Z", "2024-06-01"]) is None
+    def dst(self, dt: datetime | None) -> timedelta | None:
+        return None
 
-    def test_all_aware_is_tz_aware_true(self) -> None:
-        sem = iso8601_string_semantics(["2024-01-01T00:00:00+00:00", "2024-06-01T00:00:00Z"])
-        assert sem is not None
-        assert sem.is_tz_aware is True
-
-    def test_all_naive_is_tz_aware_false(self) -> None:
-        sem = iso8601_string_semantics(["2024-01-01T00:00:00", "2024-06-01T12:30:00"])
-        assert sem is not None
-        assert sem.is_tz_aware is False
-
-    def test_all_date_only_is_tz_aware_false(self) -> None:
-        sem = iso8601_string_semantics(["2024-01-01", "2024-06-01"])
-        assert sem is not None
-        assert sem.is_tz_aware is False
+    def tzname(self, dt: datetime | None) -> str | None:
+        return "weird"
 
 
-class TestIsoStringsHaveNoZone:
-    """Offsets in ISO-8601 strings are not zones, so tz stays None."""
+class TestValuesSemantics:
+    """values_semantics maps Python values to a ColumnSemantics; None when there is nothing to classify."""
 
-    def test_aware_strings_keep_unknown_zone(self) -> None:
-        sem = iso8601_string_semantics(["2024-01-01T00:00:00+02:00", "2024-06-01T00:00:00Z"])
-        assert sem is not None
-        assert sem.is_tz_aware is True
-        assert sem.tz is None
+    @pytest.mark.parametrize(
+        "values, expected",
+        [
+            ([True, False], ColumnSemantics(ColumnKind.BOOLEAN)),
+            ([1, 2, 3], ColumnSemantics(ColumnKind.NUMBER, is_integer=True)),
+            ([1.5, 2.5], ColumnSemantics(ColumnKind.NUMBER)),
+            ([1, 2.5], ColumnSemantics(ColumnKind.NUMBER)),
+            ([Decimal("1.5"), Decimal("2")], ColumnSemantics(ColumnKind.NUMBER)),
+            (["a", "b"], ColumnSemantics(ColumnKind.TEXT)),
+            (["2024-01-01T00:00:00"], ColumnSemantics(ColumnKind.TEXT)),
+            ([datetime(2024, 1, 1)], ColumnSemantics(ColumnKind.WALL_TIME, unit="us")),
+            ([datetime(2024, 1, 1, tzinfo=UTC)], ColumnSemantics(ColumnKind.INSTANT, unit="us", zone="UTC")),
+            ([date(2024, 1, 1), date(2024, 1, 2)], ColumnSemantics(ColumnKind.DATE)),
+            ([time(12, 30)], ColumnSemantics(ColumnKind.TIME_OF_DAY, unit="us")),
+            ([timedelta(seconds=5)], ColumnSemantics(ColumnKind.DURATION, unit="us")),
+            ([b"x"], ColumnSemantics(ColumnKind.OTHER)),
+            ([[1, 2]], ColumnSemantics(ColumnKind.OTHER)),
+        ],
+        ids=[
+            "bool",
+            "int",
+            "float",
+            "int_and_float",
+            "decimal",
+            "text",
+            "iso_text_is_text",
+            "naive_datetime",
+            "aware_datetime",
+            "date",
+            "time",
+            "timedelta",
+            "bytes",
+            "list",
+        ],
+    )
+    def test_kind_per_value_type(self, values: list[Any], expected: ColumnSemantics) -> None:
+        assert values_semantics(values) == expected
 
+    def test_int_and_float_is_not_integer(self) -> None:
+        semantics = values_semantics([1, 2.5])
+        assert semantics is not None
+        assert semantics.is_integer is False
 
-class TestIsoStringsHaveNoKind:
-    """ISO text is temporal but has no column kind, so an as-of join cannot take it without coercion."""
+    @pytest.mark.parametrize(
+        "values",
+        [
+            [True, 1],
+            [1, True],
+            [date(2024, 1, 1), datetime(2024, 1, 1)],
+            [datetime(2024, 1, 1), date(2024, 1, 1)],
+            [datetime(2024, 1, 1), datetime(2024, 1, 1, tzinfo=UTC)],
+            [datetime(2024, 1, 1, tzinfo=UTC), datetime(2024, 1, 1)],
+            [1, "a"],
+        ],
+        ids=[
+            "bool_then_int",
+            "int_then_bool",
+            "date_then_datetime",
+            "datetime_then_date",
+            "naive_then_aware",
+            "aware_then_naive",
+            "int_then_text",
+        ],
+    )
+    def test_mixed_kinds_are_other(self, values: list[Any]) -> None:
+        assert values_semantics(values) == ColumnSemantics(ColumnKind.OTHER)
 
-    def test_iso_strings_report_no_kind(self) -> None:
-        for sample in (["2024-01-01"], ["2024-01-01T00:00:00"], ["2024-01-01T00:00:00Z"]):
-            sem = iso8601_string_semantics(sample)
-            assert sem is not None
-            assert sem.kind is None
+    @pytest.mark.parametrize(
+        "values",
+        [[], [None, None], [float("nan")], [None, float("nan")]],
+        ids=["empty", "all_none", "all_nan", "none_and_nan"],
+    )
+    def test_nothing_to_classify_is_none(self, values: list[Any]) -> None:
+        assert values_semantics(values) is None
 
-    def test_kind_defaults_to_none(self) -> None:
-        assert ColumnSemantics(is_ordered=True, is_temporal=False).kind is None
+    def test_none_and_nan_are_skipped(self) -> None:
+        assert values_semantics([None, float("nan"), 1.5]) == ColumnSemantics(ColumnKind.NUMBER)
+        assert values_semantics([None, 1, 2]) == ColumnSemantics(ColumnKind.NUMBER, is_integer=True)
+
+    def test_unnameable_tz_is_instant_with_unknown_zone(self) -> None:
+        semantics = values_semantics([datetime(2024, 1, 1, tzinfo=_UnnameableTz())])
+        assert semantics is not None
+        assert semantics.kind is ColumnKind.INSTANT
+        assert semantics.zone is None
+
+    def test_mixed_zones_first_wins(self) -> None:
+        berlin = timezone(timedelta(hours=2))
+        semantics = values_semantics([datetime(2024, 1, 1, tzinfo=UTC), datetime(2024, 1, 1, tzinfo=berlin)])
+        assert semantics is not None
+        assert semantics.kind is ColumnKind.INSTANT
+        assert semantics.zone == "UTC"
+
+    def test_accepts_a_generator(self) -> None:
+        assert values_semantics(v for v in [1, 2]) == ColumnSemantics(ColumnKind.NUMBER, is_integer=True)

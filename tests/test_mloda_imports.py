@@ -144,6 +144,10 @@ def test_import_provider_base_classes() -> None:
         DataTypeValidator,
         DataTypeMismatchError,
         TimeValueError,
+        # Column semantics
+        ColumnClassifier,
+        ColumnKind,
+        ColumnSemantics,
         # Feature chaining
         FeatureChainParser,
         FeatureChainParserMixin,
@@ -186,6 +190,12 @@ def test_import_provider_base_classes() -> None:
     assert DataTypeValidator is not None
     assert DataTypeMismatchError is not None
     assert TimeValueError is not None
+    # Column semantics
+    assert ColumnClassifier is not None
+    assert ColumnKind.INSTANT.value == "instant"
+    assert ColumnSemantics(ColumnKind.NUMBER).kind is ColumnKind.NUMBER
+    for name in ("ColumnClassifier", "ColumnKind", "ColumnSemantics"):
+        assert name in provider_module.__all__, name
     # Feature chaining
     assert FeatureChainParser is not None
     assert FeatureChainParserMixin is not None

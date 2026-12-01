@@ -104,6 +104,22 @@ class TestPandasTimeWindow:
         assert "pressure" in result.columns
         assert "wind_speed" in result.columns
 
+    def test_calculate_feature_object_date_reference_column(
+        self, sample_time_dataframe: pd.DataFrame, feature_set_avg_window: FeatureSet
+    ) -> None:
+        """An object column of python dates is a DATE reference column and gives the timestamp column's result."""
+        expected = PandasTimeWindow.calculate(
+            TimeWindowFeatureGroup, sample_time_dataframe.copy(), feature_set_avg_window, None
+        )
+        dated = sample_time_dataframe.copy()
+        column = DefaultOptionKeys.reference_time
+        dated[column] = pd.Series([ts.date() for ts in sample_time_dataframe[column]], dtype=object)
+
+        result = PandasTimeWindow.calculate(TimeWindowFeatureGroup, dated, feature_set_avg_window, None)
+
+        feature = "temperature__avg_3_day_window"
+        assert result[feature].tolist() == pytest.approx(expected[feature].tolist())
+
     def test_calculate_feature_multiple(
         self, sample_time_dataframe: pd.DataFrame, feature_set_multiple_windows: FeatureSet
     ) -> None:

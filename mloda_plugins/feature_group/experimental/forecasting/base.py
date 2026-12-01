@@ -7,6 +7,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
+from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnKind
 from mloda.provider import ANY_OUTPUT_PART, OperationFeatureGroup
 from mloda.provider import BaseArtifact
 from mloda.user import Feature
@@ -234,7 +235,7 @@ class ForecastingFeatureGroup(TimeReferenceMixin, FeatureChainParserMixin, Opera
 
         reference_semantics = column_semantics(data, reference_time_column)
         cls._validate_reference_time_column(reference_semantics, reference_time_column)
-        if reference_semantics.kind == "date":
+        if reference_semantics is not None and reference_semantics.kind is ColumnKind.DATE:
             raise ValueError(
                 f"Reference time column '{reference_time_column}' holds dates; "
                 "forecasting needs a timestamp column, cast it to a timestamp."

@@ -1,16 +1,17 @@
 """Tests for the pandas ``column_semantics`` introspector.
 
 Covers naive/aware datetime, numeric and string columns, ArrowDtype-backed columns,
-and timezone reporting through ``ColumnSemantics``.
+object columns classified through ``infer_dtype``, and zone reporting through ``ColumnSemantics``.
 """
 
 import logging
-from datetime import date, datetime
+from datetime import UTC, date, datetime, time, timedelta
+from decimal import Decimal
 from typing import Any
 
 import pytest
 
-from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnSemantics
+from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnKind, ColumnSemantics
 from mloda_plugins.compute_framework.base_implementations.pandas.pandas_type_semantics import column_semantics
 
 logger = logging.getLogger(__name__)
@@ -24,76 +25,25 @@ except ImportError:
     pa = None  # type: ignore[assignment, unused-ignore]
 
 
-@pytest.mark.skipif(pd is None, reason="Pandas is not installed. Skipping this test.")
-class TestPandasColumnSemantics:
-    @pytest.fixture
-    def df(self) -> Any:
-        naive = pd.to_datetime(["2021-01-01 00:00:00", "2021-01-02 00:00:00"])
-        return pd.DataFrame(
-            {
-                "ts_naive": naive,
-                "ts_aware": naive.tz_localize("UTC"),
-                "num": [1, 2],
-                "s": ["a", "b"],
-                "d": [date(2021, 1, 1), date(2021, 1, 2)],
-            }
-        )
-
-    def test_d(self, df: Any) -> None:
-        sem = column_semantics(df, "d")
-        assert sem.is_ordered is True
-        assert sem.is_temporal is True
-        assert sem.is_tz_aware is False
-
-    def test_ts_naive(self, df: Any) -> None:
-        sem = column_semantics(df, "ts_naive")
-        assert isinstance(sem, ColumnSemantics)
-        assert sem.is_ordered is True
-        assert sem.is_temporal is True
-        assert sem.is_tz_aware is False
-
-    def test_ts_aware(self, df: Any) -> None:
-        sem = column_semantics(df, "ts_aware")
-        assert sem.is_ordered is True
-        assert sem.is_temporal is True
-        assert sem.is_tz_aware is True
-
-    def test_num(self, df: Any) -> None:
-        sem = column_semantics(df, "num")
-        assert sem.is_ordered is True
-        assert sem.is_temporal is False
-        assert sem.is_tz_aware is False
-
-    def test_s(self, df: Any) -> None:
-        sem = column_semantics(df, "s")
-        assert sem.is_ordered is False
-        assert sem.is_temporal is False
-        assert sem.is_tz_aware is False
-
-
 @pytest.mark.skipif(pd is None or pa is None, reason="Pandas or PyArrow is not installed. Skipping this test.")
 class TestPandasArrowDtypeColumnSemantics:
     """ArrowDtype columns are introspected via their pyarrow type."""
 
     def test_arrow_timestamp_aware(self) -> None:
         df = pd.DataFrame({"ts": pd.array([0, 1], dtype=pd.ArrowDtype(pa.timestamp("us", tz="UTC")))})
-        sem = column_semantics(df, "ts")
-        assert isinstance(sem, ColumnSemantics)
-        assert sem.is_temporal is True
-        assert sem.is_ordered is True
-        assert sem.is_tz_aware is True
+        assert column_semantics(df, "ts") == ColumnSemantics(ColumnKind.INSTANT, unit="us", zone="UTC")
 
     def test_arrow_timestamp_naive(self) -> None:
         df = pd.DataFrame({"ts": pd.array([0, 1], dtype=pd.ArrowDtype(pa.timestamp("us")))})
-        sem = column_semantics(df, "ts")
-        assert sem.is_temporal is True
-        assert sem.is_tz_aware is False
+        assert column_semantics(df, "ts") == ColumnSemantics(ColumnKind.WALL_TIME, unit="us")
 
-    def test_arrow_int64_is_ordered_not_temporal(self) -> None:
+    def test_arrow_int64_is_an_integer_number(self) -> None:
         df = pd.DataFrame({"n": pd.array([1, 2], dtype=pd.ArrowDtype(pa.int64()))})
-        sem = column_semantics(df, "n")
-        assert sem.is_temporal is False
-        assert sem.is_ordered is True
+        assert column_semantics(df, "n") == ColumnSemantics(ColumnKind.NUMBER, is_integer=True)
+
+    def test_arrow_null_type_is_none(self) -> None:
+        df = pd.DataFrame({"n": pd.array([None, None], dtype=pd.ArrowDtype(pa.null()))})
+        assert column_semantics(df, "n") is None
 
 
 @pytest.mark.skipif(pd is None, reason="Pandas is not installed. Skipping this test.")
@@ -102,89 +52,156 @@ class TestPandasColumnSemanticsZone:
         "zone, expected",
         [("America/New_York", "America/New_York"), ("UTC", "UTC"), ("+05:30", "+05:30")],
     )
-    def test_zoned_column_reports_tz(self, zone: str, expected: str) -> None:
+    def test_zoned_column_reports_zone(self, zone: str, expected: str) -> None:
         if zone.startswith("+"):
-            from datetime import timedelta, timezone
+            from datetime import timezone
 
             tz: Any = timezone(timedelta(hours=5, minutes=30))
         else:
             tz = zone
         df = pd.DataFrame({"ts": pd.to_datetime(["2021-01-01 12:00:00"]).tz_localize("UTC").tz_convert(tz)})
         sem = column_semantics(df, "ts")
+        assert sem is not None
         assert sem.is_tz_aware is True
-        assert sem.tz == expected
+        assert sem.zone == expected
 
-    def test_unnameable_tz_is_aware_with_unknown_zone(self) -> None:
+    def test_unnameable_tz_is_instant_with_unknown_zone(self) -> None:
         from tests.helpers.time_zones import MyZone
 
         df = pd.DataFrame({"ts": pd.to_datetime(["2021-01-01 12:00:00"]).tz_localize("UTC").tz_convert(MyZone())})
         sem = column_semantics(df, "ts")
-        assert sem.is_tz_aware is True
-        assert sem.tz is None
-
-    def test_naive_column_has_no_tz(self) -> None:
-        df = pd.DataFrame({"ts": pd.to_datetime(["2021-01-01 12:00:00"])})
-        assert column_semantics(df, "ts").tz is None
+        assert sem is not None
+        assert sem.kind is ColumnKind.INSTANT
+        assert sem.zone is None
 
 
 @pytest.mark.skipif(pd is None or pa is None, reason="Pandas or PyArrow is not installed. Skipping this test.")
 class TestPandasColumnKind:
     @pytest.mark.parametrize(
-        "series, kind",
-        [
-            pytest.param(lambda: pd.Series([1, 2]), "numeric", id="int"),
-            pytest.param(lambda: pd.Series([1.5, 2.5]), "numeric", id="float"),
-            pytest.param(lambda: pd.Series(pd.to_datetime(["2021-01-01"])), "timestamp", id="naive"),
-            pytest.param(lambda: pd.Series(pd.to_datetime(["2021-01-01"]).tz_localize("UTC")), "timestamp", id="aware"),
-            pytest.param(lambda: pd.Series(pd.to_timedelta([1, 2], unit="s")), "duration", id="timedelta"),
-            pytest.param(lambda: pd.Series(["a", "b"]), None, id="text"),
-            pytest.param(lambda: pd.Series([True, False]), None, id="bool"),
-            pytest.param(lambda: pd.Series(pd.array([0], dtype=pd.ArrowDtype(pa.date32()))), "date", id="arrow_date32"),
-            pytest.param(lambda: pd.Series(pd.array([0], dtype=pd.ArrowDtype(pa.int64()))), "numeric", id="arrow_int"),
-            pytest.param(
-                lambda: pd.Series(pd.array([0], dtype=pd.ArrowDtype(pa.timestamp("us")))), "timestamp", id="arrow_ts"
-            ),
-            pytest.param(
-                lambda: pd.Series(pd.array([0], dtype=pd.ArrowDtype(pa.duration("us")))), "duration", id="arrow_dur"
-            ),
-            pytest.param(
-                lambda: pd.Series(pd.array([0], dtype=pd.ArrowDtype(pa.time64("us")))), "time", id="arrow_time_of_day"
-            ),
-            pytest.param(lambda: pd.Series([date(2021, 1, 1), date(2021, 1, 2)]), "date", id="object_date"),
-            pytest.param(lambda: pd.Series([date(2021, 1, 1), None]), "date", id="object_date_none"),
-            pytest.param(lambda: pd.Series([date(2021, 1, 1), pd.NaT]), "date", id="object_date_nat"),
-            pytest.param(lambda: pd.Series([date(2021, 1, 1), datetime(2021, 1, 2)]), None, id="object_date_datetime"),
-            pytest.param(lambda: pd.Series([date(2021, 1, 1), "2021-01-02"]), None, id="object_date_str"),
-            pytest.param(lambda: pd.Series([None, None], dtype=object), None, id="object_all_none"),
-            pytest.param(lambda: pd.Series([], dtype=object), None, id="object_zero_rows"),
-        ],
-    )
-    def test_kind(self, series: Any, kind: str | None) -> None:
-        df = pd.DataFrame({"c": series()})
-        assert column_semantics(df, "c").kind == kind
-
-    @pytest.mark.parametrize(
-        ("values", "ordered"),
-        [([], True), ([None, None], False)],
-        ids=["object_zero_rows", "object_all_none_with_rows"],
-    )
-    def test_object_column_ordered_only_when_empty(self, values: list[Any], ordered: bool) -> None:
-        sem = column_semantics(pd.DataFrame({"c": pd.Series(values, dtype=object)}), "c")
-        assert sem.is_ordered is ordered
-        assert sem.is_temporal is False
-
-    @pytest.mark.parametrize(
         "series, expected",
         [
-            pytest.param(lambda: pd.Series([1, 2]), True, id="int"),
-            pytest.param(lambda: pd.Series(pd.array([1, None], dtype="Int64")), True, id="nullable_int"),
-            pytest.param(lambda: pd.Series([1.5, 2.5]), False, id="float"),
-            pytest.param(lambda: pd.Series([True, False]), False, id="bool"),
-            pytest.param(lambda: pd.Series(pd.array([0], dtype=pd.ArrowDtype(pa.int64()))), True, id="arrow_int"),
+            pytest.param(lambda: pd.Series([1, 2]), ColumnSemantics(ColumnKind.NUMBER, is_integer=True), id="int"),
+            pytest.param(lambda: pd.Series([1.5, 2.5]), ColumnSemantics(ColumnKind.NUMBER), id="float"),
             pytest.param(
-                lambda: pd.Series(pd.array([0.5], dtype=pd.ArrowDtype(pa.float64()))), False, id="arrow_float"
+                lambda: pd.Series(pd.to_datetime(["2021-01-01"])).astype("datetime64[ns]"),
+                ColumnSemantics(ColumnKind.WALL_TIME, unit="ns"),
+                id="naive_ns",
+            ),
+            pytest.param(
+                lambda: pd.Series(pd.to_datetime(["2021-01-01"])).astype("datetime64[us]"),
+                ColumnSemantics(ColumnKind.WALL_TIME, unit="us"),
+                id="naive_us",
+            ),
+            pytest.param(
+                lambda: pd.Series(pd.to_datetime(["2021-01-01"]).tz_localize("UTC")).astype("datetime64[ns, UTC]"),
+                ColumnSemantics(ColumnKind.INSTANT, unit="ns", zone="UTC"),
+                id="aware",
+            ),
+            pytest.param(
+                lambda: pd.Series(pd.to_timedelta([1, 2], unit="s")).astype("timedelta64[us]"),
+                ColumnSemantics(ColumnKind.DURATION, unit="us"),
+                id="timedelta",
+            ),
+            pytest.param(lambda: pd.Series(["a", "b"]), ColumnSemantics(ColumnKind.TEXT), id="text"),
+            pytest.param(
+                lambda: pd.Series(pd.array(["a", "b"], dtype="string")),
+                ColumnSemantics(ColumnKind.TEXT),
+                id="string_dtype",
+            ),
+            pytest.param(lambda: pd.Series([True, False]), ColumnSemantics(ColumnKind.BOOLEAN), id="bool"),
+            pytest.param(
+                lambda: pd.Series(pd.array([0], dtype=pd.ArrowDtype(pa.date32()))),
+                ColumnSemantics(ColumnKind.DATE),
+                id="arrow_date32",
+            ),
+            pytest.param(
+                lambda: pd.Series(pd.array([0], dtype=pd.ArrowDtype(pa.int64()))),
+                ColumnSemantics(ColumnKind.NUMBER, is_integer=True),
+                id="arrow_int",
+            ),
+            pytest.param(
+                lambda: pd.Series(pd.array([0], dtype=pd.ArrowDtype(pa.timestamp("us")))),
+                ColumnSemantics(ColumnKind.WALL_TIME, unit="us"),
+                id="arrow_ts",
+            ),
+            pytest.param(
+                lambda: pd.Series(pd.array([0], dtype=pd.ArrowDtype(pa.duration("us")))),
+                ColumnSemantics(ColumnKind.DURATION, unit="us"),
+                id="arrow_dur",
+            ),
+            pytest.param(
+                lambda: pd.Series(pd.array([0], dtype=pd.ArrowDtype(pa.time64("us")))),
+                ColumnSemantics(ColumnKind.TIME_OF_DAY, unit="us"),
+                id="arrow_time_of_day",
+            ),
+            pytest.param(
+                lambda: pd.Series(pd.array([1, None], dtype="Int64")),
+                ColumnSemantics(ColumnKind.NUMBER, is_integer=True),
+                id="nullable_int",
+            ),
+            pytest.param(
+                lambda: pd.Series(pd.array([0.5], dtype=pd.ArrowDtype(pa.float64()))),
+                ColumnSemantics(ColumnKind.NUMBER),
+                id="arrow_float",
+            ),
+            pytest.param(
+                lambda: pd.Series(["a", "b"], dtype="category"), ColumnSemantics(ColumnKind.OTHER), id="category"
             ),
         ],
     )
-    def test_is_integer(self, series: Any, expected: bool) -> None:
-        assert column_semantics(pd.DataFrame({"c": series()}), "c").is_integer is expected
+    def test_kind(self, series: Any, expected: ColumnSemantics) -> None:
+        df = pd.DataFrame({"c": series()})
+        assert column_semantics(df, "c") == expected
+
+
+@pytest.mark.skipif(pd is None, reason="Pandas is not installed. Skipping this test.")
+class TestPandasObjectColumnKind:
+    """Object columns are classified by value through ``pd.api.types.infer_dtype``."""
+
+    @pytest.mark.parametrize(
+        "values, expected",
+        [
+            pytest.param([date(2024, 1, 1), date(2024, 1, 2)], ColumnSemantics(ColumnKind.DATE), id="date"),
+            pytest.param([date(2024, 1, 1), None], ColumnSemantics(ColumnKind.DATE), id="date_with_null"),
+            pytest.param([date(2024, 1, 1), pd.NaT], ColumnSemantics(ColumnKind.DATE), id="date_with_nat"),
+            pytest.param([date(2024, 1, 1), "2024-01-02"], ColumnSemantics(ColumnKind.OTHER), id="date_and_str"),
+            pytest.param([time(12, 30)], ColumnSemantics(ColumnKind.TIME_OF_DAY, unit="us"), id="time"),
+            pytest.param([timedelta(seconds=5)], ColumnSemantics(ColumnKind.DURATION, unit="us"), id="timedelta"),
+            pytest.param(["a", "b"], ColumnSemantics(ColumnKind.TEXT), id="string"),
+            pytest.param(["2024-01-01"], ColumnSemantics(ColumnKind.TEXT), id="iso_text"),
+            pytest.param([True, False], ColumnSemantics(ColumnKind.BOOLEAN), id="bool"),
+            pytest.param([1, 2], ColumnSemantics(ColumnKind.NUMBER, is_integer=True), id="int"),
+            pytest.param([1, 2.5], ColumnSemantics(ColumnKind.NUMBER), id="int_and_float"),
+            pytest.param([1.5, 2.5], ColumnSemantics(ColumnKind.NUMBER), id="float"),
+            pytest.param([Decimal("1.5")], ColumnSemantics(ColumnKind.NUMBER), id="decimal"),
+            pytest.param([datetime(2024, 1, 1)], ColumnSemantics(ColumnKind.WALL_TIME, unit="us"), id="naive_datetime"),
+            pytest.param(
+                [datetime(2024, 1, 1, tzinfo=UTC)],
+                ColumnSemantics(ColumnKind.INSTANT, unit="us", zone="UTC"),
+                id="aware_datetime",
+            ),
+            pytest.param(
+                [datetime(2024, 1, 1), datetime(2024, 1, 1, tzinfo=UTC)],
+                ColumnSemantics(ColumnKind.OTHER),
+                id="naive_and_aware",
+            ),
+            pytest.param(
+                [datetime(2024, 1, 1, tzinfo=UTC), date(2024, 1, 1)],
+                ColumnSemantics(ColumnKind.OTHER),
+                id="aware_datetime_and_date",
+            ),
+            pytest.param(
+                [date(2024, 1, 1), datetime(2024, 1, 1)],
+                ColumnSemantics(ColumnKind.OTHER),
+                id="date_and_naive_datetime",
+            ),
+            pytest.param([time(12, 30, tzinfo=UTC)], ColumnSemantics(ColumnKind.OTHER), id="aware_time"),
+            pytest.param(["a", 1], ColumnSemantics(ColumnKind.OTHER), id="mixed"),
+            pytest.param([b"x"], ColumnSemantics(ColumnKind.OTHER), id="bytes"),
+            pytest.param([], None, id="empty"),
+            pytest.param([None, None], None, id="all_null"),
+        ],
+    )
+    def test_object_column(self, values: list[Any], expected: ColumnSemantics | None) -> None:
+        df = pd.DataFrame({"c": pd.Series(values, dtype=object)})
+        assert column_semantics(df, "c") == expected

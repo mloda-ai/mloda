@@ -1,6 +1,6 @@
 from typing import Any
 
-from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnSemantics
+from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnKind, TimeValueError
 from mloda.core.abstract_plugins.components.link import AsOfJoinConfig
 from mloda.user import Index
 from mloda.user import JoinType
@@ -14,7 +14,7 @@ except ImportError:
 
 
 class PandasMergeEngine(BaseMergeEngine):
-    provides_column_semantics = True
+    column_classifier = pandas_type_semantics.column_semantics
 
     def check_import(self) -> None:
         if pd is None:
@@ -50,6 +50,12 @@ class PandasMergeEngine(BaseMergeEngine):
         by_left = list(left_index.index)
         by_right = list(right_index.index)
         lt, rt = asof_config.left_time_column, asof_config.right_time_column
+        for data, column in ((left_data, lt), (right_data, rt)):
+            if data[column].dtype == object and len(data) > 0 and not self._is_date(data, column):
+                raise TimeValueError(
+                    f"As-of time column '{column}' is an object column; pandas cannot join on an object column; "
+                    f"cast it to datetime or a number before joining."
+                )
         left_sorted = left_data.sort_values(lt)
         right_sorted = right_data.sort_values(rt)
         kwargs: dict[str, Any] = {
@@ -58,8 +64,8 @@ class PandasMergeEngine(BaseMergeEngine):
         }
         if asof_config.tolerance is not None:
             kwargs["tolerance"] = asof_config.tolerance
-        left_is_date = self._column_semantics(left_sorted, lt).kind == "date"
-        right_is_date = self._column_semantics(right_sorted, rt).kind == "date"
+        left_is_date = self._is_date(left_sorted, lt)
+        right_is_date = self._is_date(right_sorted, rt)
         left_dates = left_sorted[lt]
         right_dtype = right_sorted[rt].dtype
         if left_is_date:
@@ -100,6 +106,10 @@ class PandasMergeEngine(BaseMergeEngine):
             result[rt_out] = self._datetime_to_dates(result[rt_out], right_dtype)
         return result
 
+    def _is_date(self, data: Any, column: str) -> bool:
+        found = self._classify(data, column)
+        return found is not None and found.kind is ColumnKind.DATE
+
     @staticmethod
     def _dates_to_datetime(series: Any) -> Any:
         """Convert a date column to datetime64[s], which cannot overflow for date(9999, 12, 31)."""
@@ -115,9 +125,6 @@ class PandasMergeEngine(BaseMergeEngine):
 
     def get_column_names(self, data: Any) -> list[str] | None:
         return [str(c) for c in data.columns]
-
-    def _column_semantics(self, data: Any, column: str) -> ColumnSemantics:
-        return pandas_type_semantics.column_semantics(data, column)
 
     def _coerce_asof_time_column(self, data: Any, column: str) -> Any:
         return data.assign(**{column: pd.to_datetime(data[column], format="ISO8601")})

@@ -8,6 +8,7 @@ from mloda._testing.compute_framework.frame_suite import AppendColumnsSuite, Emp
 from mloda._testing.framework_adapter import DuckDBAdapter, FrameworkAdapter
 from mloda_plugins.compute_framework.base_implementations.duckdb.duckdb_framework import DuckDBFramework
 from mloda_plugins.compute_framework.base_implementations.duckdb.duckdb_relation import DuckdbRelation
+from mloda.provider import Cause
 from mloda.user import DataType, FeatureName
 from mloda.user import ParallelizationMode
 from tests.helpers.availability_test_helper import (
@@ -244,6 +245,18 @@ class TestDuckDBFrameworkSessionTimezone:
 
 class TestDuckDBDtypeExtractionSuite(DtypeExtractionSuite):
     adapter_class = DuckDBAdapter
+    unsupported_cases = {
+        "sem_duration": (Cause.BACKEND, "DuckDB INTERVAL carries no duration unit"),
+        "sem_time32": (Cause.BACKEND, "DuckDB TIME is microsecond resolution"),
+        **(
+            {
+                "sem_ts_utc_ns": (Cause.BACKEND, "DuckDB 1.x holds a zoned ns timestamp at microseconds"),
+                "sem_all_null": (Cause.BACKEND, "DuckDB 1.x types an all-null column as INTEGER"),
+            }
+            if duckdb is not None and duckdb.__version__.startswith("1.")
+            else {}
+        ),
+    }
 
 
 class TestDuckDBDataTypeValidatorSuite(DataTypeValidatorSuite):

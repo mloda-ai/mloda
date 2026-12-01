@@ -6,8 +6,13 @@ from collections.abc import Sequence
 from datetime import timedelta
 from typing import Any
 
-from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnSemantics
+from mloda.core.abstract_plugins.components.contract.comparison_contract import (
+    ColumnKind,
+    ColumnSemantics,
+    ComparisonContract,
+)
 from mloda.core.abstract_plugins.components.contract.time_value import duration_micros
+from mloda.core.abstract_plugins.components.contract.value_inspection import iso8601_text_awareness
 from mloda.core.abstract_plugins.components.index.index import Index
 from mloda.core.abstract_plugins.components.link import AsOfJoinConfig
 from mloda.user import JoinType
@@ -38,7 +43,7 @@ except ImportError:
 
 
 class SqliteMergeEngine(SqlBaseMergeEngine):
-    provides_column_semantics = True
+    column_classifier = sql_type_semantics.column_semantics
 
     def _merge_relations(self, left_data: Any, right_data: Any, union_all: bool) -> Any:
         if self.framework_connection is None:
@@ -287,32 +292,57 @@ class SqliteMergeEngine(SqlBaseMergeEngine):
         # One-sided coercion is unsafe: julianday day numbers cannot be assumed compatible
         # with an already-numeric column of unknown unit (e.g. epoch seconds).
         if asof_config.coerce_time_columns:
-            left_ordered = self._column_semantics(left_data, asof_config.left_time_column).is_ordered
-            right_ordered = self._column_semantics(right_data, asof_config.right_time_column).is_ordered
-            if left_ordered != right_ordered:
-                column = asof_config.right_time_column if left_ordered else asof_config.left_time_column
-                raise ValueError(
-                    f"Cannot coerce as-of time column '{column}': sqlite coercion yields julianday day "
-                    f"numbers, which cannot be assumed compatible with the other side's existing numeric "
-                    f"column; cast the column manually before joining."
-                )
+            left_sem = self._classify(left_data, asof_config.left_time_column)
+            right_sem = self._classify(right_data, asof_config.right_time_column)
+            if left_sem is not None and right_sem is not None:
+                left_text = left_sem.kind is ColumnKind.TEXT
+                if left_text != (right_sem.kind is ColumnKind.TEXT):
+                    column = asof_config.left_time_column if left_text else asof_config.right_time_column
+                    raise ValueError(
+                        f"Cannot coerce as-of time column '{column}': sqlite coercion yields julianday day "
+                        f"numbers, which cannot be assumed compatible with the other side's existing numeric "
+                        f"column; cast the column manually before joining."
+                    )
         return super().validate_asof_time_columns(left_data, right_data, asof_config)
 
-    def _schema_maybe_temporal(self, data: Any, column: str) -> bool:
-        # Temporal only if a real temporal arrow type or a string (sqlite stores datetimes as TEXT).
-        if not super()._schema_maybe_temporal(data, column):
-            return False
-        arrow_type = data.types[data.columns.index(column)]
-        return bool(pa.types.is_temporal(arrow_type)) or sql_type_semantics.is_string_like_arrow_type(arrow_type)
+    def _validate_equi_join_time_columns(
+        self, left_data: Any, right_data: Any, left_index: Index, right_index: Index
+    ) -> None:
+        """Also check the awareness of ISO-8601 text keys, sampled lazily (left first)."""
+        super()._validate_equi_join_time_columns(left_data, right_data, left_index, right_index)
+        left_cols, right_cols = list(left_index.index), list(right_index.index)
+        if len(left_cols) != len(right_cols):
+            return
+        contract = ComparisonContract(required=frozenset())
+        for left_col, right_col in zip(left_cols, right_cols):
+            if left_col not in left_data.columns or right_col not in right_data.columns:
+                continue
+            left_type = left_data.types[left_data.columns.index(left_col)]
+            right_type = right_data.types[right_data.columns.index(right_col)]
+            left_text = sql_type_semantics.is_string_like_arrow_type(left_type)
+            right_text = sql_type_semantics.is_string_like_arrow_type(right_type)
+            if not (left_text or right_text) or not (left_text or pa.types.is_temporal(left_type)):
+                continue
+            if not (right_text or pa.types.is_temporal(right_type)):
+                continue
+            left_aware = self._key_awareness(left_data, left_col, left_text)
+            if left_aware is None:
+                continue
+            right_aware = self._key_awareness(right_data, right_col, right_text)
+            if right_aware is None:
+                continue
+            contract.require_compatible(
+                ColumnSemantics(ColumnKind.INSTANT if left_aware else ColumnKind.WALL_TIME),
+                ColumnSemantics(ColumnKind.INSTANT if right_aware else ColumnKind.WALL_TIME),
+                left_col,
+                right_col,
+            )
 
-    def _column_semantics(self, data: Any, column: str) -> ColumnSemantics:
-        arrow_type = data.types[data.columns.index(column)]
-        # Cost note: value-sampling runs one LIMIT 100 query per string-typed column during
-        # equi-join validation, including genuine string keys where the result is discarded;
-        # a per-relation sample cache is a possible future optimization.
-        is_string_like = sql_type_semantics.is_string_like_arrow_type(arrow_type)
-        value_sample = sample_string_values(data, column) if is_string_like else None
-        return sql_type_semantics.column_semantics_from_arrow(arrow_type, value_sample=value_sample)
+    def _key_awareness(self, data: Any, column: str, is_text: bool) -> bool | None:
+        if is_text:
+            return iso8601_text_awareness(sample_string_values(data, column))
+        sem = self._classify(data, column)
+        return None if sem is None or not sem.is_temporal else sem.is_tz_aware
 
     def _coerce_asof_time_column(self, data: Any, column: str) -> Any:
         """Coerce an ISO-8601 TEXT time column to julianday NUMERIC (days since epoch origin).

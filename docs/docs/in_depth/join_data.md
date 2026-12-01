@@ -55,13 +55,13 @@ Support per backend (`yes`: works; `raises`: `ValueError`):
 
 | Backend | `direction='nearest'` | `allow_exact_matches=False` | Time-column kinds joined |
 | --- | --- | --- | --- |
-| pandas | yes | yes | numeric, date, timestamp, duration |
-| polars | yes | yes | numeric, date, timestamp, duration |
-| python_dict | yes | yes | numeric, date, timestamp, duration |
-| pyarrow | raises | raises | integer, date, timestamp (no durations) |
-| duckdb | raises | yes | numeric, date, timestamp, duration |
-| sqlite | raises | yes | numeric, date, timestamp (no durations) |
-| spark | raises | yes | numeric, date, timestamp (no durations) |
+| pandas | yes | yes | number, date, instant, wall time, duration |
+| polars | yes | yes | number, date, instant, wall time, duration |
+| python_dict | yes | yes | number, date, instant, wall time, duration |
+| pyarrow | raises | raises | integer, date, instant, wall time (no durations) |
+| duckdb | raises | yes | number, date, instant, wall time, duration |
+| sqlite | raises | yes | number, date, instant, wall time (no durations) |
+| spark | raises | yes | number, date, instant, wall time (no durations) |
 
 One tolerance rule on every backend, checked once by `merge_asof()` before the engine's `_merge_asof` runs: on a date,
 timestamp or duration time column `tolerance` is a `timedelta`; on a numeric one it is a number in the
@@ -78,9 +78,7 @@ remaining errors come from the merge engine at run time.
 Migration: a number tolerance on a date, timestamp or duration column, a `timedelta` on a numeric column,
 a tolerance on a time-of-day column, a date vs timestamp pair on `sqlite` and `duckdb`, and a timestamp vs
 numeric pair on `duckdb` now raise `TimeValueError` (`sqlite` already raised on timestamp vs numeric; only the exception type changed).
-A `Decimal` or numpy `timedelta64` tolerance is rejected too. A third-party as-of merge engine that does not
-implement `_column_semantics` skips the as-of checks and raises on `coerce_time_columns`; with it (and its `kind`, where
-time-of-day columns report `time`) and `get_column_names` (enables the missing-time-column check) the checks run.
+A `Decimal` or numpy `timedelta64` tolerance is rejected too. A third-party as-of merge engine needs a `column_classifier` (and `get_column_names`, which enables the missing-time-column check): without one an as-of join raises `TimeValueError`, with or without `coerce_time_columns`. Leftover `_column_semantics` or `provides_column_semantics` definitions raise `TypeError` at class creation. Time-of-day columns (`time of day`) are no longer as-of keys and raise (they joined on polars, pyarrow and duckdb). A typed all-null column is unknown rather than non-ordered, so the as-of check skips it. pandas non-empty object time columns other than dates raise `TimeValueError` instead of pandas' `MergeError`; object date columns join. python_dict ISO-8601 text is `text`, and a column mixing naive and aware datetimes is `other`. A Spark `TimestampType` column without a recorded zone is an instant: a naive filter bound or a wall time partner raises. Time-window reference columns accept `date`, while forecasting rejects a `date` reference column; both reject `duration` and `time of day`. A Spark-native `TimestampType` column without a recorded zone now resolves to `TIMESTAMP_MICROS_TZ`, so a strict `TIMESTAMP_MICROS` declaration on it fails. A python_dict column mixing naive and aware datetimes is `other`, so the filter guard does not check it. A pandas timedelta (`duration`) column against a datetime filter bound now raises the awareness error.
 A third-party engine renames its `merge_asof` to `_merge_asof` (a leftover `merge_asof` override raises
 `TypeError` on an as-of join), and its `validate_asof_time_columns` returns the config as a third item. The
 shipped `AsofMergeEngineSuite` checks kinds, tolerance and missing columns.
@@ -94,12 +92,13 @@ Other cross-backend caveats:
 -   **`sqlite` date/timestamp columns** (time column and `by` keys) match by instant (UTC offsets and DST respected).
     Naive timestamps and dates are read as UTC (a date is midnight); string columns coerced with
     `coerce_time_columns` keep a number tolerance in days.
--   **Time-column dtype.** As-of time columns must be ordered (datetime, numeric, or timedelta). A
-    non-ordered column (e.g. ISO-date strings, or a pandas object column not holding only dates) raises
-    a clear `TimeValueError` naming the column; cast it to a real datetime or numeric before joining.
-    This is enforced uniformly across all backends inside the merge engine at run time.
-    A zero-row `pandas` object time column (on pandas 2 also a zero-row string column) joins as the other
-    side's type; a date side keeps its date type.
+-   **Time-column dtype.** As-of time columns must be an instant, wall time, date, number or duration. Any
+    other column (e.g. ISO-date strings, time of day) raises a clear `TimeValueError` naming the
+    column; cast it to a real datetime or numeric before joining. This is enforced uniformly across
+    all backends inside the merge engine at run time.
+    A pandas object column holding only dates joins as a date and keeps its date type; any other
+    non-empty object column raises. A zero-row `pandas` object time column (on pandas 2 also a zero-row
+    string column) joins as the other side's type; a date side keeps its date type.
     Null time values raise, also on typed columns, while other backends keep the left row.
 -   **`coerce_time_columns`** (opt-in flag on `Link.asof(...)` / `Link.asof_on(...)` /
     `AsOfJoinConfig`, default `False`). With the default, the strict error above applies.
@@ -389,7 +388,7 @@ The merge can implement:
 -   **_merge_union**
 -   **_merge_asof**
 
-Third-party engines rename their `merge_inner`, `merge_left`, `merge_right`, `merge_full_outer`, `merge_append` and `merge_union` overrides to the underscore hooks, and `merge()` raises `TypeError` on a join whose public method is still overridden. A direct `merge_inner`, `merge_left`, `merge_right` or `merge_full_outer` call runs the index-length check and, with `provides_column_semantics`, the timezone guard.
+Third-party engines rename their `merge_inner`, `merge_left`, `merge_right`, `merge_full_outer`, `merge_append` and `merge_union` overrides to the underscore hooks, and `merge()` raises `TypeError` on a join whose public method is still overridden. A direct `merge_inner`, `merge_left`, `merge_right` or `merge_full_outer` call runs the index-length check and, with a `column_classifier`, the timezone guard.
 
 `BaseMergeEngine.merge` dispatches on `link.jointype`; `_merge_asof` receives `link.asof_config` as a fifth argument, after the checks. `merge()` routes each join to its public method (`merge_inner`, ..., `merge_asof`), which runs the checks before the engine's hook.
 

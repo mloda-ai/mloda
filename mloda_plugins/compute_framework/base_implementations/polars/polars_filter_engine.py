@@ -1,5 +1,4 @@
 from typing import Any
-from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnSemantics
 from mloda.core.abstract_plugins.components.mask.null_or_nan import split_null_or_nan
 from mloda.provider import BaseFilterEngine
 from mloda.user import SingleFilter
@@ -12,16 +11,12 @@ except ImportError:
 
 
 class PolarsFilterEngine(BaseFilterEngine):
-    provides_column_semantics = True
+    column_classifier = polars_type_semantics.column_semantics
 
     @classmethod
     def final_filters(cls) -> bool:
         """Filters are applied after the feature calculation."""
         return True
-
-    @classmethod
-    def _column_semantics(cls, data: Any, column: str) -> ColumnSemantics:
-        return polars_type_semantics.column_semantics(data, column)
 
     @classmethod
     def do_range_filter(cls, data: Any, filter_feature: SingleFilter) -> Any:

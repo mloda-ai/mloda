@@ -397,9 +397,7 @@ class TestZoneName:
 
         assert zone_name(tz) == expected
 
-    def test_zone_name_utc_does_not_need_the_tz_database(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    def test_zone_name_utc_does_not_need_the_tz_database(self, monkeypatch: pytest.MonkeyPatch) -> None:
         from mloda.core.abstract_plugins.components.contract import comparison_contract
 
         monkeypatch.setattr(comparison_contract, "_known_zones", lambda: frozenset())

@@ -107,8 +107,8 @@ class FeatureChainParserMixin:
     - MAX_IN_FEATURES: Optional maximum in_feature count (default: None)
     - RECOGNITION_ONLY_PATTERN: Optional marker for a recognition-only pattern that binds no key
       from the name (all values come from options); default False (#772)
-    - ALLOW_UNIVERSAL_MATCHER: Optional opt-in marking an all-optional PROPERTY_MAPPING as an
-      intentional universal configuration matcher; default False (#771)
+    - ALLOW_UNIVERSAL_MATCHER: Optional opt-in marking a PROPERTY_MAPPING that requires nothing but in_features
+      as an intentional universal configuration matcher; default False (#771)
     - NAME_ONLY_MATCH: Optional opt-in; the group claims only a name its patterns own and never a
       configuration-path feature; default False
 
@@ -143,8 +143,8 @@ class FeatureChainParserMixin:
     MAX_IN_FEATURES: int | None = None
     # A recognition-only pattern binds no key from the name; all values come from options (#772).
     RECOGNITION_ONLY_PATTERN: bool = False
-    # An all-optional PROPERTY_MAPPING that inherits the config matcher matches any feature name once
-    # in_features supplies a source; set True to declare that universal match intentional and silence the #771 warning.
+    # A PROPERTY_MAPPING requiring nothing but in_features that inherits the config matcher matches any feature
+    # name once in_features supplies a source; set True to declare that intentional and silence the #771 warning.
     ALLOW_UNIVERSAL_MATCHER: bool = False
     # True: configuration-path matching is off.
     NAME_ONLY_MATCH: bool = False

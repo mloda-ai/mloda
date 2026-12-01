@@ -23,7 +23,7 @@ Public boundaries: `FeatureGroup.match_feature_group_criteria`, `FeatureChainPar
 | Diagnostics | rejection reason surfaced, recorded on first pass, no phantom reason for unrelated groups, `expected` naming a non-strict guard's rejection | `test_option_value_rejection_never_escapes.py` (identify carries reason), `test_property_mapping_enforced_validators.py::TestRejectedValueNamedInResolutionError`, render layer under `test_prepare/`, `test_first_pass_rejection_recording.py::TestExpectedGuardRejectionRecording`, `test_first_pass_rejection_recording.py::TestPlainGroupRejectionRecording` and `test_name_path_required_presence.py::TestPlainGroupPresence` (plain group) |
 | Defaults lifecycle | pure `options_with_defaults` view; central materialization at compute | `test_options_with_defaults.py` (view), `test_materialize_defaults_boundary.py` (`calculate_feature` boundary) |
 | Construction time | constructor is the schema, shape rules fire in the class body, one default check | `test_property_mapping_spec_schema.py`, `test_property_mapping_spec_shape.py`, `test_property_mapping_unified_model.py::TestOneDefaultCheckImplementation` |
-| Definition-time diagnostics | universal all-optional matcher warning, probe containment | `test_universal_optional_matcher.py` |
+| Definition-time diagnostics | universal matcher warning (no required key besides in_features), probe containment | `test_universal_optional_matcher.py` |
 
 ## Intentional private-helper contracts (kept on purpose)
 
@@ -87,7 +87,7 @@ rename, and the mixin `_build_effective_options` pass-through.
 | `property_spec` builder surface | `tests/.../feature_chainer/test_property_spec_builder.py` |
 | A `group_only` key in the context is refused at plan time | `tests/test_core/test_api/test_prepare_run.py` |
 | Rejection reasons surfaced to the end user | `tests/test_core/test_prepare/test_identify_feature_group_error_message.py` |
-| The all-optional universal-matcher diagnostic and its `ALLOW_UNIVERSAL_MATCHER` escape hatch | `tests/.../feature_chainer/test_universal_optional_matcher.py` |
+| The universal-matcher diagnostic (no required key besides in_features) and its `ALLOW_UNIVERSAL_MATCHER` escape hatch | `tests/.../feature_chainer/test_universal_optional_matcher.py` |
 | `NAME_ONLY_MATCH` (name-owned match only, no configuration path) | `tests/.../feature_chainer/test_feature_chain_parser_mixin.py` (`TestNameOnlyMatch`) |
 | The missing-`in_features` definition-time diagnostic and its zero-source rejection | `tests/.../feature_chainer/test_missing_in_features_declaration.py` (the diagnostic), `tests/.../feature_chainer/test_in_feature_count_gate_name_sources.py` (the option-path zero-source non-match records no rejection) |
 | `expected` reports a `match_guard` rejection on a non-strict spec, with the capped value echo | `tests/test_core/test_prepare/test_first_pass_rejection_recording.py` |

@@ -474,6 +474,15 @@ ASOF_SCENARIOS.update(
             timedelta.max,
             expected_rv=[7, 7],
         ),
+        "timedelta_max_date_forward": _timedelta_scenario(
+            "timedelta.max on dates, forward: both left rows match the later right row.",
+            [date(2025, 6, 8), date(2025, 6, 9)],
+            [date(2025, 9, 8)],
+            DataType.DATE,
+            timedelta.max,
+            direction="forward",
+            expected_rv=[7, 7],
+        ),
     }
 )
 
@@ -775,9 +784,10 @@ class AsofMergeEngineSuite(ComputeFrameworkSuite, suite_base=True):
         """timedelta.max on timestamps matches every left row."""
         self._run_asof_test(adapter, merge_engine, scenario_key)
 
-    def test_timedelta_max_date(self, adapter: FrameworkAdapter, merge_engine: Any) -> None:
+    @pytest.mark.parametrize("scenario_key", ["timedelta_max_date", "timedelta_max_date_forward"])
+    def test_timedelta_max_date(self, adapter: FrameworkAdapter, merge_engine: Any, scenario_key: str) -> None:
         """timedelta.max on date columns matches every left row."""
-        self._run_asof_test(adapter, merge_engine, "timedelta_max_date")
+        self._run_asof_test(adapter, merge_engine, scenario_key)
 
     def test_timedelta_tolerance_duration(self, adapter: FrameworkAdapter, merge_engine: Any) -> None:
         """A timedelta tolerance on duration columns: gap 2 s matches, gap 92 s is null."""

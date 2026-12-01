@@ -206,19 +206,24 @@ class TestBaseMergeEngine:
         class BareMergeEngine(BaseMergeEngine):
             pass
 
-        engine = BareMergeEngine()
+        class NoColumnsEngine(BaseMergeEngine):
+            def get_column_names(self, data: Any) -> list[str] | None:
+                return list(data)
+
         idx = Index(("k",))
         cfg = AsOfJoinConfig(left_time_column="t", right_time_column="t")
 
         with pytest.raises(ValueError, match="asof"):
-            engine.merge_asof(None, None, idx, idx, cfg)
+            BareMergeEngine().merge_asof(None, None, idx, idx, cfg)
+        with pytest.raises(ValueError, match="asof is not yet implemented"):
+            NoColumnsEngine().merge_asof({"x": 1}, {"x": 1}, idx, idx, cfg)
 
         # Sanity: JoinType.ASOF must exist for the dispatch tests below.
         assert JoinType.ASOF.value == "asof"
 
     @pytest.mark.parametrize("tolerance", [None, 5, timedelta(seconds=5)])
     def test_merge_asof_default_raises_value_error_via_merge(self, tolerance: Any) -> None:
-        """merge() on an engine without merge_asof or _column_semantics raises the 'not yet implemented' ValueError."""
+        """merge() on an engine without _merge_asof or _column_semantics raises the 'not yet implemented' ValueError."""
 
         class BareMergeEngine(BaseMergeEngine):
             pass
@@ -231,7 +236,7 @@ class TestBaseMergeEngine:
 
     @pytest.mark.parametrize("tolerance", [None, timedelta(seconds=5)])
     def test_merge_asof_override_without_column_semantics_joins_via_merge(self, tolerance: Any) -> None:
-        """Without a _column_semantics override the as-of gate is skipped, but the missing-column check runs."""
+        """Without _column_semantics merge_asof skips the kind and tolerance checks but runs the missing-column check."""
 
         class NoSemanticsEngine(BaseMergeEngine):
             def get_column_names(self, data: Any) -> list[str] | None:
@@ -250,7 +255,8 @@ class TestBaseMergeEngine:
         with pytest.raises(ValueError, match="As-of left time column 'lt' is missing"):
             NoSemanticsEngine().merge({"x": 1}, {"rt": 1}, link)
 
-    def test_merge_asof_override_without_column_semantics_rejects_coerce(self) -> None:
+    @pytest.mark.parametrize("entry", ["merge", "merge_asof"])
+    def test_merge_asof_override_without_column_semantics_rejects_coerce(self, entry: str) -> None:
         reached: list[Any] = []
 
         class NoSemanticsEngine(BaseMergeEngine):
@@ -268,7 +274,10 @@ class TestBaseMergeEngine:
         link = make_merge_link(JoinType.ASOF, idx, idx, cfg)
 
         with pytest.raises(ValueError) as excinfo:
-            NoSemanticsEngine().merge({"lt": 1}, {"rt": 1}, link)
+            if entry == "merge":
+                NoSemanticsEngine().merge({"lt": 1}, {"rt": 1}, link)
+            else:
+                NoSemanticsEngine().merge_asof({"lt": 1}, {"rt": 1}, idx, idx, cfg)
         assert str(excinfo.value) == (
             "NoSemanticsEngine does not support coerce_time_columns; cannot coerce as-of time column 'lt'."
         )
@@ -547,6 +556,17 @@ class TestAsofGate:
             _run(engine, kind, kind, tolerance)
         assert str(excinfo.value) == _NUMBER_ON_TEMPORAL.format(kind=kind)
         assert engine.reached == []
+
+    def test_direct_merge_asof_index_length_mismatch_raises(self) -> None:
+        cfg = AsOfJoinConfig(left_time_column="lt", right_time_column="rt")
+        with pytest.raises(ValueError, match="Left and right index lengths must match for join"):
+            _GateEngine().merge_asof(
+                {"lt": _sem("numeric"), "rt": _sem("numeric")},
+                {"lt": _sem("numeric"), "rt": _sem("numeric")},
+                Index(("k",)),
+                Index(("k", "j")),
+                cfg,
+            )
 
     def test_timedelta_tolerance_raises_on_numeric(self) -> None:
         engine = _GateEngine()

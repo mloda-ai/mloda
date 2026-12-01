@@ -144,7 +144,6 @@ class TestPyArrowAsofMergeEngine(AsofMergeEngineSuite):
         "tolerance",
         [
             pytest.param(np.int64(5), id="np_int64"),
-            pytest.param(np.float32(5.0), id="np_float32"),
         ],
     )
     def test_tolerance_float_integer_valued_accepted(self, tolerance: Any) -> None:

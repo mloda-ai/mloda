@@ -110,35 +110,43 @@ class TestPandasAsofMergeEngine(AsofMergeEngineSuite):
         assert by_lv[suffixed].dtype == object
 
     @pytest.mark.parametrize(
-        ("left_time", "tolerance", "right_time_column", "direction"),
+        ("left_time", "tolerance", "left_col", "right_col", "extra_right", "direction"),
         [
-            ("int", 1.5, "rt", "backward"),
-            ("arrow_date", None, "rt", "backward"),
-            ("int", None, "other", "backward"),
-            ("int", None, "rt", "nearest"),
+            ("int", 1.5, "lt", "rt", None, "backward"),
+            ("arrow_date", None, "lt", "rt", None, "backward"),
+            ("object_date", None, "lt", "rt", None, "backward"),
+            ("int", None, "t", "t", None, "backward"),
+            ("int", None, "lt", "rt", "lt", "backward"),
+            ("int", None, "lt", "rt", None, "nearest"),
         ],
-        ids=["int_number_tolerance", "arrow_date", "differing_names", "nearest"],
+        ids=["int_number_tolerance", "arrow_date", "object_date", "same_name", "suffix_collision", "nearest"],
     )
     def test_zero_row_object_right_keeps_left_rows(
         self,
         left_time: str,
         tolerance: Any,
-        right_time_column: str,
+        left_col: str,
+        right_col: str,
+        extra_right: str | None,
         direction: Literal["backward", "forward", "nearest"],
     ) -> None:
-        """A zero-row object right time column joins: every left row is kept with null right values."""
-        left = pd.DataFrame({"k": [1, 1], "lt": [10, 20], "lv": [1, 2]})
+        """A zero-row object right time column joins: left rows are kept with null right values, dates keep dtype."""
+        left = pd.DataFrame({"k": [1, 1], left_col: [10, 20], "lv": [1, 2]})
+        if left_time != "int":
+            left[left_col] = pd.Series([date(2021, 1, 1), date(2021, 1, 2)])
         if left_time == "arrow_date":
-            left["lt"] = pd.Series([date(2021, 1, 1), date(2021, 1, 2)]).astype(pd.ArrowDtype(pa.date32()))
+            left[left_col] = left[left_col].astype(pd.ArrowDtype(pa.date32()))
         right = pd.DataFrame(
             {
                 "k": pd.Series([], dtype="int64"),
-                right_time_column: pd.Series([], dtype=object),
+                right_col: pd.Series([], dtype=object),
                 "rv": pd.Series([], dtype="int64"),
             }
         )
+        if extra_right:
+            right[extra_right] = pd.Series([], dtype="int64")
         cfg = AsOfJoinConfig(
-            left_time_column="lt", right_time_column=right_time_column, tolerance=tolerance, direction=direction
+            left_time_column=left_col, right_time_column=right_col, tolerance=tolerance, direction=direction
         )
 
         result = PandasMergeEngine().merge(
@@ -147,8 +155,11 @@ class TestPandasAsofMergeEngine(AsofMergeEngineSuite):
 
         assert sorted(result["lv"].tolist()) == [1, 2]
         assert result["rv"].isna().all()
+        if left_time != "int" and right_col != left_col:
+            assert result[right_col].dtype == left[left_col].dtype
 
     def test_zero_row_object_left_gives_no_rows(self) -> None:
+        """A zero-row object left time column against a populated right side yields zero rows."""
         left = pd.DataFrame(
             {"k": pd.Series([], dtype="int64"), "lt": pd.Series([], dtype=object), "lv": pd.Series([], dtype="int64")}
         )

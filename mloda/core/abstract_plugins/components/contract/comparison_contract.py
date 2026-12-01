@@ -24,9 +24,9 @@ class ColumnSemantics:
     """Observed semantics of a single column.
 
     ``is_ordered``: the column's type (for python_dict, the Python type of every non-null value) is a
-    quantity type such as a number, a date, a datetime or a duration; bool does not count. Text is
-    never ordered, also when every value parses as ISO-8601; such a column can still be
-    ``is_temporal``. It does not promise that the engine's as-of join accepts every ordered column.
+    quantity type such as a number, a date, a datetime or a duration; bool does not count. An engine may
+    report a zero-row column of unknown type as ordered. Text is never ordered, also when every value
+    parses as ISO-8601; such a column can still be ``is_temporal``. It does not promise that the engine's as-of join accepts every ordered column.
     ``kind``: numeric, date, timestamp, duration or time (time of day); None when unknown or not one of these.
     ``is_integer``: the column's type is an integer type (never bool, never an interval).
     """

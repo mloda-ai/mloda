@@ -98,8 +98,9 @@ Other cross-backend caveats:
     non-ordered column (e.g. ISO-date strings, or a pandas object column not holding only dates) raises
     a clear `TimeValueError` naming the column; cast it to a real datetime or numeric before joining.
     This is enforced uniformly across all backends inside the merge engine at run time.
-    A zero-row `pandas` object time column joins as the other side's type; null time values raise, also on
-    typed columns, while other backends keep the left row.
+    A zero-row `pandas` object time column (on pandas 2 also a zero-row string column) joins as the other
+    side's type; a date side keeps its date type.
+    Null time values raise, also on typed columns, while other backends keep the left row.
 -   **`coerce_time_columns`** (opt-in flag on `Link.asof(...)` / `Link.asof_on(...)` /
     `AsOfJoinConfig`, default `False`). With the default, the strict error above applies.
     When `True`, ISO-8601 string time columns are coerced per backend: `pandas`, `polars`,

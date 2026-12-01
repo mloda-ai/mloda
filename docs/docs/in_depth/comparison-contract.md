@@ -94,4 +94,4 @@ backends below have one.
 | duckdb | yes | yes (`TIMESTAMP WITH TIME ZONE`) | recorded zone, else unknown |
 | sqlite | from the Arrow type hint | native timestamp columns, and ISO-8601 text from a value sample (sqlite guards only) | native (Arrow type), unknown for ISO-8601 text |
 | spark | `TimestampType` is `instant`, `TimestampNTZType` is `wall time` | `TimestampType` is aware | recorded zone from the transfer, else unknown |
-| python_dict | from all values (a mix of types, or of naive and aware datetimes, is `other`; ISO-8601 text is `text`) | from the values | tzinfo of the first non-null value |
+| python_dict | from all values (a mix of types, or of naive and aware datetimes, is `other`; aware means `utcoffset()` is not None; `pd.NaT` is skipped; ISO-8601 text is `text`) | from the values | tzinfo of the first non-null value |

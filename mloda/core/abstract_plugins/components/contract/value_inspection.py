@@ -64,7 +64,8 @@ def _value_kind(value: Any) -> ColumnKind | None:
         kind = time_kind(value)
         if kind is not None:
             return ColumnKind.from_time_kind(kind)
-        return None if isinstance(value, datetime) else ColumnKind.OTHER  # the only datetime without a kind is pd.NaT
+        # The only datetime without a kind is pandas NaT, a gap.
+        return None if isinstance(value, datetime) else ColumnKind.OTHER
     if isinstance(value, str):
         return ColumnKind.TEXT
     return ColumnKind.OTHER

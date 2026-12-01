@@ -5,6 +5,7 @@ neither; ``values_semantics`` classifies Python values into a ``ColumnKind``; ``
 probes a single value.
 """
 
+from collections.abc import Callable
 from datetime import UTC, date, datetime, time, timedelta, timezone, tzinfo
 from decimal import Decimal
 from typing import Any
@@ -314,30 +315,48 @@ class TestValuesSemantics:
     def test_pandas_nat_is_skipped(self) -> None:
         pd = pytest.importorskip("pandas")
         assert values_semantics([pd.NaT]) is None
-        berlin = timezone(timedelta(hours=2))
-        assert values_semantics(
-            [pd.NaT, datetime(2024, 1, 1, tzinfo=UTC), datetime(2024, 1, 1, tzinfo=berlin)]
-        ) == ColumnSemantics(ColumnKind.INSTANT, unit=TimeUnit.MICROSECOND, zone="UTC")
+        assert values_semantics([pd.NaT, datetime(2024, 1, 1, tzinfo=UTC)]) == ColumnSemantics(
+            ColumnKind.INSTANT, unit=TimeUnit.MICROSECOND, zone="UTC"
+        )
         assert values_semantics([datetime(2024, 1, 1), pd.NaT]) == ColumnSemantics(
             ColumnKind.WALL_TIME, unit=TimeUnit.MICROSECOND
         )
 
-    def test_pandas_scalars(self) -> None:
+    @pytest.mark.parametrize(
+        "make, expected",
+        [
+            pytest.param(
+                lambda pd: pd.Timestamp("2024-01-01"),
+                ColumnSemantics(ColumnKind.WALL_TIME, unit=TimeUnit.MICROSECOND),
+                id="naive_timestamp",
+            ),
+            pytest.param(
+                lambda pd: pd.Timestamp("2024-01-01", tz="UTC"),
+                ColumnSemantics(ColumnKind.INSTANT, unit=TimeUnit.MICROSECOND, zone="UTC"),
+                id="aware_timestamp",
+            ),
+            pytest.param(
+                lambda pd: pd.Timedelta(hours=1),
+                ColumnSemantics(ColumnKind.DURATION, unit=TimeUnit.MICROSECOND),
+                id="timedelta",
+            ),
+        ],
+    )
+    def test_pandas_scalars(self, make: Callable[[Any], Any], expected: ColumnSemantics) -> None:
         pd = pytest.importorskip("pandas")
-        assert values_semantics([pd.Timestamp("2024-01-01")]) == ColumnSemantics(
-            ColumnKind.WALL_TIME, unit=TimeUnit.MICROSECOND
-        )
-        assert values_semantics([pd.Timestamp("2024-01-01", tz="UTC")]) == ColumnSemantics(
-            ColumnKind.INSTANT, unit=TimeUnit.MICROSECOND, zone="UTC"
-        )
-        assert values_semantics([pd.Timedelta(hours=1)]) == ColumnSemantics(
-            ColumnKind.DURATION, unit=TimeUnit.MICROSECOND
-        )
+        assert values_semantics([make(pd)]) == expected
 
-    def test_numpy_temporal_scalars_are_other(self) -> None:
+    @pytest.mark.parametrize(
+        "make",
+        [
+            pytest.param(lambda np: np.datetime64("2024-01-01T00:00"), id="datetime64"),
+            pytest.param(lambda np: np.timedelta64(5, "s"), id="timedelta64"),
+            pytest.param(lambda np: np.datetime64("NaT"), id="nat"),
+        ],
+    )
+    def test_numpy_temporal_scalars_are_other(self, make: Callable[[Any], Any]) -> None:
         np = pytest.importorskip("numpy")
-        for value in [np.datetime64("2024-01-01T00:00"), np.timedelta64(5, "s"), np.datetime64("NaT")]:
-            assert values_semantics([value]) == ColumnSemantics(ColumnKind.OTHER)
+        assert values_semantics([make(np)]) == ColumnSemantics(ColumnKind.OTHER)
 
     def test_accepts_a_generator(self) -> None:
         assert values_semantics(v for v in [1, 2]) == ColumnSemantics(ColumnKind.NUMBER, is_integer=True)

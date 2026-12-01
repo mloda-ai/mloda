@@ -151,9 +151,6 @@ If nothing can produce a name, mloda stops and says why instead of guessing.
 ---
 
 <!--
-Hidden on purpose: this section stays commented out until the docs site publishes its own llms.txt.
-Then remove this comment and the closing marker below to show it.
-
 ## For AI agents
 
 Working with mloda from a coding agent? Point it at:

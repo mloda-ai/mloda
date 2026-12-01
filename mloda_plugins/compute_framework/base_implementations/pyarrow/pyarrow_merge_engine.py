@@ -168,25 +168,25 @@ class PyArrowMergeEngine(BaseMergeEngine):
                 table = table.set_column(i, original_name, cls._take_rows(original_column, table.column(i)))
         return table
 
-    def merge_inner(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
+    def _merge_inner(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
         return self.join_logic("inner", left_data, right_data, left_index, right_index, JoinType.INNER)
 
-    def merge_left(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
+    def _merge_left(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
         return self.join_logic("left outer", left_data, right_data, left_index, right_index, JoinType.LEFT)
 
-    def merge_right(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
+    def _merge_right(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
         return self.join_logic("right outer", left_data, right_data, left_index, right_index, JoinType.RIGHT)
 
-    def merge_full_outer(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
+    def _merge_full_outer(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
         return self.join_logic("full outer", left_data, right_data, left_index, right_index, JoinType.OUTER)
 
-    def merge_append(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
+    def _merge_append(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
         # Ensure the schemas of both tables match before appending
         if left_data.schema != right_data.schema:
             raise ValueError("Schemas of the tables do not match for append operation.")
         return pa.concat_tables([left_data, right_data])
 
-    def merge_union(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
+    def _merge_union(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
         """
         https://github.com/apache/arrow/issues/30950 Currently, not existing in base pyarrow.
         If needed, one could add it.

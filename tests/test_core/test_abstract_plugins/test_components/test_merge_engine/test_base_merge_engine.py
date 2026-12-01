@@ -115,6 +115,48 @@ class Call2GroupedAppendMergeTestFeature(FeatureGroup):
         return data
 
 
+_PUBLIC_BY_JOIN_TYPE = {
+    JoinType.INNER: "merge_inner",
+    JoinType.LEFT: "merge_left",
+    JoinType.RIGHT: "merge_right",
+    JoinType.OUTER: "merge_full_outer",
+    JoinType.APPEND: "merge_append",
+    JoinType.UNION: "merge_union",
+    JoinType.ASOF: "merge_asof",
+}
+
+
+class _RecordingEngine(BaseMergeEngine):
+    """Opted in; left reports tz-aware, right tz-naive; every hook records its name."""
+
+    provides_column_semantics = True
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.reached: list[str] = []
+
+    def _column_semantics(self, data: Any, column: str) -> ColumnSemantics:
+        return ColumnSemantics(is_ordered=True, is_temporal=True, is_tz_aware=(data == "left"))
+
+    def _merge_inner(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
+        self.reached.append("_merge_inner")
+
+    def _merge_left(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
+        self.reached.append("_merge_left")
+
+    def _merge_right(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
+        self.reached.append("_merge_right")
+
+    def _merge_full_outer(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
+        self.reached.append("_merge_full_outer")
+
+    def _merge_append(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
+        self.reached.append("_merge_append")
+
+    def _merge_union(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
+        self.reached.append("_merge_union")
+
+
 class TestBaseMergeEngine:
     def test_prep_append(self) -> None:
         feature_list: list[str | Feature] = ["AppendMergeTestFeature1"]
@@ -308,7 +350,7 @@ class TestBaseMergeEngine:
             def _column_semantics(self, data: Any, column: str) -> ColumnSemantics:
                 return ColumnSemantics(is_ordered=True, is_temporal=False, is_tz_aware=False)
 
-            def merge_inner(
+            def _merge_inner(
                 self, left_data: Any, right_data: Any, left_index: CoreIndex, right_index: CoreIndex
             ) -> Any:
                 return sentinel
@@ -344,25 +386,56 @@ class TestBaseMergeEngine:
         assert result is sentinel
 
     @pytest.mark.parametrize("where", ["class", "ancestor"])
-    def test_merge_asof_override_raises_type_error_on_asof_merge(self, where: str) -> None:
-        """An engine defining merge_asof (itself or an ancestor below the base) is rejected at join time."""
+    @pytest.mark.parametrize("join_type, method", list(_PUBLIC_BY_JOIN_TYPE.items()))
+    def test_merge_asof_override_raises_type_error_on_asof_merge(
+        self, where: str, join_type: JoinType, method: str
+    ) -> None:
+        """An engine defining a public join method (itself or an ancestor below the base) is rejected on that join."""
 
-        class OverridingEngine(BaseMergeEngine):
-            def merge_asof(  # type: ignore[misc]
-                self, left_data: Any, right_data: Any, left_index: Index, right_index: Index, asof_config: Any
-            ) -> Any:
-                return "joined"
+        def joined(self: Any, *args: Any) -> Any:
+            return "joined"
 
-        class ChildEngine(OverridingEngine):
-            pass
+        OverridingEngine = type("OverridingEngine", (BaseMergeEngine,), {method: joined})
+        ChildEngine = type("ChildEngine", (OverridingEngine,), {})
 
         engine_cls = OverridingEngine if where == "class" else ChildEngine
         idx = Index(("k",))
-        cfg = AsOfJoinConfig(left_time_column="lt", right_time_column="rt")
-        link = make_merge_link(JoinType.ASOF, idx, idx, cfg)
+        cfg = AsOfJoinConfig(left_time_column="lt", right_time_column="rt") if join_type == JoinType.ASOF else None
+        link = make_merge_link(join_type, idx, idx, cfg)
 
-        with pytest.raises(TypeError, match=r"OverridingEngine overrides merge_asof; implement _merge_asof instead"):
+        with pytest.raises(TypeError, match=rf"OverridingEngine overrides {method}; implement _{method} instead"):
             engine_cls().merge({"lt": 1}, {"rt": 1}, link)
+
+    @pytest.mark.parametrize("method", ["merge_inner", "merge_left", "merge_right", "merge_full_outer"])
+    def test_direct_equi_call_with_failing_check_never_reaches_hook(self, method: str) -> None:
+        engine = _RecordingEngine()
+        with pytest.raises(ValueError, match="Left and right index lengths must match for join"):
+            getattr(engine, method)("left", "right", Index(("a", "b")), Index(("k",)))
+        with pytest.raises(TimeValueError, match=r"(?i)time[ -]?zone"):
+            getattr(engine, method)("left", "right", Index(("k",)), Index(("k",)))
+        assert engine.reached == []
+
+    @pytest.mark.parametrize("method", ["merge_append", "merge_union"])
+    def test_direct_append_union_with_mismatched_lengths_reaches_hook(self, method: str) -> None:
+        engine = _RecordingEngine()
+        getattr(engine, method)("left", "right", Index(("a", "b")), Index(("k",)))
+        assert engine.reached == [f"_{method}"]
+
+    @pytest.mark.parametrize(
+        "method, name",
+        [
+            ("merge_inner", "inner"),
+            ("merge_left", "left"),
+            ("merge_right", "right"),
+            ("merge_full_outer", "full outer"),
+            ("merge_append", "append"),
+            ("merge_union", "union"),
+        ],
+    )
+    def test_bare_engine_direct_call_raises_not_implemented(self, method: str, name: str) -> None:
+        idx = Index(("k",))
+        with pytest.raises(ValueError, match=f"JoinType {name} is not yet implemented"):
+            getattr(BaseMergeEngine(), method)(None, None, idx, idx)
 
     def test_equi_join_guard_skipped_without_opt_in(self) -> None:
         """Burden reduction (Option B, epic #518): a subclass overriding ONLY merge_inner,
@@ -376,7 +449,7 @@ class TestBaseMergeEngine:
         from mloda.user import JoinType
 
         class OnlyInnerMergeEngine(BaseMergeEngine):
-            def merge_inner(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
+            def _merge_inner(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
                 return left_data
 
         engine = OnlyInnerMergeEngine()
@@ -402,7 +475,7 @@ class TestBaseMergeEngine:
         class OptedInMergeEngine(BaseMergeEngine):
             provides_column_semantics = True
 
-            def merge_inner(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
+            def _merge_inner(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
                 return left_data
 
         engine = OptedInMergeEngine()
@@ -433,7 +506,7 @@ class TestBaseMergeEngine:
                     is_tz_aware=(data == "left"),
                 )
 
-            def merge_inner(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
+            def _merge_inner(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
                 return left_data
 
         engine = TemporalMergeEngine()

@@ -23,7 +23,7 @@ class BaseMergeEngine(ABC):
 
     This class defines the structure for implementing various types of merge operations
     between two datasets, based on the specified join type. Subclasses are expected to
-    implement the merge methods for specific join types as needed.
+    implement the underscore hooks (_merge_inner, _merge_left, ...) for specific join types as needed.
     """
 
     provides_column_semantics: bool = False
@@ -52,23 +52,70 @@ class BaseMergeEngine(ABC):
         """
         pass
 
-    def merge_inner(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
+    def _merge_inner(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
+        """Engine hook, called by merge_inner() after its checks."""
         raise ValueError(f"JoinType inner is not yet implemented in {self.__class__.__name__}")
 
-    def merge_left(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
+    def _merge_left(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
+        """Engine hook, called by merge_left() after its checks."""
         raise ValueError(f"JoinType left is not yet implemented in {self.__class__.__name__}")
 
-    def merge_right(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
+    def _merge_right(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
+        """Engine hook, called by merge_right() after its checks."""
         raise ValueError(f"JoinType right is not yet implemented in {self.__class__.__name__}")
 
-    def merge_full_outer(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
+    def _merge_full_outer(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
+        """Engine hook, called by merge_full_outer() after its checks."""
         raise ValueError(f"JoinType full outer is not yet implemented in {self.__class__.__name__}")
 
-    def merge_append(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
+    def _merge_append(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
+        """Engine hook, called by merge_append() after its checks."""
         raise ValueError(f"JoinType append is not yet implemented in {self.__class__.__name__}")
 
-    def merge_union(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
+    def _merge_union(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
+        """Engine hook, called by merge_union() after its checks."""
         raise ValueError(f"JoinType union is not yet implemented in {self.__class__.__name__}")
+
+    @final
+    def merge_inner(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
+        """Runs the join checks, then the engine's _merge_inner."""
+        self._check_equi_join(left_data, right_data, left_index, right_index)
+        return self._merge_inner(left_data, right_data, left_index, right_index)
+
+    @final
+    def merge_left(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
+        """Runs the join checks, then the engine's _merge_left."""
+        self._check_equi_join(left_data, right_data, left_index, right_index)
+        return self._merge_left(left_data, right_data, left_index, right_index)
+
+    @final
+    def merge_right(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
+        """Runs the join checks, then the engine's _merge_right."""
+        self._check_equi_join(left_data, right_data, left_index, right_index)
+        return self._merge_right(left_data, right_data, left_index, right_index)
+
+    @final
+    def merge_full_outer(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
+        """Runs the join checks, then the engine's _merge_full_outer."""
+        self._check_equi_join(left_data, right_data, left_index, right_index)
+        return self._merge_full_outer(left_data, right_data, left_index, right_index)
+
+    @final
+    def merge_append(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
+        """Runs the import check, then the engine's _merge_append."""
+        self.check_import()
+        return self._merge_append(left_data, right_data, left_index, right_index)
+
+    @final
+    def merge_union(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
+        """Runs the import check, then the engine's _merge_union."""
+        self.check_import()
+        return self._merge_union(left_data, right_data, left_index, right_index)
+
+    def _check_equi_join(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> None:
+        self.check_import()
+        self._check_index_lengths(left_index, right_index)
+        self._validate_equi_join_time_columns(left_data, right_data, left_index, right_index)
 
     def _merge_asof(
         self,
@@ -261,6 +308,24 @@ class BaseMergeEngine(ABC):
             right_sem = self._column_semantics(right_data, right_col)
             contract.require_compatible(left_sem, right_sem, left_col, right_col)
 
+    _PUBLIC_MERGE_METHODS = {
+        JoinType.INNER: "merge_inner",
+        JoinType.LEFT: "merge_left",
+        JoinType.RIGHT: "merge_right",
+        JoinType.OUTER: "merge_full_outer",
+        JoinType.APPEND: "merge_append",
+        JoinType.UNION: "merge_union",
+        JoinType.ASOF: "merge_asof",
+    }
+
+    def _reject_overridden_public_method(self, name: str) -> None:
+        for klass in type(self).__mro__:
+            if klass is not BaseMergeEngine and name in vars(klass):
+                checks = "as-of checks" if name == "merge_asof" else "join checks"
+                raise TypeError(
+                    f"{klass.__name__} overrides {name}; implement _{name} instead ({name} runs the {checks} first)."
+                )
+
     @final
     def merge(self, left_data: Any, right_data: Any, link: Link) -> Any:
         self.check_import()
@@ -269,33 +334,13 @@ class BaseMergeEngine(ABC):
         left_index = link.left_index
         right_index = link.right_index
 
-        if jointype not in (JoinType.APPEND, JoinType.UNION):
-            self._check_index_lengths(left_index, right_index)
-
-        if jointype in (JoinType.INNER, JoinType.LEFT, JoinType.RIGHT, JoinType.OUTER):
-            self._validate_equi_join_time_columns(left_data, right_data, left_index, right_index)
-
-        if jointype == JoinType.INNER:
-            return self.merge_inner(left_data, right_data, left_index, right_index)
-        elif jointype == JoinType.LEFT:
-            return self.merge_left(left_data, right_data, left_index, right_index)
-        elif jointype == JoinType.RIGHT:
-            return self.merge_right(left_data, right_data, left_index, right_index)
-        elif jointype == JoinType.OUTER:
-            return self.merge_full_outer(left_data, right_data, left_index, right_index)
-        elif jointype == JoinType.APPEND:
-            return self.merge_append(left_data, right_data, left_index, right_index)
-        elif jointype == JoinType.UNION:
-            return self.merge_union(left_data, right_data, left_index, right_index)
-        elif jointype == JoinType.ASOF:
-            if link.asof_config is None:
-                raise ValueError("ASOF join requires a Link carrying an asof_config.")
-            for klass in type(self).__mro__:
-                if klass is not BaseMergeEngine and "merge_asof" in vars(klass):
-                    raise TypeError(
-                        f"{klass.__name__} overrides merge_asof; implement _merge_asof instead "
-                        f"(merge_asof runs the as-of checks first)."
-                    )
-            return self.merge_asof(left_data, right_data, left_index, right_index, link.asof_config)
-        else:
+        asof_config = link.asof_config
+        if jointype == JoinType.ASOF and asof_config is None:
+            raise ValueError("ASOF join requires a Link carrying an asof_config.")
+        name = self._PUBLIC_MERGE_METHODS.get(jointype)
+        if name is None:
             raise ValueError(f"JoinType {jointype} is not yet implemented {self.__class__.__name__}")
+        self._reject_overridden_public_method(name)
+        if jointype == JoinType.ASOF and asof_config is not None:
+            return self.merge_asof(left_data, right_data, left_index, right_index, asof_config)
+        return getattr(self, name)(left_data, right_data, left_index, right_index)

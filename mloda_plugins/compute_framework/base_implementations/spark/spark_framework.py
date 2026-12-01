@@ -87,7 +87,7 @@ class SparkFramework(ComputeFramework):
 
     @classmethod
     def seed_frame(cls, data: Any) -> Any:
-        """A Spark DataFrame cannot change in place."""
+        """The DataFrame object cannot change in place; a plan over an external table still re-reads it."""
         return data
 
     @staticmethod

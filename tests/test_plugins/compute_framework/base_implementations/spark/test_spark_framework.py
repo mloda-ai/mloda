@@ -28,7 +28,7 @@ from zoneinfo import ZoneInfo
 from types import SimpleNamespace
 from typing import Any
 from mloda._testing.compute_framework.dtype_suite import DataTypeValidatorSuite, DtypeExtractionSuite
-from mloda._testing.compute_framework.frame_suite import AppendColumnsSuite, EmptyResultSuite
+from mloda._testing.compute_framework.frame_suite import AppendColumnsSuite, EmptyResultSuite, SeedSuite
 from mloda._testing.compute_framework.output_schema_suite import OutputSchemaSuite
 from mloda.provider import Cause
 from mloda._testing.framework_adapter import FrameworkAdapter, SparkAdapter
@@ -665,11 +665,10 @@ from tests.test_plugins.compute_framework.base_implementations.spark.spark_sessi
     SparkSessionAdapter,
 )
 
-from mloda._testing.compute_framework.frame_suite import SeedSuite  # noqa: E402
-
 
 class TestSparkSeedSuite(SparkSessionAdapter, SeedSuite):
     def change_in_place(self, data: Any, column: str, values: list[Any]) -> Any:
+        """Spark has no in-place change, so this returns a new frame; the suite reads only the new column's presence."""
         import pyspark.sql.functions as F
 
         return data.withColumn(column, F.lit(0))

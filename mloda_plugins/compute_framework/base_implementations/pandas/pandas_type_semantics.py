@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING, Any
 from mloda.core.abstract_plugins.components.contract.comparison_contract import (
     ColumnKind,
     ColumnSemantics,
+    TimeUnit,
     zone_name_or_none,
 )
 from mloda.core.abstract_plugins.components.contract.value_inspection import values_semantics
@@ -21,8 +22,8 @@ _OBJECT_KINDS = {
     "mixed-integer-float": ColumnSemantics(ColumnKind.NUMBER),
     "decimal": ColumnSemantics(ColumnKind.NUMBER),
     "date": ColumnSemantics(ColumnKind.DATE),
-    "time": ColumnSemantics(ColumnKind.TIME_OF_DAY, unit="us"),
-    "timedelta": ColumnSemantics(ColumnKind.DURATION, unit="us"),
+    "time": ColumnSemantics(ColumnKind.TIME_OF_DAY, unit=TimeUnit.MICROSECOND),
+    "timedelta": ColumnSemantics(ColumnKind.DURATION, unit=TimeUnit.MICROSECOND),
 }
 
 
@@ -50,11 +51,11 @@ def column_semantics(df: "pd.DataFrame", column: str) -> ColumnSemantics | None:
     if isinstance(dtype, pd.ArrowDtype):
         return column_semantics_from_arrow(dtype.pyarrow_dtype)
     if isinstance(dtype, pd.DatetimeTZDtype):
-        return ColumnSemantics(ColumnKind.INSTANT, unit=dtype.unit, zone=zone_name_or_none(dtype.tz))
+        return ColumnSemantics(ColumnKind.INSTANT, unit=TimeUnit(dtype.unit), zone=zone_name_or_none(dtype.tz))
     if pd.api.types.is_datetime64_dtype(dtype):
-        return ColumnSemantics(ColumnKind.WALL_TIME, unit=np.datetime_data(dtype)[0])
+        return ColumnSemantics(ColumnKind.WALL_TIME, unit=TimeUnit(np.datetime_data(dtype)[0]))
     if pd.api.types.is_timedelta64_dtype(dtype):
-        return ColumnSemantics(ColumnKind.DURATION, unit=np.datetime_data(dtype)[0])
+        return ColumnSemantics(ColumnKind.DURATION, unit=TimeUnit(np.datetime_data(dtype)[0]))
     if pd.api.types.is_bool_dtype(dtype):
         return ColumnSemantics(ColumnKind.BOOLEAN)
     if pd.api.types.is_numeric_dtype(dtype):

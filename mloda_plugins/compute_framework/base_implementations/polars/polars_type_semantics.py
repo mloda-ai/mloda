@@ -5,7 +5,7 @@ Works for both ``pl.DataFrame`` and ``pl.LazyFrame`` via ``collect_schema``.
 
 from typing import Any
 
-from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnKind, ColumnSemantics
+from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnKind, ColumnSemantics, TimeUnit
 
 
 def column_semantics(df: Any, column: str) -> ColumnSemantics | None:
@@ -16,14 +16,14 @@ def column_semantics(df: Any, column: str) -> ColumnSemantics | None:
 
     if isinstance(dtype, pl.Datetime):
         if dtype.time_zone is None:
-            return ColumnSemantics(ColumnKind.WALL_TIME, unit=dtype.time_unit)
-        return ColumnSemantics(ColumnKind.INSTANT, unit=dtype.time_unit, zone=dtype.time_zone)
+            return ColumnSemantics(ColumnKind.WALL_TIME, unit=TimeUnit(dtype.time_unit))
+        return ColumnSemantics(ColumnKind.INSTANT, unit=TimeUnit(dtype.time_unit), zone=dtype.time_zone)
     if isinstance(dtype, pl.Date):
         return ColumnSemantics(ColumnKind.DATE)
     if isinstance(dtype, pl.Time):
-        return ColumnSemantics(ColumnKind.TIME_OF_DAY, unit="ns")
+        return ColumnSemantics(ColumnKind.TIME_OF_DAY, unit=TimeUnit.NANOSECOND)
     if isinstance(dtype, pl.Duration):
-        return ColumnSemantics(ColumnKind.DURATION, unit=dtype.time_unit)
+        return ColumnSemantics(ColumnKind.DURATION, unit=TimeUnit(dtype.time_unit))
     if dtype.is_numeric():
         return ColumnSemantics(ColumnKind.NUMBER, is_integer=bool(dtype.is_integer()))
     if isinstance(dtype, pl.Boolean):

@@ -17,7 +17,7 @@ from mloda.core.abstract_plugins.components.validators.datatype_validator import
     DataTypeMismatchError,
     DataTypeValidator,
 )
-from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnKind, ColumnSemantics
+from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnKind, ColumnSemantics, TimeUnit
 from mloda.core.abstract_plugins.compute_framework import ComputeFramework
 from mloda.core.optional_dependency import require
 from mloda.provider import DefaultOptionKeys, FeatureSet
@@ -97,25 +97,49 @@ _NAIVE_VALUES: tuple[Any, ...] = (*_TS[:2], None)
 _DATE_VALUES: tuple[Any, ...] = (date(2024, 1, 1), date(2024, 1, 2), None)
 _INSTANT_VALUES: tuple[Any, ...] = (*_TS_UTC[:2], None)
 _SEMANTIC_CASES: dict[str, tuple[Callable[[Any], Any], tuple[Any, ...], ColumnSemantics | None]] = {
-    "sem_ts_s": (lambda pa: pa.timestamp("s"), _NAIVE_VALUES, ColumnSemantics(_K.WALL_TIME, unit="s")),
-    "sem_ts_ms": (lambda pa: pa.timestamp("ms"), _NAIVE_VALUES, ColumnSemantics(_K.WALL_TIME, unit="ms")),
-    "sem_ts_us": (lambda pa: pa.timestamp("us"), _NAIVE_VALUES, ColumnSemantics(_K.WALL_TIME, unit="us")),
-    "sem_ts_ns": (lambda pa: pa.timestamp("ns"), _NAIVE_VALUES, ColumnSemantics(_K.WALL_TIME, unit="ns")),
+    "sem_ts_s": (lambda pa: pa.timestamp("s"), _NAIVE_VALUES, ColumnSemantics(_K.WALL_TIME, unit=TimeUnit.SECOND)),
+    "sem_ts_ms": (
+        lambda pa: pa.timestamp("ms"),
+        _NAIVE_VALUES,
+        ColumnSemantics(_K.WALL_TIME, unit=TimeUnit.MILLISECOND),
+    ),
+    "sem_ts_us": (
+        lambda pa: pa.timestamp("us"),
+        _NAIVE_VALUES,
+        ColumnSemantics(_K.WALL_TIME, unit=TimeUnit.MICROSECOND),
+    ),
+    "sem_ts_ns": (
+        lambda pa: pa.timestamp("ns"),
+        _NAIVE_VALUES,
+        ColumnSemantics(_K.WALL_TIME, unit=TimeUnit.NANOSECOND),
+    ),
     "sem_ts_utc_us": (
         lambda pa: pa.timestamp("us", tz="UTC"),
         _INSTANT_VALUES,
-        ColumnSemantics(_K.INSTANT, unit="us", zone="UTC"),
+        ColumnSemantics(_K.INSTANT, unit=TimeUnit.MICROSECOND, zone="UTC"),
     ),
     "sem_ts_utc_ns": (
         lambda pa: pa.timestamp("ns", tz="UTC"),
         _INSTANT_VALUES,
-        ColumnSemantics(_K.INSTANT, unit="ns", zone="UTC"),
+        ColumnSemantics(_K.INSTANT, unit=TimeUnit.NANOSECOND, zone="UTC"),
     ),
     "sem_date32": (lambda pa: pa.date32(), _DATE_VALUES, ColumnSemantics(_K.DATE)),
     "sem_date64": (lambda pa: pa.date64(), _DATE_VALUES, ColumnSemantics(_K.DATE)),
-    "sem_time32": (lambda pa: pa.time32("ms"), _SEMANTIC_VALUES, ColumnSemantics(_K.TIME_OF_DAY, unit="ms")),
-    "sem_time64": (lambda pa: pa.time64("ns"), (1_000, 2_000, None), ColumnSemantics(_K.TIME_OF_DAY, unit="ns")),
-    "sem_duration": (lambda pa: pa.duration("us"), _SEMANTIC_VALUES, ColumnSemantics(_K.DURATION, unit="us")),
+    "sem_time32": (
+        lambda pa: pa.time32("ms"),
+        _SEMANTIC_VALUES,
+        ColumnSemantics(_K.TIME_OF_DAY, unit=TimeUnit.MILLISECOND),
+    ),
+    "sem_time64": (
+        lambda pa: pa.time64("ns"),
+        (1_000, 2_000, None),
+        ColumnSemantics(_K.TIME_OF_DAY, unit=TimeUnit.NANOSECOND),
+    ),
+    "sem_duration": (
+        lambda pa: pa.duration("us"),
+        _SEMANTIC_VALUES,
+        ColumnSemantics(_K.DURATION, unit=TimeUnit.MICROSECOND),
+    ),
     "sem_text": (lambda pa: pa.string(), ("a", "b", None), ColumnSemantics(_K.TEXT)),
     "sem_bool": (lambda pa: pa.bool_(), (True, False, None), ColumnSemantics(_K.BOOLEAN)),
     "sem_all_null": (lambda pa: pa.null(), (None, None, None), None),

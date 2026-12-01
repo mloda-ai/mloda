@@ -6,7 +6,7 @@ Covers the kind, unit, zone and is_integer of each column type through ``ColumnS
 import pytest
 from typing import Any
 
-from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnKind, ColumnSemantics
+from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnKind, ColumnSemantics, TimeUnit
 from mloda_plugins.compute_framework.base_implementations.pyarrow.pyarrow_type_semantics import column_semantics
 
 import logging
@@ -30,16 +30,26 @@ class TestPyArrowColumnKind:
             pytest.param(lambda: pa.decimal128(5, 2), ColumnSemantics(ColumnKind.NUMBER), id="decimal"),
             pytest.param(lambda: pa.date32(), ColumnSemantics(ColumnKind.DATE), id="date32"),
             pytest.param(lambda: pa.date64(), ColumnSemantics(ColumnKind.DATE), id="date64"),
-            pytest.param(lambda: pa.timestamp("us"), ColumnSemantics(ColumnKind.WALL_TIME, unit="us"), id="naive"),
+            pytest.param(
+                lambda: pa.timestamp("us"), ColumnSemantics(ColumnKind.WALL_TIME, unit=TimeUnit.MICROSECOND), id="naive"
+            ),
             pytest.param(
                 lambda: pa.timestamp("ms", "UTC"),
-                ColumnSemantics(ColumnKind.INSTANT, unit="ms", zone="UTC"),
+                ColumnSemantics(ColumnKind.INSTANT, unit=TimeUnit.MILLISECOND, zone="UTC"),
                 id="aware",
             ),
-            pytest.param(lambda: pa.duration("us"), ColumnSemantics(ColumnKind.DURATION, unit="us"), id="duration"),
+            pytest.param(
+                lambda: pa.duration("us"),
+                ColumnSemantics(ColumnKind.DURATION, unit=TimeUnit.MICROSECOND),
+                id="duration",
+            ),
             pytest.param(lambda: pa.string(), ColumnSemantics(ColumnKind.TEXT), id="text"),
             pytest.param(lambda: pa.bool_(), ColumnSemantics(ColumnKind.BOOLEAN), id="bool"),
-            pytest.param(lambda: pa.time64("us"), ColumnSemantics(ColumnKind.TIME_OF_DAY, unit="us"), id="time_of_day"),
+            pytest.param(
+                lambda: pa.time64("us"),
+                ColumnSemantics(ColumnKind.TIME_OF_DAY, unit=TimeUnit.MICROSECOND),
+                id="time_of_day",
+            ),
             pytest.param(lambda: pa.month_day_nano_interval(), ColumnSemantics(ColumnKind.OTHER), id="interval"),
             pytest.param(lambda: pa.binary(), ColumnSemantics(ColumnKind.OTHER), id="binary"),
             pytest.param(lambda: pa.null(), None, id="null"),

@@ -6,7 +6,7 @@ and derives :class:`ColumnSemantics` from its lowercased string/id.
 
 from typing import Any
 
-from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnKind, ColumnSemantics
+from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnKind, ColumnSemantics, TimeUnit
 
 _INTEGER_IDS = frozenset(
     {
@@ -25,9 +25,14 @@ _INTEGER_IDS = frozenset(
     }
 )
 _NUMBER_IDS = frozenset({"float", "double", "decimal"})
-_WALL_TIME_UNITS = {"timestamp_s": "s", "timestamp_ms": "ms", "timestamp": "us", "timestamp_ns": "ns"}
-_INSTANT_UNITS = {"timestamp with time zone": "us", "timestamptz_ns": "ns"}
-_TIME_UNITS = {"time": "us", "time_ns": "ns"}
+_WALL_TIME_UNITS = {
+    "timestamp_s": TimeUnit.SECOND,
+    "timestamp_ms": TimeUnit.MILLISECOND,
+    "timestamp": TimeUnit.MICROSECOND,
+    "timestamp_ns": TimeUnit.NANOSECOND,
+}
+_INSTANT_UNITS = {"timestamp with time zone": TimeUnit.MICROSECOND, "timestamptz_ns": TimeUnit.NANOSECOND}
+_TIME_UNITS = {"time": TimeUnit.MICROSECOND, "time_ns": TimeUnit.NANOSECOND}
 
 
 def is_tz_aware_type(logical_type: Any) -> bool:

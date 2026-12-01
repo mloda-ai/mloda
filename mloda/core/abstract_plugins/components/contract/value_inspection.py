@@ -13,6 +13,7 @@ from typing import Any
 from mloda.core.abstract_plugins.components.contract.comparison_contract import (
     ColumnKind,
     ColumnSemantics,
+    TimeUnit,
     zone_name_or_none,
 )
 from mloda.core.abstract_plugins.components.contract.time_value import parse_iso_or_none
@@ -88,7 +89,7 @@ def values_semantics(values: Iterable[Any]) -> ColumnSemantics | None:
     if kind is ColumnKind.NUMBER:
         return ColumnSemantics(kind, is_integer=all_int)
     if kind is ColumnKind.INSTANT:
-        return ColumnSemantics(kind, unit="us", zone=zone_name_or_none(first.tzinfo))
+        return ColumnSemantics(kind, unit=TimeUnit.MICROSECOND, zone=zone_name_or_none(first.tzinfo))
     if kind in (ColumnKind.WALL_TIME, ColumnKind.TIME_OF_DAY, ColumnKind.DURATION):
-        return ColumnSemantics(kind, unit="us")
+        return ColumnSemantics(kind, unit=TimeUnit.MICROSECOND)
     return ColumnSemantics(kind)

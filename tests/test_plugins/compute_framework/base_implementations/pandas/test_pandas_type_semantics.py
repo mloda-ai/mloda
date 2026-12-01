@@ -11,7 +11,7 @@ from typing import Any
 
 import pytest
 
-from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnKind, ColumnSemantics
+from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnKind, ColumnSemantics, TimeUnit
 from mloda_plugins.compute_framework.base_implementations.pandas.pandas_type_semantics import column_semantics
 
 logger = logging.getLogger(__name__)
@@ -31,11 +31,11 @@ class TestPandasArrowDtypeColumnSemantics:
 
     def test_arrow_timestamp_aware(self) -> None:
         df = pd.DataFrame({"ts": pd.array([0, 1], dtype=pd.ArrowDtype(pa.timestamp("us", tz="UTC")))})
-        assert column_semantics(df, "ts") == ColumnSemantics(ColumnKind.INSTANT, unit="us", zone="UTC")
+        assert column_semantics(df, "ts") == ColumnSemantics(ColumnKind.INSTANT, unit=TimeUnit.MICROSECOND, zone="UTC")
 
     def test_arrow_timestamp_naive(self) -> None:
         df = pd.DataFrame({"ts": pd.array([0, 1], dtype=pd.ArrowDtype(pa.timestamp("us")))})
-        assert column_semantics(df, "ts") == ColumnSemantics(ColumnKind.WALL_TIME, unit="us")
+        assert column_semantics(df, "ts") == ColumnSemantics(ColumnKind.WALL_TIME, unit=TimeUnit.MICROSECOND)
 
     def test_arrow_int64_is_an_integer_number(self) -> None:
         df = pd.DataFrame({"n": pd.array([1, 2], dtype=pd.ArrowDtype(pa.int64()))})
@@ -84,22 +84,22 @@ class TestPandasColumnKind:
             pytest.param(lambda: pd.Series([1.5, 2.5]), ColumnSemantics(ColumnKind.NUMBER), id="float"),
             pytest.param(
                 lambda: pd.Series(pd.to_datetime(["2021-01-01"])).astype("datetime64[ns]"),
-                ColumnSemantics(ColumnKind.WALL_TIME, unit="ns"),
+                ColumnSemantics(ColumnKind.WALL_TIME, unit=TimeUnit.NANOSECOND),
                 id="naive_ns",
             ),
             pytest.param(
                 lambda: pd.Series(pd.to_datetime(["2021-01-01"])).astype("datetime64[us]"),
-                ColumnSemantics(ColumnKind.WALL_TIME, unit="us"),
+                ColumnSemantics(ColumnKind.WALL_TIME, unit=TimeUnit.MICROSECOND),
                 id="naive_us",
             ),
             pytest.param(
                 lambda: pd.Series(pd.to_datetime(["2021-01-01"]).tz_localize("UTC")).astype("datetime64[ns, UTC]"),
-                ColumnSemantics(ColumnKind.INSTANT, unit="ns", zone="UTC"),
+                ColumnSemantics(ColumnKind.INSTANT, unit=TimeUnit.NANOSECOND, zone="UTC"),
                 id="aware",
             ),
             pytest.param(
                 lambda: pd.Series(pd.to_timedelta([1, 2], unit="s")).astype("timedelta64[us]"),
-                ColumnSemantics(ColumnKind.DURATION, unit="us"),
+                ColumnSemantics(ColumnKind.DURATION, unit=TimeUnit.MICROSECOND),
                 id="timedelta",
             ),
             pytest.param(lambda: pd.Series(["a", "b"]), ColumnSemantics(ColumnKind.TEXT), id="text"),
@@ -121,17 +121,17 @@ class TestPandasColumnKind:
             ),
             pytest.param(
                 lambda: pd.Series(pd.array([0], dtype=pd.ArrowDtype(pa.timestamp("us")))),
-                ColumnSemantics(ColumnKind.WALL_TIME, unit="us"),
+                ColumnSemantics(ColumnKind.WALL_TIME, unit=TimeUnit.MICROSECOND),
                 id="arrow_ts",
             ),
             pytest.param(
                 lambda: pd.Series(pd.array([0], dtype=pd.ArrowDtype(pa.duration("us")))),
-                ColumnSemantics(ColumnKind.DURATION, unit="us"),
+                ColumnSemantics(ColumnKind.DURATION, unit=TimeUnit.MICROSECOND),
                 id="arrow_dur",
             ),
             pytest.param(
                 lambda: pd.Series(pd.array([0], dtype=pd.ArrowDtype(pa.time64("us")))),
-                ColumnSemantics(ColumnKind.TIME_OF_DAY, unit="us"),
+                ColumnSemantics(ColumnKind.TIME_OF_DAY, unit=TimeUnit.MICROSECOND),
                 id="arrow_time_of_day",
             ),
             pytest.param(
@@ -165,8 +165,10 @@ class TestPandasObjectColumnKind:
             pytest.param([date(2024, 1, 1), None], ColumnSemantics(ColumnKind.DATE), id="date_with_null"),
             pytest.param([date(2024, 1, 1), pd.NaT], ColumnSemantics(ColumnKind.DATE), id="date_with_nat"),
             pytest.param([date(2024, 1, 1), "2024-01-02"], ColumnSemantics(ColumnKind.OTHER), id="date_and_str"),
-            pytest.param([time(12, 30)], ColumnSemantics(ColumnKind.TIME_OF_DAY, unit="us"), id="time"),
-            pytest.param([timedelta(seconds=5)], ColumnSemantics(ColumnKind.DURATION, unit="us"), id="timedelta"),
+            pytest.param([time(12, 30)], ColumnSemantics(ColumnKind.TIME_OF_DAY, unit=TimeUnit.MICROSECOND), id="time"),
+            pytest.param(
+                [timedelta(seconds=5)], ColumnSemantics(ColumnKind.DURATION, unit=TimeUnit.MICROSECOND), id="timedelta"
+            ),
             pytest.param(["a", "b"], ColumnSemantics(ColumnKind.TEXT), id="string"),
             pytest.param(["2024-01-01"], ColumnSemantics(ColumnKind.TEXT), id="iso_text"),
             pytest.param([True, False], ColumnSemantics(ColumnKind.BOOLEAN), id="bool"),
@@ -174,10 +176,14 @@ class TestPandasObjectColumnKind:
             pytest.param([1, 2.5], ColumnSemantics(ColumnKind.NUMBER), id="int_and_float"),
             pytest.param([1.5, 2.5], ColumnSemantics(ColumnKind.NUMBER), id="float"),
             pytest.param([Decimal("1.5")], ColumnSemantics(ColumnKind.NUMBER), id="decimal"),
-            pytest.param([datetime(2024, 1, 1)], ColumnSemantics(ColumnKind.WALL_TIME, unit="us"), id="naive_datetime"),
+            pytest.param(
+                [datetime(2024, 1, 1)],
+                ColumnSemantics(ColumnKind.WALL_TIME, unit=TimeUnit.MICROSECOND),
+                id="naive_datetime",
+            ),
             pytest.param(
                 [datetime(2024, 1, 1, tzinfo=UTC)],
-                ColumnSemantics(ColumnKind.INSTANT, unit="us", zone="UTC"),
+                ColumnSemantics(ColumnKind.INSTANT, unit=TimeUnit.MICROSECOND, zone="UTC"),
                 id="aware_datetime",
             ),
             pytest.param(

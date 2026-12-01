@@ -40,9 +40,10 @@ These raise `TimeValueError`, a `ValueError` subclass exported from `mloda.provi
   | `boolean` | bool | no | no |
   | `other` | anything else (binary, list, struct, Arrow interval, a mix of types) | no | no |
 
-  `unit` is `s`, `ms`, `us` or `ns`. `zone` is the canonical zone name (`UTC`, `+HH:MM` or an IANA
-  key, so `Etc/UTC` is `UTC` and `Etc/GMT-2` is `+02:00`). A field that does not fit its kind raises
-  `ValueError`. Properties derived from the kind:
+  `unit` is a `TimeUnit` (`s`, `ms`, `us` or `ns`; a plain string is converted). The time kinds
+  match `TimeKind`, mapped by `ColumnKind.from_time_kind`. `zone` is the canonical zone name (`UTC`,
+  `+HH:MM` or an IANA key, so `Etc/UTC` is `UTC` and `Etc/GMT-2` is `+02:00`). A field that does not
+  fit its kind raises `ValueError`. Properties derived from the kind:
   `is_tz_aware` (instant), `is_temporal` (instant, wall time, date, time of day, duration),
   `is_point_in_time` (instant, wall time, date), `is_asof_key` (point in time, duration, number) and
   `is_ordered` (as-of key or time of day). Two integer as-of columns floor a number tolerance.

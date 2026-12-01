@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 
-from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnKind, ColumnSemantics
+from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnKind, ColumnSemantics, TimeUnit
 from mloda_plugins.compute_framework.base_implementations.sql.sql_type_semantics import column_semantics_from_arrow
 
 import logging
@@ -27,21 +27,45 @@ class TestSqlColumnSemanticsFromArrow:
     @pytest.mark.parametrize(
         "arrow_type, expected",
         [
-            pytest.param(lambda: pa.timestamp("us"), ColumnSemantics(ColumnKind.WALL_TIME, unit="us"), id="naive"),
-            pytest.param(lambda: pa.timestamp("s"), ColumnSemantics(ColumnKind.WALL_TIME, unit="s"), id="naive_s"),
-            pytest.param(lambda: pa.timestamp("ms"), ColumnSemantics(ColumnKind.WALL_TIME, unit="ms"), id="naive_ms"),
-            pytest.param(lambda: pa.timestamp("ns"), ColumnSemantics(ColumnKind.WALL_TIME, unit="ns"), id="naive_ns"),
+            pytest.param(
+                lambda: pa.timestamp("us"), ColumnSemantics(ColumnKind.WALL_TIME, unit=TimeUnit.MICROSECOND), id="naive"
+            ),
+            pytest.param(
+                lambda: pa.timestamp("s"), ColumnSemantics(ColumnKind.WALL_TIME, unit=TimeUnit.SECOND), id="naive_s"
+            ),
+            pytest.param(
+                lambda: pa.timestamp("ms"),
+                ColumnSemantics(ColumnKind.WALL_TIME, unit=TimeUnit.MILLISECOND),
+                id="naive_ms",
+            ),
+            pytest.param(
+                lambda: pa.timestamp("ns"),
+                ColumnSemantics(ColumnKind.WALL_TIME, unit=TimeUnit.NANOSECOND),
+                id="naive_ns",
+            ),
             pytest.param(
                 lambda: pa.timestamp("us", "UTC"),
-                ColumnSemantics(ColumnKind.INSTANT, unit="us", zone="UTC"),
+                ColumnSemantics(ColumnKind.INSTANT, unit=TimeUnit.MICROSECOND, zone="UTC"),
                 id="aware",
             ),
             pytest.param(lambda: pa.date32(), ColumnSemantics(ColumnKind.DATE), id="date32"),
             pytest.param(lambda: pa.date64(), ColumnSemantics(ColumnKind.DATE), id="date64"),
-            pytest.param(lambda: pa.time64("us"), ColumnSemantics(ColumnKind.TIME_OF_DAY, unit="us"), id="time64"),
-            pytest.param(lambda: pa.time32("s"), ColumnSemantics(ColumnKind.TIME_OF_DAY, unit="s"), id="time32"),
-            pytest.param(lambda: pa.duration("us"), ColumnSemantics(ColumnKind.DURATION, unit="us"), id="duration"),
-            pytest.param(lambda: pa.duration("ns"), ColumnSemantics(ColumnKind.DURATION, unit="ns"), id="duration_ns"),
+            pytest.param(
+                lambda: pa.time64("us"), ColumnSemantics(ColumnKind.TIME_OF_DAY, unit=TimeUnit.MICROSECOND), id="time64"
+            ),
+            pytest.param(
+                lambda: pa.time32("s"), ColumnSemantics(ColumnKind.TIME_OF_DAY, unit=TimeUnit.SECOND), id="time32"
+            ),
+            pytest.param(
+                lambda: pa.duration("us"),
+                ColumnSemantics(ColumnKind.DURATION, unit=TimeUnit.MICROSECOND),
+                id="duration",
+            ),
+            pytest.param(
+                lambda: pa.duration("ns"),
+                ColumnSemantics(ColumnKind.DURATION, unit=TimeUnit.NANOSECOND),
+                id="duration_ns",
+            ),
             pytest.param(lambda: pa.int64(), ColumnSemantics(ColumnKind.NUMBER, is_integer=True), id="int"),
             pytest.param(lambda: pa.uint8(), ColumnSemantics(ColumnKind.NUMBER, is_integer=True), id="uint"),
             pytest.param(lambda: pa.float64(), ColumnSemantics(ColumnKind.NUMBER), id="float"),

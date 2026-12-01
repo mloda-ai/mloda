@@ -17,6 +17,8 @@ from mloda.core.abstract_plugins.components.contract.comparison_contract import 
     ColumnSemantics,
     ComparisonContract,
     SemanticDimension,
+    TimeKind,
+    TimeUnit,
     TimeValueError,
 )
 from tests.helpers.time_zones import keyless_ny
@@ -83,7 +85,7 @@ class TestValidateDimensions:
 
     def test_all_dimensions_satisfied_returns_none(self) -> None:
         contract = ComparisonContract(required=frozenset({SemanticDimension.ORDERED, SemanticDimension.TEMPORAL}))
-        semantics = ColumnSemantics(ColumnKind.WALL_TIME, unit="us")
+        semantics = ColumnSemantics(ColumnKind.WALL_TIME, unit=TimeUnit.MICROSECOND)
         contract.validate(semantics, "ts")  # must not raise
 
     def test_empty_required_returns_none(self) -> None:
@@ -212,6 +214,11 @@ class TestColumnKind:
             semantics.is_ordered,
         ) == _DERIVED[kind]
 
+    def test_from_time_kind_covers_exactly_the_temporal_kinds(self) -> None:
+        mapped = {ColumnKind.from_time_kind(k) for k in TimeKind}
+        assert mapped == {k for k in ColumnKind if ColumnSemantics(k).is_temporal}
+        assert len(mapped) == len(TimeKind)
+
 
 class TestColumnSemanticsValidation:
     """__post_init__ rejects a zone, unit or is_integer on a kind that cannot carry it."""
@@ -232,21 +239,21 @@ class TestColumnSemanticsValidation:
         ids=lambda k: k.name,
     )
     def test_unit_rejected_on_kinds_without_one(self, kind: ColumnKind) -> None:
-        with pytest.raises(ValueError):
-            ColumnSemantics(kind, unit="us")
+        with pytest.raises(ValueError, match="Invalid unit 'us'"):
+            ColumnSemantics(kind, unit=TimeUnit.MICROSECOND)
 
     @pytest.mark.parametrize(
         "kind",
         [ColumnKind.INSTANT, ColumnKind.WALL_TIME, ColumnKind.TIME_OF_DAY, ColumnKind.DURATION],
         ids=lambda k: k.name,
     )
-    @pytest.mark.parametrize("unit", ["s", "ms", "us", "ns"])
-    def test_unit_accepted_where_meaningful(self, kind: ColumnKind, unit: str) -> None:
-        assert ColumnSemantics(kind, unit=unit).unit == unit
+    @pytest.mark.parametrize("unit", ["s", "ms", "us", "ns", *TimeUnit], ids=str)
+    def test_unit_accepted_where_meaningful(self, kind: ColumnKind, unit: str | TimeUnit) -> None:
+        assert ColumnSemantics(kind, unit=unit).unit is TimeUnit(unit)  # type: ignore[arg-type]
 
-    @pytest.mark.parametrize("unit", ["m", "day", "", "US"])
-    def test_unknown_unit_rejected(self, unit: str) -> None:
-        with pytest.raises(ValueError):
+    @pytest.mark.parametrize("unit", ["m", "day", "", "US", 5, [1]])
+    def test_unknown_unit_rejected(self, unit: Any) -> None:
+        with pytest.raises(ValueError, match="Invalid unit"):
             ColumnSemantics(ColumnKind.INSTANT, unit=unit)
 
     def test_integer_number_accepted(self) -> None:

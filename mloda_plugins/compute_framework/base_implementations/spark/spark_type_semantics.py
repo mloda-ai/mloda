@@ -6,7 +6,7 @@ metadata, else unknown; ``TimestampNTZType`` is a wall time.
 
 from typing import Any
 
-from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnKind, ColumnSemantics
+from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnKind, ColumnSemantics, TimeUnit
 
 try:
     from pyspark.sql.types import (
@@ -60,13 +60,13 @@ def column_semantics(sdf: Any, column: str) -> ColumnSemantics | None:
     data_type = sdf.schema[column].dataType
 
     if isinstance(data_type, TimestampType):
-        return ColumnSemantics(ColumnKind.INSTANT, unit="us", zone=time_zone(sdf, column))
+        return ColumnSemantics(ColumnKind.INSTANT, unit=TimeUnit.MICROSECOND, zone=time_zone(sdf, column))
     if isinstance(data_type, TimestampNTZType):
-        return ColumnSemantics(ColumnKind.WALL_TIME, unit="us")
+        return ColumnSemantics(ColumnKind.WALL_TIME, unit=TimeUnit.MICROSECOND)
     if isinstance(data_type, DateType):
         return ColumnSemantics(ColumnKind.DATE)
     if isinstance(data_type, DayTimeIntervalType):
-        return ColumnSemantics(ColumnKind.DURATION, unit="us")
+        return ColumnSemantics(ColumnKind.DURATION, unit=TimeUnit.MICROSECOND)
     if isinstance(data_type, _NUMERIC_TYPES):
         return ColumnSemantics(ColumnKind.NUMBER, is_integer=isinstance(data_type, IntegralType))
     if isinstance(data_type, BooleanType):

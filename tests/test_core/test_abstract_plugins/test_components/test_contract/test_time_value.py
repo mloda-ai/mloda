@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+from mloda.core.abstract_plugins.components.contract import comparison_contract
 from mloda.core.abstract_plugins.components.contract.time_rule import TimeRule
 from mloda.core.abstract_plugins.components.contract.time_value import (
     EPOCH_DATE,
@@ -496,6 +497,13 @@ def test_zone_info_values() -> None:
     assert isinstance(berlin, ZoneInfo)
     assert datetime(2025, 7, 1, 12, tzinfo=berlin).utcoffset() == timedelta(hours=2)
     assert datetime(2025, 1, 1, 12, tzinfo=berlin).utcoffset() == timedelta(hours=1)
+
+
+def test_zone_info_names_utc_without_a_timezone_database(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(comparison_contract, "_known_zones", lambda: frozenset())
+
+    assert zone_info("UTC") is UTC
+    assert zone_info("+02:00") == timezone(timedelta(hours=2))
 
 
 @pytest.mark.parametrize("name", ["Mars/Base", "", "+24:00", "+02:60", "+0200", "utc", "Europe/Berlin "])

@@ -6,6 +6,7 @@ from datetime import timedelta
 from typing import Any
 
 from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnSemantics
+from mloda.core.abstract_plugins.components.contract.time_value import duration_micros
 from mloda.core.abstract_plugins.components.link import AsOfJoinConfig
 from mloda.user import Index
 from mloda.user import JoinType
@@ -294,7 +295,7 @@ class PyArrowMergeEngine(BaseMergeEngine):
     @staticmethod
     def _timedelta_in_on_unit(tol: timedelta, on_type: pa.DataType) -> int:
         """Whole units of the on-column's type in the timedelta, floored."""
-        micros = tol // timedelta(microseconds=1)
+        micros = duration_micros(tol)
         if pa.types.is_date32(on_type):
             return micros // 86_400_000_000
         if pa.types.is_date64(on_type):

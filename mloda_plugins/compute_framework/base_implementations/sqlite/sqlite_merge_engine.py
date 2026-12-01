@@ -7,6 +7,7 @@ from datetime import timedelta
 from typing import Any
 
 from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnSemantics
+from mloda.core.abstract_plugins.components.contract.time_value import duration_micros
 from mloda.core.abstract_plugins.components.index.index import Index
 from mloda.core.abstract_plugins.components.link import AsOfJoinConfig
 from mloda.user import JoinType
@@ -241,7 +242,7 @@ class SqliteMergeEngine(SqlBaseMergeEngine):
         ]
         on_conds.append(f"{rkey} {op} {lkey}")
         if isinstance(asof_config.tolerance, timedelta):
-            tol_us = asof_config.tolerance // timedelta(microseconds=1)
+            tol_us = duration_micros(asof_config.tolerance)
             on_conds.append(f"ABS({lkey} - {rkey}) <= {tol_us}")
         elif asof_config.tolerance is not None:
             on_conds.append(f"ABS({lkey} - {rkey}) <= {float(asof_config.tolerance)}")

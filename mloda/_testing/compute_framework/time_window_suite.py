@@ -5,9 +5,8 @@ from __future__ import annotations
 import math
 import statistics
 from collections.abc import Callable
-from datetime import UTC, datetime, timedelta, timezone, tzinfo
+from datetime import UTC, datetime
 from typing import Any, ClassVar
-from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -17,7 +16,7 @@ from mloda._testing.time_rule import WINDOW_CASES, WINDOW_FUNCTIONS, WindowCase
 from mloda._testing.typed_data import TypedTestData
 from mloda.core.abstract_plugins.compute_framework import ComputeFramework
 from mloda.core.abstract_plugins.components.contract.comparison_contract import TimeValueError
-from mloda.core.abstract_plugins.components.contract.time_value import parse_iso
+from mloda.core.abstract_plugins.components.contract.time_value import parse_iso, zone_info
 from mloda.provider import DefaultOptionKeys, FeatureSet, TimeRule
 from mloda.user import DataType, Feature, Options
 
@@ -26,14 +25,6 @@ __all__ = ["TimeWindowRuleSuite"]
 
 _CASES_BY_ID = {case.id: case for case in WINDOW_CASES}
 _REFERENCE_TIME = str(DefaultOptionKeys.reference_time)
-
-
-def _zone_of(name: str) -> tzinfo:
-    if name[0] in "+-":
-        sign = -1 if name[0] == "-" else 1
-        hours, minutes = name[1:].split(":")
-        return timezone(sign * timedelta(hours=int(hours), minutes=int(minutes)))
-    return ZoneInfo(name)
 
 
 def _wall(text: str) -> datetime:
@@ -83,7 +74,7 @@ class TimeWindowRuleSuite(ComputeFrameworkSuite, suite_base=True):
             times = [_wall(i) for i in case.instants]
             time_type = DataType.TIMESTAMP_MICROS
         else:
-            zone = _zone_of(case.zone)
+            zone = zone_info(case.zone)
             times = [_wall(i).replace(tzinfo=UTC).astimezone(zone) for i in case.instants]
             time_type = DataType.TIMESTAMP_MICROS_TZ
         values = [10**i for i in range(len(times))]

@@ -6,15 +6,14 @@ With PYARROW_IGNORE_TIMEZONE=1 plain pyarrow reads the wall time of an aware dat
 from __future__ import annotations
 
 from collections.abc import Mapping
-from datetime import UTC, datetime, timedelta, timezone, tzinfo
+from datetime import UTC, datetime, tzinfo
 from typing import Any
-from zoneinfo import ZoneInfo
-
 from mloda.core.abstract_plugins.components.contract.comparison_contract import (
     TimeValueError,
     unnameable_zone,
     zone_name,
 )
+from mloda.core.abstract_plugins.components.contract.time_value import zone_info
 from mloda_plugins.compute_framework.base_implementations.python_dict.python_dict_utils import (
     _PLAIN_TYPES,
     is_nat,
@@ -30,15 +29,10 @@ except ImportError:
 
 def _zone_name(tz: tzinfo, values: list[datetime], where: str) -> str:
     name = zone_name(tz, where)
-    resolved = UTC if name == "UTC" else _fixed_zone(name) if name[0] in "+-" else ZoneInfo(name)
+    resolved = zone_info(name)
     if any(v.astimezone(resolved).utcoffset() != v.utcoffset() for v in values if v.tzinfo == tz):
         raise unnameable_zone(tz, where, name)
     return name
-
-
-def _fixed_zone(name: str) -> tzinfo:
-    sign = -1 if name[0] == "-" else 1
-    return timezone(sign * timedelta(hours=int(name[1:3]), minutes=int(name[4:6])))
 
 
 def is_gap(v: Any) -> bool:

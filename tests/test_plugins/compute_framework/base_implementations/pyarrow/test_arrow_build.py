@@ -803,6 +803,31 @@ def _pandas_transform(data: dict[str, list[Any]]) -> Any:
     return PandasDataFrame(mode=ParallelizationMode.SYNC, children_if_root=frozenset()).transform(data, list(data))
 
 
+def _pandas_transform_rows(data: dict[str, list[Any]]) -> Any:
+    from mloda_plugins.compute_framework.base_implementations.pandas.dataframe import PandasDataFrame
+
+    rows = [dict(zip(data, row)) for row in zip(*data.values())]
+    return PandasDataFrame(mode=ParallelizationMode.SYNC, children_if_root=frozenset()).transform(rows, list(data))
+
+
+def _pandas_transform_series(data: dict[str, list[Any]]) -> Any:
+    from mloda_plugins.compute_framework.base_implementations.pandas.dataframe import PandasDataFrame
+
+    (name,) = data
+    framework = PandasDataFrame(mode=ParallelizationMode.SYNC, children_if_root=frozenset())
+    framework.data = pd.DataFrame({"id": range(len(data[name]))})
+    return framework.transform(pd.Series(data[name], dtype=object), [name])
+
+
+def _python_dict_transform_rows(data: dict[str, list[Any]]) -> Any:
+    from mloda_plugins.compute_framework.base_implementations.python_dict.python_dict_framework import (
+        PythonDictFramework,
+    )
+
+    rows = [dict(zip(data, row)) for row in zip(*data.values())]
+    return PythonDictFramework(mode=ParallelizationMode.SYNC, children_if_root=frozenset()).transform(rows, list(data))
+
+
 def _python_dict_validate(data: dict[str, list[Any]]) -> Any:
     from mloda_plugins.compute_framework.base_implementations.python_dict.python_dict_framework import (
         PythonDictFramework,
@@ -1084,6 +1109,30 @@ class TestPolarsBuildsDatetime64Cells:
         assert table.schema.field("t").type == pa.timestamp("ns")
         assert table.column("t").cast(pa.int64()).to_pylist() == [cell.astype("int64"), None]
 
+    @pytest.mark.parametrize("build", _POLARS_ENTRY_POINTS, ids=lambda f: f.__name__.lstrip("_"))
+    def test_object_series_of_nanosecond_timestamps_is_held_exactly(
+        self, build: Callable[[dict[str, list[Any]]], Any]
+    ) -> None:
+        stamp = pd.Timestamp("2024-03-05T01:02:03.123456789")
+        series = pd.Series([stamp, None], dtype=object)
+
+        table = build({"t": series})
+
+        assert table.schema.field("t").type == pa.timestamp("ns")
+        assert table.column("t").cast(pa.int64()).to_pylist() == [stamp.value, None]
+
+    @pytest.mark.parametrize("build", _POLARS_ENTRY_POINTS, ids=lambda f: f.__name__.lstrip("_"))
+    def test_plain_datetime_mixed_with_nanosecond_timestamp_is_held_exactly(
+        self, build: Callable[[dict[str, list[Any]]], Any]
+    ) -> None:
+        plain = datetime(2024, 3, 5, 1, 2, 3, 123456)
+        stamp = pd.Timestamp("2024-03-05T01:02:03.123456789")
+
+        table = build({"t": [plain, stamp]})
+
+        assert table.schema.field("t").type == pa.timestamp("ns")
+        assert table.column("t").cast(pa.int64()).to_pylist() == [pd.Timestamp(plain).value, stamp.value]
+
 
 class TestEntryPointsRejectUnnameableZones:
     @pytest.mark.parametrize(
@@ -1112,28 +1161,32 @@ class TestEntryPointsRejectUnnameableZones:
         if shape in {"struct", "list_of_struct", "struct_of_list", "struct_in_struct"}:
             assert ("field 's.stamp'" if shape == "struct_in_struct" else "field 'stamp'") in message.lower()
 
-    @pytest.mark.parametrize("kind", ["mixed", "keyless", "custom", "aware_naive", "naive_aware"])
+    @pytest.mark.parametrize("kind", ["mixed", "keyless", "custom", "aware_naive", "naive_aware", "date_datetime"])
     @pytest.mark.parametrize("build", _ENTRY_POINTS, ids=lambda f: f.__name__.lstrip("_"))
     def test_dict_build_raises_naming_column_and_zone(
         self, build: Callable[[dict[str, list[Any]]], Any], kind: str
     ) -> None:
-        values, texts = bad_zone_values(kind)
+        if kind == "date_datetime":
+            values, texts = [NOON_NY.date(), _NAIVE], ["date"]
+        else:
+            values, texts = bad_zone_values(kind)
         with pytest.raises(TimeValueError) as error:
             build({"zoned": values})
         for text in ["zoned", *texts]:
             assert text in str(error.value)
 
-    @pytest.mark.parametrize("build", _ENTRY_POINTS, ids=lambda f: f.__name__.lstrip("_"))
-    def test_dict_build_raises_naming_column_for_date_datetime_mix(
-        self, build: Callable[[dict[str, list[Any]]], Any]
-    ) -> None:
-        with pytest.raises(TimeValueError) as error:
-            build({"zoned": [NOON_NY.date(), _NAIVE]})
-        assert "zoned" in str(error.value)
-        assert "date" in str(error.value)
-
     @pytest.mark.parametrize("kind", ["mixed", "aware_naive", "naive_aware", "date_datetime"])
-    @pytest.mark.parametrize("build", [_pandas_transform, _python_dict_validate], ids=lambda f: f.__name__.lstrip("_"))
+    @pytest.mark.parametrize(
+        "build",
+        [
+            _pandas_transform,
+            _python_dict_validate,
+            _pandas_transform_rows,
+            _pandas_transform_series,
+            _python_dict_transform_rows,
+        ],
+        ids=lambda f: f.__name__.lstrip("_"),
+    )
     def test_pandas_and_python_dict_dict_entries_raise_naming_column(
         self, build: Callable[[dict[str, list[Any]]], Any], kind: str
     ) -> None:

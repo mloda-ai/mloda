@@ -8,7 +8,7 @@ import logging
 
 import pytest
 
-from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnKind, ColumnSemantics
+from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnKind, ColumnSemantics, TimeUnit
 from mloda_plugins.compute_framework.base_implementations.duckdb.duckdb_type_semantics import (
     column_semantics,
     nan_condition,
@@ -41,21 +41,21 @@ class TestDuckdbColumnKind:
             ("1.5::DOUBLE", ColumnSemantics(ColumnKind.NUMBER)),
             ("1.5::DECIMAL(10,2)", ColumnSemantics(ColumnKind.NUMBER)),
             ("DATE '2021-01-01'", ColumnSemantics(ColumnKind.DATE)),
-            ("TIMESTAMP '2021-01-01'", ColumnSemantics(ColumnKind.WALL_TIME, unit="us")),
-            ("TIMESTAMP_S '2021-01-01'", ColumnSemantics(ColumnKind.WALL_TIME, unit="s")),
-            ("TIMESTAMP_MS '2021-01-01'", ColumnSemantics(ColumnKind.WALL_TIME, unit="ms")),
-            ("TIMESTAMP_NS '2021-01-01'", ColumnSemantics(ColumnKind.WALL_TIME, unit="ns")),
-            ("TIMESTAMPTZ '2021-01-01 01:30:00+00'", ColumnSemantics(ColumnKind.INSTANT, unit="us")),
+            ("TIMESTAMP '2021-01-01'", ColumnSemantics(ColumnKind.WALL_TIME, unit=TimeUnit.MICROSECOND)),
+            ("TIMESTAMP_S '2021-01-01'", ColumnSemantics(ColumnKind.WALL_TIME, unit=TimeUnit.SECOND)),
+            ("TIMESTAMP_MS '2021-01-01'", ColumnSemantics(ColumnKind.WALL_TIME, unit=TimeUnit.MILLISECOND)),
+            ("TIMESTAMP_NS '2021-01-01'", ColumnSemantics(ColumnKind.WALL_TIME, unit=TimeUnit.NANOSECOND)),
+            ("TIMESTAMPTZ '2021-01-01 01:30:00+00'", ColumnSemantics(ColumnKind.INSTANT, unit=TimeUnit.MICROSECOND)),
             pytest.param(
                 "TIMESTAMPTZ_NS '2021-01-01 01:30:00+00'",
-                ColumnSemantics(ColumnKind.INSTANT, unit="ns"),
+                ColumnSemantics(ColumnKind.INSTANT, unit=TimeUnit.NANOSECOND),
                 marks=DUCKDB_1X_SKIP("DuckDB 1.x has no TIMESTAMPTZ_NS type"),
             ),
             ("INTERVAL 1 HOUR", ColumnSemantics(ColumnKind.DURATION)),
             ("'x'::VARCHAR", ColumnSemantics(ColumnKind.TEXT)),
             ("TRUE", ColumnSemantics(ColumnKind.BOOLEAN)),
-            ("TIME '01:02:03'", ColumnSemantics(ColumnKind.TIME_OF_DAY, unit="us")),
-            ("TIME_NS '01:02:03'", ColumnSemantics(ColumnKind.TIME_OF_DAY, unit="ns")),
+            ("TIME '01:02:03'", ColumnSemantics(ColumnKind.TIME_OF_DAY, unit=TimeUnit.MICROSECOND)),
+            ("TIME_NS '01:02:03'", ColumnSemantics(ColumnKind.TIME_OF_DAY, unit=TimeUnit.NANOSECOND)),
             ("'01:02:03+00'::TIMETZ", ColumnSemantics(ColumnKind.OTHER)),
             ("'x'::BLOB", ColumnSemantics(ColumnKind.OTHER)),
             pytest.param("NULL", None, marks=DUCKDB_1X_SKIP("DuckDB 1.x types a bare NULL as INTEGER")),
@@ -86,7 +86,7 @@ class TestDuckdbZoneSemantics:
 
         table = pa.table({"ts": pa.array([1, 2], type=pa.timestamp("us", tz="America/New_York"))})
         sem = column_semantics(DuckdbRelation.from_arrow(connection, table), "ts")
-        assert sem == ColumnSemantics(ColumnKind.INSTANT, unit="us", zone="America/New_York")
+        assert sem == ColumnSemantics(ColumnKind.INSTANT, unit=TimeUnit.MICROSECOND, zone="America/New_York")
 
     def test_native_timestamptz_without_zone_is_instant_with_unknown_zone(self, connection: Any) -> None:
         from mloda_plugins.compute_framework.base_implementations.duckdb.duckdb_relation import DuckdbRelation

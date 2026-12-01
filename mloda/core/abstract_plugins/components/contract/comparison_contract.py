@@ -17,6 +17,32 @@ class SemanticDimension(Enum):
     TEMPORAL = "temporal"
 
 
+_PER_SECOND = {"s": 1, "ms": 1_000, "us": 1_000_000, "ns": 1_000_000_000}
+
+
+class TimeUnit(str, Enum):
+    """A fixed sub-day unit; the value is its short name."""
+
+    SECOND = "s"
+    MILLISECOND = "ms"
+    MICROSECOND = "us"
+    NANOSECOND = "ns"
+
+    @property
+    def per_second(self) -> int:
+        return _PER_SECOND[self.value]
+
+
+class TimeKind(Enum):
+    """The kind of a temporal scalar."""
+
+    INSTANT = "instant"
+    WALL_TIME = "wall_time"
+    DATE = "date"
+    TIME_OF_DAY = "time_of_day"
+    DURATION = "duration"
+
+
 class ColumnKind(Enum):
     """What a column holds; the values read well in error messages."""
 
@@ -30,6 +56,10 @@ class ColumnKind(Enum):
     BOOLEAN = "boolean"
     OTHER = "other"
 
+    @classmethod
+    def from_time_kind(cls, kind: TimeKind) -> "ColumnKind":
+        return cls[kind.name]
+
 
 _UNIT_KINDS = frozenset({ColumnKind.INSTANT, ColumnKind.WALL_TIME, ColumnKind.TIME_OF_DAY, ColumnKind.DURATION})
 _POINT_KINDS = frozenset({ColumnKind.INSTANT, ColumnKind.WALL_TIME, ColumnKind.DATE})
@@ -40,7 +70,7 @@ class ColumnSemantics:
     """Observed semantics of a column (unit, zone of an INSTANT or None if unknown, is_integer for NUMBER)."""
 
     kind: ColumnKind
-    unit: str | None = None
+    unit: TimeUnit | None = None
     zone: str | None = None
     is_integer: bool = False
 
@@ -51,8 +81,12 @@ class ColumnSemantics:
             object.__setattr__(self, "zone", _text_zone_name(self.zone) or self.zone)
         if self.is_integer and self.kind is not ColumnKind.NUMBER:
             raise ValueError(f"is_integer is only valid on a number, not on a {self.kind.value} column.")
-        if self.unit is not None and (self.kind not in _UNIT_KINDS or self.unit not in ("s", "ms", "us", "ns")):
-            raise ValueError(f"Invalid unit {self.unit!r} for a {self.kind.value} column.")
+        if self.unit is not None:
+            if self.kind not in _UNIT_KINDS or self.unit not in _PER_SECOND:
+                raise ValueError(
+                    f"Invalid unit {getattr(self.unit, 'value', self.unit)!r} for a {self.kind.value} column."
+                )
+            object.__setattr__(self, "unit", TimeUnit(self.unit))
 
     @property
     def is_tz_aware(self) -> bool:

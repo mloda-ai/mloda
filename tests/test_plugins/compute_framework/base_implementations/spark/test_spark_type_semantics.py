@@ -8,7 +8,7 @@ import pytest
 from datetime import datetime
 from typing import Any
 
-from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnKind, ColumnSemantics
+from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnKind, ColumnSemantics, TimeUnit
 from mloda_plugins.compute_framework.base_implementations.spark.spark_type_semantics import column_semantics
 
 # Import shared fixtures and availability flags from conftest.py
@@ -54,11 +54,11 @@ class TestSparkColumnSemantics:
         return spark_session.createDataFrame(rows, schema=schema)
 
     def test_ts_naive(self, sdf: Any) -> None:
-        assert column_semantics(sdf, "ts_naive") == ColumnSemantics(ColumnKind.WALL_TIME, unit="us")
+        assert column_semantics(sdf, "ts_naive") == ColumnSemantics(ColumnKind.WALL_TIME, unit=TimeUnit.MICROSECOND)
 
     def test_ts_aware(self, sdf: Any) -> None:
         # Without zone metadata a TimestampType column is an INSTANT with an unknown zone.
-        assert column_semantics(sdf, "ts_aware") == ColumnSemantics(ColumnKind.INSTANT, unit="us")
+        assert column_semantics(sdf, "ts_aware") == ColumnSemantics(ColumnKind.INSTANT, unit=TimeUnit.MICROSECOND)
 
     def test_num(self, sdf: Any) -> None:
         assert column_semantics(sdf, "num") == ColumnSemantics(ColumnKind.NUMBER, is_integer=True)
@@ -81,19 +81,21 @@ def _stub_frame(**fields: Any) -> Any:
 class TestSparkZoneMetadata:
     def test_recorded_zone_is_instant_with_zone(self) -> None:
         frame = _stub_frame(ts=(lambda t: t.TimestampType(), {"mloda.time_zone": "America/New_York"}))
-        assert column_semantics(frame, "ts") == ColumnSemantics(ColumnKind.INSTANT, unit="us", zone="America/New_York")
+        assert column_semantics(frame, "ts") == ColumnSemantics(
+            ColumnKind.INSTANT, unit=TimeUnit.MICROSECOND, zone="America/New_York"
+        )
 
     def test_no_metadata_is_instant_with_unknown_zone(self) -> None:
         frame = _stub_frame(ts=(lambda t: t.TimestampType(), {}))
         sem = column_semantics(frame, "ts")
-        assert sem == ColumnSemantics(ColumnKind.INSTANT, unit="us")
+        assert sem == ColumnSemantics(ColumnKind.INSTANT, unit=TimeUnit.MICROSECOND)
         assert sem is not None
         assert sem.is_tz_aware is True
         assert sem.zone is None
 
     def test_ntz_column_is_wall_time(self) -> None:
         frame = _stub_frame(ts=(lambda t: t.TimestampNTZType(), {}))
-        assert column_semantics(frame, "ts") == ColumnSemantics(ColumnKind.WALL_TIME, unit="us")
+        assert column_semantics(frame, "ts") == ColumnSemantics(ColumnKind.WALL_TIME, unit=TimeUnit.MICROSECOND)
 
     def test_time_zone_reads_the_metadata_key(self) -> None:
         from mloda_plugins.compute_framework.base_implementations.spark import spark_type_semantics as mod
@@ -119,10 +121,14 @@ class TestSparkColumnKind:
             pytest.param(lambda t: t.DecimalType(10, 2), ColumnSemantics(ColumnKind.NUMBER), id="decimal"),
             pytest.param(lambda t: t.DateType(), ColumnSemantics(ColumnKind.DATE), id="date"),
             pytest.param(
-                lambda t: t.TimestampType(), ColumnSemantics(ColumnKind.INSTANT, unit="us"), id="timestamp_unrecorded"
+                lambda t: t.TimestampType(),
+                ColumnSemantics(ColumnKind.INSTANT, unit=TimeUnit.MICROSECOND),
+                id="timestamp_unrecorded",
             ),
             pytest.param(
-                lambda t: t.TimestampNTZType(), ColumnSemantics(ColumnKind.WALL_TIME, unit="us"), id="timestamp_ntz"
+                lambda t: t.TimestampNTZType(),
+                ColumnSemantics(ColumnKind.WALL_TIME, unit=TimeUnit.MICROSECOND),
+                id="timestamp_ntz",
             ),
             pytest.param(lambda t: t.StringType(), ColumnSemantics(ColumnKind.TEXT), id="text"),
             pytest.param(lambda t: t.BooleanType(), ColumnSemantics(ColumnKind.BOOLEAN), id="bool"),

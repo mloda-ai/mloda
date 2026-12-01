@@ -36,8 +36,7 @@ class SqliteFilterEngine(SqlBaseFilterEngine):
         column_sem = ColumnSemantics(ColumnKind.INSTANT if aware else ColumnKind.WALL_TIME)
         contract = ComparisonContract(required=frozenset())
         for bound in bounds:
-            bound_sem = ColumnSemantics(ColumnKind.WALL_TIME if bound.tzinfo is None else ColumnKind.INSTANT)
-            contract.require_compatible(column_sem, bound_sem, column, "filter bound")
+            contract.require_compatible(column_sem, cls._bound_semantics(bound), column, "filter bound")
 
     @classmethod
     def _comparison_operands(cls, data: Any, column: str, *bounds: Any) -> tuple[str, str]:

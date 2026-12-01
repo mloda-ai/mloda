@@ -177,9 +177,13 @@ class BaseFilterEngine(ABC):
             return
         contract = ComparisonContract(required=frozenset())
         for bound in datetime_bounds:
-            bound_kind = ColumnKind.INSTANT if time_kind(bound) is TimeKind.INSTANT else ColumnKind.WALL_TIME
-            bound_sem = ColumnSemantics(bound_kind)
-            contract.require_compatible(col_sem, bound_sem, column, "filter bound")
+            contract.require_compatible(col_sem, cls._bound_semantics(bound), column, "filter bound")
+
+    @staticmethod
+    def _bound_semantics(bound: Any) -> ColumnSemantics:
+        kind = time_kind(bound)
+        assert kind is not None
+        return ColumnSemantics(ColumnKind.from_time_kind(kind))
 
     @classmethod
     def get_min_max_operator(cls, filter_feature: SingleFilter) -> Any:

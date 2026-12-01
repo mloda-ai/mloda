@@ -9,11 +9,18 @@ import calendar
 import re
 from collections.abc import Collection
 from datetime import UTC, date, datetime, time, timedelta, timezone, tzinfo
-from enum import Enum
 from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo
 
-from .comparison_contract import TimeValueError, _text_zone_name, unnameable_zone, zone_name, zone_name_or_none
+from .comparison_contract import (
+    TimeKind,
+    TimeUnit,
+    TimeValueError,
+    _text_zone_name,
+    unnameable_zone,
+    zone_name,
+    zone_name_or_none,
+)
 
 if TYPE_CHECKING:
     from .time_rule import TimeRule
@@ -53,30 +60,6 @@ EPOCH_UTC = datetime(1970, 1, 1, tzinfo=UTC)
 EPOCH_WALL = datetime(1970, 1, 1)
 EPOCH_DATE = date(1970, 1, 1)
 _MICRO = timedelta(microseconds=1)
-_PER_SECOND = {"s": 1, "ms": 1_000, "us": 1_000_000, "ns": 1_000_000_000}
-
-
-class TimeUnit(str, Enum):
-    """A fixed sub-day unit; the value is its short name."""
-
-    SECOND = "s"
-    MILLISECOND = "ms"
-    MICROSECOND = "us"
-    NANOSECOND = "ns"
-
-    @property
-    def per_second(self) -> int:
-        return _PER_SECOND[self.value]
-
-
-class TimeKind(Enum):
-    """The kind of a temporal scalar."""
-
-    INSTANT = "instant"
-    WALL_TIME = "wall_time"
-    DATE = "date"
-    TIME_OF_DAY = "time_of_day"
-    DURATION = "duration"
 
 
 def _is_foreign(value: object, module: str, *names: str) -> bool:

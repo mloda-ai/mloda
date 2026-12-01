@@ -11,7 +11,7 @@ from typing import Any
 
 import pytest
 
-from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnKind, ColumnSemantics
+from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnKind, ColumnSemantics, TimeUnit
 from mloda.core.abstract_plugins.components.contract.value_inspection import (
     is_iso8601_string,
     iso8601_text_awareness,
@@ -200,11 +200,14 @@ class TestValuesSemantics:
             ([Decimal("1.5"), Decimal("2")], ColumnSemantics(ColumnKind.NUMBER)),
             (["a", "b"], ColumnSemantics(ColumnKind.TEXT)),
             (["2024-01-01T00:00:00"], ColumnSemantics(ColumnKind.TEXT)),
-            ([datetime(2024, 1, 1)], ColumnSemantics(ColumnKind.WALL_TIME, unit="us")),
-            ([datetime(2024, 1, 1, tzinfo=UTC)], ColumnSemantics(ColumnKind.INSTANT, unit="us", zone="UTC")),
+            ([datetime(2024, 1, 1)], ColumnSemantics(ColumnKind.WALL_TIME, unit=TimeUnit.MICROSECOND)),
+            (
+                [datetime(2024, 1, 1, tzinfo=UTC)],
+                ColumnSemantics(ColumnKind.INSTANT, unit=TimeUnit.MICROSECOND, zone="UTC"),
+            ),
             ([date(2024, 1, 1), date(2024, 1, 2)], ColumnSemantics(ColumnKind.DATE)),
-            ([time(12, 30)], ColumnSemantics(ColumnKind.TIME_OF_DAY, unit="us")),
-            ([timedelta(seconds=5)], ColumnSemantics(ColumnKind.DURATION, unit="us")),
+            ([time(12, 30)], ColumnSemantics(ColumnKind.TIME_OF_DAY, unit=TimeUnit.MICROSECOND)),
+            ([timedelta(seconds=5)], ColumnSemantics(ColumnKind.DURATION, unit=TimeUnit.MICROSECOND)),
             ([b"x"], ColumnSemantics(ColumnKind.OTHER)),
             ([[1, 2]], ColumnSemantics(ColumnKind.OTHER)),
         ],

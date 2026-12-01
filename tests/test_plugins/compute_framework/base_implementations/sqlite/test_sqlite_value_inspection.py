@@ -9,6 +9,7 @@ import sqlite3
 from datetime import UTC, datetime
 from typing import Any
 
+import numpy as np
 import pytest
 
 from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnKind, ColumnSemantics
@@ -108,7 +109,7 @@ class TestSqliteIsoTextEquiJoinGuard:
 @pytest.mark.skipif(pa is None, reason="PyArrow is not installed. Skipping this test.")
 class TestSqliteIsoTextFilterGuard:
     @staticmethod
-    def _min(bound: datetime) -> SingleFilter:
+    def _min(bound: Any) -> SingleFilter:
         return SingleFilter(Feature("ts"), FilterType.MIN, {"value": bound})
 
     @pytest.mark.parametrize(
@@ -144,3 +145,8 @@ class TestSqliteIsoTextFilterGuard:
     ) -> None:
         rel = SqliteRelation.from_dict(connection, {"ts": ["not a date", "also not"]})
         assert SqliteFilterEngine.do_filter(rel, self._min(bound)) is not None
+
+    def test_naive_numpy_bound_against_aware_text_raises(self, connection: sqlite3.Connection) -> None:
+        rel = SqliteRelation.from_dict(connection, {"ts": OFFSET})
+        with pytest.raises(ValueError, match=_TZ_MISMATCH):
+            SqliteFilterEngine.do_filter(rel, self._min(np.datetime64("2024-03-01T00:00:00")))

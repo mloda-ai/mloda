@@ -766,11 +766,6 @@ class ExecutionOrchestrator:
         if not isinstance(step, FeatureGroupStep):
             return None
 
-        # A worker process owns one cfw and drains its command queue in order, so steps dispatched
-        # to it are already serialized.
-        if runs_in_worker(self._register_modes, step.get_parallelization_mode()):
-            return None
-
         class_name = step.compute_framework.get_class_name()
 
         # See CfwManager.resolve_cfw_uuid_by_tfs_ids for the shared fallback chain.
@@ -825,7 +820,7 @@ class ExecutionOrchestrator:
         Marks a step as finished and releases the cfw it occupied.
 
         The release happens here, not when the worker finishes, because the result is read off
-        cfw.data in _process_step_result, which runs immediately before this call.
+        cfw.data (or the worker frame's Flight table) in _process_step_result, which runs just before this call.
         """
         with self._step_lock:
             currently_running_steps.difference_update(step_uuid)

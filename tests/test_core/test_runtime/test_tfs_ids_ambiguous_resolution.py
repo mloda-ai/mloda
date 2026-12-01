@@ -180,3 +180,17 @@ class TestCfwToOccupyTfsIdsAmbiguity:
         result = orchestrator._cfw_to_occupy(step)
 
         assert result == cfw_uuid
+
+    def test_worker_run_step_occupies_its_frame(self) -> None:
+        cfw_register = CfwManager({ParallelizationMode.MULTIPROCESSING})
+        orchestrator = self._orchestrator(cfw_register)
+        orchestrator._register_modes = {ParallelizationMode.MULTIPROCESSING}
+
+        tfs_id = uuid4()
+        cfw_uuid = uuid4()
+        cfw_register.add_cfw_to_compute_frameworks(cfw_uuid, CLASS_NAME, {tfs_id})
+
+        step = _feature_group_step({tfs_id})
+        step.get_parallelization_mode.return_value = {ParallelizationMode.MULTIPROCESSING}
+
+        assert orchestrator._cfw_to_occupy(step) == cfw_uuid

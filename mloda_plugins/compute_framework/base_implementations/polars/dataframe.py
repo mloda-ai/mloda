@@ -70,7 +70,7 @@ def _with_polars_zone(dtype: Any, zones: dict[tuple[Any, ...], str], path: tuple
 def _epoch_series(name: str, values: Any, unit: TimeUnit | None, zone: str | None) -> Any:
     """Datetime Series built from integer epoch counts, so no pyarrow and no digit loss."""
     nanoseconds = unit is TimeUnit.NANOSECOND
-    counts = [_epoch_count(v, nanoseconds, name) for v in values]
+    counts = [_epoch_count(v, nanoseconds, f"Column {name!r}") for v in values]
     series = pl.Series(name, counts, dtype=pl.Int64).cast(pl.Datetime("ns" if nanoseconds else "us"))
     if zone is None:
         return series

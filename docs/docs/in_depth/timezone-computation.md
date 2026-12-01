@@ -191,8 +191,9 @@ trusted). Sub-microsecond digits are kept where the frame holds nanoseconds (pan
 duckdb, iceberg's Arrow frame), also in nested leaves, and raise on SQLite and Spark. DuckDB 1.x keeps them for naive
 columns only and raises for aware ones. Day, week, month and year `np.datetime64` cells, also nested ones, become
 naive datetimes (the first of the month or year for M and Y), and raise if the conversion would drop digits; typed
-`datetime64[D]` containers keep their dtype. Explicit Arrow types are checked at the top level only, not inside lists
-or structs. An explicit date type rejects any datetime cell, and a second, millisecond or microsecond Arrow type raises
+`datetime64[D]` containers keep their dtype. Explicit Arrow types are checked per leaf, also inside lists, structs
+and maps, and the error names the field. A nanosecond column or nested leaf holding a value outside years 1677 to 2262
+raises naming the column and field. An explicit date type rejects any datetime cell, and a second, millisecond or microsecond Arrow type raises
 naming the column if it would drop digits. An Arrow filter value with digits finer than the column's unit is compared
 exactly, so it matches no row instead of being truncated; a datetime filter value against a date column matches no row.
 

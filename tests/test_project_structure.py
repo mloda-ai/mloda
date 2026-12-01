@@ -596,8 +596,28 @@ class TestReadmeTestCountBadge:
         assert f"{suggested:,}".replace(",", "%2C") + "%2B" in problem
         assert badge_floor_problem(suggested, count) is None
 
+    @pytest.mark.parametrize("count, expected", [(28_847, 27_000), (11_111, 10_000), (100, 95)])
+    def test_suggested_badge_floor(self, count: int, expected: int) -> None:
+        assert suggested_badge_floor(count) == expected
+
+    def test_readme_badge_floor_reads_the_badge(self) -> None:
+        readme = '<img alt="Tests: 27,000+" src="https://img.shields.io/badge/tests-27%2C000%2B-brightgreen">'
+        assert readme_badge_floor(readme) == 27_000
+
+    @pytest.mark.parametrize(
+        "readme",
+        [
+            "# Title\nno badge here\n",
+            '<img src="https://img.shields.io/badge/tests-27000%2B-brightgreen">',
+            '<img src="https://img.shields.io/badge/tests-27%2C000-brightgreen">',
+        ],
+        ids=["missing", "no-separator", "no-plus"],
+    )
+    def test_readme_badge_floor_rejects_a_missing_or_malformed_badge(self, readme: str) -> None:
+        with pytest.raises(AssertionError):
+            readme_badge_floor(readme)
+
     def test_readme_badge_matches_collected_test_count(self, request: pytest.FixtureRequest) -> None:
-        """The badge floor must stay within 20% below the collected count."""
         if os.environ.get("CHECK_SKIP_COUNT") != "1":
             pytest.skip("only the full pinned tox run collects every test")
         floor = readme_badge_floor(_read_text(PROJECT_ROOT / "README.md"))

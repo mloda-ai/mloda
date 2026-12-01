@@ -31,6 +31,6 @@ def badge_floor_problem(floor: int, count: int) -> str | None:
     encoded = f"{suggested:,}".replace(",", "%2C") + "%2B"
     return (
         f"README tests badge floor {floor:,} must be within 20% below the collected count {count:,}. "
-        f"Set the shields.io badge in README.md to {suggested:,}+ (tests-{encoded}). "
+        f"Update both the alt text and the URL of the README.md tests badge to {suggested:,}+ (tests-{encoded}). "
         "This check needs the full tox run (CHECK_SKIP_COUNT=1) to count every test."
     )

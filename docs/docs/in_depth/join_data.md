@@ -63,7 +63,7 @@ Support per backend (`yes`: works; `raises`: `ValueError`):
 | sqlite | raises | yes | numeric, date, timestamp (no durations) |
 | spark | raises | yes | numeric, date, timestamp (no durations) |
 
-One tolerance rule on every backend, checked once before the engine's `_merge_asof` runs, by `merge()` and by a direct `merge_asof()`: on a date,
+One tolerance rule on every backend, checked once by `merge_asof()` before the engine's `_merge_asof` runs: on a date,
 timestamp or duration time column `tolerance` is a `timedelta`; on a numeric one it is a number in the
 column's unit. A `bool`, a negative value (both at `Link.asof(...)` construction), a number on a temporal
 column, a `timedelta` on a numeric column and mismatched kinds (date vs timestamp, timestamp vs numeric)
@@ -83,7 +83,7 @@ implement `_column_semantics` skips the as-of checks and raises on `coerce_time_
 time-of-day columns report `time`) and `get_column_names` (enables the missing-time-column check) the checks run.
 A third-party engine renames its `merge_asof` to `_merge_asof` (a leftover `merge_asof` override raises
 `TypeError` on an as-of join), and its `validate_asof_time_columns` returns the config as a third item. The
-shipped `AsofMergeEngineSuite` checks kinds, tolerance and missing columns, and applies to third-party hosts.
+shipped `AsofMergeEngineSuite` checks kinds, tolerance and missing columns.
 
 Other cross-backend caveats:
 

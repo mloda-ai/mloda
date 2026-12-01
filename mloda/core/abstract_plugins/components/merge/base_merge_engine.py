@@ -120,13 +120,10 @@ class BaseMergeEngine(ABC):
     def validate_asof_time_columns(
         self, left_data: Any, right_data: Any, asof_config: AsOfJoinConfig
     ) -> tuple[Any, Any, AsOfJoinConfig]:
-        """Guard that as-of time columns are ordered (datetime / numeric / timedelta).
+        """Check that as-of time columns are ordered, naming the offending column in the ValueError.
 
-        Raises a clear ValueError naming the offending column instead of letting the
-        backend surface a cryptic low-level dtype error. This is the opt-in coercion
-        seam of issue #513: with asof_config.coerce_time_columns, a non-ordered side is
-        replaced via _coerce_asof_time_column and the (possibly transformed) pair is
-        returned with the config, whose number tolerance is floored on two integer columns.
+        With asof_config.coerce_time_columns, a non-ordered side is replaced via _coerce_asof_time_column.
+        Returns both sides and the config, whose number tolerance is floored on two integer columns.
         """
         sides = {"left": left_data, "right": right_data}
         cols = {"left": asof_config.left_time_column, "right": asof_config.right_time_column}

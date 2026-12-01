@@ -8,6 +8,7 @@ probes a single value.
 from datetime import UTC, date, datetime, time, timedelta, timezone, tzinfo
 from decimal import Decimal
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -187,6 +188,19 @@ class _UnnameableTz(tzinfo):
         return "weird"
 
 
+class _NoOffsetTz(tzinfo):
+    """A tzinfo whose utcoffset is None, so the datetime is effectively naive."""
+
+    def utcoffset(self, dt: datetime | None) -> timedelta | None:
+        return None
+
+    def dst(self, dt: datetime | None) -> timedelta | None:
+        return None
+
+    def tzname(self, dt: datetime | None) -> str | None:
+        return "nooffset"
+
+
 class TestValuesSemantics:
     """values_semantics maps Python values to a ColumnSemantics; None when there is nothing to classify."""
 
@@ -210,6 +224,15 @@ class TestValuesSemantics:
             ([timedelta(seconds=5)], ColumnSemantics(ColumnKind.DURATION, unit=TimeUnit.MICROSECOND)),
             ([b"x"], ColumnSemantics(ColumnKind.OTHER)),
             ([[1, 2]], ColumnSemantics(ColumnKind.OTHER)),
+            (
+                [datetime(2024, 1, 1, tzinfo=_NoOffsetTz())],
+                ColumnSemantics(ColumnKind.WALL_TIME, unit=TimeUnit.MICROSECOND),
+            ),
+            (
+                [time(9, 30, tzinfo=ZoneInfo("Europe/Berlin"))],
+                ColumnSemantics(ColumnKind.TIME_OF_DAY, unit=TimeUnit.MICROSECOND),
+            ),
+            ([time(9, 30, tzinfo=UTC)], ColumnSemantics(ColumnKind.OTHER)),
         ],
         ids=[
             "bool",
@@ -226,6 +249,9 @@ class TestValuesSemantics:
             "timedelta",
             "bytes",
             "list",
+            "naive_offset_tz_datetime",
+            "zoned_time",
+            "aware_time",
         ],
     )
     def test_kind_per_value_type(self, values: list[Any], expected: ColumnSemantics) -> None:
@@ -284,6 +310,34 @@ class TestValuesSemantics:
         assert semantics is not None
         assert semantics.kind is ColumnKind.INSTANT
         assert semantics.zone == "UTC"
+
+    def test_pandas_nat_is_skipped(self) -> None:
+        pd = pytest.importorskip("pandas")
+        assert values_semantics([pd.NaT]) is None
+        berlin = timezone(timedelta(hours=2))
+        assert values_semantics(
+            [pd.NaT, datetime(2024, 1, 1, tzinfo=UTC), datetime(2024, 1, 1, tzinfo=berlin)]
+        ) == ColumnSemantics(ColumnKind.INSTANT, unit=TimeUnit.MICROSECOND, zone="UTC")
+        assert values_semantics([datetime(2024, 1, 1), pd.NaT]) == ColumnSemantics(
+            ColumnKind.WALL_TIME, unit=TimeUnit.MICROSECOND
+        )
+
+    def test_pandas_scalars(self) -> None:
+        pd = pytest.importorskip("pandas")
+        assert values_semantics([pd.Timestamp("2024-01-01")]) == ColumnSemantics(
+            ColumnKind.WALL_TIME, unit=TimeUnit.MICROSECOND
+        )
+        assert values_semantics([pd.Timestamp("2024-01-01", tz="UTC")]) == ColumnSemantics(
+            ColumnKind.INSTANT, unit=TimeUnit.MICROSECOND, zone="UTC"
+        )
+        assert values_semantics([pd.Timedelta(hours=1)]) == ColumnSemantics(
+            ColumnKind.DURATION, unit=TimeUnit.MICROSECOND
+        )
+
+    def test_numpy_temporal_scalars_are_other(self) -> None:
+        np = pytest.importorskip("numpy")
+        for value in [np.datetime64("2024-01-01T00:00"), np.timedelta64(5, "s"), np.datetime64("NaT")]:
+            assert values_semantics([value]) == ColumnSemantics(ColumnKind.OTHER)
 
     def test_accepts_a_generator(self) -> None:
         assert values_semantics(v for v in [1, 2]) == ColumnSemantics(ColumnKind.NUMBER, is_integer=True)

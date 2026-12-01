@@ -47,28 +47,31 @@ class TestPandasAsofMergeEngine(AsofMergeEngineSuite):
     adapter_class = PandasAdapter
 
     @pytest.mark.parametrize("arrow_backed", [False, True], ids=["object_date", "arrow_date32"])
-    def test_date_columns_keep_values_and_dtype_after_join(self, arrow_backed: bool) -> None:
+    @pytest.mark.parametrize("right_time_column", ["rt", "t"])
+    def test_date_columns_keep_values_and_dtype_after_join(self, arrow_backed: bool, right_time_column: str) -> None:
         """Left dates stay on their own rows (unsorted input), right dates keep dtype, unmatched is null."""
         left_dates = [date(2021, 1, 10), date(9999, 12, 31), date(2021, 1, 5), date(2020, 1, 1)]
         right_dates = [date(2021, 1, 4), date(2021, 1, 9)]
         left = pd.DataFrame({"k": [1, 1, 1, 1], "t": left_dates, "lv": [1, 2, 3, 4]})
-        right = pd.DataFrame({"k": [1, 1], "rt": right_dates, "rv": [10, 20]})
+        right = pd.DataFrame({"k": [1, 1], right_time_column: right_dates, "rv": [10, 20]})
         if arrow_backed:
             left["t"] = left["t"].astype(pd.ArrowDtype(pa.date32()))
-            right["rt"] = right["rt"].astype(pd.ArrowDtype(pa.date32()))
-        left_dtype, right_dtype = left["t"].dtype, right["rt"].dtype
+            right[right_time_column] = right[right_time_column].astype(pd.ArrowDtype(pa.date32()))
+        left_dtype, right_dtype = left["t"].dtype, right[right_time_column].dtype
 
-        cfg = AsOfJoinConfig(left_time_column="t", right_time_column="rt", direction="backward")
+        cfg = AsOfJoinConfig(left_time_column="t", right_time_column=right_time_column, direction="backward")
         result = PandasMergeEngine().merge(
             left, right, make_merge_link(JoinType.ASOF, Index(("k",)), Index(("k",)), cfg)
         )
 
         assert result["t"].dtype == left_dtype
-        assert result["rt"].dtype == right_dtype
         rows = {int(r["lv"]): r for _, r in result.iterrows()}
         assert {lv: rows[lv]["t"] for lv in rows} == dict(zip([1, 2, 3, 4], left_dates))
-        assert [rows[lv]["rt"] for lv in (1, 2, 3)] == [date(2021, 1, 9), date(2021, 1, 9), date(2021, 1, 4)]
         assert [rows[lv]["rv"] for lv in (1, 2, 3)] == [20, 20, 10]
+        if right_time_column == "t":
+            return
+        assert result["rt"].dtype == right_dtype
+        assert [rows[lv]["rt"] for lv in (1, 2, 3)] == [date(2021, 1, 9), date(2021, 1, 9), date(2021, 1, 4)]
         unmatched = rows[4]["rt"]
         assert pd.isna(unmatched)
         if not arrow_backed:

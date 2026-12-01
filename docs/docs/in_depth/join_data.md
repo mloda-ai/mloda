@@ -95,9 +95,9 @@ Other cross-backend caveats:
     Naive timestamps and dates are read as UTC (a date is midnight); string columns coerced with
     `coerce_time_columns` keep a number tolerance in days.
 -   **Time-column dtype.** As-of time columns must be ordered (datetime, numeric, or timedelta). A
-    non-ordered column (e.g. ISO-date strings, or a pandas object column not holding only dates) raises a clear `TimeValueError` naming the
-    column; cast it to a real datetime or numeric before joining. This is enforced uniformly across
-    all backends inside the merge engine at run time.
+    non-ordered column (e.g. ISO-date strings, or a pandas object column not holding only dates) raises
+    a clear `TimeValueError` naming the column; cast it to a real datetime or numeric before joining.
+    This is enforced uniformly across all backends inside the merge engine at run time.
 -   **`coerce_time_columns`** (opt-in flag on `Link.asof(...)` / `Link.asof_on(...)` /
     `AsOfJoinConfig`, default `False`). With the default, the strict error above applies.
     When `True`, ISO-8601 string time columns are coerced per backend: `pandas`, `polars`,

@@ -24,7 +24,10 @@ except ImportError:
     pa = None  # type: ignore[assignment, unused-ignore]
 
 DUCKDB_1X_ZONED_NS_MERGE = (
-    {"join_us_ns_aware": (Cause.BACKEND, "DuckDB 1.x holds a zoned ns timestamp at microseconds")}
+    {
+        "join_us_ns_aware": (Cause.BACKEND, "DuckDB 1.x holds a zoned ns timestamp at microseconds"),
+        "join_multi_key": (Cause.BACKEND, "DuckDB 1.x needs pytz to read zoned timestamps in this path"),
+    }
     if duckdb is not None and duckdb.__version__.startswith("1.")
     else {}
 )

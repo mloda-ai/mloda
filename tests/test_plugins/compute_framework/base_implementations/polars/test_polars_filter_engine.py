@@ -63,6 +63,7 @@ class TestPolarsLazyFilterEngine(FilterEngineSuite):
     adapter_class = PolarsLazyAdapter
 
 
+@pytest.mark.skipif(pl is None, reason="Polars is not installed. Skipping this test.")
 @pytest.mark.parametrize("lazy", [False, True], ids=["eager", "lazy"])
 @pytest.mark.parametrize(
     ("filter_type", "expected_ids"), [(FilterType.EQUAL, [2]), (FilterType.MIN, [2, 3])], ids=["equal", "min"]

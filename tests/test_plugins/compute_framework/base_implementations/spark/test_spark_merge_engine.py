@@ -121,6 +121,7 @@ class TestSparkMergeEngineSuite(MergeEngineSuite):
         "join_us_ns_aware": (Cause.BACKEND, "Spark timestamps have microsecond resolution only"),
         "join_us_ns_naive": (Cause.BACKEND, "Spark timestamps have microsecond resolution only"),
         "join_overflow": (Cause.BACKEND, "Spark timestamps have microsecond resolution only"),
+        "join_multi_key": (Cause.NOT_IMPLEMENTED, "Spark merge engine has no multi-index join"),
     }
     switched_off = {
         "test_merge_inner_with_multi_index": Cause.NOT_IMPLEMENTED,

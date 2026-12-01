@@ -6,3 +6,9 @@ class TestPolarsLazyMergeEngine(MergeEngineSuite):
     """Test PolarsLazyMergeEngine using the shared merge suite."""
 
     adapter_class = PolarsLazyAdapter
+
+    @classmethod
+    def alignment_overflow_error_types(cls) -> tuple[type[BaseException], ...]:
+        import polars as pl
+
+        return (pl.exceptions.InvalidOperationError,)

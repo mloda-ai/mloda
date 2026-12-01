@@ -192,6 +192,7 @@ class TestSparkNameFold:
 
 class TestSparkAsofMergeEngineSuite(AsofMergeEngineSuite):
     adapter_class = SparkAdapter
+    unsupported_cases = {"asof_us_ns_aware": (Cause.BACKEND, "Spark timestamps have microsecond resolution only")}
     switched_off = {"test_timedelta_tolerance_duration": Cause.NOT_IMPLEMENTED}
 
     @pytest.mark.skip(reason="Spark does not treat a day-time interval column as an ordered as-of time column")

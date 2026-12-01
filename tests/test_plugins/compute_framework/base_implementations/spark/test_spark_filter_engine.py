@@ -6,6 +6,7 @@ Requires PySpark installed and JAVA_HOME set; see conftest.py for the shared Spa
 from collections.abc import Iterator
 from typing import Any
 import pytest
+from mloda.provider import Cause
 from mloda.user import Feature
 from mloda.user import SingleFilter
 from mloda.user import FilterType
@@ -54,6 +55,7 @@ def spark_sample_data(spark_session: Any) -> Any:
 
 class TestSparkFilterEngine(FilterEngineSuite):
     adapter_class = SparkAdapter
+    unsupported_cases = {"filter_ns_utc_bound": (Cause.BACKEND, "Spark timestamps have microsecond resolution only")}
 
     @pytest.fixture
     def adapter(self, spark_session: Any) -> Iterator[FrameworkAdapter]:

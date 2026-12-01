@@ -11,6 +11,7 @@ import pytest
 
 from mloda._testing.compute_framework.merge_suite import AsofMergeEngineSuite, _norm, make_merge_link
 from mloda._testing.framework_adapter import DuckDBAdapter, FrameworkAdapter
+from mloda.provider import Cause
 from mloda.user import Index
 from mloda.core.abstract_plugins.components.link import AsOfJoinConfig, JoinType
 from mloda_plugins.compute_framework.base_implementations.duckdb.duckdb_merge_engine import DuckDBMergeEngine
@@ -37,6 +38,11 @@ class TestDuckDBAsofMergeEngine(AsofMergeEngineSuite):
     """Unit tests for DuckDBMergeEngine.merge_asof."""
 
     adapter_class = DuckDBAdapter
+    unsupported_cases = (
+        {"asof_us_ns_aware": (Cause.BACKEND, "DuckDB 1.x holds a zoned ns timestamp at microseconds")}
+        if duckdb is not None and duckdb.__version__.startswith("1.")
+        else {}
+    )
 
     @classmethod
     def coercion_error_types(cls) -> tuple[type[BaseException], ...]:

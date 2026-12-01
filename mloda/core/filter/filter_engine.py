@@ -1,5 +1,5 @@
 from abc import ABC
-from typing import Any, ClassVar
+from typing import Any, ClassVar, cast
 
 from mloda.core.abstract_plugins.components.contract.comparison_contract import (
     ColumnClassifier,
@@ -13,6 +13,14 @@ from mloda.core.abstract_plugins.components.contract.time_value import TimeKind,
 from mloda.core.filter.single_filter import SingleFilter
 
 TEMPORAL_GUARD_FILTER_TYPES = frozenset({"range", "min", "max", "equal", "categorical_inclusion"})
+
+
+def _is_date_bound(bound: Any) -> bool:
+    if time_kind(bound) is TimeKind.DATE:
+        return True
+    return (
+        type(bound).__module__ == "numpy" and type(bound).__name__ == "datetime64" and bound.dtype.str.endswith("[D]")
+    )
 
 
 class BaseFilterEngine(ABC):
@@ -168,6 +176,13 @@ class BaseFilterEngine(ABC):
     def _validate_temporal_filter_bounds(cls, data: Any, filter_feature: SingleFilter) -> None:
         """Guard that instant and wall-time filter bounds match the column's tz-awareness; needs a column_classifier."""
         datetime_bounds = cls._datetime_bounds(filter_feature)
+        param = filter_feature.parameter
+        candidates = [param.value, param.min_value, param.max_value, *(param.values or [])]
+        date_bounds = [b for b in candidates if _is_date_bound(b) and b == b]
+        if cls.column_classifier is None:
+            datetime_bounds = [b for b in datetime_bounds if not _is_date_bound(b)]
+        else:
+            datetime_bounds = [b for b in datetime_bounds if not _is_date_bound(b)] + date_bounds
         if not datetime_bounds:
             return
 
@@ -177,7 +192,10 @@ class BaseFilterEngine(ABC):
             return
         contract = ComparisonContract(required=frozenset())
         for bound in datetime_bounds:
-            contract.require_compatible(col_sem, cls._bound_semantics(bound), column, "filter bound")
+            kind = TimeKind.DATE if _is_date_bound(bound) else cast(TimeKind, time_kind(bound))
+            contract.require_compatible(
+                col_sem, ColumnSemantics(ColumnKind.from_time_kind(kind)), column, "filter bound"
+            )
 
     @staticmethod
     def _bound_semantics(bound: Any) -> ColumnSemantics:

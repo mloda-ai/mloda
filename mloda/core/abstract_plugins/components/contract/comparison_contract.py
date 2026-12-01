@@ -234,3 +234,9 @@ class ComparisonContract:
                 f"Columns '{left_column}' and '{right_column}' have incompatible timezone awareness; "
                 "make both naive or both aware."
             )
+        point_kinds = {left.kind, right.kind}
+        if ColumnKind.DATE in point_kinds and point_kinds & {ColumnKind.INSTANT, ColumnKind.WALL_TIME}:
+            raise TimeValueError(
+                f"Columns '{left_column}' and '{right_column}' compare a date with a timestamp; "
+                "cast one to the other's kind."
+            )

@@ -1,6 +1,6 @@
 from typing import Any
 
-from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnKind, TimeValueError
+from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnKind, TimeUnit, TimeValueError
 from mloda.core.abstract_plugins.components.link import AsOfJoinConfig
 from mloda.user import Index
 from mloda.user import JoinType
@@ -15,6 +15,24 @@ except ImportError:
 
 class PandasMergeEngine(BaseMergeEngine):
     column_classifier = pandas_type_semantics.column_semantics
+
+    def _align_time_keys(self, left_data: Any, right_data: Any, pairs: list[tuple[str, str]]) -> tuple[Any, Any]:
+        """Convert each datetime key pair to the left zone and the finer unit."""
+        for left_col, right_col in pairs:
+            left = left_data[left_col]
+            right = right_data[right_col]
+            if left.dtype == right.dtype or not (
+                pd.api.types.is_datetime64_any_dtype(left) and pd.api.types.is_datetime64_any_dtype(right)
+            ):
+                continue
+            unit = max(left.dt.unit, right.dt.unit, key=lambda u: TimeUnit(u).per_second)
+            tz = left.dt.tz
+            if tz is not None:
+                left = left.dt.tz_convert(tz)
+                right = right.dt.tz_convert(tz)
+            left_data = left_data.assign(**{left_col: left.dt.as_unit(unit)})
+            right_data = right_data.assign(**{right_col: right.dt.as_unit(unit)})
+        return left_data, right_data
 
     def check_import(self) -> None:
         if pd is None:

@@ -1,4 +1,6 @@
+from datetime import datetime
 from typing import Any
+from mloda.core.abstract_plugins.components.contract.time_value import normalize_time_value
 from mloda.core.abstract_plugins.components.mask.null_or_nan import split_null_or_nan
 from mloda.provider import BaseFilterEngine
 from mloda.user import SingleFilter
@@ -19,6 +21,16 @@ class PolarsFilterEngine(BaseFilterEngine):
         return True
 
     @classmethod
+    def _instant_operands(cls, data: Any, column_name: str, *bounds: Any) -> tuple[Any, ...]:
+        """The column and bounds, compared in UTC when the column is an aware datetime."""
+        dtype = data.collect_schema().get(column_name)
+        col = pl.col(column_name)
+        if not (isinstance(dtype, pl.Datetime) and dtype.time_zone is not None):
+            return (col, *bounds)
+        utc_bounds = [normalize_time_value(b) if isinstance(b, datetime) and b.tzinfo else b for b in bounds]
+        return (col.dt.convert_time_zone("UTC"), *utc_bounds)
+
+    @classmethod
     def do_range_filter(cls, data: Any, filter_feature: SingleFilter) -> Any:
         min_parameter, max_parameter, max_operator = cls.get_min_max_operator(filter_feature)
 
@@ -27,14 +39,14 @@ class PolarsFilterEngine(BaseFilterEngine):
 
         filter_feature_name = filter_feature.name
 
-        if max_operator is True:
-            return data.filter(
-                (pl.col(filter_feature_name) >= min_parameter) & (pl.col(filter_feature_name) < max_parameter)
-            )
-
-        return data.filter(
-            (pl.col(filter_feature_name) >= min_parameter) & (pl.col(filter_feature_name) <= max_parameter)
+        col, min_parameter, max_parameter = cls._instant_operands(
+            data, filter_feature_name, min_parameter, max_parameter
         )
+
+        if max_operator is True:
+            return data.filter((col >= min_parameter) & (col < max_parameter))
+
+        return data.filter((col >= min_parameter) & (col <= max_parameter))
 
     @classmethod
     def do_min_filter(cls, data: Any, filter_feature: SingleFilter) -> Any:
@@ -47,15 +59,18 @@ class PolarsFilterEngine(BaseFilterEngine):
             raise ValueError(f"Filter parameter 'value' not found in {filter_feature.parameter}")
 
         dtype = data.collect_schema().get(column_name)
-        return data.filter(polars_type_semantics.nan_as_null(pl.col(column_name), dtype) >= value)
+        col, value = cls._instant_operands(data, column_name, value)
+        return data.filter(polars_type_semantics.nan_as_null(col, dtype) >= value)
 
     @classmethod
     def _apply_max_exclusive_filter(cls, data: Any, column_name: str, threshold: Any) -> Any:
-        return data.filter(pl.col(column_name) < threshold)
+        col, threshold = cls._instant_operands(data, column_name, threshold)
+        return data.filter(col < threshold)
 
     @classmethod
     def _apply_max_inclusive_filter(cls, data: Any, column_name: str, threshold: Any) -> Any:
-        return data.filter(pl.col(column_name) <= threshold)
+        col, threshold = cls._instant_operands(data, column_name, threshold)
+        return data.filter(col <= threshold)
 
     @classmethod
     def do_equal_filter(cls, data: Any, filter_feature: SingleFilter) -> Any:
@@ -67,7 +82,8 @@ class PolarsFilterEngine(BaseFilterEngine):
         if value is None:
             raise ValueError(f"Filter parameter 'value' not found in {filter_feature.parameter}")
 
-        return data.filter(pl.col(column_name) == value)
+        col, value = cls._instant_operands(data, column_name, value)
+        return data.filter(col == value)
 
     @classmethod
     def do_regex_filter(cls, data: Any, filter_feature: SingleFilter) -> Any:

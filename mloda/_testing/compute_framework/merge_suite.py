@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import collections
+import contextlib
 import math
 import re
 import warnings
 from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
-from typing import Any, TypedDict
+from typing import TYPE_CHECKING, Any, Literal, TypedDict
 
 import pytest
 
@@ -23,6 +24,9 @@ from mloda.core.abstract_plugins.components.link import AsOfJoinConfig, JoinSpec
 from mloda.core.abstract_plugins.compute_framework import ComputeFramework
 from mloda.core.optional_dependency import require
 from mloda.provider import FeatureGroup
+
+if TYPE_CHECKING:
+    import pyarrow as pa
 
 __all__ = [
     "ASOF_SCENARIOS",
@@ -509,6 +513,115 @@ def _norm(value: Any) -> Any:
     return value
 
 
+_Spec = tuple[str, str | None] | str | None
+_US = ("us", "UTC")
+_T8 = datetime(2025, 6, 1, 8, tzinfo=UTC)
+_REPEATED_FIRST = datetime(2025, 10, 26, 0, 30, tzinfo=UTC)
+_REPEATED_SECOND = datetime(2025, 10, 26, 1, 30, tzinfo=UTC)
+_WRAPPED_2500_NS = 16725225600 * 10**9 - 2**64
+
+
+def _arrow_table(columns: dict[str, tuple[_Spec, list[Any]]]) -> pa.Table:
+    """A table from (spec, values) per column: spec is (unit, tz) for a timestamp, "date", or None to infer."""
+    pa = require("pyarrow", "building cross-zone and cross-unit test tables")
+    arrays = {}
+    for name, (spec, values) in columns.items():
+        if spec is None:
+            arrays[name] = pa.array(values)
+        elif spec == "date":
+            arrays[name] = pa.array(values, pa.date32())
+        else:
+            arrow_type = pa.timestamp(spec[0], tz=spec[1])
+            ints = bool(values) and all(isinstance(v, int) for v in values)
+            arrays[name] = pa.array(values, pa.int64()).cast(arrow_type) if ints else pa.array(values, arrow_type)
+    return pa.table(arrays)
+
+
+def _matched(rows: Rows) -> Rows:
+    return [row for row in rows if _norm(row["lv"]) is not None and _norm(row["rv"]) is not None]
+
+
+_EQUI_INSTANT_CASES: list[tuple[str, _Spec, _Spec, datetime, datetime, bool]] = [
+    ("join_utc_berlin", _US, ("us", "Europe/Berlin"), _T8, _T8, True),
+    ("join_utc_plus2", _US, ("us", "+02:00"), _T8, _T8, True),
+    ("join_utc_etc_utc", _US, ("us", "Etc/UTC"), _T8, _T8, True),
+    ("join_us_ms", _US, ("ms", "UTC"), _T8, _T8, True),
+    ("join_us_ns_aware", _US, ("ns", "UTC"), _T8, _T8, True),
+    ("join_us_ns_naive", ("us", None), ("ns", None), _T8.replace(tzinfo=None), _T8.replace(tzinfo=None), True),
+    (
+        "join_dst_repeated_hour",
+        ("us", "Europe/Berlin"),
+        ("us", "Europe/Berlin"),
+        _REPEATED_FIRST,
+        _REPEATED_SECOND,
+        False,
+    ),
+    ("join_dst_utc_vs_berlin", _US, ("us", "Europe/Berlin"), _REPEATED_FIRST, _REPEATED_FIRST, True),
+]
+_EQUI_SHAPE_CASES = ["join_multi_key", "join_null_key"]
+_EQUI_CASE_IDS = frozenset(c[0] for c in _EQUI_INSTANT_CASES) | frozenset(_EQUI_SHAPE_CASES) | {"join_overflow"}
+
+
+_HOUR = timedelta(hours=1)
+_BERLIN_US = ("us", "Europe/Berlin")
+_AsofZoneCase = tuple[
+    str, _Spec, _Spec, bool, Literal["backward", "forward"], timedelta | None, Any, list[Any], int | None
+]
+_ASOF_AROUND_8 = [_T8 - _HOUR, _T8 + _HOUR]
+_ASOF_DST_RIGHT = [_REPEATED_FIRST, _REPEATED_SECOND]
+_ASOF_ZONE_CASES: list[_AsofZoneCase] = [
+    ("asof_utc_berlin", _US, _BERLIN_US, False, "backward", None, _T8, _ASOF_AROUND_8, 8),
+    ("asof_us_ms", _US, ("ms", "UTC"), False, "backward", None, _T8, _ASOF_AROUND_8, 8),
+    ("asof_us_ns_aware", _US, ("ns", "UTC"), False, "backward", None, _T8, _ASOF_AROUND_8, 8),
+    ("asof_by_key_zones", None, None, True, "backward", None, 10, [5, 15], 8),
+    (
+        "asof_dst_backward",
+        _BERLIN_US,
+        _BERLIN_US,
+        False,
+        "backward",
+        None,
+        _REPEATED_FIRST + timedelta(minutes=30),
+        _ASOF_DST_RIGHT,
+        8,
+    ),
+    (
+        "asof_dst_forward",
+        _BERLIN_US,
+        _BERLIN_US,
+        False,
+        "forward",
+        None,
+        _REPEATED_FIRST + timedelta(minutes=30),
+        _ASOF_DST_RIGHT,
+        9,
+    ),
+    (
+        "asof_dst_tolerance_45",
+        _BERLIN_US,
+        _BERLIN_US,
+        False,
+        "backward",
+        timedelta(minutes=45),
+        _REPEATED_FIRST + timedelta(minutes=30),
+        _ASOF_DST_RIGHT,
+        8,
+    ),
+    (
+        "asof_dst_tolerance_20",
+        _BERLIN_US,
+        _BERLIN_US,
+        False,
+        "backward",
+        timedelta(minutes=20),
+        _REPEATED_FIRST + timedelta(minutes=30),
+        _ASOF_DST_RIGHT,
+        None,
+    ),
+]
+_ASOF_CASE_IDS = frozenset(c[0] for c in _ASOF_ZONE_CASES)
+
+
 def _multiset(rows: Rows) -> collections.Counter[frozenset[tuple[str, Any]]]:
     """Order- and column-order-independent, null-normalized bag of rows (1 == 1.0)."""
     return collections.Counter(frozenset((col, _norm(val)) for col, val in row.items()) for row in rows)
@@ -522,6 +635,12 @@ class MergeEngineSuite(ComputeFrameworkSuite, suite_base=True):
     """Contract tests of the host's merge engine."""
 
     aspect = "merge"
+    case_ids = _EQUI_CASE_IDS
+
+    @classmethod
+    def alignment_overflow_error_types(cls) -> tuple[type[BaseException], ...]:
+        """Exception types raised when aligning a key to a finer unit overflows; engines that never align may not raise."""
+        return (TimeValueError,)
 
     @pytest.fixture
     def merge_engine(self, adapter: FrameworkAdapter, framework: type[ComputeFramework]) -> Any:
@@ -651,6 +770,93 @@ class MergeEngineSuite(ComputeFrameworkSuite, suite_base=True):
             else:
                 getattr(merge_engine, _PUBLIC_METHODS[join_name])(left, right, index, index)
 
+    @pytest.mark.parametrize("join_name", JOIN_TYPE_NAMES)
+    @pytest.mark.parametrize(
+        ("case_id", "left_spec", "right_spec", "left_value", "right_value", "matches"),
+        _EQUI_INSTANT_CASES,
+        ids=[c[0] for c in _EQUI_INSTANT_CASES],
+    )
+    def test_equi_join_matches_by_instant(
+        self,
+        adapter: FrameworkAdapter,
+        merge_engine: Any,
+        case_id: str,
+        left_spec: _Spec,
+        right_spec: _Spec,
+        left_value: datetime,
+        right_value: datetime,
+        matches: bool,
+        join_name: str,
+    ) -> None:
+        """Timestamp keys of differing zone or unit match when they are the same instant, for every join type."""
+        self.skip_unsupported_case(case_id)
+        left = adapter.from_arrow(_arrow_table({"ts": (left_spec, [left_value]), "lv": (None, [1])}))
+        right = adapter.from_arrow(_arrow_table({"ts": (right_spec, [right_value]), "rv": (None, [2])}))
+        index = Index(("ts",))
+
+        rows = self.rows(adapter, merge_engine.merge(left, right, make_merge_link(JoinType[join_name], index, index)))
+
+        expected_rows = 1 if matches else {"INNER": 0, "LEFT": 1, "RIGHT": 1, "OUTER": 2}[join_name]
+        assert len(rows) == expected_rows, rows
+        assert [(row["lv"], row["rv"]) for row in _matched(rows)] == ([(1, 2)] if matches else [])
+
+    @pytest.mark.parametrize("case_id", _EQUI_SHAPE_CASES)
+    def test_equi_join_aligned_key_with_other_keys_or_nulls(
+        self, adapter: FrameworkAdapter, merge_engine: Any, case_id: str
+    ) -> None:
+        """A temporal key of differing zones joins beside an int key; a null in it matches nothing and does not raise."""
+        self.skip_unsupported_case(case_id)
+        berlin = ("us", "Europe/Berlin")
+        if case_id == "join_multi_key":
+            left_cols: dict[str, tuple[_Spec, list[Any]]] = {
+                "ts": (_US, [_T8, _T8]),
+                "id": (None, [1, 2]),
+                "lv": (None, [10, 20]),
+            }
+            right_cols: dict[str, tuple[_Spec, list[Any]]] = {
+                "ts": (berlin, [_T8, _T8]),
+                "id": (None, [2, 3]),
+                "rv": (None, [7, 8]),
+            }
+            index, expected = Index(("ts", "id")), [(20, 7)]
+        else:
+            left_cols = {"ts": (_US, [None, _T8]), "lv": (None, [1, 2])}
+            right_cols = {"ts": (berlin, [_T8]), "rv": (None, [9])}
+            index, expected = Index(("ts",)), [(2, 9)]
+
+        left, right = adapter.from_arrow(_arrow_table(left_cols)), adapter.from_arrow(_arrow_table(right_cols))
+        rows = self.rows(adapter, merge_engine.merge(left, right, make_merge_link(JoinType.INNER, index, index)))
+
+        assert [(row["lv"], row["rv"]) for row in rows] == expected
+
+    @pytest.mark.parametrize("entry", ["merge", "direct"])
+    @pytest.mark.parametrize("join_name", JOIN_TYPE_NAMES)
+    def test_equi_join_date_vs_timestamp_raises(
+        self, adapter: FrameworkAdapter, merge_engine: Any, join_name: str, entry: str
+    ) -> None:
+        """A date key against a naive timestamp key raises instead of matching midnight."""
+        left = adapter.from_arrow(_arrow_table({"ts": ("date", [date(2025, 6, 1)]), "lv": (None, [1])}))
+        right = adapter.from_arrow(_arrow_table({"ts": (("us", None), [datetime(2025, 6, 1)]), "rv": (None, [2])}))
+        index = Index(("ts",))
+
+        with pytest.raises(TimeValueError, match="date with a timestamp"):
+            if entry == "merge":
+                merge_engine.merge(left, right, make_merge_link(JoinType[join_name], index, index))
+            else:
+                getattr(merge_engine, _PUBLIC_METHODS[join_name])(left, right, index, index)
+
+    def test_equi_join_alignment_overflow_never_wraps(self, adapter: FrameworkAdapter, merge_engine: Any) -> None:
+        """Widening a us key at year 2500 to ns raises the host's declared error or matches correctly, never the wrap."""
+        self.skip_unsupported_case("join_overflow")
+        naive_us, naive_ns = ("us", None), ("ns", None)
+        left = adapter.from_arrow(_arrow_table({"ts": (naive_us, [datetime(2500, 1, 1)]), "lv": (None, [1])}))
+        right = adapter.from_arrow(_arrow_table({"ts": (naive_ns, [_WRAPPED_2500_NS]), "rv": (None, [2])}))
+        index = Index(("ts",))
+
+        with contextlib.suppress(*self.alignment_overflow_error_types()):
+            rows = self.rows(adapter, merge_engine.merge(left, right, make_merge_link(JoinType.INNER, index, index)))
+            assert rows == [], f"the ns wrap-around matched the year 2500 key: {rows}"
+
     @pytest.mark.parametrize("scenario_key", list(MERGE_CONFORMANCE_SCENARIOS))
     @pytest.mark.parametrize("join_name", JOIN_TYPE_NAMES)
     def test_merge_conformance(
@@ -674,6 +880,7 @@ class AsofMergeEngineSuite(ComputeFrameworkSuite, suite_base=True):
     """Contract tests of the host's as-of join; hosts without _merge_asof are not served."""
 
     aspect = "asof merge"
+    case_ids = _ASOF_CASE_IDS
 
     def _serves(self, adapter: FrameworkAdapter, framework: type[ComputeFramework]) -> bool:
         return serves_asof_merge(framework)
@@ -839,6 +1046,58 @@ class AsofMergeEngineSuite(ComputeFrameworkSuite, suite_base=True):
     def test_timedelta_tolerance_duration(self, adapter: FrameworkAdapter, merge_engine: Any) -> None:
         """A timedelta tolerance on duration columns: gap 2 s matches, gap 92 s is null."""
         self._run_asof_test(adapter, merge_engine, "timedelta_duration")
+
+    @pytest.mark.parametrize(
+        (
+            "case_id",
+            "left_spec",
+            "right_spec",
+            "by_zones",
+            "direction",
+            "tolerance",
+            "left_time",
+            "right_times",
+            "expected",
+        ),
+        _ASOF_ZONE_CASES,
+        ids=[c[0] for c in _ASOF_ZONE_CASES],
+    )
+    def test_asof_across_zones_and_units(
+        self,
+        adapter: FrameworkAdapter,
+        merge_engine: Any,
+        case_id: str,
+        left_spec: _Spec,
+        right_spec: _Spec,
+        by_zones: bool,
+        direction: Literal["backward", "forward"],
+        tolerance: timedelta | None,
+        left_time: Any,
+        right_times: list[Any],
+        expected: int | None,
+    ) -> None:
+        """Time columns or by-keys of differing zone or unit join by instant; the repeated DST hour stays ordered."""
+        self.skip_unsupported_case(case_id)
+        left_key: _Spec = _US if by_zones else None
+        right_key: _Spec = _BERLIN_US if by_zones else None
+        key = _T8
+        left = adapter.from_arrow(
+            _arrow_table({"k": (left_key, [key if by_zones else 1]), "t": (left_spec, [left_time]), "lv": (None, [1])})
+        )
+        right = adapter.from_arrow(
+            _arrow_table(
+                {
+                    "k": (right_key, [key if by_zones else 1] * 2),
+                    "t": (right_spec, right_times),
+                    "rv": (None, [8, 9]),
+                }
+            )
+        )
+        cfg = AsOfJoinConfig(left_time_column="t", right_time_column="t", direction=direction, tolerance=tolerance)
+
+        rows = self.rows(adapter, self._asof(merge_engine, left, right, Index(("k",)), Index(("k",)), cfg))
+
+        assert [_norm(row["rv"]) for row in rows] == [expected]
 
     @staticmethod
     def _typed_pair(

@@ -830,3 +830,118 @@ class TestAsofGate:
 
     def test_base_get_column_names_defaults_to_none(self) -> None:
         assert BaseMergeEngine().get_column_names({"a": 1}) is None
+
+
+class _AlignEngine(_GateEngine):
+    """Overrides the alignment hook: records its pairs and tags the frames it returns."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.align_calls: list[list[tuple[str, str]]] = []
+        self.joined: list[tuple[str, Any, Any]] = []
+
+    def _align_time_keys(self, left_data: Any, right_data: Any, pairs: list[tuple[str, str]]) -> tuple[Any, Any]:
+        self.align_calls.append(list(pairs))
+        return {**left_data, "aligned": None}, {**right_data, "aligned": None}
+
+    def _record(self, name: str, left: Any, right: Any) -> Any:
+        self.joined.append((name, left, right))
+        return _SENTINEL
+
+    def _merge_inner(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
+        return self._record("inner", left_data, right_data)
+
+    def _merge_left(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
+        return self._record("left", left_data, right_data)
+
+    def _merge_right(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
+        return self._record("right", left_data, right_data)
+
+    def _merge_full_outer(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
+        return self._record("outer", left_data, right_data)
+
+
+_EQUI_TYPES = [
+    (JoinType.INNER, "merge_inner", "inner"),
+    (JoinType.LEFT, "merge_left", "left"),
+    (JoinType.RIGHT, "merge_right", "right"),
+    (JoinType.OUTER, "merge_full_outer", "outer"),
+]
+_INSTANT = ColumnSemantics(ColumnKind.INSTANT, unit="us", zone="UTC")  # type: ignore[arg-type]
+_INSTANT_B = ColumnSemantics(ColumnKind.INSTANT, unit="ms", zone="Europe/Berlin")  # type: ignore[arg-type]
+_WALL = ColumnSemantics(ColumnKind.WALL_TIME, unit="us")  # type: ignore[arg-type]
+_INT = ColumnSemantics(ColumnKind.NUMBER, is_integer=True)
+
+
+class TestAlignTimeKeys:
+    def test_default_hook_returns_the_frames_unchanged(self) -> None:
+        left, right = {"a": _INSTANT}, {"b": _INSTANT}
+        out_left, out_right = BaseMergeEngine()._align_time_keys(left, right, [("a", "b")])
+        assert out_left is left
+        assert out_right is right
+
+    @pytest.mark.parametrize("jointype, direct, joined", _EQUI_TYPES, ids=lambda v: str(v))
+    @pytest.mark.parametrize("via", ["merge", "direct"])
+    def test_equi_join_aligns_same_kind_temporal_pairs_only(
+        self, jointype: JoinType, direct: str, joined: str, via: str
+    ) -> None:
+        engine = _AlignEngine()
+        left = {"lt": _INSTANT, "lw": _WALL, "li": _INT}
+        right = {"rt": _INSTANT_B, "rw": _WALL, "ri": _INT}
+        left_index, right_index = Index(("lt", "lw", "li")), Index(("rt", "rw", "ri"))
+        if via == "merge":
+            engine.merge(left, right, make_merge_link(jointype, left_index, right_index))
+        else:
+            getattr(engine, direct)(left, right, left_index, right_index)
+        assert engine.align_calls == [[("lt", "rt"), ("lw", "rw")]]
+        (name, seen_left, seen_right) = engine.joined[0]
+        assert name == joined
+        assert "aligned" in seen_left
+        assert "aligned" in seen_right
+
+    @pytest.mark.parametrize("jointype, direct, joined", _EQUI_TYPES, ids=lambda v: str(v))
+    def test_equi_join_without_temporal_pairs_aligns_nothing(
+        self, jointype: JoinType, direct: str, joined: str
+    ) -> None:
+        engine = _AlignEngine()
+        idx = Index(("k",))
+        engine.merge({"k": _INT}, {"k": _INT}, make_merge_link(jointype, idx, idx))
+        assert all(call == [] for call in engine.align_calls)
+        assert len(engine.align_calls) <= 1
+
+    def test_asof_aligns_the_time_pair_and_temporal_by_keys(self) -> None:
+        engine = _AlignEngine()
+        left = {"lt": _INSTANT, "lby": _WALL, "lnum": _INT}
+        right = {"rt": _INSTANT_B, "rby": _WALL, "rnum": _INT}
+        cfg = AsOfJoinConfig(left_time_column="lt", right_time_column="rt")
+        link = make_merge_link(JoinType.ASOF, Index(("lby", "lnum")), Index(("rby", "rnum")), cfg)
+        assert engine.merge(left, right, link) is _SENTINEL
+        assert engine.align_calls == [[("lt", "rt"), ("lby", "rby")]]
+        (seen_left, seen_right) = engine.reached[0]
+        assert "aligned" in seen_left
+        assert "aligned" in seen_right
+
+    def test_direct_merge_asof_reaches_the_hook(self) -> None:
+        engine = _AlignEngine()
+        cfg = AsOfJoinConfig(left_time_column="lt", right_time_column="rt")
+        engine.merge_asof({"lt": _INSTANT}, {"rt": _INSTANT}, Index(("k",)), Index(("k",)), cfg)
+        assert engine.align_calls == [[("lt", "rt")]]
+        assert "aligned" in engine.reached[0][0]
+
+    def test_engine_without_override_is_not_classified_for_alignment(self) -> None:
+        class _Plain(_GateEngine):
+            def _merge_inner(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
+                return _SENTINEL
+
+        engine = _Plain()
+        idx = Index(("t",))
+        engine.merge({"t": _INSTANT}, {"t": _INSTANT}, make_merge_link(JoinType.INNER, idx, idx))
+        # the equi-join validation classifies each side once
+        assert engine.reads == ["t", "t"]
+
+    def test_asof_without_override_classifies_only_for_validation(self) -> None:
+        engine = _GateEngine()
+        cfg = AsOfJoinConfig(left_time_column="lt", right_time_column="rt")
+        idx = Index(("k",))
+        engine.merge({"lt": _INSTANT}, {"rt": _INSTANT}, make_merge_link(JoinType.ASOF, idx, idx, cfg))
+        assert engine.reads == ["lt", "rt"]

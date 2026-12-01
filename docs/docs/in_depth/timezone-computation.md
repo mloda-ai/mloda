@@ -10,8 +10,11 @@ does with the zone. Feature groups, operation references and compute frameworks 
 A timezone-aware value is an instant plus a zone. The zone never changes which instant it is, only the
 calendar it is read on.
 
-1. **Instant operations ignore the zone.** Comparing, sorting, joining, as-of matching and subtracting
-   two timestamps work on instants, so two aware columns in different zones compare correctly.
+1. **Instant operations ignore the zone and the unit.** Comparing, sorting, joining, as-of matching and
+   subtracting two timestamps work on instants, so two aware columns in different zones or units compare
+   correctly, on every compute framework. A join whose engine needs identical key types first casts both
+   keys to the zone of the left key and the finer of the two units; a value the finer unit cannot hold
+   raises instead of wrapping.
 2. **Calendar operations use the column's own zone.** Field extraction (year, month, day, hour,
    weekday), bucket boundaries and calendar arithmetic read the wall clock of the column's zone, never
    UTC and never a session or system zone.
@@ -23,7 +26,8 @@ calendar it is read on.
 5. **A wall time that does not exist or exists twice is resolved, never an error.** A time inside a
    gap moves forward by the length of the gap. A repeated time keeps the offset of the value it was
    computed from when that offset is one of the two, and is the earlier instant otherwise.
-6. **A timestamp result keeps the zone and the unit of its input.**
+6. **A timestamp result keeps the zone and the unit of its input.** Join keys are the exception: after
+   the alignment in rule 1 they carry the left key's zone and the finer unit.
 
 | Unit | Clock | Adding one |
 |------|-------|------------|

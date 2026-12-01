@@ -1,11 +1,19 @@
 """Shared helpers for the PythonDict framework's columnar ``dict[str, list[Any]]`` data."""
 
 import numbers
+from datetime import datetime, UTC
 from decimal import Decimal
 from typing import Any
 
 _PLAIN_TYPES = frozenset({str, int, bool, bytes})
 _NAT_TYPES = frozenset({("pandas", "NaTType"), ("numpy", "datetime64"), ("numpy", "timedelta64")})
+
+
+def instant_key(value: Any) -> Any:
+    """An aware datetime as its UTC instant; anything else unchanged."""
+    if isinstance(value, datetime) and value.utcoffset() is not None:
+        return value.astimezone(UTC)
+    return value
 
 
 def is_nat(v: Any) -> bool:

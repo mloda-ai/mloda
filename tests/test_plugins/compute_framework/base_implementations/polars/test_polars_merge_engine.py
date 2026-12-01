@@ -378,3 +378,9 @@ class TestPolarsMergeEngineMultiIndex(MergeEngineSuite):
     """Test PolarsMergeEngine using the shared merge suite."""
 
     adapter_class = PolarsAdapter
+
+    @classmethod
+    def alignment_overflow_error_types(cls) -> tuple[type[BaseException], ...]:
+        import polars as pl
+
+        return (pl.exceptions.InvalidOperationError,)

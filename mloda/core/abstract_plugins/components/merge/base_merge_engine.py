@@ -93,25 +93,25 @@ class BaseMergeEngine(ABC):
     @final
     def merge_inner(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
         """Runs the join checks, then the engine's _merge_inner."""
-        self._check_equi_join(left_data, right_data, left_index, right_index)
+        left_data, right_data = self._check_equi_join(left_data, right_data, left_index, right_index)
         return self._merge_inner(left_data, right_data, left_index, right_index)
 
     @final
     def merge_left(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
         """Runs the join checks, then the engine's _merge_left."""
-        self._check_equi_join(left_data, right_data, left_index, right_index)
+        left_data, right_data = self._check_equi_join(left_data, right_data, left_index, right_index)
         return self._merge_left(left_data, right_data, left_index, right_index)
 
     @final
     def merge_right(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
         """Runs the join checks, then the engine's _merge_right."""
-        self._check_equi_join(left_data, right_data, left_index, right_index)
+        left_data, right_data = self._check_equi_join(left_data, right_data, left_index, right_index)
         return self._merge_right(left_data, right_data, left_index, right_index)
 
     @final
     def merge_full_outer(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
         """Runs the join checks, then the engine's _merge_full_outer."""
-        self._check_equi_join(left_data, right_data, left_index, right_index)
+        left_data, right_data = self._check_equi_join(left_data, right_data, left_index, right_index)
         return self._merge_full_outer(left_data, right_data, left_index, right_index)
 
     @final
@@ -126,10 +126,38 @@ class BaseMergeEngine(ABC):
         self.check_import()
         return self._merge_union(left_data, right_data, left_index, right_index)
 
-    def _check_equi_join(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> None:
+    def _check_equi_join(
+        self, left_data: Any, right_data: Any, left_index: Index, right_index: Index
+    ) -> tuple[Any, Any]:
         self.check_import()
         self._check_index_lengths(left_index, right_index)
         self._validate_equi_join_time_columns(left_data, right_data, left_index, right_index)
+        pairs = list(zip(left_index.index, right_index.index))
+        return self._align_pairs(left_data, right_data, pairs)
+
+    def _align_time_keys(self, left_data: Any, right_data: Any, pairs: list[tuple[str, str]]) -> tuple[Any, Any]:
+        """Cast each key pair to the left column's zone and the finer unit; engines whose native joins need identical key types override it."""
+        return left_data, right_data
+
+    def _align_pairs(self, left_data: Any, right_data: Any, pairs: list[tuple[str, str]]) -> tuple[Any, Any]:
+        """Keep the same-kind instant or wall-time pairs and run the engine's alignment hook once."""
+        if type(self)._align_time_keys is BaseMergeEngine._align_time_keys or type(self).column_classifier is None:
+            return left_data, right_data
+        left_names = self.get_column_names(left_data)
+        right_names = self.get_column_names(right_data)
+        kept: list[tuple[str, str]] = []
+        for left_col, right_col in pairs:
+            if (left_names is not None and left_col not in left_names) or (
+                right_names is not None and right_col not in right_names
+            ):
+                continue
+            left_sem = self._classify(left_data, left_col)
+            right_sem = self._classify(right_data, right_col)
+            if left_sem is None or right_sem is None:
+                continue
+            if left_sem.kind is right_sem.kind and left_sem.kind in _INSTANT_WALL:
+                kept.append((left_col, right_col))
+        return self._align_time_keys(left_data, right_data, kept)
 
     def _merge_asof(
         self,
@@ -165,6 +193,9 @@ class BaseMergeEngine(ABC):
         if isinstance(asof_config.tolerance, timedelta) and asof_config.tolerance > _MAX_TOLERANCE:
             # No gap the backends can express is that large.
             asof_config = dataclasses.replace(asof_config, tolerance=None)
+        pairs = [(asof_config.left_time_column, asof_config.right_time_column)]
+        pairs += list(zip(left_index.index, right_index.index))
+        left_data, right_data = self._align_pairs(left_data, right_data, pairs)
         return self._merge_asof(left_data, right_data, left_index, right_index, asof_config)
 
     @staticmethod

@@ -7,6 +7,7 @@ import pytest
 
 from mloda._testing.compute_framework.filter_suite import NULLABLE_DATA, FilterEngineSuite
 from mloda._testing.framework_adapter import DuckDBAdapter, FrameworkAdapter
+from mloda.provider import Cause
 from mloda.user import Feature
 from mloda.user import SingleFilter
 from mloda.user import FilterType
@@ -28,6 +29,11 @@ class TestDuckDBFilterEngine(FilterEngineSuite):
     """Unit tests for the DuckDBFilterEngine class using the shared suite."""
 
     adapter_class = DuckDBAdapter
+    unsupported_cases = (
+        {"filter_ns_utc_bound": (Cause.BACKEND, "DuckDB 1.x holds a zoned ns timestamp at microseconds")}
+        if duckdb is not None and duckdb.__version__.startswith("1.")
+        else {}
+    )
 
     @pytest.fixture(params=["arrow", "native"])
     def nullable_data(self, request: Any, adapter: FrameworkAdapter) -> Any:

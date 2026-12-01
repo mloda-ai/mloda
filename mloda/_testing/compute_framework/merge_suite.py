@@ -855,7 +855,7 @@ class MergeEngineSuite(ComputeFrameworkSuite, suite_base=True):
                 getattr(merge_engine, _PUBLIC_METHODS[join_name])(left, right, index, index)
 
     def test_equi_join_alignment_overflow_never_wraps(self, adapter: FrameworkAdapter, merge_engine: Any) -> None:
-        """Widening a us key at year 2500 to ns raises the host's declared error or matches correctly, never the wrap."""
+        """Widening a us key at year 2500 to ns raises the host's declared error or keeps the left key, never loses it."""
         self.skip_unsupported_case("join_overflow")
         naive_us, naive_ns = ("us", None), ("ns", None)
         left = adapter.from_arrow(_arrow_table({"ts": (naive_us, [datetime(2500, 1, 1)]), "lv": (None, [1])}))
@@ -863,8 +863,10 @@ class MergeEngineSuite(ComputeFrameworkSuite, suite_base=True):
         index = Index(("ts",))
 
         with contextlib.suppress(*self.alignment_overflow_error_types()):
-            rows = self.rows(adapter, merge_engine.merge(left, right, make_merge_link(JoinType.INNER, index, index)))
-            assert rows == [], f"the ns wrap-around matched the year 2500 key: {rows}"
+            rows = self.rows(adapter, merge_engine.merge(left, right, make_merge_link(JoinType.LEFT, index, index)))
+            assert len(rows) == 1, rows
+            assert _norm(rows[0]["ts"]) == datetime(2500, 1, 1), f"the left key was lost or wrapped: {rows}"
+            assert _norm(rows[0].get("rv")) is None, f"the ns wrap-around matched the year 2500 key: {rows}"
 
     @pytest.mark.parametrize("scenario_key", list(MERGE_CONFORMANCE_SCENARIOS))
     @pytest.mark.parametrize("join_name", JOIN_TYPE_NAMES)
@@ -1107,6 +1109,27 @@ class AsofMergeEngineSuite(ComputeFrameworkSuite, suite_base=True):
         rows = self.rows(adapter, self._asof(merge_engine, left, right, Index(("k",)), Index(("k",)), cfg))
 
         assert [_norm(row["rv"]) for row in rows] == [expected]
+
+    @pytest.mark.parametrize(
+        ("left_spec", "right_spec", "message"),
+        [
+            ("date", ("us", None), "date with a timestamp"),
+            (("us", None), ("us", "UTC"), "timezone awareness"),
+        ],
+        ids=["date_vs_naive", "naive_vs_aware"],
+    )
+    def test_asof_by_key_follows_equi_join_temporal_rules(
+        self, adapter: FrameworkAdapter, merge_engine: Any, left_spec: _Spec, right_spec: _Spec, message: str
+    ) -> None:
+        """An as-of by-key of mismatched temporal kinds raises the equi-join TimeValueError."""
+        left_key: Any = date(2025, 6, 1) if left_spec == "date" else datetime(2025, 6, 1)
+        right_key = datetime(2025, 6, 1, tzinfo=UTC) if right_spec == ("us", "UTC") else datetime(2025, 6, 1)
+        left = adapter.from_arrow(_arrow_table({"k": (left_spec, [left_key]), "t": (None, [10]), "lv": (None, [1])}))
+        right = adapter.from_arrow(_arrow_table({"k": (right_spec, [right_key]), "t": (None, [8]), "rv": (None, [2])}))
+        cfg = AsOfJoinConfig(left_time_column="t", right_time_column="t")
+
+        with pytest.raises(TimeValueError, match=message):
+            self._asof(merge_engine, left, right, Index(("k",)), Index(("k",)), cfg)
 
     @staticmethod
     def _typed_pair(

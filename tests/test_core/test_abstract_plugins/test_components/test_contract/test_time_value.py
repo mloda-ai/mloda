@@ -270,6 +270,11 @@ def test_time_unit_members() -> None:
     assert MICROS_PER_SECOND == 1_000_000
 
 
+def test_time_unit_formats_as_its_value() -> None:
+    assert str(TimeUnit.MICROSECOND) == "us"
+    assert f"{TimeUnit.NANOSECOND}" == "ns"
+
+
 # ------------------------------------------------------ normalize_time_value
 
 _NORMAL_FORMS: list[tuple[str, Callable[[], object], object]] = [

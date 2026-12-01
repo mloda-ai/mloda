@@ -61,3 +61,28 @@ class TestPolarsLazyFilterEngine(FilterEngineSuite):
     """Unit tests for the PolarsFilterEngine on LazyFrames using the shared suite."""
 
     adapter_class = PolarsLazyAdapter
+
+
+@pytest.mark.parametrize("lazy", [False, True], ids=["eager", "lazy"])
+@pytest.mark.parametrize(
+    ("filter_type", "expected_ids"), [(FilterType.EQUAL, [2]), (FilterType.MIN, [2, 3])], ids=["equal", "min"]
+)
+def test_aware_sub_microsecond_bound_on_ns_column_compares_natively(
+    lazy: bool, filter_type: FilterType, expected_ids: list[int]
+) -> None:
+    import pandas as pd
+
+    bound = pd.Timestamp("2023-01-03 00:00:00.000000001", tz="UTC")
+    frame = pl.DataFrame(
+        {
+            "id": [1, 2, 3],
+            "ts": pl.Series([bound.value - 1, bound.value, bound.value + 1_000], dtype=pl.Datetime("ns", "UTC")),
+        }
+    )
+    data = frame.lazy() if lazy else frame
+
+    result = PolarsFilterEngine.do_filter(data, SingleFilter(Feature("ts"), filter_type, {"value": bound}))
+
+    if lazy:
+        result = result.collect()
+    assert sorted(result["id"].to_list()) == expected_ids

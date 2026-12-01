@@ -5,7 +5,7 @@ from mloda.core.abstract_plugins.components.link import AsOfJoinConfig
 from mloda.user import Index
 from mloda.user import JoinType
 from mloda.provider import BaseMergeEngine
-from mloda.core.abstract_plugins.components.contract.comparison_contract import TimeUnit
+from mloda.core.abstract_plugins.components.contract.comparison_contract import TimeUnit, TimeValueError
 from mloda_plugins.compute_framework.base_implementations.polars import polars_type_semantics
 
 try:
@@ -101,8 +101,17 @@ class PolarsMergeEngine(BaseMergeEngine):
             right_expr = pl.col(right_col)
             if zone is not None:
                 right_expr = right_expr.dt.convert_time_zone(zone)
+            right_expr = right_expr.cast(target)
+            for data, col, dtype, expr in (
+                (left_data, left_col, left_dtype, left_expr),
+                (right_data, right_col, right_dtype, right_expr),
+            ):
+                if TimeUnit(unit).per_second > TimeUnit(dtype.time_unit).per_second:
+                    check = (expr.is_null() & pl.col(col).is_not_null()).any()
+                    if data.select(check).lazy().collect().item():
+                        raise TimeValueError(f"Column '{col}' has a value that does not fit the finer unit '{unit}'.")
             left_data = left_data.with_columns(left_expr)
-            right_data = right_data.with_columns(right_expr.cast(target))
+            right_data = right_data.with_columns(right_expr)
         return left_data, right_data
 
     def _coerce_asof_time_column(self, data: Any, column: str) -> Any:

@@ -193,6 +193,8 @@ class BaseMergeEngine(ABC):
         if isinstance(asof_config.tolerance, timedelta) and asof_config.tolerance > _MAX_TOLERANCE:
             # No gap the backends can express is that large.
             asof_config = dataclasses.replace(asof_config, tolerance=None)
+        if self.get_column_names(left_data) is not None:
+            self._validate_equi_join_time_columns(left_data, right_data, left_index, right_index)
         pairs = [(asof_config.left_time_column, asof_config.right_time_column)]
         pairs += list(zip(left_index.index, right_index.index))
         left_data, right_data = self._align_pairs(left_data, right_data, pairs)

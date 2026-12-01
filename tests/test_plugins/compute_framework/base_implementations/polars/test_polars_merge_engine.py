@@ -1,3 +1,4 @@
+from mloda.core.abstract_plugins.components.contract.comparison_contract import TimeValueError
 from typing import Any
 import pytest
 
@@ -381,6 +382,4 @@ class TestPolarsMergeEngineMultiIndex(MergeEngineSuite):
 
     @classmethod
     def alignment_overflow_error_types(cls) -> tuple[type[BaseException], ...]:
-        import polars as pl
-
-        return (pl.exceptions.InvalidOperationError,)
+        return (TimeValueError,)

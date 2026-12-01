@@ -4,7 +4,7 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone, tzinfo
-from enum import Enum
+from enum import Enum, StrEnum
 from functools import cache
 from typing import Any
 from zoneinfo import ZoneInfo, available_timezones
@@ -20,7 +20,7 @@ class SemanticDimension(Enum):
 _PER_SECOND = {"s": 1, "ms": 1_000, "us": 1_000_000, "ns": 1_000_000_000}
 
 
-class TimeUnit(str, Enum):
+class TimeUnit(StrEnum):
     """A fixed sub-day unit; the value is its short name."""
 
     SECOND = "s"

@@ -652,6 +652,27 @@ class FilterEngineSuite(ComputeFrameworkSuite, suite_base=True):
             )
 
     @pytest.mark.parametrize(
+        ("filter_type", "expected_ids"),
+        [(FilterType.MIN, [3, 4, 5, 6]), (FilterType.EQUAL, [3])],
+        ids=["min", "equal"],
+    )
+    def test_do_filter_day_unit_numpy_bound_on_naive_timestamp_is_midnight(
+        self,
+        filter_engine: Any,
+        adapter: FrameworkAdapter,
+        naive_time_data: Any,
+        filter_type: FilterType,
+        expected_ids: list[int],
+    ) -> None:
+        """A day-unit numpy bound on a naive timestamp column is a wall time at midnight, not a date."""
+        np = pytest.importorskip("numpy")
+        single_filter = SingleFilter(Feature("ts"), filter_type, {"value": np.datetime64("2023-01-03")})
+
+        result = filter_engine.do_filter(self.per_filter_frame(adapter, naive_time_data), single_filter)
+
+        assert sorted(self.column_values(adapter, result, "id")) == expected_ids
+
+    @pytest.mark.parametrize(
         ("kind", "expected_ids"),
         [
             ("range", EXPECTED_IDS_RANGE_EXCLUSIVE),

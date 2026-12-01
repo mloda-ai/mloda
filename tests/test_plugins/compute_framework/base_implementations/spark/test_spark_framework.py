@@ -670,7 +670,6 @@ from mloda._testing.compute_framework.frame_suite import SeedSuite  # noqa: E402
 
 class TestSparkSeedSuite(SparkSessionAdapter, SeedSuite):
     def change_in_place(self, data: Any, column: str, values: list[Any]) -> Any:
-        """Spark has no in-place change, so the change is a new frame."""
         import pyspark.sql.functions as F
 
         return data.withColumn(column, F.lit(0))

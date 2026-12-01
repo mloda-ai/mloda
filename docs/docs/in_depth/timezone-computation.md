@@ -187,11 +187,11 @@ Every framework's dict entry and appended columns raise a `TimeValueError` namin
 two-zone or a date/datetime mix, whatever the container (list, tuple, NumPy array, pandas Series; typed containers are
 trusted). Sub-microsecond digits are kept where the frame holds nanoseconds (pandas, python_dict, pyarrow, polars,
 duckdb, iceberg's Arrow frame; the column becomes a nanosecond type there) and raise on SQLite and Spark (Spark checks
-top-level columns only). An explicit microsecond Arrow type with nanosecond digits raises.
+top-level columns only). DuckDB 1.x keeps them for naive columns only and raises for aware ones. An explicit microsecond Arrow type with nanosecond digits raises.
 
 `DataTypeValidatorSuite` checks this with a DST zone and a sub-hour offset. `AppendColumnsSuite` has one outcome per
 case: an appended DST-zone column keeps instants and zone, mixed columns raise naming the column, sub-microsecond digits
-are held or raise. The class variables `holds_nanoseconds` and `holds_sub_hour_offsets` (both default True) declare
+are held or raise. The class variables `holds_nanoseconds`, `holds_aware_nanoseconds` and `holds_sub_hour_offsets` (all default True) declare
 the host's backend.
 
 ## Core feature groups

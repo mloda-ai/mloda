@@ -101,6 +101,8 @@ class AppendColumnsSuite(ComputeFrameworkSuite, suite_base=True):
     case_folds_names: ClassVar[bool] = False
     holds_nanoseconds: ClassVar[bool] = True
     """The backend keeps digits below the microsecond; otherwise it raises naming the column."""
+    holds_aware_nanoseconds: ClassVar[bool] = True
+    """The backend keeps digits below the microsecond on aware columns too; otherwise it raises naming the column."""
     holds_sub_hour_offsets: ClassVar[bool] = True
     """The backend keeps a UTC offset with minutes; otherwise it raises naming the column and zone."""
 
@@ -403,7 +405,10 @@ class AppendColumnsSuite(ComputeFrameworkSuite, suite_base=True):
             if kind == "datetime64_cells":
                 built = [None if w is None else np.datetime64(w.isoformat(), "ns") for w in wanted]
 
-        if kind != "whole_microsecond_cells" and not self.holds_nanoseconds:
+        raises = (kind != "whole_microsecond_cells" and not self.holds_nanoseconds) or (
+            kind == "timestamp_aware" and not self.holds_aware_nanoseconds
+        )
+        if raises:
             with pytest.raises(TimeValueError) as raised:
                 framework_instance._append_columns(appendable, {"ts": built})
             assert "ts" in str(raised.value)

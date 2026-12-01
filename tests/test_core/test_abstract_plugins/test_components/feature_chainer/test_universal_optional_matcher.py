@@ -366,9 +366,9 @@ class TestUniversalMatcherDoesNotWarn:
         class_name = f"_InFeaturesNoWarn_{case_id}_U3295"
 
         with caplog.at_level(logging.WARNING):
-            cls = type(class_name, (FeatureChainParserMixin, FeatureGroup), {"PROPERTY_MAPPING": mapping, **attrs})
+            cls: Any = type(class_name, (FeatureChainParserMixin, FeatureGroup), {"PROPERTY_MAPPING": mapping, **attrs})
 
-        assert class_name in cls.__name__
+        assert cls.match_feature_group_criteria(UNRELATED_NAME_U771, _source_only_options()) is False
         assert not _universal_matcher_warnings(caplog, class_name)
 
     def test_name_only_match_no_warn(self, caplog: pytest.LogCaptureFixture) -> None:

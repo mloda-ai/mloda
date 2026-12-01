@@ -54,7 +54,7 @@ Agent Skills from https://github.com/mloda-ai/mloda-skills. Run `mloda demo`, ex
 output, then show me how to request one of my own columns by name.
 ```
 
-### Connect your AI assistant (MCP)
+### Connect your AI assistant via MCP
 
 ```bash
 pip install "mloda[mcp]"           # Install the MCP extra
@@ -84,10 +84,10 @@ path in the command above.
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/layer-dark.png">
-    <img alt="Inside your infrastructure, databases, files, APIs and documents feed mloda, whose FeatureGroups are verified once and which makes a plan for every run. Agents, reports and notebooks ask for glucose__ffill_imputed__avg_aggr and get 147.5 plus its data trace." src="docs/assets/readme/layer-light.png" width="820">
+    <img alt="Inside your infrastructure, databases, files, APIs and documents all connect to mloda, one access point whose FeatureGroups are verified once and which makes a plan for every run. Agents, reports and notebooks ask for income__sum_aggr and get 270,000 plus its data trace." src="docs/assets/readme/layer-light.png" width="820">
   </picture>
   <br>
-  <em>mloda sits between your data sources and your agents: they ask for a feature and get the answer with its data trace.</em>
+  <em>Many data sources, one access point: agents ask mloda for a feature and get the answer with its data trace.</em>
 </p>
 
 ### Plugins
@@ -113,31 +113,30 @@ and the [community plugins](https://github.com/mloda-ai/mloda-registry#plugins).
 <details>
 <summary><b>Ask for a feature by name</b></summary>
 
-Each `__` adds a step, and a FeatureGroup runs each step:
+`income__sum_aggr` and `age__avg_aggr` are not in the data. mloda finds a FeatureGroup that can produce each name and runs it:
 
 ```python
 from mloda.user import PluginLoader, mloda
 PluginLoader.all()
 
 result = mloda.run_all(
-    features=["glucose", "glucose__ffill_imputed", "glucose__ffill_imputed__avg_aggr"],
+    features=["customer_id", "income", "income__sum_aggr", "age__avg_aggr"],
     compute_frameworks=["PythonDictFramework"],
-    api_data={"Readings": {"glucose": [110, 150, None, 180]}},
+    api_data={"SampleData": {
+        "customer_id": ["C001", "C002", "C003", "C004", "C005"],
+        "age": [25, None, 45, 30, 50],
+        "income": [50000, 75000, None, 60000, 85000],
+    }},
 )
 print(result)
-for step in result.plan:
-    print(step.feature_group.__name__, step.feature_names)
 ```
 
 ```python output
-[{'glucose': [110, 150, None, 180]}, {'glucose__ffill_imputed': [110, 150, 150, 180]}, {'glucose__ffill_imputed__avg_aggr': [147.5, 147.5, 147.5, 147.5]}]
-ApiDataFG ('glucose',)
-MissingValueFeatureGroup ('glucose__ffill_imputed',)
-AggregatedFeatureGroup ('glucose__ffill_imputed__avg_aggr',)
+[{'customer_id': ['C001', 'C002', 'C003', 'C004', 'C005'], 'income': [50000, 75000, None, 60000, 85000]}, {'age__avg_aggr': [37.5, 37.5, 37.5, 37.5, 37.5], 'income__sum_aggr': [270000, 270000, 270000, 270000, 270000]}]
 ```
 
-`__ffill_imputed` fills the missing reading, `__avg_aggr` averages all four, and `result.plan` shows what ran. Both
-FeatureGroups ship with mloda. If nothing can produce a name, mloda stops and says why instead of guessing.
+The aggregation FeatureGroup ships with mloda. It skips missing values, so the sum covers the four incomes that exist.
+If nothing can produce a name, mloda stops and says why instead of guessing.
 
 </details>
 

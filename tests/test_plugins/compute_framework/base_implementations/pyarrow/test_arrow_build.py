@@ -571,15 +571,40 @@ class TestArrowBuild:
             (pa.timestamp("ns"), "list"),
             (pa.timestamp("ns", tz="UTC"), "list"),
             (pa.timestamp("ns"), "struct"),
+            (pa.timestamp("ns"), "map_item"),
+            (pa.timestamp("ns", tz="UTC"), "map_item"),
+            (pa.timestamp("ns"), "map_key"),
+            (pa.timestamp("ns"), "fixed_size_list"),
+            (pa.timestamp("ns", tz="UTC"), "fixed_size_list"),
+            (pa.timestamp("ns"), "list_of_map"),
         ],
-        ids=["list_naive", "list_aware", "struct_naive"],
+        ids=[
+            "list_naive",
+            "list_aware",
+            "struct_naive",
+            "map_item_naive",
+            "map_item_aware",
+            "map_key_naive",
+            "fixed_size_list_naive",
+            "fixed_size_list_aware",
+            "list_of_map_naive",
+        ],
     )
     def test_assert_microsecond_precision_raises_for_nested_ns_digits(self, leaf_type: pa.DataType, shape: str) -> None:
         stamp = pa.array([1], pa.int64()).cast(leaf_type)[0]
+        nested: Any
         if shape == "list":
             nested = pa.array([[stamp, None]], pa.list_(leaf_type))
-        else:
+        elif shape == "struct":
             nested = pa.array([{"a": stamp}], pa.struct([("a", leaf_type)]))
+        elif shape == "map_item":
+            nested = pa.array([[("k", stamp)]], pa.map_(pa.string(), leaf_type))
+        elif shape == "map_key":
+            nested = pa.array([[(stamp, "v")]], pa.map_(leaf_type, pa.string()))
+        elif shape == "fixed_size_list":
+            nested = pa.array([[stamp, None]], pa.list_(leaf_type, 2))
+        else:
+            nested = pa.array([[[("k", stamp)]]], pa.list_(pa.map_(pa.string(), leaf_type)))
         table = pa.table({"t": nested})
 
         with pytest.raises(TimeValueError) as err:
@@ -587,6 +612,30 @@ class TestArrowBuild:
 
         assert "t" in str(err.value)
         assert "sub-microsecond" in str(err.value)
+
+    @pytest.mark.parametrize("shape", ["flat", "struct_sibling", "list"])
+    def test_assert_microsecond_precision_aware_only_skips_naive_leaves(self, shape: str) -> None:
+        naive = pa.array([1], pa.int64()).cast(pa.timestamp("ns"))[0]
+        aware = pa.array([123456000], pa.int64()).cast(pa.timestamp("ns", tz="UTC"))[0]
+        column: Any
+        if shape == "flat":
+            column = pa.array([1], pa.int64()).cast(pa.timestamp("ns"))
+        elif shape == "struct_sibling":
+            column = pa.array(
+                [{"a": aware, "b": naive}],
+                pa.struct([("a", pa.timestamp("ns", tz="UTC")), ("b", pa.timestamp("ns"))]),
+            )
+        else:
+            column = pa.array([[naive]], pa.list_(pa.timestamp("ns")))
+
+        _builders().assert_arrow_microsecond_precision(pa.table({"t": column}), "Holder", aware_only=True)
+
+    def test_assert_microsecond_precision_aware_only_still_raises_for_aware_digits(self) -> None:
+        aware = pa.array([1], pa.int64()).cast(pa.timestamp("ns", tz="UTC"))[0]
+        column = pa.array([{"a": aware}], pa.struct([("a", pa.timestamp("ns", tz="UTC"))]))
+
+        with pytest.raises(TimeValueError):
+            _builders().assert_arrow_microsecond_precision(pa.table({"t": column}), "Holder", aware_only=True)
 
     @pytest.mark.parametrize("shape", ["list", "struct", "list_of_struct"])
     def test_assert_microsecond_precision_passes_nested_whole_microseconds(self, shape: str) -> None:
@@ -618,6 +667,8 @@ class TestArrowBuildUnchanged:
             [{}, None],
             [{"a": 1}, {"b": "x"}],
             [[1.5, 2.5], None],
+            [[float(i) for i in range(2000)], None, [0.5]],
+            [{"a": i, "b": i + 1} for i in range(2000)],
         ],
         ids=[
             "naive",
@@ -630,6 +681,8 @@ class TestArrowBuildUnchanged:
             "empty_dict",
             "dict_rows_union_keys",
             "nested_floats",
+            "long_float_list",
+            "dict_of_ints",
         ],
     )
     @ENV_VALUES
@@ -767,26 +820,6 @@ def test_aware_zone_names_slash_less_dst_keys() -> None:
     """Legacy keys are only checked where tzdata ships them."""
     for key in [k for k in ("CET", "EST5EDT") if k in zoneinfo.available_timezones()]:
         assert _builders().aware_zone([datetime(2025, 6, 1, 12, tzinfo=ZoneInfo(key)), None]) == key
-
-
-@pytest.mark.parametrize(
-    "dtype, expected",
-    [
-        pytest.param(pa.timestamp("ns", tz="UTC"), True, id="aware_ns"),
-        pytest.param(pa.timestamp("ns"), False, id="naive_ns"),
-        pytest.param(pa.timestamp("us", tz="UTC"), False, id="aware_us"),
-        pytest.param(pa.list_(pa.timestamp("ns", tz="UTC")), True, id="list_of_aware_ns"),
-        pytest.param(
-            pa.struct([("a", pa.timestamp("ns", tz="UTC")), ("b", pa.timestamp("us"))]),
-            True,
-            id="struct_aware_ns_field",
-        ),
-        pytest.param(pa.map_(pa.int64(), pa.timestamp("ns", tz="UTC")), True, id="map_aware_ns_value"),
-        pytest.param(pa.struct([("a", pa.int64()), ("b", pa.int32())]), False, id="struct_of_ints"),
-    ],
-)
-def test_has_aware_ns_leaf(dtype: pa.DataType, expected: bool) -> None:
-    assert _builders().has_aware_ns_leaf(dtype) is expected
 
 
 def test_datetime_fields_without_dtype_keeps_datetime_paths_and_drops_others() -> None:
@@ -1388,6 +1421,70 @@ class TestBuildsDatetime64Cells:
 
         want = stamp.value if ns else stamp.value // 1000
         assert table.column("t").cast(pa.int64()).to_pylist() == [want, None]
+
+    @pytest.mark.parametrize("build", _DATETIME64_ENTRY_POINTS, ids=lambda f: f.__name__.lstrip("_"))
+    @pytest.mark.parametrize(
+        "cells, expected",
+        [
+            ([[np.datetime64("2024-03-05", "D")], None], [[datetime(2024, 3, 5)], None]),
+            ([{"a": np.datetime64("2024-03-05", "D")}, None], [{"a": datetime(2024, 3, 5)}, None]),
+            ([[np.datetime64("2024-03", "M")], None], [[datetime(2024, 3, 1)], None]),
+            (
+                [[np.datetime64("2024-03-05", "D"), datetime(2024, 3, 5, 1, 2, 3, 123456)], None],
+                [[datetime(2024, 3, 5), datetime(2024, 3, 5, 1, 2, 3, 123456)], None],
+            ),
+        ],
+        ids=["day_in_list", "day_in_struct", "month_in_list", "day_mixed_with_datetime"],
+    )
+    def test_nested_coarse_or_mixed_cells_become_naive_datetimes(
+        self, build: Callable[[dict[str, list[Any]]], Any], cells: list[Any], expected: list[Any]
+    ) -> None:
+        table = _arrow_of(build({"t": cells}))
+
+        assert table.column("t").to_pylist() == expected
+
+    @pytest.mark.parametrize("build", _DATETIME64_ENTRY_POINTS, ids=lambda f: f.__name__.lstrip("_"))
+    @pytest.mark.parametrize("shape", ["list", "struct"])
+    def test_nested_nanosecond_cells_are_held_exactly(
+        self, build: Callable[[dict[str, list[Any]]], Any], shape: str
+    ) -> None:
+        cell = np.datetime64("2024-03-05T01:02:03.123456789", "ns")
+
+        table = _arrow_of(build({"t": [[cell] if shape == "list" else {"a": cell}, None]}))
+
+        field_type = table.schema.field("t").type
+        leaf_type = field_type.value_type if shape == "list" else field_type.field("a").type
+        assert leaf_type == pa.timestamp("ns")
+        row = table.column("t").to_pylist()[0]
+        leaf = row[0] if shape == "list" else row["a"]
+        assert pd.Timestamp(leaf).value == cell.astype("int64")
+
+    @pytest.mark.parametrize("build", _DATETIME64_ENTRY_POINTS, ids=lambda f: f.__name__.lstrip("_"))
+    def test_nested_nanosecond_cell_mixed_with_datetime_raises_naming_column_and_field(
+        self, build: Callable[[dict[str, list[Any]]], Any]
+    ) -> None:
+        cell = {"wide_field": [np.datetime64("2024-03-05T01:02:03.123456789", "ns"), datetime(2024, 3, 5)]}
+        cells = [cell, None]
+
+        with pytest.raises(TimeValueError) as error:
+            build({"t": cells})
+
+        assert "t" in str(error.value)
+        assert "wide_field" in str(error.value)
+
+    @pytest.mark.parametrize("build", _DATETIME64_ENTRY_POINTS, ids=lambda f: f.__name__.lstrip("_"))
+    @pytest.mark.parametrize("second", ["x", 3], ids=["string", "int"])
+    def test_datetime64_then_non_temporal_cell_never_raises_attribute_error(
+        self, build: Callable[[dict[str, list[Any]]], Any], second: Any
+    ) -> None:
+        cells = [np.datetime64("2024-01-01T00:00", "s"), second]
+        with contextlib.suppress(ValueError):
+            build({"t": cells})
+
+    def test_table_names_the_column_of_datetime64_then_string(self) -> None:
+        with pytest.raises(ValueError) as error:
+            _builders().arrow_table({"t": [np.datetime64("2024-01-01T00:00", "s"), "x"]})
+        assert "Column 't'" in str(error.value)
 
     @pytest.mark.parametrize("build", _POLARS_ENTRY_POINTS, ids=lambda f: f.__name__.lstrip("_"))
     def test_year_3000_with_nanosecond_digits_raises_naming_column(

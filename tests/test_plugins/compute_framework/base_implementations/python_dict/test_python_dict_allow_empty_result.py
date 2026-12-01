@@ -191,6 +191,7 @@ class TestPythonDictEmptyResultSuite(EmptyResultSuite):
 
 class TestPythonDictAppendColumnsSuite(AppendColumnsSuite):
     adapter_class = PythonDictAdapter
+    list_columns_only = True
     switched_off = {
         "test_single_column_on_unpinned_joined_frame": Cause.NOT_IMPLEMENTED,
         "test_single_column_on_pinned_frame_appends_aligned": Cause.NOT_IMPLEMENTED,

@@ -78,7 +78,7 @@ class EmptyResultSuite(ComputeFrameworkSuite, suite_base=True):
         assert framework_instance.extract_column_names(non_empty_data) == columns
 
 
-def _time_leaves(cell: Any, key: str | None) -> list[Any]:
+def _leaf_values(cell: Any, key: str | None) -> list[Any]:
     """The temporal leaves of one read list cell, or the ``key`` field of one read struct cell."""
     if key is not None:
         as_dict = getattr(cell, "asDict", None)
@@ -113,6 +113,8 @@ class AppendColumnsSuite(ComputeFrameworkSuite, suite_base=True):
     """The backend keeps digits below the microsecond on aware columns too; otherwise it raises naming the column."""
     holds_sub_hour_offsets: ClassVar[bool] = True
     """The backend keeps a UTC offset with minutes; otherwise it raises naming the column and zone."""
+    list_columns_only: ClassVar[bool] = False
+    """The backend accepts only list columns; other containers raise a ValueError naming the column."""
 
     def _serves(self, adapter: FrameworkAdapter, framework: type[ComputeFramework]) -> bool:
         return True
@@ -474,9 +476,10 @@ class AppendColumnsSuite(ComputeFrameworkSuite, suite_base=True):
             assert pd.Timestamp(read).value == want.value
             assert pd.Timestamp(read).utcoffset() == want.utcoffset()
 
+    @pytest.mark.parametrize("container", ["list", "object_series", "object_ndarray"])
     @pytest.mark.parametrize("kind", ["list_timestamp_naive", "list_timestamp_aware", "struct_timestamp_naive"])
     def test_append_nested_sub_microsecond_column(
-        self, adapter: FrameworkAdapter, framework_instance: Any, kind: str
+        self, adapter: FrameworkAdapter, framework_instance: Any, kind: str, container: str
     ) -> None:
         """Nested timestamp leaves with ns digits are held exactly where the host holds nanoseconds, else raise."""
         pd = pytest.importorskip("pandas")
@@ -491,6 +494,19 @@ class AppendColumnsSuite(ComputeFrameworkSuite, suite_base=True):
         else:
             built = [[first, second], None, [second]]
             wanted = [[first, second], None, [second]]
+        cells = built
+        if container == "object_series":
+            built = pd.Series(cells, dtype=object)
+        elif container == "object_ndarray":
+            built = pytest.importorskip("numpy").empty(len(cells), dtype=object)
+            for i, cell in enumerate(cells):
+                built[i] = cell
+
+        if self.list_columns_only and container != "list":
+            with pytest.raises(ValueError) as rejected:
+                framework_instance._append_columns(appendable, {"ts": built})
+            assert "ts" in str(rejected.value)
+            return
 
         if not self.holds_nanoseconds or (zone is not None and not self.holds_aware_nanoseconds):
             with pytest.raises(TimeValueError) as raised:
@@ -508,8 +524,67 @@ class AppendColumnsSuite(ComputeFrameworkSuite, suite_base=True):
             if want is None:
                 assert read is None or (not isinstance(read, (list, tuple, dict)) and pd.isna(read))
                 continue
-            leaves = _time_leaves(read, "a" if kind == "struct_timestamp_naive" else None)
+            leaves = _leaf_values(read, "a" if kind == "struct_timestamp_naive" else None)
             assert len(leaves) == len(want)
             for leaf, expected in zip(leaves, want):
                 assert pd.Timestamp(leaf).value == expected.value
                 assert pd.Timestamp(leaf).utcoffset() == expected.utcoffset()
+
+    @pytest.mark.parametrize(
+        "kind", ["day_in_list", "day_in_struct", "ns_in_list", "ns_in_struct", "day_mixed_with_datetime"]
+    )
+    def test_append_nested_datetime64_column(
+        self, adapter: FrameworkAdapter, framework_instance: Any, kind: str
+    ) -> None:
+        """Nested datetime64 leaves: coarse or mixed ones are naive datetimes, nanosecond ones are held or raise."""
+        np = pytest.importorskip("numpy")
+        pd = pytest.importorskip("pandas")
+        appendable = self._appendable(adapter)
+        day, later = np.datetime64("2024-03-05", "D"), np.datetime64("2025-12-31", "D")
+        nanos = [
+            np.datetime64("2024-01-01T12:00:00.123456789", "ns"),
+            np.datetime64("2024-06-01T00:00:00.000000001", "ns"),
+        ]
+        plain = datetime(2024, 3, 5, 1, 2, 3, 123456)
+        built: list[Any]
+        wanted: list[Any]
+        if kind == "day_in_list":
+            built, wanted = (
+                [[day, later], None, [later]],
+                [[datetime(2024, 3, 5), datetime(2025, 12, 31)], None, [datetime(2025, 12, 31)]],
+            )
+        elif kind == "day_in_struct":
+            built = [{"a": day, "n": 1}, None, {"a": later, "n": 2}]
+            wanted = [[datetime(2024, 3, 5)], None, [datetime(2025, 12, 31)]]
+        elif kind == "ns_in_list":
+            built, wanted = (
+                [[nanos[0], nanos[1]], None, [nanos[1]]],
+                [[pd.Timestamp(n) for n in nanos], None, [pd.Timestamp(nanos[1])]],
+            )
+        elif kind == "ns_in_struct":
+            built = [{"a": nanos[0], "n": 1}, None, {"a": nanos[1], "n": 2}]
+            wanted = [[pd.Timestamp(nanos[0])], None, [pd.Timestamp(nanos[1])]]
+        else:
+            built, wanted = [[day, plain], None, [plain]], [[datetime(2024, 3, 5), plain], None, [plain]]
+
+        if kind.startswith("ns_") and not self.holds_nanoseconds:
+            with pytest.raises(TimeValueError) as raised:
+                framework_instance._append_columns(appendable, {"ts": built})
+            assert "ts" in str(raised.value)
+            assert "sub-microsecond" in str(raised.value)
+            return
+
+        result = framework_instance._append_columns(appendable, {"ts": built})
+
+        assert result is not None
+        got = self.time_values(adapter, result, "ts")
+        assert len(got) == len(wanted)
+        for read, want in zip(got, wanted):
+            if want is None:
+                assert read is None or (not isinstance(read, (list, tuple, dict)) and pd.isna(read))
+                continue
+            leaves = _leaf_values(read, "a" if kind.endswith("struct") else None)
+            assert len(leaves) == len(want)
+            for leaf, expected in zip(leaves, want):
+                assert pd.Timestamp(leaf).value == pd.Timestamp(expected).value
+                assert pd.Timestamp(leaf).utcoffset() is None

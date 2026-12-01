@@ -397,21 +397,49 @@ def _has_sub_microsecond(value: object) -> bool:
     return _is_foreign(value, "pandas", "Timestamp") and bool(getattr(value, "nanosecond", 0))
 
 
-def _collect_leaves(values: Iterable[object], path: tuple[str, ...], groups: dict[tuple[str, ...], list[Any]]) -> None:
+_PLAIN_LEAVES = frozenset({int, str, bool, bytes})
+
+
+def _add_leaf(
+    value: object,
+    temporal: bool,
+    path: tuple[str, ...],
+    groups: dict[tuple[str, ...], list[Any]],
+    dead: set[tuple[str, ...]],
+) -> None:
+    if temporal or path in groups:
+        groups.setdefault(path, []).append(value)
+    else:
+        dead.add(path)
+
+
+def _collect_leaves(
+    values: Iterable[object],
+    path: tuple[str, ...],
+    groups: dict[tuple[str, ...], list[Any]],
+    dead: set[tuple[str, ...]],
+) -> None:
     for value in values:
-        if isinstance(value, list | tuple):
-            _collect_leaves(value, path, groups)
+        if path in dead:
+            return
+        cls = type(value)
+        if cls is datetime or cls is date:
+            groups.setdefault(path, []).append(value)
+        elif cls in _PLAIN_LEAVES or (cls is float and value == value):
+            _add_leaf(value, False, path, groups, dead)
+        elif isinstance(value, list | tuple):
+            _collect_leaves(value, path, groups, dead)
         elif isinstance(value, dict):
             for key, item in value.items():
-                _collect_leaves([item], (*path, str(key)), groups)
+                _collect_leaves((item,), (*path, str(key)), groups, dead)
         elif not _is_gap(value):
-            groups.setdefault(path, []).append(value)
+            _add_leaf(value, isinstance(value, date) or _is_foreign(value, "numpy", "datetime64"), path, groups, dead)
 
 
 def time_leaves(values: Iterable[object]) -> dict[tuple[str, ...], list[Any]]:
-    """Non-gap leaves of nested list, tuple and dict cells per path; dict keys extend the path."""
+    """Leaves of nested list, tuple and dict cells per path, led by a temporal leaf; dict keys extend the path."""
     groups: dict[tuple[str, ...], list[Any]] = {}
-    _collect_leaves(values, (), groups)
+    _collect_leaves(values, (), groups, set())
     return groups
 
 

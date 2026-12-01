@@ -21,6 +21,7 @@ from mloda_plugins.compute_framework.base_implementations.attribute_column_read 
 from mloda_plugins.compute_framework.base_implementations.polars.polars_filter_engine import PolarsFilterEngine
 from mloda_plugins.compute_framework.base_implementations.polars.polars_mask_engine import PolarsMaskEngine
 from mloda_plugins.compute_framework.base_implementations.pyarrow.arrow_build import (
+    _is_datetime64,
     _with_zone,
     arrow_array,
     aware_zone,
@@ -28,7 +29,9 @@ from mloda_plugins.compute_framework.base_implementations.pyarrow.arrow_build im
     has_gap,
     is_gap,
     is_object_container,
+    nested_cells,
     null_gaps,
+    only_datetimes,
     utc_copy,
 )
 from mloda_plugins.compute_framework.base_implementations.polars.polars_pyarrow_transformer import (
@@ -62,11 +65,6 @@ def _with_polars_zone(dtype: Any, zones: dict[tuple[Any, ...], str], path: tuple
     if isinstance(dtype, pl.Datetime) and path in zones:
         return pl.Datetime(dtype.time_unit, zones[path])
     return dtype
-
-
-def _is_datetime64(value: Any) -> bool:
-    cls = type(value)
-    return cls.__module__.split(".")[0] == "numpy" and cls.__name__ == "datetime64"
 
 
 def _epoch_series(name: str, values: Any, unit: TimeUnit | None, zone: str | None) -> Any:
@@ -164,6 +162,7 @@ class PolarsDataFrame(ComputeFramework):
         """Series for aware and gapped list columns; raise on mixed, unnameable or sub-hour zones."""
         series = {}
         for name, values in columns.items():
+            values = nested_cells(values)
             unit = (
                 check_time_column(values, name)
                 if is_object_container(values) or isinstance(values, (list, tuple))
@@ -174,15 +173,15 @@ class PolarsDataFrame(ComputeFramework):
             if isinstance(values, (list, tuple)):
                 first = next((v for v in values if not is_gap(v)), None)
                 zones = {}
-                nanoseconds = False
+                via_arrow = False
                 if isinstance(first, (list, tuple, dict)):
                     for path, (field, group) in datetime_fields(values).items():
                         zone = aware_zone(group, name, field)
                         if zone is not None:
                             reject_sub_hour_zone(name, zone, field=field)
                             zones[path] = _polars_zone(zone)
-                        nanoseconds = nanoseconds or any(_has_sub_microsecond(v) for v in group)
-                if nanoseconds:
+                        via_arrow = via_arrow or any(_has_sub_microsecond(v) or _is_datetime64(v) for v in group)
+                if via_arrow:
                     built = arrow_array(values, column=name)
                     series[name] = pl.Series(name, built.cast(_with_zone(built.type, zones)))
                     continue
@@ -190,11 +189,18 @@ class PolarsDataFrame(ComputeFramework):
                     nested = pl.Series(name, utc_copy(values))
                     series[name] = nested.cast(_with_polars_zone(nested.dtype, zones))
                     continue
+                if unit is not None and not only_datetimes(values) and any(_is_datetime64(v) for v in values):
+                    raise ValueError(f"Column {name!r}: numpy.datetime64 cells cannot be mixed with other cell types.")
                 zone = aware_zone(values, name)
                 if zone is not None:
                     reject_sub_hour_zone(name, zone)
-                if unit is not None and (
-                    unit is TimeUnit.NANOSECOND or any(type(v) is not datetime and _is_datetime64(v) for v in values)
+                if (
+                    unit is not None
+                    and only_datetimes(values)
+                    and (
+                        unit is TimeUnit.NANOSECOND
+                        or any(type(v) is not datetime and _is_datetime64(v) for v in values)
+                    )
                 ):
                     series[name] = _epoch_series(name, values, unit, zone)
                 elif zone is not None:

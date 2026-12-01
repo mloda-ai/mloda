@@ -24,6 +24,7 @@ from mloda.core.abstract_plugins.components.contract.time_value import (
     _mixed_zones,
     _naive_aware_mix,
     check_time_column,
+    normalize_time_value,
     time_leaves,
     zone_info,
 )
@@ -49,31 +50,43 @@ def sub_microsecond_error(column: str | None, holder: str, stores: str = "micros
     )
 
 
-def assert_arrow_microsecond_precision(table: pa.Table, holder: str) -> None:
-    """Reject ns timestamp columns, also inside lists and structs, holding digits below the microsecond."""
+def assert_arrow_microsecond_precision(table: pa.Table, holder: str, *, aware_only: bool = False) -> None:
+    """Reject ns timestamp columns, also inside nested types, holding digits below the microsecond."""
     for column in table.column_names:
-        for col in _ns_leaves(table.column(column)):
+        for col in _ns_leaves(table.column(column), aware_only):
             truncated = pc.cast(pc.cast(col, pa.timestamp("us", col.type.tz), safe=False), col.type)
             if pc.any(pc.not_equal(truncated, col)).as_py():
                 raise sub_microsecond_error(column, holder)
 
 
-def _ns_leaves(col: Any) -> Iterator[Any]:
-    """The timestamp[ns] arrays at the leaves of a column, descending list, large list and struct children."""
+def _ns_leaves(col: Any, aware_only: bool) -> Iterator[Any]:
+    """The timestamp[ns] arrays at the leaves of a column; with ``aware_only`` only the zoned ones."""
     dtype = col.type
     if pa.types.is_timestamp(dtype):
-        if dtype.unit == "ns":
+        if dtype.unit == "ns" and (dtype.tz or not aware_only):
             yield col
-    elif pa.types.is_list(dtype) or pa.types.is_large_list(dtype):
-        yield from _ns_leaves(pc.list_flatten(col))
+    elif pa.types.is_map(dtype):
+        entries = pa.struct([dtype.key_field, dtype.item_field])
+        yield from _ns_leaves(pc.list_flatten(col.cast(pa.list_(entries))), aware_only)
+    elif pa.types.is_list(dtype) or pa.types.is_large_list(dtype) or pa.types.is_fixed_size_list(dtype):
+        yield from _ns_leaves(pc.list_flatten(col), aware_only)
     elif pa.types.is_struct(dtype):
         for index in range(dtype.num_fields):
-            yield from _ns_leaves(pc.struct_field(col, [index]))
+            yield from _ns_leaves(pc.struct_field(col, [index]), aware_only)
 
 
 def is_object_container(values: Any) -> bool:
     dtype = getattr(values, "dtype", None)
     return dtype is not None and str(dtype) == "object"
+
+
+def nested_cells(values: Any) -> Any:
+    """An object container holding list, tuple or dict cells as a list; anything else unchanged."""
+    if is_object_container(values):
+        first = next((v for v in values if not _is_gap(v)), None)
+        if isinstance(first, (list, tuple, dict)):
+            return list(values)
+    return values
 
 
 def _zone_name(tz: tzinfo, values: list[datetime], where: str) -> str:
@@ -147,7 +160,9 @@ def datetime_fields(values: Any, dtype: Any = None) -> dict[tuple[Any, ...], tup
     """Datetime leaves per struct-field path with the path's display name; paths with other leaves are dropped."""
     groups: dict[tuple[Any, ...], list[datetime]] = {}
     if dtype is None:
-        groups = {p: g for p, g in time_leaves(values).items() if all(isinstance(v, datetime) for v in g)}
+        groups = {
+            p: g for p, g in time_leaves(values).items() if all(isinstance(v, datetime) or _is_datetime64(v) for v in g)
+        }
     else:
         _walk(values, (), dtype, groups, set())
     return {path: (".".join(map(str, path)) if path else None, group) for path, group in groups.items()}
@@ -181,18 +196,6 @@ def _map_leaves(
         item = _map_leaves(dtype.item_type, leaf, (*path, "value"))
         return pa.map_(key, item, keys_sorted=dtype.keys_sorted)
     return dtype
-
-
-def has_aware_ns_leaf(dtype: pa.DataType) -> bool:
-    """True when a timestamp[ns, tz] sits at the type or at any list, struct or map leaf."""
-    found: list[bool] = []
-
-    def leaf(stamp: pa.DataType, at: tuple[str, ...]) -> pa.DataType:
-        found.append(stamp.unit == "ns" and bool(stamp.tz))
-        return stamp
-
-    _map_leaves(dtype, leaf)
-    return any(found)
 
 
 def _with_zone(
@@ -255,12 +258,44 @@ def aware_zone(values: Any, column: str | None = None, field: str | None = None)
 
 
 _UNIT_NAMES = {"s": "seconds", "ms": "milliseconds", "us": "microseconds"}
-_ATTOS_PER_UNIT = {"s": 10**18, "ms": 10**15, "us": 10**12}
 _COARSE_NUMPY_UNITS = ("D", "M", "Y", "W")
 
 
 def _is_datetime64(value: Any) -> bool:
     return _is_foreign(value, "numpy", "datetime64")
+
+
+def only_datetimes(values: Any) -> bool:
+    """True when every non-gap cell is a datetime, pd.Timestamp or np.datetime64."""
+    return all(is_gap(v) or isinstance(v, datetime) or _is_datetime64(v) for v in values)
+
+
+def _wall_where(column: str | None, path: tuple[str, ...]) -> str:
+    field = ".".join(path)
+    if column is None:
+        return f"Field {field!r}" if path else ""
+    return f"Column {column!r} field {field!r}" if path else f"Column {column!r}"
+
+
+def _wall_copy(values: Any, paths: set[tuple[str, ...]], column: str | None, path: tuple[str, ...] = ()) -> Any:
+    if isinstance(values, (list, tuple)):
+        items = [_wall_copy(v, paths, column, path) for v in values]
+        return tuple(items) if isinstance(values, tuple) else items
+    if isinstance(values, dict):
+        return {k: _wall_copy(v, paths, column, (*path, str(k))) for k, v in values.items()}
+    if path in paths and _is_datetime64(values) and not is_gap(values):
+        return normalize_time_value(values, _wall_where(column, path))
+    return values
+
+
+def _wall_cells(values: Any, column: str | None) -> Any:
+    """Copy of nested cells with np.datetime64 leaves at coarse or mixed paths as naive datetimes."""
+    paths = set()
+    for path, group in time_leaves(values).items():
+        stamps = [v for v in group if _is_datetime64(v)]
+        if stamps and (len(stamps) < len(group) or any(_numpy_count(v, "")[1] in _COARSE_NUMPY_UNITS for v in stamps)):
+            paths.add(path)
+    return _wall_copy(values, paths, column) if paths else values
 
 
 def _fraction_attos(value: Any) -> int:
@@ -283,7 +318,7 @@ def _check_explicit_type(values: Any, type: pa.DataType, column: str | None) -> 
             continue
         if is_date_type:
             raise TimeValueError(f"{subject} datetimes; the requested {type} type stores dates, convert them to dates.")
-        if _fraction_attos(v) % _ATTOS_PER_UNIT[type.unit]:
+        if _fraction_attos(v) % _ATTOS[type.unit]:
             if type.unit == "us":
                 raise sub_microsecond_error(column, f"the requested {type} type", _UNIT_NAMES[type.unit])
             name = _UNIT_NAMES[type.unit]
@@ -297,7 +332,7 @@ def _needs_epoch_build(values: Any) -> bool:
     """True for datetime64 cells pa.array cannot build: a coarse unit, or a mix with other cells."""
     cells = [v for v in values if v is not None]
     stamps = [v for v in cells if _is_datetime64(v)]
-    if not stamps:
+    if not stamps or not only_datetimes(cells):
         return False
     return len(stamps) < len(cells) or any(_numpy_count(v, "")[1] in _COARSE_NUMPY_UNITS for v in stamps)
 
@@ -309,6 +344,7 @@ def _gaps_to_none(values: Any) -> list[Any]:
 
 def arrow_array(values: Any, type: pa.DataType | None = None, column: str | None = None) -> pa.Array:
     """Build an array; aware datetimes, flat, in nested lists or in struct fields, keep their instants and zone."""
+    values = nested_cells(values) if type is None else values
     timed = type is None and (isinstance(values, (list, tuple)) or is_object_container(values))
     return _build_array(values, type, column, check_time_column(values, column) if timed else None)
 
@@ -335,6 +371,8 @@ def _build_array(values: Any, type: pa.DataType | None, column: str | None, unit
             return pa.array(utc_values, type=type)
         first = next((v for v in values if not is_gap(v)), None)
         if isinstance(first, (list, tuple, dict)):
+            if type is None:
+                values = _wall_cells(values, column)
             fields = datetime_fields(values, type)
             if type is not None:
                 checked = [_aware_values(group, column, name) for name, group in fields.values()]
@@ -345,11 +383,11 @@ def _build_array(values: Any, type: pa.DataType | None, column: str | None, unit
                 ns_paths = {p for p, (_, g) in fields.items() if any(_has_sub_microsecond(v) for v in g)}
                 if zones or ns_paths:
                     utc_values = utc_copy(values)
-                    arr = pa.array(utc_values)
-                    zoned = _with_zone(arr.type, zones)
                     if ns_paths:
+                        zoned = _with_zone(pa.infer_type(utc_values), zones)
                         return pa.array(utc_values, type=_with_unit(zoned, ns_paths))
-                    return arr.cast(zoned)
+                    arr = pa.array(utc_values)
+                    return arr.cast(_with_zone(arr.type, zones))
         if has_gap(values):
             values = null_gaps(values)
     return pa.array(values, type=type)
@@ -360,6 +398,7 @@ def arrow_table(data: Mapping[str, Any]) -> pa.Table:
     columns = {}
     for name, col in data.items():
         try:
+            col = nested_cells(col)
             unit = check_time_column(col, name) if is_object_container(col) else None
             if isinstance(col, (list, tuple)):
                 columns[name] = arrow_array(col, column=name)

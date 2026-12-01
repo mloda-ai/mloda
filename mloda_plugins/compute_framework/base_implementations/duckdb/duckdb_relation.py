@@ -19,7 +19,6 @@ from mloda_plugins.compute_framework.base_implementations.duckdb.duckdb_type_sem
 from mloda_plugins.compute_framework.base_implementations.pyarrow.arrow_build import (
     _with_zone,
     assert_arrow_microsecond_precision,
-    has_aware_ns_leaf,
 )
 from mloda_plugins.compute_framework.base_implementations.pyarrow.arrow_build import arrow_table as arrow_table_from
 from mloda_plugins.compute_framework.base_implementations.sql.sql_base_relation import SqlBaseRelation
@@ -437,8 +436,7 @@ class DuckdbRelation(SqlBaseRelation):
         ensure_distinct_identifiers(arrow_table.column_names, "from_arrow")
         zones = {f.name: z for f in arrow_table.schema if (z := _zones_of(f.type, f.name))}
         if _DUCKDB_1X:
-            aware_ns = [f.name for f in arrow_table.schema if has_aware_ns_leaf(f.type)]
-            assert_arrow_microsecond_precision(arrow_table.select(aware_ns), "DuckDB 1.x")
+            assert_arrow_microsecond_precision(arrow_table, "DuckDB 1.x", aware_only=True)
         return cls(connection, connection.from_arrow(arrow_table), zones)
 
     @classmethod

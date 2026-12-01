@@ -69,7 +69,7 @@ backends below opt in.
 
 | Backend | ordered / temporal | timezone-awareness | zone (`tz`) |
 |---------|:---:|:---:|:---:|
-| pandas | yes (an object column holding only dates: from its values) | yes | native |
+| pandas | yes (an object column holding only dates: from its values; a zero-row object column: ordered, kind unknown) | yes | native |
 | polars | yes | yes | native |
 | pyarrow | yes | yes | native |
 | duckdb | yes | yes (`TIMESTAMP WITH TIME ZONE`) | recorded zone, else unknown |

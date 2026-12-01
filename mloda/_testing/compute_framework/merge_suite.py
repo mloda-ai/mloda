@@ -920,6 +920,48 @@ class AsofMergeEngineSuite(ComputeFrameworkSuite, suite_base=True):
             "As-of time columns 'lt' and 'rt' are date columns; pass the tolerance as a timedelta, not a number."
         )
 
+    @pytest.mark.parametrize("tolerance", [None, timedelta(days=1)], ids=["no_tolerance", "timedelta_tolerance"])
+    @pytest.mark.parametrize(
+        ("left_empty", "right_empty"),
+        [(False, True), (True, False), (True, True)],
+        ids=["right_empty", "left_empty", "both_empty"],
+    )
+    def test_zero_row_date_side(
+        self, adapter: FrameworkAdapter, merge_engine: Any, left_empty: bool, right_empty: bool, tolerance: Any
+    ) -> None:
+        """A zero-row typed date side joins: left rows are kept with null right values, an empty left gives no rows."""
+        left_days = [] if left_empty else [date(2025, 6, 1), date(2025, 6, 2)]
+        right_days = [] if right_empty else [date(2025, 5, 31)]
+        left = TypedTestData(
+            {
+                "k": (_I, [1] * len(left_days)),
+                "lt": (DataType.DATE, left_days),
+                "lv": (_I, list(range(len(left_days)))),
+            }
+        )
+        right = TypedTestData(
+            {
+                "k": (_I, [1] * len(right_days)),
+                "rt": (DataType.DATE, right_days),
+                "rv": (_I, [7] * len(right_days)),
+            }
+        )
+        cfg = AsOfJoinConfig(left_time_column="lt", right_time_column="rt", tolerance=tolerance)
+
+        result = self._asof(
+            merge_engine,
+            self.frame(adapter, "zero_left", left),
+            self.frame(adapter, "zero_right", right),
+            Index(("k",)),
+            Index(("k",)),
+            cfg,
+        )
+        rows = self.rows(adapter, result)
+
+        assert len(rows) == len(left_days)
+        if right_empty:
+            assert [_norm(row.get("rv")) for row in rows] == [None] * len(left_days)
+
     @staticmethod
     def _kind_values(kind: str) -> tuple[DataType, list[Any]]:
         if kind == "date":

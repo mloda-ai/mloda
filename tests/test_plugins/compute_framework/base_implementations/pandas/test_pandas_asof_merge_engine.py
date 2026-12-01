@@ -5,13 +5,14 @@ Consumes the shared AsofMergeEngineSuite.
 """
 
 from datetime import date, timedelta
-from typing import Any
+from typing import Any, Literal
 
 import pyarrow as pa
 import pytest
 
 from mloda._testing.compute_framework.merge_suite import AsofMergeEngineSuite, _norm, make_merge_link
 from mloda._testing.framework_adapter import PandasAdapter
+from mloda.core.abstract_plugins.components.contract.comparison_contract import TimeValueError
 from mloda.provider import FeatureGroup
 from mloda.user import FeatureName
 from mloda.user import Index
@@ -107,6 +108,69 @@ class TestPandasAsofMergeEngine(AsofMergeEngineSuite):
         by_lv = result.sort_values("lv")
         assert by_lv[suffixed].tolist() == expected
         assert by_lv[suffixed].dtype == object
+
+    @pytest.mark.parametrize(
+        ("left_time", "tolerance", "right_time_column", "direction"),
+        [
+            ("int", 1.5, "rt", "backward"),
+            ("arrow_date", None, "rt", "backward"),
+            ("arrow_date", timedelta(days=1), "rt", "backward"),
+            ("int", None, "other", "backward"),
+            ("int", None, "rt", "nearest"),
+        ],
+        ids=["int_number_tolerance", "arrow_date", "arrow_date_timedelta", "differing_names", "nearest"],
+    )
+    def test_zero_row_object_right_keeps_left_rows(
+        self,
+        left_time: str,
+        tolerance: Any,
+        right_time_column: str,
+        direction: Literal["backward", "forward", "nearest"],
+    ) -> None:
+        """A zero-row object right time column joins: every left row is kept with null right values."""
+        left = pd.DataFrame({"k": [1, 1], "lt": [10, 20], "lv": [1, 2]})
+        if left_time == "arrow_date":
+            left["lt"] = pd.Series([date(2021, 1, 1), date(2021, 1, 2)]).astype(pd.ArrowDtype(pa.date32()))
+        right = pd.DataFrame(
+            {
+                "k": pd.Series([], dtype="int64"),
+                right_time_column: pd.Series([], dtype=object),
+                "rv": pd.Series([], dtype="int64"),
+            }
+        )
+        cfg = AsOfJoinConfig(
+            left_time_column="lt", right_time_column=right_time_column, tolerance=tolerance, direction=direction
+        )
+
+        result = PandasMergeEngine().merge(
+            left, right, make_merge_link(JoinType.ASOF, Index(("k",)), Index(("k",)), cfg)
+        )
+
+        assert sorted(result["lv"].tolist()) == [1, 2]
+        assert result["rv"].isna().all()
+
+    def test_zero_row_object_left_gives_no_rows(self) -> None:
+        """A zero-row object left time column against a populated right side yields zero rows."""
+        left = pd.DataFrame(
+            {"k": pd.Series([], dtype="int64"), "lt": pd.Series([], dtype=object), "lv": pd.Series([], dtype="int64")}
+        )
+        right = pd.DataFrame({"k": [1], "rt": [5], "rv": [7]})
+        cfg = AsOfJoinConfig(left_time_column="lt", right_time_column="rt", tolerance=1.5)
+
+        result = PandasMergeEngine().merge(
+            left, right, make_merge_link(JoinType.ASOF, Index(("k",)), Index(("k",)), cfg)
+        )
+
+        assert len(result) == 0
+
+    def test_all_null_object_time_column_with_rows_raises(self) -> None:
+        """An all-null object time column with rows still raises, naming the column."""
+        left = pd.DataFrame({"k": [1], "lt": pd.Series([None], dtype=object), "lv": [1]})
+        right = pd.DataFrame({"k": [1], "rt": [5], "rv": [7]})
+        cfg = AsOfJoinConfig(left_time_column="lt", right_time_column="rt")
+
+        with pytest.raises(TimeValueError, match="'lt'"):
+            PandasMergeEngine().merge(left, right, make_merge_link(JoinType.ASOF, Index(("k",)), Index(("k",)), cfg))
 
     def test_boolean_time_column_raises_value_error(self) -> None:
         """A boolean time column is not orderable for an as-of join. pandas would otherwise pass

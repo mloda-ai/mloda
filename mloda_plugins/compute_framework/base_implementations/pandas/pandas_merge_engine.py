@@ -66,6 +66,18 @@ class PandasMergeEngine(BaseMergeEngine):
             left_sorted = left_sorted.assign(**{lt: self._dates_to_datetime(left_dates)})
         if right_is_date:
             right_sorted = right_sorted.assign(**{rt: self._dates_to_datetime(right_sorted[rt])})
+        if len(left_sorted) == 0 or len(right_sorted) == 0:
+            kwargs.pop("tolerance", None)
+            left_empty = len(left_sorted) == 0 and pd.api.types.is_object_dtype(left_sorted[lt].dtype)
+            right_empty = len(right_sorted) == 0 and pd.api.types.is_object_dtype(right_sorted[rt].dtype)
+            if left_empty:
+                left_sorted = left_sorted.assign(
+                    **{lt: left_sorted[lt].astype("float64" if right_empty else right_sorted[rt].dtype)}
+                )
+            if right_empty:
+                right_sorted = right_sorted.assign(
+                    **{rt: right_sorted[rt].astype("float64" if left_empty else left_sorted[lt].dtype)}
+                )
         result = self.pd_merge_asof()(
             left_sorted,
             right_sorted,

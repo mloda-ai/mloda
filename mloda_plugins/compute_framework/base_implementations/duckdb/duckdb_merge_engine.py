@@ -79,12 +79,11 @@ class DuckDBMergeEngine(SqlBaseMergeEngine):
         tolerance = asof_config.tolerance
         qlt, qrt_on = f"L.{quote_ident(lt)}", f"R.{quote_ident(rmap[rt])}"
         if isinstance(tolerance, timedelta):
-            if self._column_semantics(left_data, lt).kind == "date":
-                bound = str(tolerance // timedelta(days=1))
+            interval = f"to_microseconds({tolerance // timedelta(microseconds=1)})"
+            if asof_config.direction == "backward":
+                conds.append(f"{qrt_on} >= {qlt} - {interval}")
             else:
-                bound = f"to_microseconds({tolerance // timedelta(microseconds=1)})"
-            gap = f"{qlt} - {qrt_on}" if asof_config.direction == "backward" else f"{qrt_on} - {qlt}"
-            conds.append(f"{gap} <= {bound}")
+                conds.append(f"{qrt_on} <= {qlt} + {interval}")
         elif tolerance is not None:
             conds.append(f"ABS({qlt} - {qrt_on}) <= {float(tolerance)}")
         on_clause = " AND ".join(conds)

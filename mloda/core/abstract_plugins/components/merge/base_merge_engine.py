@@ -105,7 +105,8 @@ class BaseMergeEngine(ABC):
         else:
             left_data, right_data, asof_config = self.validate_asof_time_columns(left_data, right_data, asof_config)
         if isinstance(asof_config.tolerance, timedelta) and asof_config.tolerance > _MAX_TOLERANCE:
-            asof_config = dataclasses.replace(asof_config, tolerance=_MAX_TOLERANCE)
+            # No gap the backends can express is that large.
+            asof_config = dataclasses.replace(asof_config, tolerance=None)
         return self._merge_asof(left_data, right_data, left_index, right_index, asof_config)
 
     @staticmethod

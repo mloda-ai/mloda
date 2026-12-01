@@ -58,7 +58,7 @@ Support per backend (`yes`: works; `raises`: `ValueError`):
 | pandas | yes | yes | numeric, timestamp, duration (no date columns, they are object dtype) |
 | polars | yes | yes | numeric, date, timestamp, duration |
 | python_dict | yes | yes | numeric, date, timestamp, duration |
-| pyarrow | raises | raises | numeric, date, timestamp (no durations) |
+| pyarrow | raises | raises | integer, date, timestamp (no durations) |
 | duckdb | raises | yes | numeric, date, timestamp, duration |
 | sqlite | raises | yes | numeric, date, timestamp (no durations) |
 | spark | raises | yes | numeric, date, timestamp (no durations) |
@@ -69,11 +69,11 @@ column's unit. A `bool`, a negative value (both at `Link.asof(...)` construction
 column, a `timedelta` on a numeric column and mismatched kinds (date vs timestamp, timestamp vs numeric)
 raise `TimeValueError` with the same message on every backend. Each engine converts a `timedelta` to its own
 form; `pyarrow` floors it to a whole number of the column's unit (a day on date columns). On two integer
-columns a number tolerance is floored, so `2.5` acts as `2`. A `timedelta` beyond the int64 microsecond range
-(about 292,000 years) is clamped to it, so `timedelta.max` means no limit. `pyarrow` (Acero `Table.join_asof`)
-and the SQL/Spark backends express only a directional match. `pyarrow` still needs a whole number on
-non-integer numeric columns (`5.0` is accepted, `5.5` is not). The remaining errors come from the merge engine
-at run time.
+columns a number tolerance is floored, so `2.5` acts as `2`; an integer column against a float column follows the
+backend. A `timedelta` tolerance beyond the int64 microsecond range (about 292,000 years), such as
+`timedelta.max`, means no limit. `pyarrow` (Acero `Table.join_asof`) and the SQL/Spark backends express only a
+directional match. Acero joins only integer, date and timestamp time columns (no float or duration columns). The
+remaining errors come from the merge engine at run time.
 
 Migration: a number tolerance on a date, timestamp or duration column, a `timedelta` on a numeric column,
 a tolerance on a time-of-day column, a date vs timestamp pair on `sqlite` and `duckdb`, and a timestamp vs
@@ -386,7 +386,7 @@ The merge can implement:
 -   **merge_union**
 -   **_merge_asof**
 
-`BaseMergeEngine.merge` dispatches on `link.jointype`; `_merge_asof` receives `link.asof_config` as a fifth argument, after `merge()` and `merge_asof()` have checked the time columns and tolerance.
+`BaseMergeEngine.merge` dispatches on `link.jointype`; `_merge_asof` receives `link.asof_config` as a fifth argument, after the checks. `merge()` routes ASOF links to `merge_asof()`, which checks the time columns and tolerance before `_merge_asof`.
 
 A simplified MergeEngine implementation looks like this:
 ```py

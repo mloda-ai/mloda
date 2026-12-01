@@ -139,13 +139,16 @@ def applicable_aspects(cls: type[ComputeFramework]) -> tuple[str, ...]:
 
 
 def serves_asof_merge(cls: type[ComputeFramework]) -> bool:
-    """True when the framework serves merge and its merge engine overrides BaseMergeEngine._merge_asof."""
+    """True when the framework serves merge and its engine overrides _merge_asof or, legacy, merge_asof."""
     if "merge" not in applicable_aspects(cls):
         return False
     engine, error = _read_accessor(cls, "merge_engine")
     if error is not None or not isinstance(engine, type):
         return False
-    return is_nominal_subclass(engine, BaseMergeEngine) and engine._merge_asof is not BaseMergeEngine._merge_asof
+    if not is_nominal_subclass(engine, BaseMergeEngine):
+        return False
+    legacy = any(k is not BaseMergeEngine and "merge_asof" in vars(k) for k in engine.__mro__)
+    return legacy or engine._merge_asof is not BaseMergeEngine._merge_asof
 
 
 def serves_connection(cls: type[ComputeFramework]) -> bool:

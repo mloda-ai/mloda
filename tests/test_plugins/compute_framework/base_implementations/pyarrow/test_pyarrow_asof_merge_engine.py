@@ -140,14 +140,8 @@ class TestPyArrowAsofMergeEngine(AsofMergeEngineSuite):
         result = PyArrowMergeEngine().merge(left, right, make_merge_link(JoinType.ASOF, index, index, cfg))
         assert [row["rv"] for row in result.to_pylist()] == [7]
 
-    @pytest.mark.parametrize(
-        "tolerance",
-        [
-            pytest.param(np.int64(5), id="np_int64"),
-        ],
-    )
-    def test_tolerance_float_integer_valued_accepted(self, tolerance: Any) -> None:
-        """An integer-valued float or NumPy scalar tolerance must be accepted and behave like the int."""
+    def test_tolerance_float_integer_valued_accepted(self) -> None:
+        """A NumPy integer scalar tolerance must be accepted and behave like the int."""
         left = pa.Table.from_pydict({"k": [1], "t": [10], "lv": [100]})
         right = pa.Table.from_pydict({"k": [1, 1], "t": [8, 15], "rv": ["A", "B"]})
 
@@ -156,7 +150,7 @@ class TestPyArrowAsofMergeEngine(AsofMergeEngineSuite):
             left_time_column="t",
             right_time_column="t",
             direction="backward",
-            tolerance=tolerance,
+            tolerance=np.int64(5),
         )
         result = engine.merge(left, right, make_merge_link(JoinType.ASOF, Index(("k",)), Index(("k",)), cfg))
         rows = result.to_pylist()

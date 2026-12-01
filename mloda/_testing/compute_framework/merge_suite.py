@@ -457,6 +457,15 @@ ASOF_SCENARIOS.update(
             timedelta.max,
             expected_rv=[7, 7],
         ),
+        "timedelta_max_backward_ns": _timedelta_scenario(
+            "timedelta.max on nanosecond timestamps is no limit, backward: both left rows match.",
+            [_T0 + timedelta(seconds=2), _T0 + timedelta(seconds=92)],
+            [_T0],
+            DataType.TIMESTAMP_MICROS,
+            timedelta.max,
+            {"t": "timestamp[ns]"},
+            expected_rv=[7, 7],
+        ),
         "timedelta_max_forward": _timedelta_scenario(
             "timedelta.max on timestamps is no limit, forward: both left rows match.",
             [_T0 - timedelta(seconds=92), _T0 - timedelta(seconds=2)],
@@ -777,7 +786,9 @@ class AsofMergeEngineSuite(ComputeFrameworkSuite, suite_base=True):
         """A timedelta tolerance on date columns: gap 2 days matches, gap 92 days is null."""
         self._run_asof_test(adapter, merge_engine, "timedelta_date")
 
-    @pytest.mark.parametrize("scenario_key", ["timedelta_max_backward", "timedelta_max_forward"])
+    @pytest.mark.parametrize(
+        "scenario_key", ["timedelta_max_backward", "timedelta_max_backward_ns", "timedelta_max_forward"]
+    )
     def test_timedelta_max_tolerance_is_no_limit(
         self, adapter: FrameworkAdapter, merge_engine: Any, scenario_key: str
     ) -> None:

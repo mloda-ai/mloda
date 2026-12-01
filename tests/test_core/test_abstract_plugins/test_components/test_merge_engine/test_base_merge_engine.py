@@ -711,11 +711,14 @@ class TestAsofGate:
     @pytest.mark.parametrize(
         "tolerance, expected",
         [
-            (timedelta.max, timedelta(microseconds=2**63 - 1)),
+            (timedelta.max, None),
+            (timedelta(microseconds=2**63 - 1), timedelta(microseconds=2**63 - 1)),
             (timedelta(seconds=5), timedelta(seconds=5)),
         ],
     )
-    def test_timedelta_tolerance_is_clamped_for_the_engine(self, tolerance: timedelta, expected: timedelta) -> None:
+    def test_timedelta_tolerance_beyond_the_int64_microsecond_range_is_no_limit(
+        self, tolerance: timedelta, expected: timedelta | None
+    ) -> None:
         engine = _GateEngine()
         assert _run(engine, "timestamp", "timestamp", tolerance) is _SENTINEL
         assert engine.configs[0].tolerance == expected

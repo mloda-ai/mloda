@@ -1,7 +1,7 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/logo-dark.webp">
-    <img alt="mloda" src="docs/assets/readme/logo-light.webp" height="56">
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/mloda-ai/mloda/main/docs/assets/readme/logo-dark.webp">
+    <img alt="mloda" src="https://raw.githubusercontent.com/mloda-ai/mloda/main/docs/assets/readme/logo-light.webp" height="56">
   </picture>
 </p>
 
@@ -32,8 +32,8 @@ verified once. Every run is traceable and auditable, and everything runs on your
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/doctor-comic-dark.gif">
-    <img alt="Comic. On a ward round, a doctor asks: should I change my patient's insulin? Without mloda, the AI says increase it by 2 units, cannot say why, and there is no data trace. With mloda, the AI says glucose averaged 147.5, above target, and shows its data trace: readings 110, 150, missing, 180, the gap filled from 12:00, computed by the verified calculation glucose__ffill_imputed__avg_aggr. The doctor is happy: verified once, for every patient, so she only checks the result and its trace. Write it once. Verify it once. Reuse it for every patient." src="docs/assets/readme/doctor-comic-light.gif" width="820">
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/mloda-ai/mloda/main/docs/assets/readme/doctor-comic-dark.gif">
+    <img alt="Comic. On a ward round, a doctor asks: should I change my patient's insulin? Without mloda, the AI says increase it by 2 units, cannot say why, and there is no data trace. With mloda, the AI says glucose averaged 147.5, above target, and shows its data trace: readings 110, 150, missing, 180, the gap filled from 12:00, computed by the verified calculation glucose__ffill_imputed__avg_aggr. The doctor is happy: verified once, for every patient, so she only checks the result and its trace. Write it once. Verify it once. Reuse it for every patient." src="https://raw.githubusercontent.com/mloda-ai/mloda/main/docs/assets/readme/doctor-comic-light.gif" width="820">
   </picture>
 </p>
 
@@ -83,8 +83,8 @@ path in the command above.
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/layer-dark.png">
-    <img alt="Inside your infrastructure, databases, files, APIs and documents all connect to mloda, one access point whose FeatureGroups are verified once and which makes a plan for every run. Agents, reports and notebooks ask for income__sum_aggr and get 270,000 plus its data trace." src="docs/assets/readme/layer-light.png" width="820">
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/mloda-ai/mloda/main/docs/assets/readme/layer-dark.png">
+    <img alt="Inside your infrastructure, databases, files, APIs and documents all connect to mloda, one access point whose FeatureGroups are verified once and which makes a plan for every run. Agents, reports and notebooks ask for income__sum_aggr and get 270,000 plus its data trace." src="https://raw.githubusercontent.com/mloda-ai/mloda/main/docs/assets/readme/layer-light.png" width="820">
   </picture>
   <br>
   <em>Many data sources, one access point: agents ask mloda for a feature and get the answer with its data trace.</em>
@@ -96,8 +96,8 @@ Everything in mloda is a plugin, and every plugin is one of three kinds:
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/plugins-kinds-dark.png">
-    <img alt="A plugin is a FeatureGroup (a data source or an operation), a ComputeFramework (an engine to run on) or an Extender (adds behavior around steps, such as logging, audit or access gates)." src="docs/assets/readme/plugins-kinds-light.png" width="760">
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/mloda-ai/mloda/main/docs/assets/readme/plugins-kinds-dark.png">
+    <img alt="A plugin is a FeatureGroup (a data source or an operation), a ComputeFramework (an engine to run on) or an Extender (adds behavior around steps, such as logging, audit or access gates)." src="https://raw.githubusercontent.com/mloda-ai/mloda/main/docs/assets/readme/plugins-kinds-light.png" width="760">
   </picture>
 </p>
 
@@ -162,8 +162,8 @@ If nothing can produce a name, mloda stops and says why instead of guessing.
 
 ## Contributing
 
-mloda is open source under the [Apache-2.0 license](LICENSE). Contributions are welcome, see
-[CONTRIBUTING.md](CONTRIBUTING.md). If mloda helps you, ⭐ star the repository.
+mloda is open source under the [Apache-2.0 license](https://github.com/mloda-ai/mloda/blob/main/LICENSE). Contributions are welcome, see
+[CONTRIBUTING.md](https://github.com/mloda-ai/mloda/blob/main/CONTRIBUTING.md). If mloda helps you, ⭐ star the repository.
 
 <!--
 ## For AI agents

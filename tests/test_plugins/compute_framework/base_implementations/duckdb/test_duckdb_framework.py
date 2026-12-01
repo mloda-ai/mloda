@@ -248,6 +248,14 @@ class TestDuckDBDtypeExtractionSuite(DtypeExtractionSuite):
     unsupported_cases = {
         "sem_duration": (Cause.BACKEND, "DuckDB INTERVAL carries no duration unit"),
         "sem_time32": (Cause.BACKEND, "DuckDB TIME is microsecond resolution"),
+        **(
+            {
+                "sem_ts_utc_ns": (Cause.BACKEND, "DuckDB 1.x holds a zoned ns timestamp at microseconds"),
+                "sem_all_null": (Cause.BACKEND, "DuckDB 1.x types an all-null column as INTEGER"),
+            }
+            if duckdb is not None and duckdb.__version__.startswith("1.")
+            else {}
+        ),
     }
 
 

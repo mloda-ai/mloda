@@ -22,6 +22,12 @@ except ImportError:
     logger.warning("DuckDB is not installed. Some tests will be skipped.")
     duckdb = None  # type: ignore[assignment]
 
+IS_DUCKDB_1X = duckdb is not None and duckdb.__version__.startswith("1.")
+
+
+def DUCKDB_1X_SKIP(reason: str) -> pytest.MarkDecorator:
+    return pytest.mark.skipif(IS_DUCKDB_1X, reason=reason)
+
 
 @pytest.mark.skipif(duckdb is None, reason="DuckDB is not installed. Skipping this test.")
 class TestDuckdbColumnKind:
@@ -40,7 +46,11 @@ class TestDuckdbColumnKind:
             ("TIMESTAMP_MS '2021-01-01'", ColumnSemantics(ColumnKind.WALL_TIME, unit="ms")),
             ("TIMESTAMP_NS '2021-01-01'", ColumnSemantics(ColumnKind.WALL_TIME, unit="ns")),
             ("TIMESTAMPTZ '2021-01-01 01:30:00+00'", ColumnSemantics(ColumnKind.INSTANT, unit="us")),
-            ("TIMESTAMPTZ_NS '2021-01-01 01:30:00+00'", ColumnSemantics(ColumnKind.INSTANT, unit="ns")),
+            pytest.param(
+                "TIMESTAMPTZ_NS '2021-01-01 01:30:00+00'",
+                ColumnSemantics(ColumnKind.INSTANT, unit="ns"),
+                marks=DUCKDB_1X_SKIP("DuckDB 1.x has no TIMESTAMPTZ_NS type"),
+            ),
             ("INTERVAL 1 HOUR", ColumnSemantics(ColumnKind.DURATION)),
             ("'x'::VARCHAR", ColumnSemantics(ColumnKind.TEXT)),
             ("TRUE", ColumnSemantics(ColumnKind.BOOLEAN)),
@@ -48,7 +58,7 @@ class TestDuckdbColumnKind:
             ("TIME_NS '01:02:03'", ColumnSemantics(ColumnKind.TIME_OF_DAY, unit="ns")),
             ("'01:02:03+00'::TIMETZ", ColumnSemantics(ColumnKind.OTHER)),
             ("'x'::BLOB", ColumnSemantics(ColumnKind.OTHER)),
-            ("NULL", None),
+            pytest.param("NULL", None, marks=DUCKDB_1X_SKIP("DuckDB 1.x types a bare NULL as INTEGER")),
         ],
     )
     def test_semantics_per_type(self, connection: Any, expr: str, expected: ColumnSemantics | None) -> None:

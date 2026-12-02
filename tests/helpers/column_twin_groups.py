@@ -1,0 +1,334 @@
+"""Groups for column collision tests: twin requests are one feature name under two 'mode' values."""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+from typing import Any
+
+import pyarrow as pa
+
+from mloda.core.core.step.feature_group_step import FeatureGroupStep
+from mloda.provider import ComputeFramework, DataCreatorFeatureGroup, FeatureGroup, FeatureSet, property_spec
+from mloda.user import Feature, FeatureName, Options, mloda
+from mloda_plugins.compute_framework.base_implementations.pandas.dataframe import PandasDataFrame
+from mloda_plugins.compute_framework.base_implementations.pyarrow.table import PyArrowTable
+
+CALLS: list[str] = []
+SOURCE_VALUES = [1, 2, 3]
+T0 = datetime(2023, 1, 1)
+
+
+def expected(mode: str) -> list[str]:
+    return [f"{mode}{v}" for v in SOURCE_VALUES]
+
+
+def twin(name: str, mode: str) -> Feature:
+    return Feature(name, options=Options(group={"mode": mode}))
+
+
+def twin_steps(features: list[Feature], group: type[FeatureGroup], **arguments: Any) -> list[FeatureGroupStep]:
+    """Prepare and explain the request with the mloda arguments, return the planned steps of group (or a subclass)."""
+    session = mloda.prepare(features, **arguments)
+    assert mloda.explain(features, **arguments)
+    assert session.engine is not None
+    return [
+        s
+        for s in session.engine.execution_planner
+        if isinstance(s, FeatureGroupStep) and issubclass(s.feature_group, group)
+    ]
+
+
+def read_column(data: Any, name: str) -> list[Any]:
+    if isinstance(data, pa.Table):
+        return list(data[name].to_pylist())
+    if isinstance(data, dict):
+        return list(data[name])
+    if hasattr(data, "collect"):
+        return list(data.collect()[name].to_list())
+    if hasattr(data, "to_arrow_table"):
+        return list(data.select(name).to_arrow_table()[name].to_pylist())
+    return list(data[name].to_list())
+
+
+def append_column(data: Any, name: str, values: list[Any]) -> Any:
+    if isinstance(data, pa.Table):
+        return data.append_column(name, pa.array(values))
+    if isinstance(data, dict):
+        return {**data, name: values}
+    if hasattr(data, "append_column"):
+        return data.append_column(name, values)
+    if hasattr(data, "with_columns"):
+        import polars as pl
+
+        return data.with_columns(pl.Series(name, values))
+    data[name] = values
+    return data
+
+
+class TwinSource(DataCreatorFeatureGroup):
+    """Root source of 'twin_src' and 'twin_other'; counts its calls in CALLS."""
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"twin_src", "twin_other"}
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        CALLS.append(",".join(sorted(str(f.name) for f in features.features)))
+        return {str(f.name): list(SOURCE_VALUES) for f in features.features}
+
+
+class TwinArrowSource(DataCreatorFeatureGroup):
+    """Root source of 'twin_asrc' on PyArrow only."""
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"twin_asrc"}
+
+    @classmethod
+    def compute_framework_rule(cls) -> set[type[ComputeFramework]] | None:
+        return {PyArrowTable}
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        CALLS.append("twin_asrc")
+        return {"twin_asrc": list(SOURCE_VALUES)}
+
+
+class TwinLeft(DataCreatorFeatureGroup):
+    """Left side of a join: 'twin_lsrc' with the key 'idx' and the time 't'."""
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"twin_lsrc"}
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        CALLS.append("twin_lsrc")
+        return {
+            "idx": [0, 0, 0],
+            "t": [T0 + timedelta(days=i) for i in range(3)],
+            "twin_lsrc": list(SOURCE_VALUES),
+        }
+
+
+class TwinRight(DataCreatorFeatureGroup):
+    """Right side of a join: 'twin_rother', 'idx', and 't' one hour before each left row."""
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"twin_rother"}
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        CALLS.append("twin_rother")
+        return {
+            "idx": [0, 0, 0],
+            "t": [T0 + timedelta(days=i) - timedelta(hours=1) for i in range(3)],
+            "twin_rother": [10, 20, 30],
+        }
+
+
+class _TwinBase(FeatureGroup):
+    """Appends its names as f"{mode}{value}" of SOURCE; reads INPUTS without the group options."""
+
+    SOURCE = "twin_src"
+    INPUTS: tuple[str, ...] = ("twin_src",)
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return set()
+
+    @classmethod
+    def match_feature_group_criteria(cls, feature_name: Any, options: Any, data_access_collection: Any = None) -> bool:
+        return str(feature_name) in cls.feature_names_supported()
+
+    def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
+        return {Feature(name, forward_group=False) for name in self.INPUTS}
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        source = read_column(data, cls.SOURCE)
+        for feature in sorted(features.features, key=lambda f: str(f.name)):
+            mode = feature.options.get("mode")
+            data = append_column(data, str(feature.name), [f"{mode}{v}" for v in source])
+        return data
+
+
+class TwinAppend(_TwinBase):
+    """The input is declared with forward_group=False."""
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"twin_x", "twin_y"}
+
+
+class TwinKeyedG(_TwinBase):
+    """Appending group of 'twin_k' for requests without the 'kind' option."""
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"twin_k"}
+
+    @classmethod
+    def match_feature_group_criteria(cls, feature_name: Any, options: Any, data_access_collection: Any = None) -> bool:
+        return str(feature_name) == "twin_k" and options.get("kind") is None
+
+
+class TwinKeyedH(TwinKeyedG):
+    """Appending group of 'twin_k' for requests with kind='h': writes the column of TwinKeyedG's twins."""
+
+    @classmethod
+    def match_feature_group_criteria(cls, feature_name: Any, options: Any, data_access_collection: Any = None) -> bool:
+        return str(feature_name) == "twin_k" and options.get("kind") == "h"
+
+
+class TwinAppendExclude(_TwinBase):
+    """The input is declared with forward_group_exclude={'mode'}."""
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"twin_xe"}
+
+    def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
+        return {Feature("twin_src", forward_group_exclude={"mode"})}
+
+
+class TwinAppendSpec(_TwinBase):
+    """'mode' is declared with PropertySpec(forward_to_inputs=False)."""
+
+    PROPERTY_MAPPING = {
+        "mode": property_spec("consumer-local mode", context=False, forward_to_inputs=False, default=None)
+    }
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"twin_xs"}
+
+    def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
+        return {Feature("twin_src")}
+
+
+class TwinReplace(_TwinBase):
+    """replaces_rows twin: returns a dict of its own columns."""
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"twin_r"}
+
+    @classmethod
+    def replaces_rows(cls) -> bool:
+        return True
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        source = read_column(data, cls.SOURCE)
+        return {
+            str(f.name): [f"{f.options.get('mode')}{v}" for v in source]
+            for f in sorted(features.features, key=lambda f: str(f.name))
+        }
+
+
+class TwinHop(_TwinBase):
+    """Appending group on PyArrow or pandas over the PyArrow-only source 'twin_asrc'."""
+
+    SOURCE = "twin_asrc"
+    INPUTS = ("twin_asrc",)
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"twin_h"}
+
+    @classmethod
+    def compute_framework_rule(cls) -> set[type[ComputeFramework]] | None:
+        return {PyArrowTable, PandasDataFrame}
+
+
+class TwinLeftAppend(_TwinBase):
+    """Appending group over the left join source."""
+
+    SOURCE = "twin_lsrc"
+    INPUTS = ("twin_lsrc",)
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"twin_lx"}
+
+
+class TwinJoinedInput(_TwinBase):
+    """Appending group whose two inputs come from two sources, so its input frame is a join."""
+
+    SOURCE = "twin_lsrc"
+    INPUTS = ("twin_lsrc", "twin_rother")
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"twin_jx"}
+
+
+class TwinJoinConsumer(_TwinBase):
+    """Reads 'twin_lx' (the consumer's options forward) and 'twin_rother'; needs a Link between the sources."""
+
+    SOURCE = "twin_lx"
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"twin_j"}
+
+    def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
+        return {Feature("twin_lx"), Feature("twin_rother", forward_group=False)}
+
+
+class TwinConsumer(_TwinBase):
+    """Copies 'twin_x' read under the consumer's own options (default forwarding)."""
+
+    SOURCE = "twin_x"
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"twin_c"}
+
+    def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
+        return {Feature("twin_x")}
+
+
+class TwinConsumerBoth(_TwinBase):
+    """One consumer declaring both twins of 'twin_x' as inputs."""
+
+    SOURCE = "twin_x"
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"twin_both"}
+
+    def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
+        return {
+            Feature("twin_x", Options(group={"mode": "a"})),
+            Feature("twin_x", Options(group={"mode": "b"})),
+        }
+
+
+class TwinPartsGroup(FeatureGroup):
+    """Appending group with the output part 'part': a whole writes 'twin_w' and 'twin_w~part', a part only the latter."""
+
+    OUTPUT_PARTS = ("part",)
+    PROPERTY_MAPPING = {
+        "policy": property_spec("raise or flag", context=False, forward_to_inputs=False, default="raise")
+    }
+
+    @classmethod
+    def match_feature_group_criteria(cls, feature_name: Any, options: Any, data_access_collection: Any = None) -> bool:
+        return str(feature_name) == "twin_w"
+
+    def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
+        return {Feature("twin_src")}
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        source = read_column(data, "twin_src")
+        for feature in features.features:
+            policy = feature.options.get("policy")
+            if not feature.parts_only:
+                data = append_column(data, "twin_w", [f"whole[{policy}]{v}" for v in source])
+            data = append_column(data, "twin_w~part", [f"part[{policy}]{v}" for v in source])
+        return data

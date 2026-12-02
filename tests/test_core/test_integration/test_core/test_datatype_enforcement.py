@@ -1173,19 +1173,6 @@ class TestRowReducingGroupPlan:
         assert len(count_steps) == 1
         assert all("red_sum" not in {str(n) for n in s.features.get_all_names()} for s in count_steps)
 
-    def test_non_reducing_group_with_same_split_plans(self) -> None:
-        session = _plan_reducer(NonReducingReducer, [Feature.int32_of("red_sum"), Feature.int64_of("red_sum")])
-
-        assert session.engine is not None
-        steps = [
-            s
-            for s in session.engine.execution_planner
-            if isinstance(s, FeatureGroupStep) and s.feature_group is NonReducingReducer
-        ]
-        assert len(steps) == 2
-        assert all(s.compute_framework is PyArrowTable for s in steps)
-        assert all(s.own_frame is False for s in steps)
-
     def test_root_group_declaring_replaces_rows_with_split_plans(self) -> None:
         session = _plan_reducer(ReducingRawSource, [Feature.int32_of("raw_val"), Feature.int64_of("raw_val")])
 

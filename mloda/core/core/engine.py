@@ -8,6 +8,7 @@ from typing import Any, cast
 from uuid import UUID
 import uuid
 
+from mloda.core.abstract_plugins.column_collision_error import ColumnCollisionError
 from mloda.core.abstract_plugins.components.index.add_index_feature import create_index_feature
 from mloda.core.abstract_plugins.components.index.index import Index
 from mloda.core.abstract_plugins.components.input_data.reader_probe import (
@@ -1116,11 +1117,29 @@ class Engine:
                                     "Give every request the same values, push context keys with cascade_context_keys "
                                     "so the inputs split too, or make them group options forwarded to the inputs."
                                 )
-                            raise ValueError(
+                            raise ColumnCollisionError(
                                 f"Feature '{name}' of {format_feature_group_class(group_class)} is reached twice with "
                                 f"differing values for context key(s) {keys}, but both copies read the same inputs on "
                                 f"{framework.get_class_name()}, so they would write the same column into one frame. "
-                                + remedy
+                                + remedy,
+                                feature=name,
+                                feature_group=group_class.get_class_name(),
+                                option_keys=tuple(keys),
+                                compute_framework=framework.get_class_name(),
+                                inputs=tuple(
+                                    sorted(
+                                        {
+                                            str(m.name)
+                                            for c in self.feature_group_collection.values()
+                                            for m in c
+                                            if m.uuid
+                                            in (parents or set()) | (self.feature_link_parents.get(b.uuid) or set())
+                                        }
+                                    )
+                                ),
+                                resolving_paths=(a.resolving_path, b.resolving_path),
+                                planned_names=(name,),
+                                reason="context",
                             )
 
     @staticmethod

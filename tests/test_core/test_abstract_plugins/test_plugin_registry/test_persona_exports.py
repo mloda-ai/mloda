@@ -37,6 +37,7 @@ _SOURCE_MODULES: dict[str, str] = {
     "link": "mloda.core.abstract_plugins.components.link",
     "credential_access": "mloda.core.abstract_plugins.components.credential_access",
     "plan_freeze": "mloda.core.abstract_plugins.components.plan_freeze",
+    "column_collision": "mloda.core.abstract_plugins.column_collision_error",
 }
 
 
@@ -76,6 +77,8 @@ EXPORT_MATRIX: list[tuple[str, str, str]] = [
     ("steward", "CredentialReadRefused", "credential_access"),
     # Raised when a provider writes into the frozen compiled plan.
     ("provider", "FrozenPlanError", "plan_freeze"),
+    # Raised at plan time when two steps would write one column into one frame and the plan cannot fork it.
+    ("user", "ColumnCollisionError", "column_collision"),
 ]
 
 _MATRIX_IDS = [f"{namespace}-{symbol}" for namespace, symbol, _source in EXPORT_MATRIX]

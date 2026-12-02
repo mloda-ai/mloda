@@ -55,6 +55,7 @@ from mloda.core.abstract_plugins.plugin_registry.plugin_registry import (
 # Feature resolution
 from mloda.core.abstract_plugins.components.validators.missing_input_validator import MissingInputFeatureError
 from mloda.core.prepare.identify_feature_group import FeatureResolutionError
+from mloda.core.abstract_plugins.column_collision_error import ColumnCollisionError
 from mloda.core.prepare.resolution_types import (
     ResolutionDiagnosis,
     ResolutionRecord,
@@ -119,6 +120,7 @@ __all__ = [
     # Feature resolution
     "FeatureResolutionError",
     "MissingInputFeatureError",
+    "ColumnCollisionError",
     "ResolutionRecord",
     "ResolutionDiagnosis",
     # Streaming API

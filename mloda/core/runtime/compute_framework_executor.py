@@ -173,7 +173,9 @@ class ComputeFrameworkExecutor:
             cfw_uuid = self.cfw_register.get_cfw_uuid(step.compute_framework.get_class_name(), feature_uuid)
             # if cfw does not exist, create a new one
             if cfw_uuid is None:
-                cfw_uuid = self.init_compute_framework(step.compute_framework, parallelization_mode, children_if_root)
+                cfw_uuid = self.init_compute_framework(
+                    step.compute_framework, parallelization_mode, children_if_root, step.uuid
+                )
 
             return cfw_uuid
 
@@ -245,6 +247,18 @@ class ComputeFrameworkExecutor:
         self.own_frame_sources[step.uuid] = source_uuid
         return cfw_uuid
 
+    @staticmethod
+    def _check_planned_frame(step: FeatureGroupStep, cfw_uuid: UUID) -> None:
+        planned = step.planned_frame
+        if isinstance(planned, UUID) and planned != cfw_uuid:
+            raise ValueError(
+                internal_invariant_error(
+                    "A step resolved to a compute framework other than the one the plan predicted.",
+                    f"step={step}, planned frame={planned}, resolved frame={cfw_uuid}",
+                    "The planner's frame map and the run must agree on the frame each step writes into.",
+                )
+            )
+
     def prepare_execute_step(self, step: Any, parallelization_mode: ParallelizationMode) -> UUID:
         """
         Prepares a step for execution by initializing or retrieving the associated CFW.
@@ -268,6 +282,7 @@ class ComputeFrameworkExecutor:
                 # A reused frame never registers this step's children_if_root, so record its join tokens.
                 if step.join_tokens:
                     self.cfw_register.add_join_tokens(resolved_uuid, step.join_tokens)
+                self._check_planned_frame(step, resolved_uuid)
                 return resolved_uuid
 
             feature_uuid = step.features.any_uuid
@@ -276,6 +291,7 @@ class ComputeFrameworkExecutor:
                 raise ValueError(f"from_feature_uuid should not be none. {step, feature_uuid}")
 
             cfw_uuid = self.add_compute_framework(step, parallelization_mode, feature_uuid, set(step.children_if_root))
+            self._check_planned_frame(step, cfw_uuid)
         elif isinstance(step, TransformFrameworkStep):
             from_feature_uuid, from_cfw_uuid = None, None
             for r_f in step.required_uuids:

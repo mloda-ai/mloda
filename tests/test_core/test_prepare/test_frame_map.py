@@ -1,0 +1,202 @@
+"""Unit tests of mloda.core.prepare.frame_map."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from contextlib import suppress
+from typing import Any
+
+import pytest
+
+from mloda.core.core.step.feature_group_step import FeatureGroupStep
+from mloda.core.prepare.execution_plan import ExecutionPlan
+from mloda.core.prepare.frame_map import FrameMap, build_frame_map
+from mloda.provider import ComputeFramework, FeatureGroup
+from mloda.user import ColumnCollisionError, Feature, Index, JoinSpec, Link, Options, PluginCollector, mloda
+from mloda_plugins.compute_framework.base_implementations.pandas.dataframe import PandasDataFrame
+from mloda_plugins.compute_framework.base_implementations.pyarrow.table import PyArrowTable
+from tests.helpers.column_twin_groups import (
+    TwinAppend,
+    TwinArrowSource,
+    TwinConsumer,
+    TwinHop,
+    TwinJoinedInput,
+    TwinLeft,
+    TwinPartsGroup,
+    TwinReplace,
+    TwinRight,
+    TwinSource,
+    twin,
+)
+
+_ALL = {
+    TwinSource,
+    TwinAppend,
+    TwinConsumer,
+    TwinArrowSource,
+    TwinHop,
+    TwinPartsGroup,
+    TwinReplace,
+    TwinLeft,
+    TwinRight,
+    TwinJoinedInput,
+}
+
+Planned = Callable[..., tuple[list[Any], FrameMap]]
+
+
+@pytest.fixture
+def planned(monkeypatch: pytest.MonkeyPatch) -> Planned:
+    """Plan a request through mloda.prepare and return the pre-add_tfs steps with their FrameMap."""
+    seen: list[tuple[list[Any], Any]] = []
+    original = ExecutionPlan.add_joinstep
+
+    def spy(self: ExecutionPlan, *args: Any, **kwargs: Any) -> Any:
+        result = original(self, *args, **kwargs)
+        seen.append((list(result), args[2]))
+        return result
+
+    monkeypatch.setattr(ExecutionPlan, "add_joinstep", spy)
+
+    def plan(
+        features: list[Feature], frameworks: list[type[ComputeFramework]] | None = None, links: set[Link] | None = None
+    ) -> tuple[list[Any], FrameMap]:
+        with suppress(ColumnCollisionError):
+            mloda.prepare(
+                features,
+                compute_frameworks=frameworks or [PyArrowTable],
+                plugin_collector=PluginCollector.enabled_feature_groups(_ALL),
+                links=links,
+            )
+        steps, graph = seen[-1]
+        return steps, build_frame_map(steps, graph)
+
+    return plan
+
+
+def _join_links() -> set[Link]:
+    index = Index(("idx",))
+    return {Link.inner(JoinSpec(TwinLeft, index), JoinSpec(TwinRight, index))}
+
+
+def _steps(steps: list[Any], group: type[FeatureGroup]) -> list[FeatureGroupStep]:
+    return [s for s in steps if isinstance(s, FeatureGroupStep) and s.feature_group is group]
+
+
+def _one(steps: list[Any], group: type[FeatureGroup]) -> FeatureGroupStep:
+    found = _steps(steps, group)
+    assert len(found) == 1
+    return found[0]
+
+
+def _collided(frame_map: FrameMap) -> list[tuple[str, set[Any]]]:
+    return [(c.name, {s.uuid for s in c.steps}) for c in frame_map.collisions()]
+
+
+class TestFrames:
+    def test_root_step_is_its_own_frame(self, planned: Planned) -> None:
+        steps, frame_map = planned([twin("twin_x", "a")])
+
+        root = _one(steps, TwinSource)
+
+        assert frame_map.frames_of(root) == frozenset({("step", root.uuid)})
+
+    def test_appending_step_writes_into_the_frame_of_its_input(self, planned: Planned) -> None:
+        steps, frame_map = planned([twin("twin_x", "a")])
+
+        root = _one(steps, TwinSource)
+        appending = _one(steps, TwinAppend)
+
+        assert frame_map.frames_of(appending) == frame_map.frames_of(root)
+
+    def test_own_frame_step_is_a_frame_of_its_own(self, planned: Planned) -> None:
+        steps, frame_map = planned([twin("twin_r", "a")])
+
+        root = _one(steps, TwinSource)
+        own = _one(steps, TwinReplace)
+
+        assert own.own_frame
+        assert frame_map.frames_of(own) == frozenset({("step", own.uuid)})
+        assert frame_map.frames_of(own) != frame_map.frames_of(root)
+
+    def test_step_on_another_framework_is_a_hop_of_the_source_frame(self, planned: Planned) -> None:
+        pinned = Feature("twin_h", Options(group={"mode": "a"}), compute_framework="PandasDataFrame")
+
+        steps, frame_map = planned([pinned], [PyArrowTable, PandasDataFrame])
+
+        root = _one(steps, TwinArrowSource)
+        hopped = _one(steps, TwinHop)
+        assert frame_map.frames_of(hopped) == frozenset({("hop", ("step", root.uuid), PandasDataFrame)})
+
+    def test_a_step_reading_both_sides_of_a_join_is_on_the_join_frame(self, planned: Planned) -> None:
+        steps, frame_map = planned([twin("twin_jx", "a")], links=_join_links())
+
+        (joined,) = _steps(steps, TwinJoinedInput)
+
+        (frame,) = frame_map.frames_of(joined)
+        assert frame[0] == "join"
+
+
+class TestCollisions:
+    def test_two_direct_twins_collide_on_the_shared_frame(self, planned: Planned) -> None:
+        steps, frame_map = planned([twin("twin_x", "a"), twin("twin_x", "b")])
+
+        twins = _steps(steps, TwinAppend)
+        assert len(twins) == 2
+        assert frame_map.frames_of(twins[0]) == frame_map.frames_of(twins[1])
+        assert _collided(frame_map) == [("twin_x", {s.uuid for s in twins})]
+
+    def test_whole_and_part_collide_on_the_part_column(self, planned: Planned) -> None:
+        whole = Feature("twin_w", Options(group={"policy": "raise"}))
+        part = Feature("twin_w~part", Options(group={"policy": "flag"}))
+
+        steps, frame_map = planned([whole, part])
+
+        twins = _steps(steps, TwinPartsGroup)
+        assert [name for name, _ in _collided(frame_map)] == ["twin_w~part"]
+        assert _collided(frame_map)[0][1] == {s.uuid for s in twins}
+
+    def test_twins_collide_across_a_hop(self, planned: Planned) -> None:
+        on_arrow = Feature("twin_h", Options(group={"mode": "a"}), compute_framework="PyArrowTable")
+        on_pandas = Feature("twin_h", Options(group={"mode": "b"}), compute_framework="PandasDataFrame")
+
+        steps, frame_map = planned([on_arrow, on_pandas], [PyArrowTable, PandasDataFrame])
+
+        twins = _steps(steps, TwinHop)
+        assert len(twins) == 2
+        assert _collided(frame_map) == [("twin_h", {s.uuid for s in twins})]
+
+    def test_twins_reading_both_sides_of_a_join_collide_on_the_join_frame(self, planned: Planned) -> None:
+        steps, frame_map = planned([twin("twin_jx", "a"), twin("twin_jx", "b")], links=_join_links())
+
+        twins = _steps(steps, TwinJoinedInput)
+        assert len(twins) == 2
+        assert frame_map.frames_of(twins[0]) == frame_map.frames_of(twins[1])
+        assert {f[0] for f in frame_map.frames_of(twins[0])} == {"join"}
+        assert _collided(frame_map) == [("twin_jx", {s.uuid for s in twins})]
+
+    def test_a_consumer_does_not_hide_the_collision(self, planned: Planned) -> None:
+        steps, frame_map = planned([twin("twin_c", "a"), twin("twin_x", "b")])
+
+        assert [name for name, _ in _collided(frame_map)] == ["twin_x"]
+
+
+class TestNoCollision:
+    def test_identical_rerequest_is_one_step(self, planned: Planned) -> None:
+        steps, frame_map = planned([twin("twin_x", "a"), twin("twin_c", "a")])
+
+        assert len(_steps(steps, TwinAppend)) == 1
+        assert frame_map.collisions() == []
+
+    def test_different_names_on_one_frame_do_not_collide(self, planned: Planned) -> None:
+        _, frame_map = planned([twin("twin_x", "a"), twin("twin_y", "b")])
+
+        assert frame_map.collisions() == []
+
+    def test_replaces_rows_twins_sit_on_own_frames(self, planned: Planned) -> None:
+        steps, frame_map = planned([twin("twin_r", "a"), twin("twin_r", "b")])
+
+        twins = _steps(steps, TwinReplace)
+        assert len(twins) == 2
+        assert all(frame_map.frames_of(s) == frozenset({("step", s.uuid)}) for s in twins)
+        assert frame_map.collisions() == []

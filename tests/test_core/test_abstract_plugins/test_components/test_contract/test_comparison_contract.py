@@ -429,10 +429,15 @@ class TestZoneName:
         monkeypatch.setattr(comparison_contract, "_known_zones", lambda: frozenset())
 
         assert comparison_contract.zone_name("UTC") == "UTC"
-        with pytest.raises(TimeValueError):
+        with pytest.raises(TimeValueError, match="pip install tzdata"):
             comparison_contract.zone_name("Etc/UTC")
-        with pytest.raises(TimeValueError):
+        with pytest.raises(TimeValueError, match="pip install tzdata"):
             comparison_contract.zone_name("GMT")
+        with pytest.raises(TimeValueError, match="pip install tzdata"):
+            comparison_contract.zone_name(ZoneInfo("Europe/Berlin"))
+        with pytest.raises(TimeValueError) as exc_info:
+            comparison_contract.zone_name(timezone(timedelta(seconds=30)))
+        assert "tzdata" not in str(exc_info.value)
 
     @pytest.mark.parametrize(
         "make, expected",
@@ -482,3 +487,4 @@ class TestZoneName:
             zone_name(make(), " in column 'ts'")
         assert name in str(exc_info.value)
         assert " in column 'ts'" in str(exc_info.value)
+        assert "tzdata" not in str(exc_info.value)

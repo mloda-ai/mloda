@@ -7,6 +7,8 @@ sit on own frames, appending twins whose input does not take the option are fork
 import sqlite3
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
+from dataclasses import dataclass
+from datetime import timedelta
 from typing import Any
 
 import pytest
@@ -30,10 +32,16 @@ from tests.helpers.column_twin_groups import (
     TwinAppendExclude,
     TwinAppendSpec,
     TwinArrowSource,
+    TwinConsumer,
     TwinHop,
+    TwinHopConsumer,
+    TwinJoinConsumer,
     TwinJoinedInput,
     TwinLeft,
     TwinLeftAppend,
+    TwinPandasHop,
+    TwinPandasHopConsumer,
+    TwinPandasSource,
     TwinPartsGroup,
     TwinRight,
     TwinSource,
@@ -253,7 +261,14 @@ class TestBareColumnOwnFrame:
         assert [_values(frame, "seed_lazy_out") for frame in result] == [[10, 20, 30]]
 
 
-_TWIN_GROUPS: set[type[FeatureGroup]] = {TwinSource, TwinAppend, TwinAppendExclude, TwinAppendSpec, TwinPartsGroup}
+_TWIN_GROUPS: set[type[FeatureGroup]] = {
+    TwinSource,
+    TwinAppend,
+    TwinAppendExclude,
+    TwinAppendSpec,
+    TwinPartsGroup,
+    TwinConsumer,
+}
 _SYNC = ParallelizationMode.SYNC
 _FORK_CASES = [
     pytest.param(framework, mode, id=f"{framework.__name__}-{mode.name}")
@@ -270,6 +285,7 @@ _FORK_CASES = [
     pytest.param(DuckDBFramework, _SYNC, id="DuckDBFramework-SYNC"),
     pytest.param(SqliteFramework, _SYNC, id="SqliteFramework-SYNC"),
 ]
+_JOIN_CASES = [case for case in _FORK_CASES if case.values[0] is not IcebergFramework]  # Iceberg has no merge engine
 _FORK_FRAMEWORKS = [
     PyArrowTable,
     PandasDataFrame,
@@ -339,14 +355,10 @@ def _twin_steps(
         )
 
 
-def _mode_step(mode: str) -> Any:
+def _mode_step(mode: str, name: str = "twin_x") -> Any:
     return lambda step: (
-        "twin_x" in step.features.get_all_names() and any(f.options.get("mode") == mode for f in step.features.features)
+        name in step.features.get_all_names() and any(f.options.get("mode") == mode for f in step.features.features)
     )
-
-
-def _hop_twin(mode: str) -> Feature:
-    return Feature("twin_h", Options(group={"mode": mode}), compute_framework="PandasDataFrame")
 
 
 def _forked_join_run(framework: type[ComputeFramework]) -> tuple[list[FeatureGroupStep], Any, list[Feature]]:
@@ -464,25 +476,6 @@ class TestForkedTwins:
         assert read_column(results.frame_for(features[0]), "twin_lx") == twin_values("a")
         assert read_column(results.frame_for(features[1]), "twin_lx") == twin_values("b")
 
-    @pytest.mark.parametrize("mode", [_SYNC, ParallelizationMode.THREADING], ids=lambda m: m.name)
-    def test_same_framework_twins_over_a_hop_fork(self, mode: ParallelizationMode) -> None:
-        features = [_hop_twin("a"), _hop_twin("b")]
-        arguments: dict[str, Any] = {
-            "compute_frameworks": [PyArrowTable, PandasDataFrame],
-            "plugin_collector": PluginCollector.enabled_feature_groups({TwinArrowSource, TwinHop}),
-            "parallelization_modes": {mode},
-        }
-
-        steps = twin_steps(features, TwinHop, **arguments)
-        twins.CALLS.clear()
-        results = mloda.run_all(features, **arguments)
-
-        assert len(steps) == 2
-        assert all(step.own_frame for step in steps)
-        assert read_column(results.frame_for(features[0]), "twin_h") == twin_values("a")
-        assert read_column(results.frame_for(features[1]), "twin_h") == twin_values("b")
-        assert twins.CALLS == ["twin_asrc"]
-
 
 def _results_in_order(
     framework: type[ComputeFramework], features: list[Feature], via: str
@@ -554,3 +547,267 @@ class TestForkedTwinOrder:
         other = next(i for i, step in enumerate(steps) if "twin_other" in step.requested_feature_names)
         assert other == next(i for i, step in enumerate(by_plan) if "twin_other" in step.requested_feature_names)
         assert [c["twin_x"] for c in columns if "twin_x" in c] == [twin_values("b"), twin_values("a")]
+
+
+def _doubled(mode: str) -> list[str]:
+    return [f"{mode}{v}" for v in twin_values(mode)]
+
+
+_CONSUMER_NAMES = {"twin_c", "twin_c2", "twin_zc", "twin_j", "twin_hc", "twin_phc"}
+
+
+def _wanted(name: str, mode: str) -> list[str]:
+    return _doubled(mode) if name in _CONSUMER_NAMES else twin_values(mode)
+
+
+_CONSUMER_SHAPES: dict[str, list[tuple[str, str]]] = {
+    "c2": [("twin_c", "a"), ("twin_x", "b")],
+    "c2r": [("twin_x", "a"), ("twin_c", "b")],
+    "c4": [("twin_c", "a"), ("twin_c2", "b")],
+    "c4t": [("twin_c", "a"), ("twin_c", "b")],
+    "c6": [("twin_x", "a"), ("twin_x", "b"), ("twin_c", "a")],
+}
+
+
+_PROCESS_FRAMEWORKS = [PandasDataFrame, PolarsDataFrame, PythonDictFramework]
+
+
+def _requests(shape: dict[str, list[tuple[str, str]]], key: str) -> list[Feature]:
+    return [twin(name, mode) for name, mode in shape[key]]
+
+
+class TestForkedConsumers:
+    @pytest.mark.parametrize("shape", list(_CONSUMER_SHAPES))
+    @pytest.mark.parametrize(("framework", "mode"), _FORK_CASES)
+    def test_each_request_returns_the_frame_it_returns_alone(
+        self, shape: str, framework: type[ComputeFramework], mode: ParallelizationMode
+    ) -> None:
+        features = _requests(_CONSUMER_SHAPES, shape)
+        alone = [_run_twins(framework, [feature], {mode})[1][0] for feature in features]
+        twins.CALLS.clear()
+
+        _, frames = _run_twins(framework, features, {mode})
+
+        for (name, twin_mode), frame, single in zip(_CONSUMER_SHAPES[shape], frames, alone):
+            assert frame[name] == _wanted(name, twin_mode)
+            assert {key: frame.get(key) for key in single} == single
+        assert len(twins.CALLS) == 1
+
+    def test_a_consumer_name_sorting_after_the_twin_forks_right(self) -> None:
+        features = [twin("twin_zc", "a"), twin("twin_zc", "b")]
+
+        _, (frame_a, frame_b) = _run_twins(PyArrowTable, features, {_SYNC})
+
+        assert frame_a["twin_zc"] == _doubled("a")
+        assert frame_b["twin_zc"] == _doubled("b")
+        assert len(twins.CALLS) == 1
+
+    @pytest.mark.parametrize(
+        ("shape", "framework"),
+        [(shape, PyArrowTable) for shape in _CONSUMER_SHAPES]
+        + [(shape, framework) for shape in ("c2", "c2r", "c4t") for framework in _PROCESS_FRAMEWORKS],
+        ids=lambda value: value if isinstance(value, str) else value.__name__,
+    )
+    def test_forced_failing_order_keeps_the_values_under_multiprocessing(
+        self, shape: str, framework: type[ComputeFramework], flight_server: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        modes = {ParallelizationMode.MULTIPROCESSING}
+        features = _requests(_CONSUMER_SHAPES, shape)
+
+        with force_step_order(monkeypatch, _mode_step("b"), _mode_step("a")):
+            _, frames = _run_twins(framework, features, modes, flight_server)
+
+        for (name, twin_mode), frame in zip(_CONSUMER_SHAPES[shape], frames):
+            assert frame[name] == _wanted(name, twin_mode)
+        MlodaTestRunner.assert_flight_server_clean(modes, flight_server)
+
+
+_JOIN_GROUPS: set[type[FeatureGroup]] = {TwinLeft, TwinRight, TwinLeftAppend, TwinJoinConsumer}
+_JOIN_SHAPES: dict[str, list[tuple[str, str]]] = {
+    "j2": [("twin_j", "a"), ("twin_j", "b")],
+    "j4": [("twin_j", "a"), ("twin_lx", "b")],
+    "j5": [("twin_lx", "a"), ("twin_lx", "b"), ("twin_j", "a")],
+}
+
+
+def _join_link(kind: str) -> Link:
+    index = Index(("idx",))
+    if kind == "inner":
+        return Link.inner(JoinSpec(TwinLeftAppend, index), JoinSpec(TwinRight, index))
+    return Link.asof(
+        JoinSpec(TwinLeftAppend, index),
+        JoinSpec(TwinRight, index),
+        left_time_column="t",
+        right_time_column="t",
+        tolerance=timedelta(hours=2),
+    )
+
+
+def _run_join(
+    framework: type[ComputeFramework], shape: str, kind: str, modes: set[ParallelizationMode], flight_server: Any = None
+) -> list[dict[str, list[Any]]]:
+    """Run the shape with the Link on the twin group; return the columns of each request's frame."""
+    features = _requests(_JOIN_SHAPES, shape)
+    with _access(framework) as dac:
+        results = mloda.run_all(
+            features,
+            compute_frameworks=[framework],
+            plugin_collector=PluginCollector.enabled_feature_groups(_JOIN_GROUPS),
+            links={_join_link(kind)},
+            data_access_collection=dac,
+            parallelization_modes=modes,
+            flight_server=flight_server,
+        )
+        return [_columns(results.frame_for(feature)) for feature in features]
+
+
+def _assert_join_frames(shape: str, frames: list[dict[str, list[Any]]]) -> None:
+    for (name, mode), frame in zip(_JOIN_SHAPES[shape], frames):
+        assert set(frame[name]) == set(_wanted(name, mode))
+
+
+class TestForkedJoinConsumers:
+    @pytest.mark.parametrize("kind", ["inner", "asof"])
+    @pytest.mark.parametrize(("framework", "mode"), _JOIN_CASES)
+    def test_a_join_consumer_of_one_twin_next_to_a_direct_twin(
+        self, framework: type[ComputeFramework], mode: ParallelizationMode, kind: str
+    ) -> None:
+        frames = _run_join(framework, "j4", kind, {mode})
+
+        _assert_join_frames("j4", frames)
+        assert sorted(twins.CALLS) == ["twin_lsrc", "twin_rother"]
+
+    @pytest.mark.parametrize("kind", ["inner", "asof"])
+    @pytest.mark.parametrize("shape", ["j2", "j5"])
+    @pytest.mark.parametrize("framework", [PyArrowTable, PandasDataFrame], ids=lambda f: f.__name__)
+    def test_join_consumer_twins_and_a_direct_pair_with_a_consumer(
+        self, framework: type[ComputeFramework], shape: str, kind: str
+    ) -> None:
+        frames = _run_join(framework, shape, kind, {_SYNC})
+
+        _assert_join_frames(shape, frames)
+        assert sorted(twins.CALLS) == ["twin_lsrc", "twin_rother"]
+
+    @pytest.mark.parametrize(
+        ("kind", "framework"),
+        [("inner", PyArrowTable), ("inner", PythonDictFramework), ("asof", PyArrowTable)],
+        ids=lambda value: value if isinstance(value, str) else value.__name__,
+    )
+    def test_forced_failing_order_keeps_the_values_under_multiprocessing(
+        self, kind: str, framework: type[ComputeFramework], flight_server: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        modes = {ParallelizationMode.MULTIPROCESSING}
+
+        with force_step_order(monkeypatch, _mode_step("b", "twin_lx"), _mode_step("a", "twin_lx")):
+            frames = _run_join(framework, "j4", kind, modes, flight_server)
+
+        _assert_join_frames("j4", frames)
+        MlodaTestRunner.assert_flight_server_clean(modes, flight_server)
+
+
+@dataclass(frozen=True)
+class _HopSet:
+    groups: set[type[FeatureGroup]]
+    twin: str
+    consumer: str
+    here: str
+    other: str
+
+
+_HOP_SETS = {
+    "source_on_pyarrow": _HopSet(
+        {TwinArrowSource, TwinHop, TwinHopConsumer}, "twin_h", "twin_hc", "PyArrowTable", "PandasDataFrame"
+    ),
+    "source_on_pandas": _HopSet(
+        {TwinPandasSource, TwinPandasHop, TwinPandasHopConsumer},
+        "twin_ph",
+        "twin_phc",
+        "PandasDataFrame",
+        "PyArrowTable",
+    ),
+}
+_HOP_SOURCES = {"source_on_pyarrow": "twin_asrc", "source_on_pandas": "twin_psrc"}
+_HOP_SHAPES: dict[str, list[tuple[str, str, str]]] = {
+    "h0": [("twin", "a", "other"), ("twin", "b", "other")],
+    "h1": [("twin", "a", "here"), ("twin", "b", "other")],
+    "h1r": [("twin", "a", "other"), ("twin", "b", "here")],
+    "h2": [("consumer", "a", ""), ("twin", "b", "here")],
+    "h3": [("twin", "a", "here"), ("twin", "b", "here"), ("consumer", "a", "")],
+}
+
+
+def _hop_features(spec: _HopSet, shape: str) -> list[Feature]:
+    features: list[Feature] = []
+    for kind, mode, where in _HOP_SHAPES[shape]:
+        if kind == "consumer":
+            features.append(twin(spec.consumer, mode))
+        else:
+            framework = spec.here if where == "here" else spec.other
+            features.append(Feature(spec.twin, Options(group={"mode": mode}), compute_framework=framework))
+    return features
+
+
+def _run_hop(
+    hop_set: str, shape: str, modes: set[ParallelizationMode], flight_server: Any = None
+) -> list[tuple[str, str, list[Any]]]:
+    """Run the shape; return (name, mode, column) per request."""
+    spec = _HOP_SETS[hop_set]
+    features = _hop_features(spec, shape)
+    named = [(str(f.name), str(f.options.get("mode"))) for f in features]
+    results = mloda.run_all(
+        features,
+        compute_frameworks=[PyArrowTable, PandasDataFrame],
+        plugin_collector=PluginCollector.enabled_feature_groups(spec.groups),
+        parallelization_modes=modes,
+        flight_server=flight_server,
+    )
+    return [(name, mode, read_column(results.frame_for(f), name)) for f, (name, mode) in zip(features, named)]
+
+
+def _assert_hop_values(columns: list[tuple[str, str, list[Any]]]) -> None:
+    for name, mode, column in columns:
+        assert column == _wanted(name, mode)
+
+
+class TestForkedTwinsOverAHop:
+    @pytest.mark.parametrize("mode", [_SYNC, ParallelizationMode.THREADING], ids=lambda m: m.name)
+    @pytest.mark.parametrize("shape", list(_HOP_SHAPES))
+    @pytest.mark.parametrize("hop_set", list(_HOP_SETS))
+    def test_forked_twins_across_a_hop_keep_their_values(
+        self, hop_set: str, shape: str, mode: ParallelizationMode
+    ) -> None:
+        columns = _run_hop(hop_set, shape, {mode})
+
+        _assert_hop_values(columns)
+        assert twins.CALLS == [_HOP_SOURCES[hop_set]]
+
+    @pytest.mark.parametrize("shape", ["h0", "h1"])
+    @pytest.mark.parametrize("hop_set", list(_HOP_SETS))
+    def test_hop_twins_are_own_frame_steps(self, hop_set: str, shape: str) -> None:
+        spec = _HOP_SETS[hop_set]
+        features = _hop_features(spec, shape)
+
+        steps = twin_steps(
+            features,
+            TwinPandasHop if spec.twin == "twin_ph" else TwinHop,
+            compute_frameworks=[PyArrowTable, PandasDataFrame],
+            plugin_collector=PluginCollector.enabled_feature_groups(spec.groups),
+            parallelization_modes={_SYNC},
+        )
+
+        assert len(steps) == 2
+        assert all(step.own_frame for step in steps)
+
+    @pytest.mark.parametrize("shape", ["h1", "h3"])
+    @pytest.mark.parametrize("hop_set", list(_HOP_SETS))
+    def test_forced_failing_order_keeps_the_values_under_multiprocessing(
+        self, hop_set: str, shape: str, flight_server: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        modes = {ParallelizationMode.MULTIPROCESSING}
+        name = _HOP_SETS[hop_set].twin
+
+        with force_step_order(monkeypatch, _mode_step("b", name), _mode_step("a", name)):
+            columns = _run_hop(hop_set, shape, modes, flight_server)
+
+        _assert_hop_values(columns)
+        MlodaTestRunner.assert_flight_server_clean(modes, flight_server)

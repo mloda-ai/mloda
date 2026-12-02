@@ -37,7 +37,7 @@ from mloda.user import ParallelizationMode
 from mloda_plugins.compute_framework.base_implementations.spark.spark_framework import SparkFramework
 from tests.test_plugins.integration_plugins.test_data_creator import ATestDataCreator
 from mloda.user import DataAccessCollection
-from tests.helpers.column_twin_groups import TwinSparkAppend, twin, twin_steps
+from tests.helpers.column_twin_groups import TwinSparkAppend, TwinSparkConsumer, twin, twin_steps
 
 # Import shared fixtures and availability flags from conftest.py
 from tests.test_plugins.compute_framework.base_implementations.spark.conftest import PYSPARK_AVAILABLE
@@ -504,7 +504,9 @@ class TestSparkForkedTwins:
     def _arguments(spark_session: Any) -> dict[str, Any]:
         return {
             "compute_frameworks": [SparkFramework],
-            "plugin_collector": PluginCollector.enabled_feature_groups({SparkTestDataCreator, TwinSparkAppend}),
+            "plugin_collector": PluginCollector.enabled_feature_groups(
+                {SparkTestDataCreator, TwinSparkAppend, TwinSparkConsumer}
+            ),
             "data_access_collection": DataAccessCollection(connections={spark_session}),
             "parallelization_modes": {ParallelizationMode.SYNC},
         }
@@ -522,3 +524,19 @@ class TestSparkForkedTwins:
         for feature, mode in zip(features, ("a", "b")):
             rows = result.frame_for(feature).collect()
             assert sorted(row["twin_spark"] for row in rows) == [f"{mode}{v}" for v in (10, 20, 30, 40, 50)]
+
+    def test_a_consumer_of_a_twin_forks_next_to_a_direct_twin(self, flight_server: Any, spark_session: Any) -> None:
+        features = [twin("twin_spark_c", "a"), twin("twin_spark", "b")]
+
+        steps = twin_steps(features, TwinSparkAppend, **self._arguments(spark_session))
+        twin_only = [step for step in steps if not issubclass(step.feature_group, TwinSparkConsumer)]
+        assert len(twin_only) == 2
+        assert all(step.own_frame for step in twin_only)
+
+        result = mloda.run_all(features, flight_server=flight_server, **self._arguments(spark_session))
+
+        values = (10, 20, 30, 40, 50)
+        rows_a = result.frame_for(features[0]).collect()
+        rows_b = result.frame_for(features[1]).collect()
+        assert sorted(row["twin_spark_c"] for row in rows_a) == [f"aa{v}" for v in values]
+        assert sorted(row["twin_spark"] for row in rows_b) == [f"b{v}" for v in values]

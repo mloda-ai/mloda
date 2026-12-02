@@ -12,6 +12,7 @@ from mloda.provider import ComputeFramework, DataCreatorFeatureGroup, FeatureGro
 from mloda.user import Feature, FeatureName, Options, mloda
 from mloda_plugins.compute_framework.base_implementations.pandas.dataframe import PandasDataFrame
 from mloda_plugins.compute_framework.base_implementations.pyarrow.table import PyArrowTable
+from tests.helpers.shared_compute_frameworks import NoSeedPandasDataFrame
 
 CALLS: list[str] = []
 SOURCE_VALUES = [1, 2, 3]
@@ -150,8 +151,10 @@ class _TwinBase(FeatureGroup):
     def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
         source = read_column(data, cls.SOURCE)
         for feature in sorted(features.features, key=lambda f: str(f.name)):
-            mode = feature.options.get("mode")
-            data = append_column(data, str(feature.name), [f"{mode}{v}" for v in source])
+            # Skips an injected index feature (a Link on the group stamps idx into its set); idx is on the frame.
+            if str(feature.name) in cls.feature_names_supported():
+                mode = feature.options.get("mode")
+                data = append_column(data, str(feature.name), [f"{mode}{v}" for v in source])
         return data
 
 
@@ -244,6 +247,14 @@ class TwinHop(_TwinBase):
         return {PyArrowTable, PandasDataFrame}
 
 
+class TwinNoSeedHop(TwinHop):
+    """'twin_h' on PyArrow or the pandas framework without a seed."""
+
+    @classmethod
+    def compute_framework_rule(cls) -> set[type[ComputeFramework]] | None:
+        return {PyArrowTable, NoSeedPandasDataFrame}
+
+
 class TwinLeftAppend(_TwinBase):
     """Appending group over the left join source."""
 
@@ -286,10 +297,23 @@ class TwinConsumer(_TwinBase):
 
     @classmethod
     def feature_names_supported(cls) -> set[str]:
-        return {"twin_c"}
+        return {"twin_c", "twin_c2", "twin_zc"}
 
     def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
         return {Feature("twin_x")}
+
+
+class TwinMixConsumer(_TwinBase):
+    """Reads 'twin_x' (the consumer's options forward) and the source column 'twin_other'."""
+
+    SOURCE = "twin_x"
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"twin_mix"}
+
+    def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
+        return {Feature("twin_x"), Feature("twin_other", forward_group=False)}
 
 
 class TwinConsumerBoth(_TwinBase):
@@ -306,6 +330,105 @@ class TwinConsumerBoth(_TwinBase):
             Feature("twin_x", Options(group={"mode": "a"})),
             Feature("twin_x", Options(group={"mode": "b"})),
         }
+
+
+class TwinReadA(_TwinBase):
+    """Reads 'twin_x' under mode 'a'."""
+
+    SOURCE = "twin_x"
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"twin_ra"}
+
+    def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
+        return {Feature("twin_x", Options(group={"mode": "a"}))}
+
+
+class TwinReadB(TwinReadA):
+    """Reads 'twin_x' under mode 'b'; a group of its own, so a diamond has two reader steps."""
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"twin_rb"}
+
+    def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
+        return {Feature("twin_x", Options(group={"mode": "b"}))}
+
+
+class TwinDiamond(_TwinBase):
+    """Reads 'twin_ra' and 'twin_rb', which read the two twins of 'twin_x'."""
+
+    SOURCE = "twin_ra"
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"twin_dia"}
+
+    def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
+        return {Feature("twin_ra"), Feature("twin_rb")}
+
+
+class TwinPandasSource(DataCreatorFeatureGroup):
+    """Root source of 'twin_psrc' on pandas only."""
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"twin_psrc"}
+
+    @classmethod
+    def compute_framework_rule(cls) -> set[type[ComputeFramework]] | None:
+        return {PandasDataFrame}
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        CALLS.append("twin_psrc")
+        return {"twin_psrc": list(SOURCE_VALUES)}
+
+
+class TwinPandasHop(TwinHop):
+    """Appending group on PyArrow or pandas over the pandas-only source 'twin_psrc'."""
+
+    SOURCE = "twin_psrc"
+    INPUTS = ("twin_psrc",)
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"twin_ph"}
+
+
+class TwinHopConsumer(_TwinBase):
+    """Pandas-only consumer of 'twin_h' (the consumer's options forward)."""
+
+    SOURCE = "twin_h"
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"twin_hc"}
+
+    @classmethod
+    def compute_framework_rule(cls) -> set[type[ComputeFramework]] | None:
+        return {PandasDataFrame}
+
+    def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
+        return {Feature("twin_h")}
+
+
+class TwinPandasHopConsumer(TwinHopConsumer):
+    """PyArrow-only consumer of 'twin_ph'."""
+
+    SOURCE = "twin_ph"
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"twin_phc"}
+
+    @classmethod
+    def compute_framework_rule(cls) -> set[type[ComputeFramework]] | None:
+        return {PyArrowTable}
+
+    def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
+        return {Feature("twin_ph")}
 
 
 class TwinPartsGroup(FeatureGroup):
@@ -361,4 +484,24 @@ class TwinSparkAppend(FeatureGroup):
         for feature in features.features:
             mode = feature.options.get("mode")
             data = data.withColumn(str(feature.name), F.concat(F.lit(mode), F.col("value").cast("string")))
+        return data
+
+
+class TwinSparkConsumer(TwinSparkAppend):
+    """Spark consumer of 'twin_spark' (the consumer's options forward)."""
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"twin_spark_c"}
+
+    def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
+        return {Feature("twin_spark")}
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        import pyspark.sql.functions as F
+
+        for feature in features.features:
+            mode = feature.options.get("mode")
+            data = data.withColumn(str(feature.name), F.concat(F.lit(mode), F.col("twin_spark")))
         return data

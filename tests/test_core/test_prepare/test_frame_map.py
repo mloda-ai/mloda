@@ -19,10 +19,14 @@ from tests.helpers.column_twin_groups import (
     TwinAppend,
     TwinArrowSource,
     TwinConsumer,
+    TwinDiamond,
     TwinHop,
+    TwinHopConsumer,
     TwinJoinedInput,
     TwinLeft,
     TwinPartsGroup,
+    TwinReadA,
+    TwinReadB,
     TwinReplace,
     TwinRight,
     TwinSource,
@@ -33,8 +37,12 @@ _ALL = {
     TwinSource,
     TwinAppend,
     TwinConsumer,
+    TwinDiamond,
+    TwinReadA,
+    TwinReadB,
     TwinArrowSource,
     TwinHop,
+    TwinHopConsumer,
     TwinPartsGroup,
     TwinReplace,
     TwinLeft,
@@ -135,6 +143,37 @@ class TestFrames:
 
         (frame,) = frame_map.frames_of(joined)
         assert frame[0] == "join"
+
+    def test_a_consumer_of_a_forked_twin_is_on_the_twin_frame_and_the_twin_keeps_its_planned_frame(
+        self, planned: Planned
+    ) -> None:
+        steps, frame_map = planned([twin("twin_c", "a"), twin("twin_x", "b")])
+        root = _one(steps, TwinSource)
+        (twin_a,) = [
+            s for s in _steps(steps, TwinAppend) if {f.options.get("mode") for f in s.features.features} == {"a"}
+        ]
+        assert twin_a.own_frame
+
+        (consumer,) = _steps(steps, TwinConsumer)
+
+        assert frame_map.frames_of(twin_a) == frozenset({("step", root.uuid)})
+        assert frame_map.frames_of(consumer) == frozenset({("step", twin_a.uuid)})
+
+    def test_a_consumer_on_another_framework_is_a_hop_of_the_twin_frame(self, planned: Planned) -> None:
+        pinned = [Feature("twin_h", Options(group={"mode": m}), compute_framework="PyArrowTable") for m in "ab"]
+
+        steps, frame_map = planned([*pinned, twin("twin_hc", "a")], [PyArrowTable, PandasDataFrame])
+
+        (twin_a,) = [s for s in _steps(steps, TwinHop) if {f.options.get("mode") for f in s.features.features} == {"a"}]
+        (consumer,) = _steps(steps, TwinHopConsumer)
+        assert frame_map.frames_of(consumer) == frozenset({("hop", ("step", twin_a.uuid), PandasDataFrame)})
+
+    def test_a_diamond_plans_one_reader_step_per_twin(self, planned: Planned) -> None:
+        steps, _ = planned([Feature("twin_dia")])
+
+        assert len(_steps(steps, TwinReadA)) == 1
+        assert len(_steps(steps, TwinReadB)) == 1
+        assert len(_steps(steps, TwinDiamond)) == 1
 
 
 class TestCollisions:

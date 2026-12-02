@@ -2508,13 +2508,14 @@ class TestPlannedFrameStamp:
             session.run()
 
     @staticmethod
-    def _planned_frames(features: list[Any], frameworks: list[Any], links: Any = None) -> list[Any]:
+    def _planned_steps(features: list[Any], frameworks: list[Any], links: Any = None) -> list[FeatureGroupStep]:
         from mloda.user import PluginCollector, mloda
         from tests.helpers import column_twin_groups as g
 
         groups = {
             g.TwinSource,
             g.TwinAppend,
+            g.TwinConsumer,
             g.TwinArrowSource,
             g.TwinHop,
             g.TwinLeft,
@@ -2531,7 +2532,11 @@ class TestPlannedFrameStamp:
         assert session.engine is not None
         steps = [s for s in session.engine.execution_planner if isinstance(s, FeatureGroupStep)]
         assert len(steps) > 1
-        return [s.planned_frame for s in steps]
+        return steps
+
+    @classmethod
+    def _planned_frames(cls, features: list[Any], frameworks: list[Any], links: Any = None) -> list[Any]:
+        return [s.planned_frame for s in cls._planned_steps(features, frameworks, links)]
 
     def test_no_step_of_a_plan_with_a_join_is_stamped(self) -> None:
         from mloda.user import Index, JoinSpec, Link
@@ -2563,3 +2568,18 @@ class TestPlannedFrameStamp:
         frames = self._planned_frames([twin("twin_x", "a"), twin("twin_x", "b")], [PyArrowTable])
 
         assert all(frame is None for frame in frames)
+
+    def test_a_consumer_of_a_forked_twin_is_stamped_with_the_twin_step(self) -> None:
+        from mloda_plugins.compute_framework.base_implementations.pyarrow.table import PyArrowTable
+        from tests.helpers.column_twin_groups import TwinAppend, TwinConsumer, twin
+
+        steps = self._planned_steps([twin("twin_c", "a"), twin("twin_x", "b")], [PyArrowTable])
+
+        (twin_a,) = [
+            s
+            for s in steps
+            if s.feature_group is TwinAppend and any(f.options.get("mode") == "a" for f in s.features.features)
+        ]
+        (consumer,) = [s for s in steps if s.feature_group is TwinConsumer]
+        assert twin_a.planned_frame is None
+        assert consumer.planned_frame == twin_a.uuid

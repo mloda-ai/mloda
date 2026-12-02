@@ -1668,6 +1668,7 @@ class TestSplitOutputPart:
             ("measure~value ", None),
             ("measure~ ", None),
             ("measure~a\tb", None),
+            ("measure~a\u00a0b", None),
             ("measure~~x", None),
             ("a~0__op~x y", ("a~0__op", "x y")),
             ("x~a b__op", None),

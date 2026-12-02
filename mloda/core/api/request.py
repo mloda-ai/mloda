@@ -1452,7 +1452,7 @@ class mlodaAPI:
             return items
         handles = dict(self._connection_handles)
 
-        indices = request_indices(list(self.features.collection), [steps[o[0]] for o in twins], handles)
+        indices = request_indices(list(self.features.collection), [steps[o[0]] for o in twins], handles, strict=True)
 
         def request_index(item: tuple[UUID, Any]) -> int:
             return min(indices.get(item[0], (len(self.features.collection),)))

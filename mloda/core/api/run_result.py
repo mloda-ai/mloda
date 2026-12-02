@@ -171,9 +171,13 @@ def steps_for_feature(feature: "Feature", steps: list[PlanStep], connection_hand
 
 
 def request_indices(
-    features: Sequence["Feature"], steps: Sequence[PlanStep], connection_handles: dict[int, str]
+    features: Sequence["Feature"],
+    steps: Sequence[PlanStep],
+    connection_handles: dict[int, str],
+    *,
+    strict: bool = False,
 ) -> dict[UUID, tuple[int, ...]]:
-    """Per compute step uuid, the sorted indices of the requested features that step answers."""
+    """Per compute step uuid, the sorted indices of the requested features it answers; strict never falls back to names."""
     compute = [step for step in steps if step.step_kind == "compute"]
     found: dict[UUID, set[int]] = {}
     for index, feature in enumerate(features):
@@ -183,8 +187,8 @@ def request_indices(
             else {str(feature.name)}
         )
         named = [step for step in compute if asked & set(step.requested_feature_names)]
-        matched = steps_for_feature(feature, named, connection_handles) if len(named) > 1 else named
-        for step in matched or named:
+        matched = steps_for_feature(feature, named, connection_handles) if strict or len(named) > 1 else named
+        for step in matched if strict else matched or named:
             if step.step_uuid is None:
                 continue
             found.setdefault(step.step_uuid, set()).add(index)

@@ -13,6 +13,7 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from datetime import date
 from typing import Any
+from uuid import UUID
 
 from mloda.core.abstract_plugins.components.failed_rows import FailedRows
 from mloda.interfaces.service.catalog import decode_cursor, encode_cursor
@@ -205,15 +206,17 @@ class Runner:
         }
 
     @staticmethod
-    def _labels(step: PlanStep, indices: Mapping[Any, tuple[int, ...]], trusted: bool) -> dict[str, Any]:
-        labels: dict[str, Any] = {"requests": list(indices.get(step.step_uuid, ()))}
+    def _labels(step: PlanStep, indices: Mapping[UUID, tuple[int, ...]], trusted: bool) -> dict[str, Any]:
+        labels: dict[str, Any] = {
+            "requests": list(indices.get(step.step_uuid, ()) if step.step_uuid is not None else ())
+        }
         if trusted:
             labels["twin_key"] = step.twin_key
         return labels
 
     @staticmethod
     def _failed_rows(
-        entries: Sequence[FailedRows], full: bool, table_steps: Sequence[Any], trusted: bool
+        entries: Sequence[FailedRows], full: bool, table_steps: Sequence[UUID | None], trusted: bool
     ) -> list[dict[str, Any]]:
         merged: dict[tuple[Any, str, str], list[int]] = {}
         twin_keys: dict[Any, str | None] = {}

@@ -189,6 +189,21 @@ class TestRunResultFailedRows:
         assert len({entry.step_uuid for entry in result.failed_rows}) == 2
         assert len({entry.twin_key for entry in result.failed_rows}) == 2
 
+    def test_a_second_run_of_a_prepared_session_still_stamps_the_twin_key(self, mode: ParallelizationMode) -> None:
+        session = mloda.prepare(
+            ["frone_col"],
+            compute_frameworks=["PythonDictFramework"],
+            plugin_collector=PluginCollector.enabled_feature_groups({FrOne}),
+            parallelization_modes={mode},
+        )
+
+        for _ in range(2):
+            result = session.run()
+            steps = {s.step_uuid: s for s in result.plan if s.step_kind == "compute"}
+            (entry,) = result.failed_rows
+            assert entry.twin_key is not None
+            assert entry.twin_key == steps[entry.step_uuid].twin_key
+
     def test_no_report_is_an_empty_tuple(self, mode: ParallelizationMode) -> None:
         assert _run(FrNone, modes={mode}).failed_rows == ()
 

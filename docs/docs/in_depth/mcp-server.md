@@ -104,6 +104,7 @@ the only registered credential; with several, set `data_access_handle` in `[mcp.
 | `mloda_fetch_rows` | Pages through a run result by `result_id`; only offered when `mode = "execute"` and `result_paging = true` |
 
 Each run table has `requests`, the indices of the request features it answers (the address of a table when twins share a feature name), and, for trusted callers only, `twin_key`.
+
 A run whose preview is truncated returns a `result_id`, and each truncated table's preview a `next_cursor`.
 `mloda_fetch_rows` returns pages of the preview-allowed columns only (`limit` up to `max_preview_rows`) and never
 re-runs the plan. Results expire after 15 minutes and share a total size cap (oldest evicted

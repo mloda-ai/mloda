@@ -58,7 +58,7 @@ class TestRunContextPlanIdAndStartedAt:
 
         assert (restored.plan_id, restored.started_at, restored.structure_hash) == ("p", started, "abc")
 
-    def test_structure_hash_is_excluded_from_equality_and_hash_and_is_the_last_field(self) -> None:
+    def test_structure_hash_is_excluded_from_equality_and_hash_and_precedes_the_last_field_twin_keys(self) -> None:
         plain = RunContext(run_id="r")
         hashed = RunContext(run_id="r", structure_hash="abc")
 

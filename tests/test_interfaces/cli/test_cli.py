@@ -599,6 +599,7 @@ class TestRunFailedRows:
         result = outcome.json()
         assert result["status"] == "completed"
         (entry,) = result["failed_rows"]
+        table_index = next(i for i, t in enumerate(result["tables"]) if t["requests"] == [1])
         twin_key = entry.pop("twin_key")
         assert isinstance(twin_key, str)
         assert entry == {
@@ -607,11 +608,9 @@ class TestRunFailedRows:
             "row_count": 2,
             "rows": [1, 3],
             "truncated": False,
-            "table": entry["table"],
+            "table": table_index,
         }
-        table = result["tables"][entry["table"]]
-        assert table["requests"] == [1]
-        assert table["twin_key"] == twin_key
+        assert result["tables"][table_index]["twin_key"] == twin_key
 
     @pytest.mark.parametrize("output_format", ["jsonl", "csv"])
     def test_failed_rows_summary_goes_to_stderr_for_row_formats(

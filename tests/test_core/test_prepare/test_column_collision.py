@@ -10,7 +10,6 @@ import pytest
 
 from mloda.provider import ComputeFramework
 from mloda.user import ColumnCollisionError, DataType, Feature, Index, JoinSpec, Link, Options, PluginCollector, mloda
-from mloda_plugins.compute_framework.base_implementations.pandas.dataframe import PandasDataFrame
 from mloda_plugins.compute_framework.base_implementations.pyarrow.table import PyArrowTable
 from tests.helpers import column_twin_groups as groups
 from tests.helpers.column_twin_groups import (
@@ -18,6 +17,7 @@ from tests.helpers.column_twin_groups import (
     TwinArrowSource,
     TwinConsumer,
     TwinConsumerBoth,
+    TwinDiamond,
     TwinHop,
     TwinJoinConsumer,
     TwinJoinedInput,
@@ -25,6 +25,8 @@ from tests.helpers.column_twin_groups import (
     TwinKeyedH,
     TwinLeft,
     TwinLeftAppend,
+    TwinReadA,
+    TwinReadB,
     TwinRight,
     TwinSource,
     twin,
@@ -37,6 +39,9 @@ _ALL = {
     TwinAppend,
     TwinConsumer,
     TwinConsumerBoth,
+    TwinDiamond,
+    TwinReadA,
+    TwinReadB,
     TwinArrowSource,
     TwinHop,
     TwinLeft,
@@ -66,6 +71,10 @@ def _asof_link() -> set[Link]:
     }
 
 
+def _right_link() -> set[Link]:
+    return {Link.inner(JoinSpec(TwinRight, _INDEX), JoinSpec(TwinLeftAppend, _INDEX))}
+
+
 def _request(
     features: list[Feature],
     frameworks: list[type[ComputeFramework]],
@@ -80,16 +89,12 @@ def _request(
 
 
 SHAPES: dict[str, Callable[[], dict[str, Any]]] = {
-    "consumer_of_a_plus_direct_b": lambda: _request([twin("twin_c", "a"), twin("twin_x", "b")], [PyArrowTable]),
     "one_consumer_of_both": lambda: _request([Feature("twin_both")], [PyArrowTable]),
     "join_consumer": lambda: _request([twin("twin_j", "a"), twin("twin_lx", "b")], [PyArrowTable], _inner_link),
     "asof_join_consumer": lambda: _request([twin("twin_j", "a"), twin("twin_lx", "b")], [PyArrowTable], _asof_link),
-    "twins_across_a_hop": lambda: _request(
-        [
-            Feature("twin_h", Options(group={"mode": "a"}), compute_framework="PyArrowTable"),
-            Feature("twin_h", Options(group={"mode": "b"}), compute_framework="PandasDataFrame"),
-        ],
-        [PyArrowTable, PandasDataFrame],
+    "diamond": lambda: _request([Feature("twin_dia")], [PyArrowTable]),
+    "twin_on_the_source_side_of_a_join": lambda: _request(
+        [twin("twin_j", "a"), twin("twin_lx", "b")], [PyArrowTable], _right_link
     ),
     "twins_over_a_joined_input": lambda: _request(
         [twin("twin_jx", "a"), twin("twin_jx", "b")], [PyArrowTable], _inner_link
@@ -115,9 +120,38 @@ def test_shape_not_on_the_fork_list_is_refused_before_any_read(shape: str, entry
     assert groups.CALLS == []
 
 
+@pytest.mark.parametrize(
+    ("shape", "reader"),
+    [("one_consumer_of_both", "twin_both"), ("diamond", "twin_dia")],
+)
+def test_a_step_reading_two_twin_frames_names_the_reader_and_the_option_key(shape: str, reader: str) -> None:
+    with pytest.raises(ColumnCollisionError, match="one step reads one frame") as raised:
+        mloda.prepare(**SHAPES[shape]())
+
+    assert reader in str(raised.value)
+    assert "mode" in str(raised.value)
+    assert groups.CALLS == []
+
+
+@pytest.mark.parametrize("shape", ["join_consumer", "asof_join_consumer"])
+def test_a_link_on_the_source_group_is_refused_naming_the_twin_group(shape: str) -> None:
+    with pytest.raises(ColumnCollisionError) as raised:
+        mloda.prepare(**SHAPES[shape]())
+
+    assert "Link" in str(raised.value)
+    assert "TwinLeftAppend" in str(raised.value)
+    assert raised.value.reason == "options"
+    assert groups.CALLS == []
+
+
 @pytest.mark.parametrize("entry", ["prepare", "explain", "run_all"])
-def test_framework_without_a_seed_is_refused_before_any_read(entry: str) -> None:
-    request = _request([twin("twin_x", "a"), twin("twin_x", "b")], [NoSeedPyArrowTable])
+@pytest.mark.parametrize("shape", ["direct", "consumer"])
+def test_framework_without_a_seed_is_refused_before_any_read(entry: str, shape: str) -> None:
+    features = {
+        "direct": [twin("twin_x", "a"), twin("twin_x", "b")],
+        "consumer": [twin("twin_c", "a"), twin("twin_x", "b")],
+    }
+    request = _request(features[shape], [NoSeedPyArrowTable])
     calls: dict[str, Callable[..., Any]] = {
         "prepare": mloda.prepare,
         "explain": mloda.explain,
@@ -157,7 +191,7 @@ def test_diagnose_propagates_the_error() -> None:
 
 def test_error_carries_its_fields_and_no_option_value() -> None:
     alpha, beta = "zq_alpha_91", "zq_beta_73"
-    request = _request([twin("twin_c", alpha), twin("twin_x", beta)], [PyArrowTable])
+    request = _request([twin("twin_c", alpha), twin("twin_x", beta)], [NoSeedPyArrowTable])
 
     with pytest.raises(ColumnCollisionError) as raised:
         mloda.prepare(**request)
@@ -167,7 +201,7 @@ def test_error_carries_its_fields_and_no_option_value() -> None:
     assert error.feature == "twin_x"
     assert error.feature_group == "TwinAppend"
     assert error.option_keys == ("mode",)
-    assert error.compute_framework == "PyArrowTable"
+    assert error.compute_framework == "NoSeedPyArrowTable"
     assert error.inputs == ("twin_src",)
     assert len(error.resolving_paths) == 2
     assert all(isinstance(path, tuple) for path in error.resolving_paths)

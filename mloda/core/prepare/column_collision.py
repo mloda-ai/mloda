@@ -13,7 +13,7 @@ from mloda.core.core.step.join_step import JoinStep
 from mloda.core.prepare.frame_map import Collision, Frame, FrameMap, build_frame_map
 from mloda.core.prepare.graph.graph import Graph
 
-_FORKABLE_SHAPES = frozenset({"direct"})
+_FORKABLE_SHAPES = frozenset({"direct", "consumer", "hop", "join"})
 _REMEDY = "Let the key forward to the input, or request the two option sets in separate runs."
 
 
@@ -104,18 +104,54 @@ def _twin_frames(twins: Sequence[FeatureGroupStep], fmap: FrameMap) -> set[Frame
     return set().union(*(fmap.frames_of(t) for t in twins))
 
 
-def _shape(twins: Sequence[FeatureGroupStep], steps: Sequence[Any], graph: Graph, fmap: FrameMap) -> str | None:
-    """ "direct" when every twin is a leaf on one root or hop frame and no JoinStep touches the twins' own features."""
-    if any(graph.adjacency_list.get(u) for t in twins for u in t.get_uuids()):
-        return None
+def _names(step: FeatureGroupStep) -> str:
+    return ", ".join(sorted({str(f.name) for f in step.features.features}))
+
+
+def _shape(twins: Sequence[FeatureGroupStep], steps: Sequence[Any], graph: Graph, fmap: FrameMap) -> str:
+    """A label from _FORKABLE_SHAPES, or the refusal detail."""
+    # Read from the map built before any fork: collisions() caches every colliding step's frames before own_frame is set.
+    cannot = f"The plan cannot fork this consumer shape yet. {_REMEDY}"
     frames = _twin_frames(twins, fmap)
-    if len(frames) != 1 or next(iter(frames))[0] not in ("step", "hop"):
-        return None
+    if any(f[0] == "join" for f in frames):
+        return cannot
     own = {u for t in twins for u in t.get_uuids()}
-    for join in (j for j in steps if isinstance(j, JoinStep)):
-        if (join.destination_framework_uuids | join.source_framework_uuids | join.carriers) & own:
-            return None
-    return "direct"
+    ancestors = graph.parent_to_children_mapping
+    readers = sorted(
+        (
+            s
+            for s in steps
+            if isinstance(s, FeatureGroupStep)
+            and s not in twins
+            and any(own & ancestors.get(u, set()) for u in s.get_uuids())
+        ),
+        key=_names,
+    )
+    for reader in readers:
+        read = {
+            i
+            for i, t in enumerate(twins)
+            if any({*t.get_uuids()} & ancestors.get(u, set()) for u in reader.get_uuids())
+        }
+        if len(read) > 1:
+            return f"The feature '{_names(reader)}' reads both twins, but one step reads one frame. {_REMEDY}"
+    joins = [j for j in steps if isinstance(j, JoinStep)]
+    for join in joins:
+        if (join.source_framework_uuids | join.carriers) & own:
+            return cannot
+        if not join.destination_framework_uuids & own and any(join.reads_join_frame(r.required_uuids) for r in readers):
+            group = twins[0].feature_group.get_class_name()
+            return f"The join over the twins' consumer needs the Link to name {group} so the join runs on each twin's frame."
+    joined = any(j.destination_framework_uuids & own for j in joins)
+    framework = twins[0].compute_framework
+    across = len({t.compute_framework for t in twins}) > 1 or any(r.compute_framework is not framework for r in readers)
+    if joined:
+        return "join" if readers and not across and len(frames) == 1 else cannot
+    if across:
+        return "hop"
+    if len(frames) != 1:
+        return f"The twins sit on different frames, so the plan cannot fork them. {_REMEDY}"
+    return "consumer" if readers else "direct"
 
 
 def _has_seed(framework: type[ComputeFramework]) -> bool:
@@ -144,11 +180,9 @@ def _resolve_twins(
         raise typed
     if not _differing_keys(_twin_features(twins, collision.feature))[0]:
         return  # context-only twins are the engine's concern (_reject_twins_sharing_a_frame)
-    if _shape(twins, steps, graph, fmap) not in _FORKABLE_SHAPES:
-        if len(_twin_frames(twins, fmap)) > 1:
-            detail = f"The twins sit on different frames, so the plan cannot fork them. {_REMEDY}"
-        else:
-            detail = f"The plan cannot fork this consumer shape yet. {_REMEDY}"
+    shape = _shape(twins, steps, graph, fmap)
+    if shape not in _FORKABLE_SHAPES:
+        detail = shape
     elif not _has_seed(twins[0].compute_framework):
         detail = "Implement ComputeFramework.seed_frame to let the framework fork the frame."
     else:

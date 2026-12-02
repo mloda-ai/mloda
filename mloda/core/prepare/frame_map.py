@@ -77,7 +77,7 @@ class FrameMap:
         if cached is not None:
             return cached
         frames: set[Frame] = set()
-        # A forked appending step keeps the frame it was planned on; only a replaces_rows step owns its frame.
+        # A forked appending step keeps its planned frame; its children sit on its own frame (("step", uuid)).
         if not (step.own_frame and step.feature_group.replaces_rows() or self._is_root(step)):
             serving = frozenset(j.uuid for j in self._joins if j.reads_join_frame(step.required_uuids))
             if serving:
@@ -85,7 +85,7 @@ class FrameMap:
             parents = {p for uuid in step.get_uuids() for p in self.direct_parents(uuid)}
             if not serving:
                 for parent in {self._owner[p] for p in parents if p in self._owner} - {step}:
-                    inner = self.frames_of(parent)
+                    inner = {("step", parent.uuid)} if parent.own_frame else self.frames_of(parent)
                     if parent.compute_framework is step.compute_framework:
                         frames |= inner
                     else:

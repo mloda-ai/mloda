@@ -150,8 +150,9 @@ class _TwinBase(FeatureGroup):
     def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
         source = read_column(data, cls.SOURCE)
         for feature in sorted(features.features, key=lambda f: str(f.name)):
-            mode = feature.options.get("mode")
-            data = append_column(data, str(feature.name), [f"{mode}{v}" for v in source])
+            if str(feature.name) in cls.feature_names_supported():
+                mode = feature.options.get("mode")
+                data = append_column(data, str(feature.name), [f"{mode}{v}" for v in source])
         return data
 
 
@@ -286,7 +287,7 @@ class TwinConsumer(_TwinBase):
 
     @classmethod
     def feature_names_supported(cls) -> set[str]:
-        return {"twin_c"}
+        return {"twin_c", "twin_c2", "twin_zc"}
 
     def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
         return {Feature("twin_x")}
@@ -306,6 +307,105 @@ class TwinConsumerBoth(_TwinBase):
             Feature("twin_x", Options(group={"mode": "a"})),
             Feature("twin_x", Options(group={"mode": "b"})),
         }
+
+
+class TwinReadA(_TwinBase):
+    """Reads 'twin_x' under mode 'a'."""
+
+    SOURCE = "twin_x"
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"twin_ra"}
+
+    def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
+        return {Feature("twin_x", Options(group={"mode": "a"}))}
+
+
+class TwinReadB(TwinReadA):
+    """Reads 'twin_x' under mode 'b'; a group of its own, so a diamond has two reader steps."""
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"twin_rb"}
+
+    def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
+        return {Feature("twin_x", Options(group={"mode": "b"}))}
+
+
+class TwinDiamond(_TwinBase):
+    """Reads 'twin_ra' and 'twin_rb', which read the two twins of 'twin_x'."""
+
+    SOURCE = "twin_ra"
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"twin_dia"}
+
+    def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
+        return {Feature("twin_ra"), Feature("twin_rb")}
+
+
+class TwinPandasSource(DataCreatorFeatureGroup):
+    """Root source of 'twin_psrc' on pandas only."""
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"twin_psrc"}
+
+    @classmethod
+    def compute_framework_rule(cls) -> set[type[ComputeFramework]] | None:
+        return {PandasDataFrame}
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        CALLS.append("twin_psrc")
+        return {"twin_psrc": list(SOURCE_VALUES)}
+
+
+class TwinPandasHop(TwinHop):
+    """Appending group on PyArrow or pandas over the pandas-only source 'twin_psrc'."""
+
+    SOURCE = "twin_psrc"
+    INPUTS = ("twin_psrc",)
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"twin_ph"}
+
+
+class TwinHopConsumer(_TwinBase):
+    """Pandas-only consumer of 'twin_h' (the consumer's options forward)."""
+
+    SOURCE = "twin_h"
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"twin_hc"}
+
+    @classmethod
+    def compute_framework_rule(cls) -> set[type[ComputeFramework]] | None:
+        return {PandasDataFrame}
+
+    def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
+        return {Feature("twin_h")}
+
+
+class TwinPandasHopConsumer(TwinHopConsumer):
+    """PyArrow-only consumer of 'twin_ph'."""
+
+    SOURCE = "twin_ph"
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"twin_phc"}
+
+    @classmethod
+    def compute_framework_rule(cls) -> set[type[ComputeFramework]] | None:
+        return {PyArrowTable}
+
+    def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
+        return {Feature("twin_ph")}
 
 
 class TwinPartsGroup(FeatureGroup):

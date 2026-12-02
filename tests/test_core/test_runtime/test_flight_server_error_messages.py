@@ -11,7 +11,7 @@ from unittest.mock import Mock
 import pytest
 
 from mloda.core.runtime import mp_context
-from mloda.core.runtime.flight.runner_flight_server import ParallelRunnerFlightServer
+from mloda.core.runtime.flight.runner_flight_server import ParallelRunnerFlightServer, location_publish_timeout_seconds
 
 
 class DeadProcess:
@@ -45,7 +45,7 @@ class IdleProcess(DeadProcess):
 
 
 class LatePublishingProcess(IdleProcess):
-    """Alive child that publishes its location on its 5th liveness check."""
+    """Alive child that publishes its location after a few liveness checks."""
 
     location = "grpc://127.0.0.1:39126"
 
@@ -238,10 +238,8 @@ class TestFlightServerProcessLocation:
 class TestLocationPublishTimeoutSetting:
     ENV = "MLODA_FLIGHT_START_TIMEOUT_SECONDS"
 
-    @pytest.mark.parametrize(("raw", "expected"), [(None, 9.9), ("  ", 9.9), (" 30 ", 30.0)])
+    @pytest.mark.parametrize(("raw", "expected"), [(None, 9.9), ("  ", 9.9), (" 30 ", 30.0), ("1e3", 1000.0)])
     def test_valid_values(self, monkeypatch: pytest.MonkeyPatch, raw: str | None, expected: float) -> None:
-        from mloda.core.runtime.flight.runner_flight_server import location_publish_timeout_seconds
-
         if raw is None:
             monkeypatch.delenv(self.ENV, raising=False)
         else:
@@ -249,10 +247,8 @@ class TestLocationPublishTimeoutSetting:
 
         assert location_publish_timeout_seconds() == expected
 
-    @pytest.mark.parametrize("raw", ["abc", "0", "-1", "nan", "inf", "-inf"])
+    @pytest.mark.parametrize("raw", ["abc", "0", "-1", "nan", "inf", "-inf", "1_0", "infinity"])
     def test_invalid_values_raise_naming_the_variable(self, monkeypatch: pytest.MonkeyPatch, raw: str) -> None:
-        from mloda.core.runtime.flight.runner_flight_server import location_publish_timeout_seconds
-
         monkeypatch.setenv(self.ENV, raw)
 
         with pytest.raises(ValueError, match=self.ENV):

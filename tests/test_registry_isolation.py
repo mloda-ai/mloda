@@ -14,7 +14,8 @@ import gc
 import re
 import sys
 import types
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Set as AbstractSet
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
@@ -771,8 +772,10 @@ def _is_invisible_build(call: ast.Call, imports: dict[str, Any], classes: dict[s
     return False
 
 
-def _walk_builder_sites(source: str, module_name: str) -> list[tuple[str, int]]:
-    tree = ast.parse(source)
+def _walk_builder_sites(
+    tree: ast.Module, module_name: str, body: list[ast.stmt] | None = None
+) -> list[tuple[str, int]]:
+    """Builder sites in `body` (default: the whole tree); imports and classes always come from the full tree."""
     imports = _top_level_imports(tree)
     classes = {s.name: s for s in tree.body if isinstance(s, ast.ClassDef)}
     sites: list[tuple[str, int]] = []
@@ -808,12 +811,12 @@ def _walk_builder_sites(source: str, module_name: str) -> list[tuple[str, int]]:
                         sites.append((".".join(path), child.lineno))
                 visit(child, path, func)
 
-    visit(tree, [], None)
+    visit(tree if body is None else ast.Module(body=body, type_ignores=[]), [], None)
     return sites
 
 
 def _builder_sites(source: str, module_name: str) -> list[str]:
-    return sorted({path for path, _ in _walk_builder_sites(source, module_name)})
+    return sorted({path for path, _ in _walk_builder_sites(ast.parse(source), module_name)})
 
 
 # Parsing every test file with ast is slow; this prefilter extracts only the import statements to parse.
@@ -866,7 +869,7 @@ def _test_imports(source: str, package: str) -> dict[str, set[str] | None]:
     return found
 
 
-def _reachable_names(tree: ast.Module, imported: set[str] | None) -> set[str]:
+def _reachable_names(tree: ast.Module, imported: AbstractSet[str] | None) -> set[str]:
     """Top-level defs and simple assigned names an importer can reach (all non-test defs if None), transitively."""
     nodes: dict[str, ast.AST] = {}
     for s in tree.body:
@@ -895,17 +898,24 @@ def _reachable_names(tree: ast.Module, imported: set[str] | None) -> set[str]:
     return reached
 
 
-def _reachable_sites(source: str, module_name: str, imported: set[str] | None) -> list[tuple[str, int]]:
-    reached = _reachable_names(ast.parse(source), imported)
-    sites = [(p, line) for p, line in _walk_builder_sites(source, module_name) if p.split(".")[0] in reached]
+def _reachable_sites(source: str, module_name: str, imported: AbstractSet[str] | None) -> list[tuple[str, int]]:
+    tree = ast.parse(source)
+    reached = _reachable_names(tree, imported)
+    body = [
+        s
+        for s in tree.body
+        if not isinstance(s, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef) or s.name in reached
+    ]
+    sites = [(p, line) for p, line in _walk_builder_sites(tree, module_name, body) if p.split(".")[0] in reached]
     return sorted(sites, key=lambda s: s[1])
 
 
-def _reachable_builder_sites(source: str, module_name: str, imported: set[str] | None) -> list[str]:
+def _reachable_builder_sites(source: str, module_name: str, imported: AbstractSet[str] | None) -> list[str]:
     return sorted({path for path, _ in _reachable_sites(source, module_name, imported)})
 
 
-def _imported_test_modules() -> dict[str, set[str] | None]:
+@functools.cache
+def _imported_test_modules() -> Mapping[str, frozenset[str] | None]:
     """Test modules that other tests import, with the imported names (None for the whole module)."""
     merged: dict[str, set[str] | None] = {}
     for file in sorted(TESTS_ROOT.rglob("*.py")):
@@ -919,11 +929,11 @@ def _imported_test_modules() -> dict[str, set[str] | None]:
                 merged[module] = None
             elif (existing := merged[module]) is not None:
                 existing.update(names)
-    return merged
+    return types.MappingProxyType({m: None if n is None else frozenset(n) for m, n in merged.items()})
 
 
 @functools.cache
-def _shared_builder_hits() -> dict[str, str]:
+def _shared_builder_hits() -> Mapping[str, str]:
     """Map '<module>:<path>' to 'file:line' for builder sites in shared helpers outside tests/mixins/ and in reachable defs of imported test modules."""
     hits: dict[str, str] = {}
     for module_name, imported in sorted(_imported_test_modules().items()):
@@ -938,9 +948,11 @@ def _shared_builder_hits() -> dict[str, str]:
         if mixins in file.parents:
             continue
         module_name = ".".join(file.relative_to(TESTS_ROOT.parent).with_suffix("").parts)
-        for path, line in sorted(_walk_builder_sites(file.read_text(), module_name), key=lambda s: s[1]):
+        for path, line in sorted(
+            _walk_builder_sites(ast.parse(file.read_text(encoding="utf-8")), module_name), key=lambda s: s[1]
+        ):
             hits.setdefault(f"{module_name}:{path}", f"{file.relative_to(TESTS_ROOT)}:{line}")
-    return hits
+    return types.MappingProxyType(hits)
 
 
 _SHARED_BUILDER_ALLOWLIST: dict[str, str] = {
@@ -1176,6 +1188,18 @@ class TestSharedSubclassBuildersLiveUnderMixins:
         names = _imported_test_modules()[module]
         assert names is not None
         assert "_side_path_prepare" in names
+
+    def test_scans_are_cached_and_read_only(self) -> None:
+        """Each scan runs once per process and its shared result rejects writes."""
+        hits = _shared_builder_hits()
+        modules = _imported_test_modules()
+        assert hits is _shared_builder_hits()
+        assert modules is _imported_test_modules()
+        with pytest.raises(TypeError):
+            hits[next(iter(hits))] = hits[next(iter(hits))]  # type: ignore[index]
+        with pytest.raises(TypeError):
+            modules[next(iter(modules))] = modules[next(iter(modules))]  # type: ignore[index]
+        assert all(v is None or isinstance(v, frozenset) for v in modules.values())
 
 
 _CACHE_RESTORE_PROBE = "CacheRestorePinProbeFeatureGroup"

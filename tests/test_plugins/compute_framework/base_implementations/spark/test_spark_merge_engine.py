@@ -24,8 +24,6 @@ from collections.abc import Iterator
 from typing import Any
 import pytest
 from mloda._testing.compute_framework.merge_suite import MergeEngineSuite
-import pyarrow as pa
-from mloda.core.abstract_plugins.components.contract.comparison_contract import TimeValueError
 from mloda.provider import Cause
 from mloda._testing.framework_adapter import FrameworkAdapter, SparkAdapter
 from mloda.user import Index
@@ -122,7 +120,6 @@ class TestSparkMergeEngineSuite(MergeEngineSuite):
     unsupported_cases = {
         "join_us_ns_aware": (Cause.BACKEND, "Spark timestamps have microsecond resolution only"),
         "join_us_ns_naive": (Cause.BACKEND, "Spark timestamps have microsecond resolution only"),
-        "join_overflow": (Cause.BACKEND, "Spark timestamps have microsecond resolution only"),
         "join_multi_key": (Cause.NOT_IMPLEMENTED, "Spark merge engine has no multi-index join"),
     }
     switched_off = {
@@ -130,10 +127,6 @@ class TestSparkMergeEngineSuite(MergeEngineSuite):
         "test_merge_left_with_multi_index": Cause.NOT_IMPLEMENTED,
         "test_merge_full_outer_with_multi_index": Cause.NOT_IMPLEMENTED,
     }
-
-    @classmethod
-    def alignment_overflow_error_types(cls) -> tuple[type[BaseException], ...]:
-        return (TimeValueError, pa.ArrowInvalid)
 
     @pytest.fixture
     def adapter(self, spark_session: Any) -> Iterator[FrameworkAdapter]:

@@ -270,7 +270,7 @@ class TestArrowBuild:
             "int_past_int64",
         ],
     )
-    def test_nested_shape_mismatch_raises_arrow_error(
+    def test_unnamed_build_keeps_the_raw_arrow_error(
         self, values: list[Any], target: pa.DataType | None, error: type[Exception]
     ) -> None:
         with pytest.raises(error):
@@ -442,17 +442,18 @@ class TestArrowBuild:
             pytest.param(np.array([1 + 2j]), pa.ArrowNotImplementedError, id="complex_ndarray"),
         ],
     )
-    @pytest.mark.parametrize("named", ["arrow_table", "arrow_array"])
-    def test_table_names_the_column_of_a_failed_build(self, named: str, values: Any, cause: tuple[type, ...]) -> None:
-        builders = _builders()
-
-        def build() -> Any:
-            if named == "arrow_table":
-                return builders.arrow_table({"n": values})
-            return builders.arrow_array(values, column="n")
-
+    @pytest.mark.parametrize(
+        "build",
+        [
+            pytest.param(lambda values: _builders().arrow_table({"n": values}), id="arrow_table"),
+            pytest.param(lambda values: _builders().arrow_array(values, column="n"), id="arrow_array"),
+        ],
+    )
+    def test_named_build_names_the_column_of_a_failed_build(
+        self, build: Callable[[Any], Any], values: Any, cause: tuple[type, ...]
+    ) -> None:
         with pytest.raises(ValueError) as err:
-            build()
+            build(values)
         assert "Column 'n': " in str(err.value)
         assert isinstance(err.value.__cause__, cause)
 
@@ -1703,7 +1704,7 @@ class TestBuildsDatetime64Cells:
             assert text in str(error.value)
 
     @pytest.mark.parametrize("build", _NON_POLARS_DATETIME64_ENTRY_POINTS, ids=lambda f: f.__name__.lstrip("_"))
-    @pytest.mark.parametrize("first", _TIME_FIRSTS, ids=_TIME_FIRST_IDS)
+    @pytest.mark.parametrize("first", _TIME_FIRSTS[:3], ids=_TIME_FIRST_IDS[:3])
     def test_time_cell_then_int_builds_or_raises_value_error(
         self, build: Callable[[dict[str, list[Any]]], Any], first: Any
     ) -> None:

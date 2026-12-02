@@ -99,7 +99,7 @@ class TestPythonDictMaskEngineMissingColumnNeverMatches:
 class TestPythonDictMaskEngineNatWithAwareBound:
     """A NaT row never matches an aware bound and does not crash."""
 
-    @pytest.mark.parametrize("op", ["equal", "greater_equal", "less_than", "is_in"])
+    @pytest.mark.parametrize("op", ["equal", "greater_equal", "less_equal", "is_in"])
     def test_nat_row_is_false(self, op: str) -> None:
         pd = pytest.importorskip("pandas")
         bound = datetime(2023, 1, 2, 12, tzinfo=UTC)
@@ -107,4 +107,4 @@ class TestPythonDictMaskEngineNatWithAwareBound:
 
         mask = getattr(PythonDictMaskEngine, op)(data, "ts", [bound] if op == "is_in" else bound)
 
-        assert list(mask)[1] is False
+        assert list(mask) == [True, False]

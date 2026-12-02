@@ -1,4 +1,3 @@
-import os
 import time
 from collections.abc import Iterator
 from typing import Any
@@ -31,7 +30,6 @@ class TestSparkMaskEngine(MaskEngineSuite):
 
     @pytest.fixture
     def berlin_local_zone(self, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-        """Run the Python process in Europe/Berlin local time, restoring it afterwards."""
         monkeypatch.setenv("TZ", "Europe/Berlin")
         time.tzset()
         yield
@@ -44,5 +42,4 @@ class TestSparkMaskEngine(MaskEngineSuite):
         self, berlin_local_zone: None, engine: Any, adapter: FrameworkAdapter, op: str, expected: list[bool]
     ) -> None:
         """The repeated-hour case holds when collect() builds naive Berlin local datetimes."""
-        assert os.environ["TZ"] == "Europe/Berlin"
         self.test_aware_bound_in_repeated_dst_hour_compares_by_instant(engine, adapter, op, expected)

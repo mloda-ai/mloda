@@ -1,6 +1,8 @@
 """Tests for the python_dict_utils helpers."""
 
 from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
+from zoneinfo import ZoneInfo
 from decimal import Decimal
 from typing import Any
 
@@ -13,6 +15,7 @@ from tests.test_plugins.feature_group.experimental.reference_contract import NAN
 from mloda_plugins.compute_framework.base_implementations.python_dict.python_dict_utils import (
     columnar_to_rows,
     homogenize_rows,
+    instant_key,
     is_columnar,
     is_missing,
     result_rows,
@@ -345,3 +348,18 @@ class TestIsMissing:
     @pytest.mark.parametrize("make", ODD_CELL_KINDS)
     def test_odd_cells_are_present_and_do_not_raise(self, make: Callable[[int], Any]) -> None:
         assert is_missing(make(1)) is False
+
+
+class TestInstantKey:
+    @pytest.mark.parametrize("value", [pd.NaT, np.datetime64("NaT")], ids=["pd_nat", "np_nat"])
+    def test_nat_is_unchanged(self, value: Any) -> None:
+        assert instant_key(value) is value
+
+    def test_aware_datetime_becomes_utc_instant(self) -> None:
+        result = instant_key(datetime(2023, 6, 1, 14, tzinfo=ZoneInfo("Europe/Berlin")))
+        assert result == datetime(2023, 6, 1, 12, tzinfo=UTC)
+        assert result.utcoffset() == timedelta(0)
+
+    def test_naive_datetime_is_unchanged(self) -> None:
+        value = datetime(2023, 6, 1, 14)
+        assert instant_key(value) is value

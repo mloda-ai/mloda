@@ -2318,6 +2318,18 @@ class _RecordingDeclaredFG(ToyDeclaredFG):
     """Declared-prefix group recording the (name, requested_parts) each load sees."""
 
     seen: ClassVar[list[tuple[str, frozenset[str]]]] = []
+    probed: ClassVar[list[str]] = []
+
+    @classmethod
+    def find_sources(
+        cls,
+        route: ClaimRoute,
+        feature_name: str,
+        options: Options,
+        data_access_collection: DataAccessCollection | None,
+    ) -> list[SourceMatch]:
+        cls.probed.append(feature_name)
+        return super().find_sources(route, feature_name, options, data_access_collection)
 
     @classmethod
     def load_neutral(cls, match: SourceMatch, features: Any) -> Any:
@@ -2327,6 +2339,20 @@ class _RecordingDeclaredFG(ToyDeclaredFG):
 
 class _AnyPartsDeclaredFG(_RecordingDeclaredFG):
     OUTPUT_PARTS = (ANY_OUTPUT_PART,)
+
+
+class _TildeRefusingAnyPartsFG(_AnyPartsDeclaredFG):
+    @classmethod
+    def find_sources(
+        cls,
+        route: ClaimRoute,
+        feature_name: str,
+        options: Options,
+        data_access_collection: DataAccessCollection | None,
+    ) -> list[SourceMatch]:
+        if "~" in feature_name:
+            return []
+        return super().find_sources(route, feature_name, options, data_access_collection)
 
 
 class _NamedPartsDeclaredFG(_RecordingDeclaredFG):
@@ -2550,6 +2576,18 @@ class _RecordingMixin(ToySourceBase):
     """Records the (name, requested_parts) each load sees, over any toy route."""
 
     seen: ClassVar[list[tuple[str, frozenset[str]]]] = []
+    probed: ClassVar[list[str]] = []
+
+    @classmethod
+    def find_sources(
+        cls,
+        route: ClaimRoute,
+        feature_name: str,
+        options: Options,
+        data_access_collection: DataAccessCollection | None,
+    ) -> list[SourceMatch]:
+        cls.probed.append(feature_name)
+        return super().find_sources(route, feature_name, options, data_access_collection)
 
     @classmethod
     def load_neutral(cls, match: SourceMatch, features: Any) -> Any:
@@ -2598,6 +2636,64 @@ class TestWholeNameClaimsStayWhole:
     @pytest.mark.parametrize("pointed", [True, False], ids=["pointed", "searched"])
     def test_a_fixed_declared_name_with_a_part_loads_whole(self, pointed: bool) -> None:
         assert _load_whole(_AnyPartsFixedDeclaredFG, "toyfmt_fixed~v", pointed) == [("toyfmt_fixed~v", frozenset())]
+
+
+class TestHasSourceReadsDeclaredParts:
+    """has_source probes the base name that resolution reads, not the `<base>~<part>` request."""
+
+    @pytest.mark.parametrize(
+        ("options", "dac", "expected"),
+        [
+            (Options({_TildeRefusingAnyPartsFG.get_class_name(): _PART_COLUMNS}), None, True),
+            (Options({}), toy_dac(h1=_PART_COLUMNS), True),
+            (Options({}), None, False),
+        ],
+        ids=["pointed", "searched", "no_source"],
+    )
+    def test_a_declared_part_has_a_source_exactly_when_its_base_does(
+        self, options: Options, dac: Any, expected: bool
+    ) -> None:
+        group = _TildeRefusingAnyPartsFG
+
+        with collect_match_rejections() as outer:
+            assert group.has_source(options, dac, f"{_CONN}~s") is expected
+            assert group.has_source(options, dac, _CONN) is expected
+
+        assert outer == {}
+
+    @pytest.mark.parametrize("pointed", [True, False], ids=["pointed", "searched"])
+    @pytest.mark.parametrize(
+        ("group", "request_name", "expected"),
+        [
+            (_AnyPartsDeclaredFG, f"{_CONN}~s", _CONN),
+            (_NamedPartsDeclaredFG, f"{_CONN}~o", _CONN),
+            (_AnyPartsDeclaredFG, f"{_CONN}~0", _CONN),
+            (_OnlySPartDeclaredFG, f"{_CONN}~zzz", f"{_CONN}~zzz"),
+            (_AnyPartsFixedDeclaredFG, "toyfmt_fixed~v", "toyfmt_fixed~v"),
+            (_AnyPartsCheckedFG, "toyfmt_lit~b", "toyfmt_lit~b"),
+            (_RecordingDeclaredFG, f"{_CONN}~s", f"{_CONN}~s"),
+        ],
+        ids=[
+            "any_part",
+            "named_part",
+            "digit_part",
+            "undeclared_part",
+            "fixed_name",
+            "checked_literal",
+            "no_output_parts",
+        ],
+    )
+    def test_find_sources_sees_the_name_resolution_reads(
+        self, group: Any, request_name: str, expected: str, pointed: bool
+    ) -> None:
+        options = Options({group.get_class_name(): _PART_COLUMNS} if pointed else {})
+        dac = None if pointed else toy_dac(h1=_PART_COLUMNS)
+        group.probed = []
+
+        assert group.has_source(options, dac, request_name) is True
+
+        assert group.probed != []
+        assert set(group.probed) == {expected}
 
 
 class TestPartNameMatchesWithoutPartResolution:

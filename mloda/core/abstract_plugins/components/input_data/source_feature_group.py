@@ -559,11 +559,15 @@ class SourceFeatureGroup(FeatureGroup):
         feature_name: FeatureName | str = "",
     ) -> bool:
         """Whether a claim route that matching would select finds a source, without claiming or recording rejections.
-        Runs behind the INPUT_DATA_MATCH gate when in scope; a refusal returns False."""
+        Runs behind the INPUT_DATA_MATCH gate when in scope; a refusal returns False.
+        A declared `<base>~<part>` is probed as its base."""
         if inspect.isabstract(cls):
             return False
         name = str(feature_name)
         with collect_match_rejections(), feature_group_scope(current_feature_group_scope(), contain_aborts=True):
+            split = cls.split_output_part(name)
+            if split is not None and cls._reads_declared_part(name, split, options):
+                name = split[0]
             pointed = cls.is_pointed(name, options, data_access_collection)
             if not pointed and cls.foreign_pointer(options) is not None:
                 return False
@@ -591,7 +595,12 @@ class SourceFeatureGroup(FeatureGroup):
     def _declines_for_part_reading(cls, name: str, options: Options) -> bool:
         """Decline a declared-prefix name so core retries the base and stamps the declared part."""
         split = part_being_resolved()
-        if split is None or name in cls.declared_names() or not cls._declared_name(split[0]):
+        return split is not None and cls._reads_declared_part(name, split, options)
+
+    @classmethod
+    def _reads_declared_part(cls, name: str, split: tuple[str, str], options: Options) -> bool:
+        """Whether `name` is a `<declared base>~<part>` that resolution reads as the base plus a declared part."""
+        if name in cls.declared_names() or not cls._declared_name(split[0]):
             return False
         if not any(route.names is NamePolicy.DECLARED for route in cls.CLAIM_ROUTES):
             return False

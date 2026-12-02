@@ -24,7 +24,15 @@ from mloda.core.abstract_plugins.function_extender import Extender, ExtenderHook
 from mloda.core.abstract_plugins.hook_context import HookContext
 from mloda.core.abstract_plugins.verified_context import verified_context
 from mloda.core.prepare.identify_feature_group import FeatureResolutionError
-from mloda.provider import ClaimRoute, FeatureGroup, FeatureSet, SourceFeatureGroup, NamePolicy, SourceMatch
+from mloda.provider import (
+    ANY_OUTPUT_PART,
+    ClaimRoute,
+    FeatureGroup,
+    FeatureSet,
+    SourceFeatureGroup,
+    NamePolicy,
+    SourceMatch,
+)
 from mloda.core.abstract_plugins.components.input_data.reader_probe import probe_source_group
 from mloda.steward import DeniedNameGate, ReaderProbeScope, reader_probe_scope
 from mloda.user import (
@@ -121,6 +129,10 @@ class ImdMatchDeclaredRouteSource(_ImdSourceBase):
     @classmethod
     def declared_names(cls) -> frozenset[str]:
         return frozenset({_COL_A})
+
+
+class ImdMatchDeclaredPartsSource(ImdMatchDeclaredRouteSource):
+    OUTPUT_PARTS = (ANY_OUTPUT_PART,)
 
 
 class ImdMatchGateSubSource(ImdMatchGateSource):
@@ -1167,6 +1179,19 @@ class TestSourceGroupHook:
 
         assert len(recorder.for_reader(ImdMatchGateSource)) == 1
         assert len(gate.raised) == 1
+
+    @pytest.mark.parametrize("pointed", [False, True], ids=["searched", "class_name_key"])
+    def test_has_source_gate_sees_the_base_of_a_declared_part_name(self, pointed: bool) -> None:
+        source = ImdMatchDeclaredPartsSource
+        options = Options({source.get_class_name(): dict(_FMT_COLUMNS)} if pointed else {})
+        recorder = _ImdRecordingExtender()
+
+        with reader_probe_scope(ReaderProbeScope(recorder, None, None, None, None)):
+            assert source.has_source(options, _global_access(), f"{_COL_A}~s") is True
+
+        contexts = recorder.for_reader(source)
+        assert len(contexts) == 1
+        assert contexts[0].feature_names == (_COL_A,)
 
     def test_a_contained_frozen_extender_refusal_stays_contained(self) -> None:
         @dataclass(frozen=True)

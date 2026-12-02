@@ -124,7 +124,7 @@ required fields) under each declared handle. A credential value in an option is 
 - Classes defined in `__main__` are refused by `write_plan_lock`, as is an implementation whose `implementation_hash` is `unavailable` (its source cannot be read).
 - An edit to first-party code an implementation reaches (`mloda_plugins` or user code, its group included) changes `implementation_hash`. A dependency or mloda upgrade alone does not.
 - A mapping option value other than a plain dict (for example `OrderedDict` or `MappingProxyType`) hashes as a plain dict in `plan_content_hash`, so its content hash changed once when masking started to walk it.
-- A plan with context values changed its content hash once when context started to count; a pandas, numpy or pyarrow upgrade can change the digest of a frame or array in context.
+- Context values count in `plan_content_hash`, so the content hash of a plan holding one changed once. A pandas, numpy or pyarrow upgrade can change the digest of a frame or array in context.
 - A `Feature`, `Index` or `Domain` option value hashes by its content, so the content hash of a plan holding one changed once.
 
 A corrupt lock file raises `json.JSONDecodeError`.

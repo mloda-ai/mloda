@@ -2,6 +2,8 @@
 
 import collections
 import dataclasses
+import datetime
+import enum
 import gc
 import hashlib
 import importlib.util
@@ -15,6 +17,7 @@ from pathlib import Path
 from collections.abc import Callable
 from typing import Any, cast
 
+import numpy as np
 import pandas as pd
 import pytest
 
@@ -1234,6 +1237,21 @@ def _self_holding() -> dict[str, Any]:
     return held
 
 
+def _array(cell: int) -> np.ndarray[Any, Any]:
+    array = np.zeros(4096, dtype=np.int64)
+    array[2048] = cell
+    return array
+
+
+class _CtxPoint(collections.namedtuple("_CtxPoint", ["x", "y"])):
+    """Module-level namedtuple type for context values."""
+
+
+class _CtxColor(enum.Enum):
+    RED = 1
+    BLUE = 2
+
+
 _SHARED_LAMBDA = lambda: 1  # noqa: E731
 
 
@@ -1244,14 +1262,29 @@ _SHARED_LAMBDA = lambda: 1  # noqa: E731
         ({"ctxlock_val": {"a": {"b": 1}}}, {"ctxlock_val": {"a": {"b": 2}}}),
         ({"ctxlock_val": _frame(0)}, {"ctxlock_val": _frame(1)}),
         ({}, {"ctxlock_dflt": "other"}),
+        ({"ctxlock_val": _array(0)}, {"ctxlock_val": _array(1)}),
+        ({"ctxlock_val": (1, 2)}, {"ctxlock_val": (1, 3)}),
+        ({"ctxlock_val": _CtxPoint(1, 2)}, {"ctxlock_val": _CtxPoint(1, 3)}),
+        ({"ctxlock_val": {1, 2, 3}}, {"ctxlock_val": {1, 2, 4}}),
+        ({"ctxlock_val": _CtxColor.RED}, {"ctxlock_val": _CtxColor.BLUE}),
+        ({"ctxlock_val": datetime.date(2026, 1, 1)}, {"ctxlock_val": datetime.date(2026, 1, 2)}),
     ],
-    ids=["scalar", "nested-dict", "frame-one-cell", "context-default"],
+    ids=[
+        "scalar",
+        "nested-dict",
+        "frame-one-cell",
+        "context-default",
+        "numpy-array-one-element",
+        "tuple",
+        "namedtuple",
+        "set-of-scalars",
+        "enum-member",
+        "date",
+    ],
 )
 def test_a_context_value_change_changes_the_content_hash_but_not_the_lock(
     first: dict[str, Any], second: dict[str, Any]
 ) -> None:
-    if "ctxlock_val" in first and isinstance(first["ctxlock_val"], pd.DataFrame):
-        assert repr(first["ctxlock_val"]) == repr(second["ctxlock_val"])
     plan_a = _ctx_plan(first)
     plan_b = _ctx_plan(second)
 
@@ -1260,28 +1293,31 @@ def test_a_context_value_change_changes_the_content_hash_but_not_the_lock(
     assert plan_structure_hash(plan_a) == plan_structure_hash(plan_b)
 
 
+def test_the_one_cell_frames_have_equal_reprs() -> None:
+    assert repr(_frame(0)) == repr(_frame(1))
+
+
 @pytest.mark.parametrize(
-    "make_context",
+    ("make_context", "expect_equal_to_base"),
     [
-        lambda: {"ctxlock_val": Feature("ctxlock_inner")},
-        lambda: {"ctxlock_val": frozenset({Feature("ctxlock_a"), Feature("ctxlock_b")})},
-        lambda: {"ctxlock_val": _SHARED_LAMBDA},
-        lambda: {"ctxlock_val": _self_holding()},
-        lambda: {"ctxlock_val": _frame(0)},
-        lambda: {"ctxlock_dflt": "d"},
+        (lambda: {"ctxlock_val": Feature("ctxlock_inner")}, False),
+        (lambda: {"ctxlock_val": frozenset({Feature("ctxlock_a"), Feature("ctxlock_b")})}, False),
+        (lambda: {"ctxlock_val": _SHARED_LAMBDA}, False),
+        (lambda: {"ctxlock_val": _self_holding()}, False),
+        (lambda: {"ctxlock_val": _frame(0)}, False),
+        (lambda: {"ctxlock_dflt": "d"}, True),
     ],
     ids=["feature", "frozenset-of-features", "lambda", "cycle", "frame-twice", "default-set-explicitly"],
 )
-def test_equal_context_values_give_equal_content_hashes(make_context: Callable[[], dict[str, Any]]) -> None:
+def test_equal_context_values_give_equal_content_hashes(
+    make_context: Callable[[], dict[str, Any]], expect_equal_to_base: bool
+) -> None:
     base = plan_content_hash(_ctx_plan({}))
     first = plan_content_hash(_ctx_plan(make_context()))
     second = plan_content_hash(_ctx_plan(make_context()))
 
     assert first == second
-    if "ctxlock_dflt" not in make_context():
-        assert first != base
-    else:
-        assert first == base
+    assert (first == base) is expect_equal_to_base
 
 
 def test_a_runtime_key_context_value_leaves_the_content_hash_equal() -> None:

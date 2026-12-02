@@ -184,7 +184,7 @@ def plan_structure_hash(plan: Sequence[PlanStep]) -> str:
 
 
 def plan_content_hash(plan: Sequence[PlanStep]) -> str:
-    """Return the sha256 of the lock content minus format and the keys _build leaves out, plus scrubbed options and context values."""
+    """Return the sha256 of the lock content (minus format and omitted keys) plus scrubbed options and context."""
     text = json.dumps(_build(plan)[1], sort_keys=True)
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 

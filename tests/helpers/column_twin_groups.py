@@ -214,7 +214,7 @@ class TwinReplace(_TwinBase):
 
     @classmethod
     def feature_names_supported(cls) -> set[str]:
-        return {"twin_r"}
+        return {"twin_r", "twin_r2"}
 
     @classmethod
     def replaces_rows(cls) -> bool:

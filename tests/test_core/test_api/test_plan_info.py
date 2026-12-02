@@ -113,7 +113,7 @@ from mloda.steward import (
     plan_structure_hash,
     write_plan_lock,
 )
-from tests.helpers.column_twin_groups import TwinSource
+from tests.helpers.column_twin_groups import TwinReplace, TwinSource
 from tests.helpers.probe_runner import run_probes
 from tests.test_core.test_tooling.runner_recorder import record_runners
 from mloda.user import (
@@ -1706,21 +1706,31 @@ class TestPlanStepTwinKey:
         assert twins[0].twin_key is not None
         assert twins[0].twin_key == twins[1].twin_key
 
-    @pytest.mark.parametrize("mark_on", ["twins", "sibling"])
-    def test_context_twins_with_a_split_context_key_get_different_keys(self, mark_on: str) -> None:
-        marked = {"top_k"} if mark_on == "twins" else set()
-        features = [Feature("twin_src", Options(context={"top_k": k}), split_context_keys=marked) for k in (1, 2)]
-        features.append(Feature("twin_other", Options(context={"top_k": 3}), split_context_keys={"top_k"}))
+    @pytest.mark.parametrize(
+        ("twin", "sibling", "plugins", "marked"),
+        [
+            ("twin_src", "twin_other", {TwinSource}, True),
+            ("twin_src", "twin_other", {TwinSource}, False),
+            ("twin_r", "twin_r2", {TwinSource, TwinReplace}, False),
+        ],
+        ids=["twins", "sibling", "replaces_rows_sibling"],
+    )
+    def test_context_twins_with_a_split_context_key_get_different_keys(
+        self, twin: str, sibling: str, plugins: set[type[FeatureGroup]], marked: bool
+    ) -> None:
+        keys = {"top_k"} if marked else set()
+        features = [Feature(twin, Options(context={"top_k": k}), split_context_keys=keys) for k in (1, 2)]
+        features.append(Feature(sibling, Options(context={"top_k": 3}), split_context_keys={"top_k"}))
 
         plan = mloda.explain(
             features,
             compute_frameworks=[PyArrowTable],
-            plugin_collector=PluginCollector.enabled_feature_groups({TwinSource}),
+            plugin_collector=PluginCollector.enabled_feature_groups(plugins),
         )
-        twins = [s for s in plan if "twin_src" in s.feature_names]
+        twins = [s for s in plan if twin in s.feature_names]
 
         assert len(twins) == 2
-        assert all(s.feature_names == ("twin_src",) for s in twins)
+        assert all(s.feature_names == (twin,) for s in twins)
         assert twins[0].twin_key != twins[1].twin_key
 
     def test_the_input_data_match_enters_the_key(self) -> None:

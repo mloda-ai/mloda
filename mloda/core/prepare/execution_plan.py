@@ -3870,8 +3870,8 @@ Available join types:
             None if nodes is None else no_variant_conflict,
         )
         is_root = not any(parent_to_children_mapping.get(feature.uuid) for feature in features)
+        split_keys = frozenset(key for feature in features for key in feature.options.split_context_keys)
         if is_root or feature_group.replaces_rows():
-            split_keys = frozenset(key for feature in features for key in feature.options.split_context_keys)
             self._option_split_keys[feature_group] = self._option_split_keys.get(feature_group, frozenset()) | (
                 split_keys
             )
@@ -3918,6 +3918,7 @@ Available join types:
                         children_if_root.update(root_parent_children_mapping[feature.uuid])
 
                 feature_set = FeatureSet()
+                feature_set.grouping_split_keys = split_keys
                 for feature in sub_features:
                     feature_set.add(feature)
                     feature.name

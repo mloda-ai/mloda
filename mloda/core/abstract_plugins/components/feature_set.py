@@ -88,6 +88,8 @@ class FeatureSet:
         self.option_split_hint: tuple[str, frozenset[Any]] | None = None
         # Columns a Link reads from this step's data, stamped by the planner.
         self.link_index_columns: frozenset[str] = frozenset()
+        # Split context keys the planner grouped this step's feature group by.
+        self.grouping_split_keys: frozenset[str] = frozenset()
         self._load_marker: InputDataLoadMarker | None = current_input_data_load_marker.get()
         self._calculate_seconds: float | None = None
 

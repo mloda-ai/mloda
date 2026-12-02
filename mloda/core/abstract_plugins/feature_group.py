@@ -577,7 +577,7 @@ class FeatureGroup(ABC):
 
     @staticmethod
     def split_output_part(name: str) -> tuple[str, str] | None:
-        """Split `<base>~<part>` on the first `~` of the last chain segment; None when the part is malformed."""
+        """Split `<base>~<part>` on the first `~` of the last chain segment; None when there is no well-formed part."""
         prefix, chain_separator, segment = name.rpartition(CHAIN_SEPARATOR)
         base_tail, separator, part = segment.partition(COLUMN_SEPARATOR)
         base = prefix + chain_separator + base_tail

@@ -86,6 +86,12 @@ class FpartRowsSpacedFG(FpartRowsAnyFG):
         return {"fpart__rows~COUNT(DISTINCT s)": ["alice", "bob"], "fpart__rows~t": [1, 2]}
 
 
+class FpartRowsSpacedDeclaredFG(FpartRowsSpacedFG):
+    """Same spaced part, declared."""
+
+    OUTPUT_PARTS = ("COUNT(DISTINCT s)", "t")
+
+
 class FpartRowsDeclaredFG(FpartRowsAnyFG):
     """Same group declaring its parts."""
 
@@ -156,6 +162,7 @@ def _run_part_filter(group: type[DataCreatorFeatureGroup], requested: str, filte
 _PART_CASES = [
     pytest.param(FpartRowsAnyFG, "s", "t", "fpart__rows", id="any_part"),
     pytest.param(FpartRowsSpacedFG, "COUNT(DISTINCT s)", "t", "fpart__rows", id="part_with_spaces"),
+    pytest.param(FpartRowsSpacedDeclaredFG, "COUNT(DISTINCT s)", "t", "fpart__rows", id="declared_part_with_spaces"),
     pytest.param(FpartRowsDeclaredFG, "s", "t", "fpart__rows", id="declared_parts"),
     pytest.param(FpartRowsNumericFG, "0", "1", "fpart__rows", id="numeric_parts"),
     pytest.param(FpartRowsImplicitFG, "0", "1", "fpart__rows", id="implicit_numeric_parts"),

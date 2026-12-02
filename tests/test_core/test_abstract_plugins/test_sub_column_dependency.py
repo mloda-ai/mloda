@@ -1627,7 +1627,7 @@ class TestDeclaredOutputParts:
 
         assert ConfigPartProducer.match_feature_group_criteria(FeatureName("cfg~a"), options, None) is True
 
-    @pytest.mark.parametrize("name", ["measure~", "measure~value\n"])
+    @pytest.mark.parametrize("name", ["measure~", "measure~value\n", "measure~value "])
     def test_malformed_part_is_not_a_part(self, name: str) -> None:
         with pytest.raises(ValueError):
             _run([name], MeasureProducer)

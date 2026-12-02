@@ -2639,8 +2639,9 @@ class TestWholeNameClaimsStayWhole:
     def test_a_checked_literal_column_loads_whole(self, name: str, pointed: bool) -> None:
         assert _load_whole(_AnyPartsCheckedFG, name, pointed) == [(name, frozenset())]
 
-    def test_a_pointed_open_literal_column_loads_whole(self) -> None:
-        assert _load_whole(_AnyPartsOpenFG, "toyfmt_lit~b", True) == [("toyfmt_lit~b", frozenset())]
+    @pytest.mark.parametrize("name", ["toyfmt_lit~b", "toyfmt_lit~a b"])
+    def test_a_pointed_open_literal_column_loads_whole(self, name: str) -> None:
+        assert _load_whole(_AnyPartsOpenFG, name, True) == [(name, frozenset())]
 
     @pytest.mark.parametrize("pointed", [True, False], ids=["pointed", "searched"])
     def test_a_fixed_declared_name_with_a_part_loads_whole(self, pointed: bool) -> None:

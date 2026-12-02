@@ -475,7 +475,11 @@ def build_plan_steps(
                 None
                 if options is None
                 else snapshot_group(
-                    {k: options.context[k] for k in sorted(options.split_context_keys) if k in options.context}
+                    {
+                        k: options.context[k]
+                        for k in sorted(options.split_context_keys | step.features.grouping_split_keys)
+                        if k in options.context
+                    }
                 ),
                 None if match is None else (_class_path(match[0]), identity),
             )

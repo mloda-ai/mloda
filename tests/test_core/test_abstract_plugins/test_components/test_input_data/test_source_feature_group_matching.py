@@ -2350,6 +2350,18 @@ def _load_seen(
     return group.seen
 
 
+class _CountingAnyPartsDeclaredFG(ToyDeclaredFG):
+    """Declared-prefix any-parts group counting its load_neutral calls."""
+
+    OUTPUT_PARTS = (ANY_OUTPUT_PART,)
+    calls: ClassVar[int] = 0
+
+    @classmethod
+    def load_neutral(cls, match: SourceMatch, features: Any) -> Any:
+        cls.calls += 1
+        return super().load_neutral(match, features)
+
+
 class TestDeclaredPartsOnADeclaredRoute:
     """A declared prefix plus OUTPUT_PARTS reads `<name>~part` as base plus part, not as a whole name."""
 
@@ -2366,6 +2378,27 @@ class TestDeclaredPartsOnADeclaredRoute:
     @pytest.mark.parametrize("group", GROUPS)
     def test_two_parts_load_one_merged_base(self, group: type[_RecordingDeclaredFG], pointed: bool) -> None:
         assert _load_seen(group, [f"{_CONN}~s", f"{_CONN}~o"], pointed) == [(_CONN, frozenset({"s", "o"}))]
+
+    @pytest.mark.parametrize("pointed", [True, False], ids=["pointed", "searched"])
+    def test_differently_typed_parts_load_once_into_one_partition(self, pointed: bool) -> None:
+        group = _CountingAnyPartsDeclaredFG
+        group.calls = 0
+        group_arg = group if pointed else None
+        features = [
+            Feature.int64_of(f"{_CONN}~n", feature_group=group_arg),
+            Feature.str_of(f"{_CONN}~s", feature_group=group_arg),
+        ]
+
+        result = mloda.run_all(
+            features,
+            compute_frameworks=[PyArrowTable],
+            plugin_collector=PluginCollector.enabled_feature_groups({group}),
+            data_access_collection=toy_dac(h1={f"{_CONN}~n": [1, 2], f"{_CONN}~s": ["a", "b"], _CONN: [1, 2]}),
+        )
+
+        assert group.calls == 1
+        assert len(result) == 1
+        assert {f"{_CONN}~n", f"{_CONN}~s"} <= set(result[0].column_names)
 
     @pytest.mark.parametrize("pointed", [True, False], ids=["pointed", "searched"])
     def test_an_undeclared_part_keeps_the_whole_name_claim(self, pointed: bool) -> None:

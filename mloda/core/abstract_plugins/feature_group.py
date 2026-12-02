@@ -577,13 +577,20 @@ class FeatureGroup(ABC):
 
     @staticmethod
     def split_output_part(name: str) -> tuple[str, str] | None:
-        """Split `<base>~<part>` on the first `~` of the last chain segment; None when there is no well-formed part."""
+        """Split `<base>~<part>` on the first `~` of the last chain segment.
+
+        None when there is no part: empty, starting with `~`, edge whitespace, or whitespace other than a space.
+        """
         prefix, chain_separator, segment = name.rpartition(CHAIN_SEPARATOR)
         base_tail, separator, part = segment.partition(COLUMN_SEPARATOR)
         base = prefix + chain_separator + base_tail
         if not separator or not base_tail:
             return None
-        if not part.split(COLUMN_SEPARATOR)[0] or any(char.isspace() for char in part):
+        if (
+            not part.split(COLUMN_SEPARATOR)[0]
+            or part != part.strip()
+            or any(char.isspace() and char != " " for char in part)
+        ):
             return None
         return base, part
 

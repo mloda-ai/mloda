@@ -247,10 +247,13 @@ class ComputeFrameworkExecutor:
         self.own_frame_sources[step.uuid] = source_uuid
         return cfw_uuid
 
-    @staticmethod
-    def _check_planned_frame(step: FeatureGroupStep, cfw_uuid: UUID) -> None:
+    def _check_planned_frame(self, step: FeatureGroupStep, cfw_uuid: UUID) -> None:
         planned = step.planned_frame
-        if isinstance(planned, UUID) and planned != cfw_uuid:
+        if (
+            isinstance(planned, UUID)
+            and planned != cfw_uuid
+            and not self.cfw_register.same_frame(planned, cfw_uuid, step.compute_framework.get_class_name())
+        ):
             raise ValueError(
                 internal_invariant_error(
                     "A step resolved to a compute framework other than the one the plan predicted.",
@@ -276,6 +279,8 @@ class ComputeFrameworkExecutor:
             )
 
             if step.own_frame:
+                if resolved_uuid is not None:
+                    self._check_planned_frame(step, resolved_uuid)
                 return self._prepare_own_frame(step, parallelization_mode, resolved_uuid)
 
             if resolved_uuid is not None:

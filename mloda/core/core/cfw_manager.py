@@ -334,6 +334,10 @@ class CfwManager:
         if left_uuid not in self.cfw_merge_relation:
             self.cfw_merge_relation[left_uuid] = (left_uuid, cls_name)
 
+    def same_frame(self, a: UUID, b: UUID, cls_name: str) -> bool:
+        """Whether two uuids resolve to one frame, read in a single register call."""
+        return self.find_leftmost(a, cls_name) == self.find_leftmost(b, cls_name)
+
     def find_leftmost(self, uuid: UUID, cls_name: str) -> UUID:
         """
         Finds the leftmost UUID in a merge relation chain.

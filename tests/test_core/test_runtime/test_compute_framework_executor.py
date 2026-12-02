@@ -827,6 +827,24 @@ class TestPrepareExecuteStep:
 
         assert executor.prepare_execute_step(step, ParallelizationMode.SYNC) == root_uuid
 
+    @pytest.mark.parametrize("merged", [True, False])
+    def test_planned_frame_a_join_merged_into_the_resolved_frame_passes_and_an_unrelated_one_raises(
+        self, merged: bool
+    ) -> None:
+        cfw_register = CfwManager({ParallelizationMode.SYNC})
+        executor = ComputeFrameworkExecutor(cfw_register, _worker_manager_mock())
+        feature_uuid, root_uuid, planned = uuid4(), uuid4(), uuid4()
+        executor.init_compute_framework(PythonDictFramework, ParallelizationMode.SYNC, {feature_uuid}, root_uuid)
+        if merged:
+            cfw_register.add_to_merge_relation(root_uuid, planned, PythonDictFramework.get_class_name())
+        step = self._appending_step(feature_uuid, planned)
+
+        if merged:
+            assert executor.prepare_execute_step(step, ParallelizationMode.SYNC) == root_uuid
+        else:
+            with pytest.raises(ValueError, match="Internal error"):
+                executor.prepare_execute_step(step, ParallelizationMode.SYNC)
+
     def test_handles_transform_framework_step(self) -> None:
         """Should handle TransformFrameworkStep by creating new CFW with children."""
         cfw_register = Mock(spec=CfwManager)
@@ -2478,6 +2496,9 @@ def _twin_session(features: list[Any], frameworks: list[Any], links: Any = None,
             g.TwinConsumer,
             g.TwinArrowSource,
             g.TwinHop,
+            g.TwinHopConsumer,
+            g.TwinLeftAppend,
+            g.TwinJoinConsumer,
             g.TwinLeft,
             g.TwinRight,
             g.TwinJoinedInput,
@@ -2551,49 +2572,69 @@ class TestPlannedFrameStamp:
         result = session.run()
         assert len(result) == 1
 
-    def test_a_run_whose_planned_frame_names_another_step_raises_an_internal_error(self) -> None:
-        session = self._session()
-        _, consumer = self._steps(session)
-        object.__setattr__(consumer, "planned_frame", uuid4())  # the plan is frozen after prepare
+    @pytest.mark.parametrize("target", ["consumer", "forked_twin"])
+    def test_a_run_whose_planned_frame_names_another_step_raises_an_internal_error(self, target: str) -> None:
+        from mloda_plugins.compute_framework.base_implementations.pyarrow.table import PyArrowTable
+        from tests.helpers.column_twin_groups import TwinAppend, twin
+
+        if target == "consumer":
+            session = self._session()
+            _, step = self._steps(session)
+            victims = [step]
+        else:
+            session = _twin_session([twin("twin_x", "a"), twin("twin_x", "b")], [PyArrowTable])
+            victims = [s for s in self._feature_group_steps(session) if s.feature_group is TwinAppend and s.own_frame]
+            assert victims
+        for victim in victims:
+            object.__setattr__(victim, "planned_frame", uuid4())  # the plan is frozen after prepare
 
         with pytest.raises(ValueError, match="Internal error"):
             session.run()
 
     @staticmethod
-    def _planned_steps(features: list[Any], frameworks: list[Any], links: Any = None) -> list[FeatureGroupStep]:
-        session = _twin_session(features, frameworks, links)
+    def _feature_group_steps(session: Any) -> list[FeatureGroupStep]:
         assert session.engine is not None
         steps = [s for s in session.engine.execution_planner if isinstance(s, FeatureGroupStep)]
         assert len(steps) > 1
         return steps
 
     @classmethod
+    def _planned_steps(cls, features: list[Any], frameworks: list[Any], links: Any = None) -> list[FeatureGroupStep]:
+        return cls._feature_group_steps(_twin_session(features, frameworks, links))
+
+    @classmethod
     def _planned_frames(cls, features: list[Any], frameworks: list[Any], links: Any = None) -> list[Any]:
         return [s.planned_frame for s in cls._planned_steps(features, frameworks, links)]
 
-    def test_no_step_of_a_plan_with_a_join_is_stamped(self) -> None:
+    def test_no_step_of_an_unforked_plan_with_a_join_is_stamped(self) -> None:
         features, frameworks, links, _ = _twin_shape("join")
 
         frames = self._planned_frames(features, frameworks, links)
 
         assert all(frame is None for frame in frames)
 
-    def test_no_step_of_a_plan_with_a_transform_hop_is_stamped(self) -> None:
+    def test_no_step_of_an_unforked_plan_with_a_transform_hop_is_stamped(self) -> None:
         features, frameworks, _, _ = _twin_shape("hop")
 
         frames = self._planned_frames(features, frameworks)
 
         assert all(frame is None for frame in frames)
 
-    def test_a_forked_twin_step_is_not_stamped(self) -> None:
+    def test_a_forked_twin_step_is_stamped_with_its_source_frame(self) -> None:
+        from tests.helpers.column_twin_groups import TwinAppend, TwinSource
+
         features, frameworks, _, _ = _twin_shape("forked")
+        session = _twin_session(features, frameworks)
+        steps = self._feature_group_steps(session)
 
-        frames = self._planned_frames(features, frameworks)
-
-        assert all(frame is None for frame in frames)
+        (root,) = [s for s in steps if s.feature_group is TwinSource]
+        twins = [s for s in steps if s.feature_group is TwinAppend]
+        assert len(twins) == 2
+        assert all(t.planned_frame == root.uuid for t in twins)
+        assert len(session.run()) == 2
 
     def test_a_consumer_of_a_forked_twin_is_stamped_with_the_twin_step(self) -> None:
-        from tests.helpers.column_twin_groups import TwinAppend, TwinConsumer
+        from tests.helpers.column_twin_groups import TwinAppend, TwinConsumer, TwinSource
 
         features, frameworks, _, _ = _twin_shape("forked_consumer")
 
@@ -2605,8 +2646,55 @@ class TestPlannedFrameStamp:
             if s.feature_group is TwinAppend and any(f.options.get("mode") == "a" for f in s.features.features)
         ]
         (consumer,) = [s for s in steps if s.feature_group is TwinConsumer]
-        assert twin_a.planned_frame is None
+        (root,) = [s for s in steps if s.feature_group is TwinSource]
+        assert twin_a.planned_frame == root.uuid
         assert consumer.planned_frame == twin_a.uuid
+
+    def test_a_join_consumer_of_forked_twins_is_stamped_with_the_join_destination_frame(self) -> None:
+        from mloda.user import Index, JoinSpec, Link
+        from mloda_plugins.compute_framework.base_implementations.pyarrow.table import PyArrowTable
+        from tests.helpers.column_twin_groups import TwinJoinConsumer, TwinLeftAppend, TwinRight, twin
+
+        index = Index(("idx",))
+        links = {Link.inner(JoinSpec(TwinLeftAppend, index), JoinSpec(TwinRight, index))}
+        features = [twin("twin_lx", "a"), twin("twin_lx", "b"), twin("twin_j", "a")]
+        session = _twin_session(features, [PyArrowTable], links)
+        steps = self._feature_group_steps(session)
+
+        (join,) = [s for s in session.engine.execution_planner if isinstance(s, JoinStep)]
+        (twin_a,) = [
+            s
+            for s in steps
+            if s.feature_group is TwinLeftAppend and any(f.options.get("mode") == "a" for f in s.features.features)
+        ]
+        (consumer,) = [s for s in steps if s.feature_group is TwinJoinConsumer]
+        assert join.destination_hop_uuid is None
+        assert consumer.planned_frame == twin_a.uuid
+        assert len(session.run()) == 3
+
+    @pytest.mark.parametrize("shape", ["twins_only", "with_consumer"])
+    def test_forked_consumers_over_a_hop_are_stamped_with_their_hop_step(self, shape: str) -> None:
+        from mloda.user import Feature, Options
+        from mloda_plugins.compute_framework.base_implementations.pandas.dataframe import PandasDataFrame
+        from mloda_plugins.compute_framework.base_implementations.pyarrow.table import PyArrowTable
+        from tests.helpers.column_twin_groups import TwinHop, TwinHopConsumer, twin
+
+        hops = [Feature("twin_h", Options(group={"mode": mode}), compute_framework="PandasDataFrame") for mode in "ab"]
+        features = hops if shape == "twins_only" else [*hops, twin("twin_hc", "a")]
+        session = _twin_session(features, [PyArrowTable, PandasDataFrame])
+        steps = self._feature_group_steps(session)
+
+        tfs = {s.uuid: s for s in session.engine.execution_planner if isinstance(s, TransformFrameworkStep)}
+        forked = [s for s in steps if s.feature_group is TwinHop]
+        assert len(forked) == 2
+        for step in forked:
+            assert step.planned_frame in tfs
+            assert step.planned_frame in step.tfs_ids
+        if shape == "with_consumer":
+            (twin_a,) = [s for s in forked if any(f.options.get("mode") == "a" for f in s.features.features)]
+            (consumer,) = [s for s in steps if s.feature_group is TwinHopConsumer]
+            assert consumer.planned_frame == twin_a.uuid
+        assert len(session.run()) == len(features)
 
 
 def _record_frames(monkeypatch: pytest.MonkeyPatch) -> dict[UUID, set[UUID]]:

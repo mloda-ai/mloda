@@ -10,8 +10,8 @@ _NAT_TYPES = frozenset({("pandas", "NaTType"), ("numpy", "datetime64"), ("numpy"
 
 
 def instant_key(value: Any) -> Any:
-    """An aware datetime as its UTC instant; anything else unchanged."""
-    if isinstance(value, datetime) and value.utcoffset() is not None:
+    """An aware datetime as its UTC instant; NaT and anything else unchanged."""
+    if isinstance(value, datetime) and not is_nat(value) and value.utcoffset() is not None:
         return value.astimezone(UTC)
     return value
 

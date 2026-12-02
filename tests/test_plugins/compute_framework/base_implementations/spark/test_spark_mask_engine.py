@@ -1,16 +1,16 @@
+import os
+import time
 from collections.abc import Iterator
 from typing import Any
 
 import pytest
 
-from mloda._testing.compute_framework.mask_suite import MaskEngineSuite
+from mloda._testing.compute_framework.mask_suite import REPEATED_DST_CASES, MaskEngineSuite
 from mloda._testing.framework_adapter import FrameworkAdapter, SparkAdapter
-from mloda.provider import Cause
 
 
 class TestSparkMaskEngine(MaskEngineSuite):
     adapter_class = SparkAdapter
-    switched_off = {"test_aware_bound_compares_by_instant_across_zones": Cause.NOT_IMPLEMENTED}
 
     @pytest.fixture
     def adapter(self, spark_session: Any) -> Iterator[FrameworkAdapter]:
@@ -29,7 +29,20 @@ class TestSparkMaskEngine(MaskEngineSuite):
         kept = [row for row, keep in zip(data.collect(), mask) if keep]
         return adapter.connection.createDataFrame(kept, data.schema)
 
-    @pytest.mark.skip(reason="Spark collects naive values, so aware bounds are not compared yet")
-    def test_aware_bound_compares_by_instant_across_zones(
-        self, engine: Any, adapter: FrameworkAdapter, op: str, expected: list[bool]
-    ) -> None: ...
+    @pytest.fixture
+    def berlin_local_zone(self, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+        """Run the Python process in Europe/Berlin local time, restoring it afterwards."""
+        monkeypatch.setenv("TZ", "Europe/Berlin")
+        time.tzset()
+        yield
+        monkeypatch.undo()
+        time.tzset()
+
+    @pytest.mark.skipif(not hasattr(time, "tzset"), reason="time.tzset is unavailable on this platform")
+    @pytest.mark.parametrize(("op", "expected"), REPEATED_DST_CASES)
+    def test_repeated_dst_hour_with_berlin_local_zone(
+        self, berlin_local_zone: None, engine: Any, adapter: FrameworkAdapter, op: str, expected: list[bool]
+    ) -> None:
+        """The repeated-hour case holds when collect() builds naive Berlin local datetimes."""
+        assert os.environ["TZ"] == "Europe/Berlin"
+        self.test_aware_bound_in_repeated_dst_hour_compares_by_instant(engine, adapter, op, expected)

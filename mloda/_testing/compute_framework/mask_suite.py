@@ -6,6 +6,7 @@ from collections.abc import Mapping
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any, ClassVar
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -26,6 +27,7 @@ __all__ = [
     "EMPTY_DATA",
     "MaskEngineSuite",
     "NULL_DATA",
+    "REPEATED_DST_CASES",
     "SAMPLE_DATA",
     "SqlMaskEngineSuite",
 ]
@@ -51,6 +53,16 @@ NULL_DATA = TypedTestData(
 DECIMAL_DATA = TypedTestData({"d": (DataType.DECIMAL, [Decimal("12.34"), Decimal("5.50"), None])})
 
 DATE_DATA = TypedTestData({"d": (DataType.DATE, [date(2023, 1, 1), date(2023, 1, 2), date(2023, 1, 3)])})
+
+
+REPEATED_DST_CASES = [
+    pytest.param("equal", [False, True, False], id="equal"),
+    pytest.param("less_than", [True, False, False], id="less_than"),
+    pytest.param("less_equal", [True, True, False], id="less_equal"),
+    pytest.param("greater_equal", [False, True, False], id="greater_equal"),
+    pytest.param("greater_than", [False, False, False], id="greater_than"),
+    pytest.param("is_in", [False, True, False], id="is_in"),
+]
 
 
 def _float32_nan() -> Any:
@@ -363,6 +375,7 @@ class MaskEngineSuite(ComputeFrameworkSuite, suite_base=True):
             pytest.param("greater_than", [False, False, True, False], id="greater_than"),
             pytest.param("less_equal", [True, True, False, False], id="less_equal"),
             pytest.param("less_than", [True, False, False, False], id="less_than"),
+            pytest.param("is_in", [False, True, False, False], id="is_in"),
         ],
     )
     def test_aware_bound_compares_by_instant_across_zones(
@@ -374,7 +387,22 @@ class MaskEngineSuite(ComputeFrameworkSuite, suite_base=True):
         values = [bound - timedelta(hours=1), bound, bound + timedelta(hours=1), None]
         frame = adapter.from_arrow(pa.table({"ts": pa.array(values, pa.timestamp("us", tz="Europe/Berlin"))}))
 
-        mask = getattr(engine, op)(frame, "ts", bound)
+        mask = getattr(engine, op)(frame, "ts", [bound] if op == "is_in" else bound)
+
+        assert self.is_boolean_mask(adapter, mask, frame)
+        assert self.evaluate_mask(adapter, mask, frame) == expected
+
+    @pytest.mark.parametrize(("op", "expected"), REPEATED_DST_CASES)
+    def test_aware_bound_in_repeated_dst_hour_compares_by_instant(
+        self, engine: Any, adapter: FrameworkAdapter, op: str, expected: list[bool]
+    ) -> None:
+        """A bound in the second pass of the repeated Berlin hour matches only its own instant."""
+        pa = require("pyarrow", "building zoned mask columns")
+        bound = datetime(2025, 10, 26, 1, 30, tzinfo=UTC).astimezone(ZoneInfo("Europe/Berlin"))
+        values = [datetime(2025, 10, 26, 0, 30, tzinfo=UTC), datetime(2025, 10, 26, 1, 30, tzinfo=UTC), None]
+        frame = adapter.from_arrow(pa.table({"ts": pa.array(values, pa.timestamp("us", tz="Europe/Berlin"))}))
+
+        mask = getattr(engine, op)(frame, "ts", [bound] if op == "is_in" else bound)
 
         assert self.is_boolean_mask(adapter, mask, frame)
         assert self.evaluate_mask(adapter, mask, frame) == expected

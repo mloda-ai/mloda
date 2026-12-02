@@ -469,6 +469,7 @@ def _run(
     names: list[str],
     base: Options,
     arrow_types: Mapping[str, Any] | None = None,
+    frame: Any = None,
 ) -> tuple[Any, str | None]:
     """Run through the adapter's ComputeFramework like a feature group step, then validate the output."""
 
@@ -478,7 +479,7 @@ def _run(
         for name in names:
             features.add(Feature(name, options=base))
         cfw = adapter.compute_framework()(mode=ParallelizationMode.SYNC, children_if_root=frozenset())
-        cfw.run_calculation(cls, features, None, adapter.from_typed(data, arrow_types))
+        cfw.run_calculation(cls, features, None, adapter.from_typed(data, arrow_types) if frame is None else frame)
         cls.validate_output_features(cfw.data, features)
         return cfw.data
 
@@ -948,11 +949,213 @@ def _first_run(
     problems = _input_problems(cls, remaining, base, data)
     if problems:
         return _FirstRun(failures + [f"outputs: {p}" for p in problems], remaining, None, False)
-    result, error = _run(cls, adapter, data, remaining, base)
+
+    def build() -> tuple[Any, dict[str, list[Any]], int]:
+        built = adapter.from_typed(data)
+        values = _snapshot(adapter, built, data)
+        return built, values, adapter.row_count(built) if values else 0
+
+    no_frame: tuple[Any, dict[str, list[Any]], int] = (None, {}, 0)
+    built, error = safe_field_with_error(build, no_frame)
     if error is not None:
         return _FirstRun([*failures, f"outputs: run raised: {error}"], remaining, None, False)
-    failures += _check_outputs(cls, adapter, data, remaining, base, result)
-    return _FirstRun(failures, remaining, result, True)
+    frame, before, rows = built
+    result, error = _run(cls, adapter, data, remaining, base, frame=frame)
+    if error is not None:
+        return _FirstRun([*failures, f"outputs: run raised: {error}"], remaining, None, False)
+
+    def inspect_run() -> list[str]:
+        reported = _check_outputs(cls, adapter, data, remaining, base, result)
+        return [*reported, *_in_place_failures(cls, adapter, frame, rows, before, data.to_python_dict(), reported)]
+
+    found, error = safe_field_with_error(inspect_run, list[str]())
+    if error is not None:
+        return _FirstRun([*failures, f"outputs: run raised: {error}"], remaining, None, False)
+    return _FirstRun([*failures, *found], remaining, result, True)
+
+
+def _snapshot(adapter: FrameworkAdapter, frame: Any, data: TypedTestData) -> dict[str, list[Any]]:
+    return {c: adapter.column_values(frame, c) for c in data.types}
+
+
+def _changed_columns(
+    adapter: FrameworkAdapter, frame: Any, before: dict[str, list[Any]], original: dict[str, list[Any]]
+) -> list[str]:
+    """Columns of a received frame that were removed or changed; restored values count as unchanged."""
+    present = adapter.column_names(frame)
+    return [
+        column
+        for column, values in before.items()
+        if column not in present
+        or not (
+            _same(adapter.column_values(frame, column), values)
+            or _same(adapter.column_values(frame, column), original[column])
+        )
+    ]
+
+
+def _in_place_failures(
+    cls: type[FeatureGroup],
+    adapter: FrameworkAdapter,
+    frame: Any,
+    rows: int,
+    before: dict[str, list[Any]],
+    original: dict[str, list[Any]],
+    reported: list[str],
+) -> list[str]:
+    """Outputs failures for a changed received frame, minus what _check_outputs reported; restored values pass."""
+    if not before:
+        return []
+    replaces = cls.replaces_rows()
+    now = adapter.row_count(frame)
+    if now != rows:
+        if replaces or not any("rows came back for" in f for f in reported):
+            return [
+                f"outputs: the group changed the frame it received from {rows} to {now} rows; "
+                "return a new frame instead"
+            ]
+        return []
+    failures = []
+    present = adapter.column_names(frame)
+    for column, values in before.items():
+        if column not in present:
+            failures.append(f"outputs: input column '{column}' was removed in place")
+        elif not (
+            _same(adapter.column_values(frame, column), values)
+            or _same(adapter.column_values(frame, column), original[column])
+        ):
+            if replaces or f"outputs: input column '{column}' was changed" not in reported:
+                failures.append(f"outputs: input column '{column}' was changed in place")
+    return failures
+
+
+def _overlaid(base: Options, overlay: Options) -> Options:
+    keys = set(overlay.group) | set(overlay.context)
+    return Options(
+        group={**{k: v for k, v in base.group.items() if k not in keys}, **overlay.group},
+        context={**{k: v for k, v in base.context.items() if k not in keys}, **overlay.context},
+    )
+
+
+def _twin_options(
+    cls: type[FeatureGroup],
+    base: Options,
+    names: list[str],
+    bound_keys: Mapping[str, frozenset[str]],
+    twin_options: Options | None,
+    adapter: FrameworkAdapter,
+    data: TypedTestData,
+    dac: DataAccessCollection | None,
+) -> tuple[Options | None, str | None]:
+    """The second option set and its source ("caller" or "auto"); None when no candidate qualifies."""
+    if twin_options is not None:
+        return _overlaid(base, twin_options), "caller"
+    bound = frozenset[str]().union(*bound_keys.values())
+    for key, spec in _mapping(cls).items():
+        if not spec.allowed_values or key == DefaultOptionKeys.in_features.value or key in bound:
+            continue
+        current = base.get(key)
+        if current is None and not is_no_default(spec.default):
+            current = spec.default
+        for value in sorted(spec.allowed_values, key=repr):
+            if isinstance(current, (list, tuple, frozenset)):
+                value = type(current)((value,))
+            if value == current:
+                continue
+            candidate = _with_value(base, key, value)
+            if key in base.context:
+                candidate = Options(
+                    group={k: v for k, v in candidate.group.items() if k != key},
+                    context={**candidate.context, key: value},
+                )
+            if (
+                all(_probe(cls, n, candidate, dac).matched for n in names)
+                and all(_route_block(cls, adapter, n, candidate) == (None, None) for n in names)
+                and not _input_problems(cls, names, candidate, data)
+            ):
+                return candidate, "auto"
+    return None, None
+
+
+def _check_twins(
+    cls: type[FeatureGroup],
+    adapter: FrameworkAdapter,
+    data: TypedTestData,
+    names: list[str],
+    base: Options,
+    result: Any,
+    notes: list[str],
+    bound_keys: Mapping[str, frozenset[str]],
+    twin_options: Options | None,
+    dac: DataAccessCollection | None,
+    *,
+    first_run_failed: bool,
+    determinism_failed: bool,
+) -> list[str]:
+    """Run the group under two option sets on seeds of one frame; each must equal its own run alone."""
+    if first_run_failed:
+        notes.append("twins: not checked: the first run failed")
+        return []
+    if determinism_failed:
+        notes.append("twins: not checked: the determinism check failed")
+        return []
+
+    def shown(error: str) -> str:
+        return error if dac is None else dac.redact(error)
+
+    if twin_options is not None:
+        unmatched = [n for n in names if not _probe(cls, n, _overlaid(base, twin_options), dac).matched]
+        if unmatched:
+            return [f"twins: twin_options do not match '{n}'" for n in unmatched[:1]]
+    framework = adapter.compute_framework()
+    frame, error = safe_field_with_error(lambda: adapter.from_typed(data), None)
+    if error is not None:
+        return [f"twins: building the input frame raised: {shown(error)}"]
+    seeds = [framework.seed_frame(frame), framework.seed_frame(frame)]
+    if seeds[0] is None or seeds[1] is None:
+        notes.append(f"twins: not checked: {framework.__name__} has no seed_frame")
+        return []
+    twin, source = _twin_options(cls, base, names, bound_keys, twin_options, adapter, data, dac)
+    if twin is None:
+        notes.append("twins: not checked: no second option set; pass twin_options")
+        return []
+    twin_alone, error = _run(cls, adapter, data, names, twin)
+    if error is not None:
+        if source == "caller":
+            return [f"twins: the run alone under twin_options raised: {shown(error)}"]
+        notes.append("twins: not checked: the run alone under the twin options raised")
+        return []
+    original = data.to_python_dict()
+
+    def paired_run(label: str, options: Options, seed: Any) -> tuple[Any, list[str], str | None]:
+        before, error = safe_field_with_error(lambda: _snapshot(adapter, seed, data), dict[str, list[Any]]())
+        if error is not None:
+            return None, [], f"twins: reading the input frame under the {label} options raised: {shown(error)}"
+        out, error = _run(cls, adapter, data, names, options, frame=seed)
+        if error is not None:
+            return None, [], f"twins: the run under the {label} options raised: {shown(error)}"
+        changed, error = safe_field_with_error(lambda: _changed_columns(adapter, seed, before, original), list[str]())
+        if error is not None:
+            return None, [], f"twins: reading the input frame under the {label} options raised: {shown(error)}"
+        return out, [f"twins: input column '{c}' was changed in place under the {label} options" for c in changed], None
+
+    paired = []
+    failures: list[str] = []
+    for label, options, seed in (("base", base, seeds[0]), ("twin", twin, seeds[1])):
+        out, moved, problem = paired_run(label, options, seed)
+        if problem is not None:
+            return [problem]
+        paired.append(out)
+        failures += moved
+    for label, together, alone in (("base", paired[0], result), ("twin", paired[1], twin_alone)):
+        first = {c for c, _, _ in _written(adapter, data, together, names)}
+        second = {c for c, _, _ in _written(adapter, data, alone, names)}
+        for column in sorted(first | second):
+            if column not in first or column not in second:
+                failures.append(f"twins: '{column}' under the {label} options differs from its run alone")
+            elif not _same(adapter.column_values(together, column), adapter.column_values(alone, column)):
+                failures.append(f"twins: '{column}' under the {label} options differs from its run alone")
+    return failures
 
 
 class _TypeSetup(NamedTuple):
@@ -986,9 +1189,13 @@ def _run_checks(
     adapter: FrameworkAdapter,
     notes: list[str],
     require_run: bool,
+    bound_keys: Mapping[str, frozenset[str]] | None = None,
+    twin_options: Options | None = None,
+    dac: DataAccessCollection | None = None,
 ) -> list[str]:
     first = _first_run(cls, names, base, data, adapter, notes, require_run)
     failures = first.failures
+    first_run_failed = bool(failures)
     if not first.ran:
         return failures
     names, result = first.names, first.result
@@ -1004,7 +1211,22 @@ def _run_checks(
         failures += _check_error_values(cls, adapter, data, names, base, notes)
     else:
         notes.append("run: zero_rows and error_values were not run (input_data has no columns)")
-    failures += _check_determinism(cls, adapter, data, names, base, result)
+    determinism = _check_determinism(cls, adapter, data, names, base, result)
+    failures += determinism
+    failures += _check_twins(
+        cls,
+        adapter,
+        data,
+        names,
+        base,
+        result,
+        notes,
+        {} if bound_keys is None else bound_keys,
+        twin_options,
+        dac,
+        first_run_failed=first_run_failed,
+        determinism_failed=bool(determinism),
+    )
     if adapter.capabilities.typed_columns:
         stale = [d for d in records if d.record.kind == DivergenceKind.TYPE and d not in used]
         for declared in stale:
@@ -1113,6 +1335,7 @@ def check_feature_group_shape(
     require_run: bool = False,
     requests: Sequence[str] | None = None,
     data_access_collection: DataAccessCollection | None = None,
+    twin_options: Options | None = None,
 ) -> CheckResult:
     """Check a FeatureGroup's match contract and, given input_data, its run.
 
@@ -1132,6 +1355,8 @@ def check_feature_group_shape(
     data_access_collection= is matched against by every match probe and checks a source's match_credentials.
     requests= probes those names instead of the class and declared names; a base_options value contradicting them
     is a failure with the abort text.
+    A group must not change the frame it receives; under a second option set (twin_options=, else one from a key's
+    allowed_values, else a note) on seeds of one frame, each run must equal its run alone.
     """
     if not isinstance(cls, type) or not is_nominal_subclass(cls, FeatureGroup):
         name = getattr(cls, "__name__", repr(cls))
@@ -1179,7 +1404,18 @@ def check_feature_group_shape(
         notes.append("run: not run (compute_framework_rule is malformed)")
     else:
         run_names = _run_names(cls, requested)
-        failures += _run_checks(cls, run_names, base, input_data, adapter or PythonDictAdapter(), notes, require_run)
+        failures += _run_checks(
+            cls,
+            run_names,
+            base,
+            input_data,
+            adapter or PythonDictAdapter(),
+            notes,
+            require_run,
+            bound_keys,
+            twin_options,
+            dac,
+        )
     return CheckResult(check="feature_group_shape", subject=cls.__name__, failures=tuple(failures), notes=tuple(notes))
 
 
@@ -1192,6 +1428,7 @@ def assert_feature_group_shape(
     require_run: bool = True,
     requests: Sequence[str] | None = None,
     data_access_collection: DataAccessCollection | None = None,
+    twin_options: Options | None = None,
 ) -> None:
     """Fail the running pytest test if the shape check reports failures; require_run defaults to True here."""
     assert_passed(
@@ -1203,5 +1440,6 @@ def assert_feature_group_shape(
             require_run=require_run,
             requests=requests,
             data_access_collection=data_access_collection,
+            twin_options=twin_options,
         )
     )

@@ -2405,8 +2405,6 @@ class _DeclinesWholePartNamesFG(_AnyPartsDeclaredFG):
 
 
 class _IndexedPartsDeclaredFG(_AnyPartsDeclaredFG):
-    """Declares `<conn>~s` as its own index column."""
-
     @classmethod
     def index_columns(cls) -> list[Index] | None:
         return [Index((f"{_CONN}~s",))]
@@ -2497,12 +2495,28 @@ class TestDeclaredPartsAsKeyColumns:
         assert seen == [(_CONN, frozenset({"o", "s"}))]
 
     @pytest.mark.parametrize("pointed", [True, False], ids=["pointed", "searched"])
-    def test_an_undeclared_part_as_kept_key_keeps_the_whole_name_claim(self, pointed: bool) -> None:
-        key = Index((f"{_CONN}~zzz",))
+    @pytest.mark.parametrize(
+        ("group", "requested", "key", "expected"),
+        [
+            (_OnlySPartDeclaredFG, "s", "zzz", {(_CONN, frozenset({"s"})), (f"{_CONN}~zzz", frozenset())}),
+            (_RecordingDeclaredFG, "o", "s", {(f"{_CONN}~o", frozenset()), (f"{_CONN}~s", frozenset())}),
+        ],
+        ids=["undeclared_part", "no_output_parts"],
+    )
+    def test_a_non_part_kept_key_keeps_the_whole_name_claim(
+        self,
+        group: type[_RecordingDeclaredFG],
+        requested: str,
+        key: str,
+        expected: set[tuple[str, frozenset[str]]],
+        pointed: bool,
+    ) -> None:
+        index = Index((f"{_CONN}~{key}",))
 
-        seen = _load_seen(_OnlySPartDeclaredFG, [f"{_CONN}~s"], pointed, index=key, keep_index=True)
+        seen = _load_seen(group, [f"{_CONN}~{requested}"], pointed, index=index, keep_index=True)
 
-        assert (f"{_CONN}~zzz", frozenset()) in seen
+        assert len(seen) == len(expected)
+        assert set(seen) == expected
 
     @pytest.mark.parametrize("read", [_JoinedFG, _JoinedSFG], ids=["other_part", "key_part_itself"])
     def test_a_link_keyed_on_a_part_joins_on_that_part_column(self, read: type[_JoinedFG]) -> None:

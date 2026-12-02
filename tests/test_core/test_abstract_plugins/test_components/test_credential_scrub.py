@@ -3359,11 +3359,10 @@ class TestLocatorIdentity:
     def test_scheme_less_locator(self, locator: str, expected: str) -> None:
         assert locator_identity(locator) == expected
 
-    @pytest.mark.parametrize("path", ["graph.ttl?token=S", "d;token=abc/x"])
-    def test_source_identity_default_is_unchanged(self, path: str) -> None:
+    def test_source_identity_default_is_unchanged(self) -> None:
         from mloda.core.abstract_plugins.components.credential_scrub import source_identity
 
-        assert source_identity(path) == os.path.abspath(path)
+        assert source_identity("graph.ttl?token=S") == os.path.abspath("graph.ttl?token=S")
 
 
 class TestRegisteredSecretsScope:

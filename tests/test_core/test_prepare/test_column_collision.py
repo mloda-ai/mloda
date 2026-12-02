@@ -26,6 +26,8 @@ from tests.helpers.column_twin_groups import (
     TwinKeyedH,
     TwinLeft,
     TwinLeftAppend,
+    TwinMixConsumer,
+    TwinNoSeedHop,
     TwinReadA,
     TwinReadB,
     TwinRight,
@@ -33,7 +35,7 @@ from tests.helpers.column_twin_groups import (
     twin,
     twin_steps,
 )
-from tests.helpers.shared_compute_frameworks import NoSeedPyArrowTable
+from tests.helpers.shared_compute_frameworks import NoSeedPandasDataFrame, NoSeedPyArrowTable
 
 _ALL = {
     TwinSource,
@@ -41,6 +43,7 @@ _ALL = {
     TwinConsumer,
     TwinConsumerBoth,
     TwinDiamond,
+    TwinMixConsumer,
     TwinReadA,
     TwinReadB,
     TwinArrowSource,
@@ -105,6 +108,9 @@ SHAPES: dict[str, Callable[[], dict[str, Any]]] = {
         [PyArrowTable, PandasDataFrame],
         _left_append_link,
     ),
+    "consumer_of_a_twin_and_a_source_column": lambda: _request(
+        [twin("twin_mix", "a"), twin("twin_x", "b")], [PyArrowTable]
+    ),
     "diamond": lambda: _request([Feature("twin_dia")], [PyArrowTable]),
     "twin_on_the_source_side_of_a_join": lambda: _request(
         [twin("twin_j", "a"), twin("twin_lx", "b")], [PyArrowTable], _right_link
@@ -143,6 +149,33 @@ def test_a_step_reading_two_twin_frames_names_the_reader_and_the_option_key(shap
 
     assert reader in str(raised.value)
     assert "mode" in str(raised.value)
+    assert groups.CALLS == []
+
+
+def test_a_consumer_of_a_twin_and_a_source_column_names_the_consumer() -> None:
+    with pytest.raises(ColumnCollisionError) as raised:
+        mloda.prepare(**SHAPES["consumer_of_a_twin_and_a_source_column"]())
+
+    assert "twin_mix" in str(raised.value)
+    assert groups.CALLS == []
+
+
+@pytest.mark.parametrize("seeded_first", [True, False], ids=["seeded_first", "unseeded_first"])
+@pytest.mark.parametrize("entry", ["prepare", "explain"])
+def test_twins_spanning_a_seeded_and_an_unseeded_framework_are_refused_in_both_orders(
+    seeded_first: bool, entry: str
+) -> None:
+    seeded = Feature("twin_h", Options(group={"mode": "a"}), compute_framework="PyArrowTable")
+    unseeded = Feature("twin_h", Options(group={"mode": "b"}), compute_framework="NoSeedPandasDataFrame")
+    request = _request(
+        [seeded, unseeded] if seeded_first else [unseeded, seeded], [PyArrowTable, NoSeedPandasDataFrame]
+    )
+    request["plugin_collector"] = PluginCollector.enabled_feature_groups({TwinArrowSource, TwinNoSeedHop})
+    call = mloda.prepare if entry == "prepare" else mloda.explain
+
+    with pytest.raises(ColumnCollisionError, match=r"seed_frame"):
+        call(**request)
+
     assert groups.CALLS == []
 
 

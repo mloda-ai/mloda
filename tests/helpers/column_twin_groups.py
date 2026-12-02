@@ -12,6 +12,7 @@ from mloda.provider import ComputeFramework, DataCreatorFeatureGroup, FeatureGro
 from mloda.user import Feature, FeatureName, Options, mloda
 from mloda_plugins.compute_framework.base_implementations.pandas.dataframe import PandasDataFrame
 from mloda_plugins.compute_framework.base_implementations.pyarrow.table import PyArrowTable
+from tests.helpers.shared_compute_frameworks import NoSeedPandasDataFrame
 
 CALLS: list[str] = []
 SOURCE_VALUES = [1, 2, 3]
@@ -150,6 +151,7 @@ class _TwinBase(FeatureGroup):
     def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
         source = read_column(data, cls.SOURCE)
         for feature in sorted(features.features, key=lambda f: str(f.name)):
+            # Skips an injected index feature (a Link on the group stamps idx into its set); idx is on the frame.
             if str(feature.name) in cls.feature_names_supported():
                 mode = feature.options.get("mode")
                 data = append_column(data, str(feature.name), [f"{mode}{v}" for v in source])
@@ -245,6 +247,14 @@ class TwinHop(_TwinBase):
         return {PyArrowTable, PandasDataFrame}
 
 
+class TwinNoSeedHop(TwinHop):
+    """'twin_h' on PyArrow or the pandas framework without a seed."""
+
+    @classmethod
+    def compute_framework_rule(cls) -> set[type[ComputeFramework]] | None:
+        return {PyArrowTable, NoSeedPandasDataFrame}
+
+
 class TwinLeftAppend(_TwinBase):
     """Appending group over the left join source."""
 
@@ -291,6 +301,19 @@ class TwinConsumer(_TwinBase):
 
     def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
         return {Feature("twin_x")}
+
+
+class TwinMixConsumer(_TwinBase):
+    """Reads 'twin_x' (the consumer's options forward) and the source column 'twin_other'."""
+
+    SOURCE = "twin_x"
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"twin_mix"}
+
+    def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
+        return {Feature("twin_x"), Feature("twin_other", forward_group=False)}
 
 
 class TwinConsumerBoth(_TwinBase):

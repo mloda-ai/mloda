@@ -735,21 +735,24 @@ _HOP_SHAPES: dict[str, list[tuple[str, str, str]]] = {
 }
 
 
+def _hop_features(spec: _HopSet, shape: str) -> list[Feature]:
+    features: list[Feature] = []
+    for kind, mode, where in _HOP_SHAPES[shape]:
+        if kind == "consumer":
+            features.append(twin(spec.consumer, mode))
+        else:
+            framework = spec.here if where == "here" else spec.other
+            features.append(Feature(spec.twin, Options(group={"mode": mode}), compute_framework=framework))
+    return features
+
+
 def _run_hop(
     hop_set: str, shape: str, modes: set[ParallelizationMode], flight_server: Any = None
 ) -> list[tuple[str, str, list[Any]]]:
     """Run the shape; return (name, mode, column) per request."""
     spec = _HOP_SETS[hop_set]
-    features: list[Feature] = []
-    named: list[tuple[str, str]] = []
-    for kind, mode, where in _HOP_SHAPES[shape]:
-        if kind == "consumer":
-            features.append(twin(spec.consumer, mode))
-            named.append((spec.consumer, mode))
-        else:
-            framework = spec.here if where == "here" else spec.other
-            features.append(Feature(spec.twin, Options(group={"mode": mode}), compute_framework=framework))
-            named.append((spec.twin, mode))
+    features = _hop_features(spec, shape)
+    named = [(str(f.name), str(f.options.get("mode"))) for f in features]
     results = mloda.run_all(
         features,
         compute_frameworks=[PyArrowTable, PandasDataFrame],
@@ -776,6 +779,23 @@ class TestForkedTwinsOverAHop:
 
         _assert_hop_values(columns)
         assert twins.CALLS == [_HOP_SOURCES[hop_set]]
+
+    @pytest.mark.parametrize("shape", ["h0", "h1"])
+    @pytest.mark.parametrize("hop_set", list(_HOP_SETS))
+    def test_hop_twins_are_own_frame_steps(self, hop_set: str, shape: str) -> None:
+        spec = _HOP_SETS[hop_set]
+        features = _hop_features(spec, shape)
+
+        steps = twin_steps(
+            features,
+            TwinPandasHop if spec.twin == "twin_ph" else TwinHop,
+            compute_frameworks=[PyArrowTable, PandasDataFrame],
+            plugin_collector=PluginCollector.enabled_feature_groups(spec.groups),
+            parallelization_modes={_SYNC},
+        )
+
+        assert len(steps) == 2
+        assert all(step.own_frame for step in steps)
 
     @pytest.mark.parametrize("shape", ["h1", "h3"])
     @pytest.mark.parametrize("hop_set", list(_HOP_SETS))

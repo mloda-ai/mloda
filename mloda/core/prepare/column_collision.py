@@ -136,10 +136,22 @@ def _shape(twins: Sequence[FeatureGroupStep], steps: Sequence[Any], graph: Graph
         if len(read) > 1:
             return f"The feature '{_names(reader)}' reads both twins, but one step reads one frame. {_REMEDY}"
     joins = [j for j in steps if isinstance(j, JoinStep)]
+    lineage = set().union(*(ancestors.get(u, set()) for u in own))
+    owner_of = {u: st.compute_framework for st in steps if isinstance(st, FeatureGroupStep) for u in st.get_uuids()}
+    reader_uuids = {u for r in readers for u in r.get_uuids()}
+    for reader in readers:
+        joined_in = any(j.reads_join_frame(reader.required_uuids) for j in joins)
+        foreign = {
+            p for u in reader.get_uuids() for p in fmap.direct_parents(u) if p not in own and p not in reader_uuids
+        }
+        if foreign and not joined_in and any(owner_of.get(p) is reader.compute_framework for p in foreign):
+            return f"The feature '{_names(reader)}' reads a column from outside the twins' frame. {_REMEDY}"
     for join in joins:
         if (join.source_framework_uuids | join.carriers) & own:
             return cannot
         if not join.destination_framework_uuids & own and any(join.reads_join_frame(r.required_uuids) for r in readers):
+            if not join.destination_framework_uuids & lineage:
+                return cannot
             group = twins[0].feature_group.get_class_name()
             return f"The join over the twins' consumer needs the Link to name {group} so the join runs on each twin's frame."
     joined = any(j.destination_framework_uuids & own for j in joins)
@@ -150,7 +162,7 @@ def _shape(twins: Sequence[FeatureGroupStep], steps: Sequence[Any], graph: Graph
     if across:
         return "hop"
     if len(frames) != 1:
-        return f"The twins sit on different frames, so the plan cannot fork them. {_REMEDY}"
+        return cannot
     return "consumer" if readers else "direct"
 
 
@@ -183,7 +195,7 @@ def _resolve_twins(
     shape = _shape(twins, steps, graph, fmap)
     if shape not in _FORKABLE_SHAPES:
         detail = shape
-    elif not _has_seed(twins[0].compute_framework):
+    elif not all(_has_seed(t.compute_framework) for t in twins):
         detail = "Implement ComputeFramework.seed_frame to let the framework fork the frame."
     else:
         for twin in twins:

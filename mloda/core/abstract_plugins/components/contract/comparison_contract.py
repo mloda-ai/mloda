@@ -135,6 +135,13 @@ def _known_zones() -> frozenset[str]:
     return frozenset(available_timezones())
 
 
+def _no_database_hint() -> str:
+    """Install hint for when Python finds no time zone database."""
+    if _known_zones():
+        return ""
+    return " No time zone database was found, so IANA zone keys cannot be resolved; run pip install tzdata to add one."
+
+
 def _offset_name(offset: timedelta) -> str | None:
     """UTC for a zero offset, +HH:MM for whole minutes, None for a sub-minute offset."""
     seconds = offset.days * 86400 + offset.seconds
@@ -174,6 +181,7 @@ def unnameable_zone(tz: object, where: str, name: str | None = None) -> TimeValu
     detail = f"{tz!r} ({', '.join(extras)})" if extras else f"{tz!r}"
     return TimeValueError(
         f"Cannot name the time zone {detail}{where}; use a ZoneInfo zone or a whole-minute fixed offset."
+        f"{_no_database_hint()}"
     )
 
 

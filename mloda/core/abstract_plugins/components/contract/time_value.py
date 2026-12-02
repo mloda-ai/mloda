@@ -16,6 +16,7 @@ from .comparison_contract import (
     TimeKind,
     TimeUnit,
     TimeValueError,
+    _no_database_hint,
     _text_zone_name,
     unnameable_zone,
     zone_name,
@@ -517,7 +518,9 @@ def zone_info(name: str) -> tzinfo:
     shape = _OFFSET_NAME.fullmatch(name)
     canonical = _text_zone_name(name) if shape or name[:1] not in "+-" else None
     if canonical is None:
-        raise TimeValueError(f"Unknown time zone {name!r}; use UTC, a +HH:MM offset or an IANA zone key.")
+        raise TimeValueError(
+            f"Unknown time zone {name!r}; use UTC, a +HH:MM offset or an IANA zone key.{_no_database_hint()}"
+        )
     if canonical == "UTC":
         return UTC
     offset = _OFFSET_NAME.fullmatch(canonical)

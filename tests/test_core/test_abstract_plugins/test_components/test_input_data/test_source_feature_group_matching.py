@@ -2469,15 +2469,23 @@ class TestWholeNameClaimsStayWhole:
 class TestHasSourceReadsDeclaredParts:
     """has_source probes the base name that resolution reads, not the `<base>~<part>` request."""
 
-    @pytest.mark.parametrize("pointed", [True, False], ids=["pointed", "searched"])
-    def test_a_declared_part_has_a_source_exactly_when_its_base_does(self, pointed: bool) -> None:
+    @pytest.mark.parametrize(
+        ("options", "dac", "expected"),
+        [
+            (Options({_TildeRefusingAnyPartsFG.get_class_name(): _PART_COLUMNS}), None, True),
+            (Options({}), toy_dac(h1=_PART_COLUMNS), True),
+            (Options({}), None, False),
+        ],
+        ids=["pointed", "searched", "no_source"],
+    )
+    def test_a_declared_part_has_a_source_exactly_when_its_base_does(
+        self, options: Options, dac: Any, expected: bool
+    ) -> None:
         group = _TildeRefusingAnyPartsFG
-        options = Options({group.get_class_name(): _PART_COLUMNS} if pointed else {})
-        dac = None if pointed else toy_dac(h1=_PART_COLUMNS)
 
         with collect_match_rejections() as outer:
-            assert group.has_source(options, dac, f"{_CONN}~s") is True
-            assert group.has_source(options, dac, _CONN) is True
+            assert group.has_source(options, dac, f"{_CONN}~s") is expected
+            assert group.has_source(options, dac, _CONN) is expected
 
         assert outer == {}
 

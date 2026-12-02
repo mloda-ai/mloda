@@ -4,9 +4,14 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from datetime import timedelta
-from typing import Any
+from typing import Any, cast
 
 import pytest
+
+from mloda.core.core.step.feature_group_step import FeatureGroupStep
+from mloda.core.prepare.column_collision import _data_types_error
+from mloda.core.prepare.frame_map import Collision, FrameMap
+from mloda.core.prepare.graph.graph import Graph
 
 from mloda.provider import ComputeFramework
 from mloda.user import ColumnCollisionError, DataType, Feature, Index, JoinSpec, Link, Options, PluginCollector, mloda
@@ -225,6 +230,37 @@ def test_two_explicit_data_types_are_refused_with_the_one_type_message(entry: st
 
     assert raised.value.reason == "data_types"
     assert groups.CALLS == []
+
+
+class _StubFeatures:
+    def __init__(self, features: list[Feature]) -> None:
+        self.features = set(features)
+        self._ordered = features
+
+    def get_sorted_features(self) -> list[Feature]:
+        return self._ordered
+
+
+class _StubStep:
+    def __init__(self, features: list[Feature]) -> None:
+        self.features = _StubFeatures(features)
+
+
+def _part_feature(data_type: DataType, part: str) -> Feature:
+    feature = Feature("x", data_type=data_type)
+    feature.record_part(part)
+    return feature
+
+
+@pytest.mark.parametrize("string_first", [True, False], ids=["string_first", "int_first"])
+def test_a_data_type_collision_compares_only_the_features_writing_the_colliding_column(string_first: bool) -> None:
+    ints, strings = _part_feature(DataType.INT64, "n"), _part_feature(DataType.STRING, "s")
+    merged = _StubStep([strings, ints] if string_first else [ints, strings])
+    other = _StubStep([_part_feature(DataType.INT64, "n")])
+    twins = cast(list[FeatureGroupStep], [merged, other])
+    collision = Collision("x~n", tuple(twins), "x")
+
+    assert _data_types_error(collision, twins, cast(Graph, None), cast(FrameMap, None)) is None
 
 
 def test_diagnose_propagates_the_error() -> None:

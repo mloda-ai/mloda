@@ -8,7 +8,7 @@ from mloda.core.abstract_plugins.components.input_data.api_data_scope import Api
 from mloda.core.abstract_plugins.components.credential_access import readable_credentials
 from mloda.core.abstract_plugins.components.credential_grant import read_recorder, record_credential_read
 from mloda.core.abstract_plugins.components.credential_handle import unset_credential_handle_options
-from mloda.core.abstract_plugins.components.failed_rows import collect_failed_rows
+from mloda.core.abstract_plugins.components.failed_rows import FailedRowsCollector
 from mloda.core.abstract_plugins.components.step_duration import StepDuration
 from mloda.core.abstract_plugins.compute_framework import ComputeFramework
 from mloda.core.core.cfw_manager import CfwManager
@@ -95,7 +95,11 @@ class FeatureGroupStep(Step):
                     saver_reads.append(reads)
                     self.save_artifact(features, cfw_register)
 
-        with collect_failed_rows(self.feature_group.get_class_name()) as collector:
+        with FailedRowsCollector(
+            self.feature_group.get_class_name(),
+            step_uuid=self.uuid,
+            twin_key=cfw.run_context._twin_keys.get(self.uuid),
+        ) as collector:
             if isinstance(access, ApiDataRef) and is_nominal_subclass(self.feature_group, ApiDataFG):
                 key = access.key
                 with api_data_scope(lambda: cfw_register.get_api_data_by_name(key), key):

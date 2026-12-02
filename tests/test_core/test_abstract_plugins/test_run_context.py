@@ -4,6 +4,7 @@ import dataclasses
 import json
 import pickle  # nosec B403
 from datetime import UTC, datetime
+from uuid import uuid4
 
 import pytest
 from mloda.core.abstract_plugins.plan_context import PlanContext
@@ -63,8 +64,9 @@ class TestRunContextPlanIdAndStartedAt:
 
         assert hashed == plain
         assert hash(hashed) == hash(plain)
-        assert dataclasses.fields(RunContext)[-1].name == "structure_hash"
-        assert dataclasses.fields(RunContext)[-2].name == "run_inputs"
+        assert dataclasses.fields(RunContext)[-1].name == "_twin_keys"
+        assert dataclasses.fields(RunContext)[-2].name == "structure_hash"
+        assert dataclasses.fields(RunContext)[-3].name == "run_inputs"
         assert "credentials_read" not in {f.name for f in dataclasses.fields(RunContext)}
 
     def test_run_inputs_defaults_to_empty_and_round_trips(self) -> None:
@@ -168,6 +170,38 @@ class TestPlanContext:
         assert hashed == plain
         assert hash(hashed) == hash(plain)
         assert pickle.loads(pickle.dumps(hashed)).content_hash == "def"  # nosec B301
+
+
+class TestRunContextTwinKeys:
+    def test_defaults_to_an_empty_read_only_mapping(self) -> None:
+        keys = RunContext()._twin_keys
+
+        assert dict(keys) == {}
+        with pytest.raises(TypeError):
+            keys[uuid4()] = "k"  # type: ignore[index]
+
+    @pytest.mark.parametrize("variant", ["constructed", "replace_unchanged", "replace_new", "pickle"])
+    def test_is_read_only_and_kept(self, variant: str) -> None:
+        step = uuid4()
+        if variant == "constructed":
+            keys = RunContext(_twin_keys={step: "k"})._twin_keys
+        elif variant == "replace_unchanged":
+            keys = dataclasses.replace(RunContext(_twin_keys={step: "k"}))._twin_keys
+        elif variant == "replace_new":
+            keys = dataclasses.replace(RunContext(), _twin_keys={step: "k"})._twin_keys
+        else:
+            keys = pickle.loads(pickle.dumps(RunContext(_twin_keys={step: "k"})))._twin_keys  # nosec B301
+
+        assert dict(keys) == {step: "k"}
+        with pytest.raises(TypeError):
+            keys[uuid4()] = "x"  # type: ignore[index]
+
+    def test_is_excluded_from_equality_and_hash(self) -> None:
+        plain = RunContext(run_id="r")
+        keyed = RunContext(run_id="r", _twin_keys={uuid4(): "k"})
+
+        assert keyed == plain
+        assert hash(keyed) == hash(plain)
 
 
 class TestRunContextFrozen:

@@ -211,6 +211,8 @@ class TestInputDataLoadHookFiresAlongsideCalculateExtender:
         assert calc_context.step_uuid is not None
         assert fetch_context.step_uuid is not None
         assert fetch_context.step_uuid == calc_context.step_uuid
+        assert calc_context.twin_key is not None
+        assert fetch_context.twin_key == calc_context.twin_key
 
         assert fetch_extender.results
         assert all(isinstance(r, InputDataDescriptor) for r in fetch_extender.results)

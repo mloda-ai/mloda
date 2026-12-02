@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 from typing import Any
+from uuid import uuid4
 
 import numpy as np
 import pytest
@@ -11,7 +12,8 @@ import pytest
 from mloda.core.abstract_plugins.function_extender import Extender, ExtenderHook
 from mloda.core.abstract_plugins.hook_context import HookContext
 from mloda.provider import ComputeFramework, DataCreatorFeatureGroup, FailedRows, FeatureSet, report_failed_rows
-from mloda.user import ParallelizationMode, PluginCollector, mloda
+from mloda.steward import collect_failed_rows
+from mloda.user import Feature, ParallelizationMode, PluginCollector, mloda
 from mloda_plugins.compute_framework.base_implementations.python_dict.python_dict_framework import PythonDictFramework
 
 
@@ -65,12 +67,34 @@ def _run(*groups: type[_ReportingBase], modes: set[ParallelizationMode] | None =
 
 
 class TestReportFailedRowsValidation:
-    def test_dataclass_is_frozen_with_the_four_fields(self) -> None:
+    def test_dataclass_is_frozen_with_the_six_fields(self) -> None:
         entry = FailedRows(feature_group="G", column="c", rows=(1,), reason="r")
 
-        assert [f.name for f in dataclasses.fields(FailedRows)] == ["feature_group", "column", "rows", "reason"]
+        assert [f.name for f in dataclasses.fields(FailedRows)] == [
+            "feature_group",
+            "column",
+            "rows",
+            "reason",
+            "step_uuid",
+            "twin_key",
+        ]
+        assert (entry.step_uuid, entry.twin_key) == (None, None)
         with pytest.raises(dataclasses.FrozenInstanceError):
             entry.reason = "x"  # type: ignore[misc]
+
+    def test_step_uuid_and_twin_key_are_excluded_from_equality(self) -> None:
+        plain = FailedRows("G", "c", (1,), "r")
+        labelled = FailedRows("G", "c", (1,), "r", step_uuid=uuid4(), twin_key="abc")
+
+        assert labelled == plain
+        assert labelled.twin_key == "abc"
+
+    def test_collect_failed_rows_outside_a_run_leaves_the_labels_none(self) -> None:
+        with collect_failed_rows("G") as collector:
+            report_failed_rows("c", [0], "r")
+
+        (entry,) = collector.entries
+        assert (entry.step_uuid, entry.twin_key) == (None, None)
 
     def test_outside_a_run_is_a_no_op(self) -> None:
         report_failed_rows("c", [0, 1], "timeout")
@@ -145,6 +169,25 @@ class TestRunResultFailedRows:
         assert stream.failed_rows == (
             FailedRows(feature_group="FrOne", column="frone_col", rows=(1, 3), reason="timeout"),
         )
+        assert stream.failed_rows[0].twin_key is not None
+
+    def test_entries_carry_their_steps_uuid_and_twin_key(self, mode: ParallelizationMode) -> None:
+        features = [Feature("frone_col", options={"k": value}) for value in ("a", "b")]
+        result = mloda.run_all(
+            features,
+            compute_frameworks=["PythonDictFramework"],
+            plugin_collector=PluginCollector.enabled_feature_groups({FrOne}),
+            parallelization_modes={mode},
+        )
+
+        steps = {s.step_uuid: s for s in result.plan if s.step_kind == "compute"}
+        assert len(result.failed_rows) == 2
+        for entry in result.failed_rows:
+            assert entry.step_uuid in steps
+            assert entry.twin_key is not None
+            assert entry.twin_key == steps[entry.step_uuid].twin_key
+        assert len({entry.step_uuid for entry in result.failed_rows}) == 2
+        assert len({entry.twin_key for entry in result.failed_rows}) == 2
 
     def test_no_report_is_an_empty_tuple(self, mode: ParallelizationMode) -> None:
         assert _run(FrNone, modes={mode}).failed_rows == ()
@@ -218,6 +261,11 @@ class TestMultiprocessingFailedRows:
             ("FrOne", (1, 3), "timeout"),
             ("FrOther", (2,), "quota"),
         }
+        steps = {s.step_uuid: s for s in result.plan if s.step_kind == "compute"}
+        for entry in result.failed_rows:
+            assert entry.step_uuid in steps
+            assert entry.twin_key is not None
+            assert entry.twin_key == steps[entry.step_uuid].twin_key
         assert {d.feature_group for d in result.step_durations} == {"FrOne", "FrOther"}
         assert all(d.duration_seconds > 0 for d in result.step_durations)
         assert {d.step_uuid for d in result.step_durations} == {

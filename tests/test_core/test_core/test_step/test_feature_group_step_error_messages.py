@@ -10,6 +10,7 @@ from mloda.core.abstract_plugins.components.feature_name import FeatureName
 from mloda.core.abstract_plugins.components.feature_set import FeatureSet
 from mloda.core.abstract_plugins.components.plan_freeze import FrozenPlanError
 from mloda.core.abstract_plugins.compute_framework import ComputeFramework
+from mloda.core.abstract_plugins.run_context import RunContext
 from mloda.core.abstract_plugins.feature_group import FeatureGroup
 from mloda.core.core.step.feature_group_step import FeatureGroupStep
 from mloda.core.runtime.worker.multiprocessing_worker import _handle_command_result
@@ -42,6 +43,7 @@ def test_step_and_worker_upload_a_requested_result_once(need_to_upload: bool, sh
     features.for_run.return_value = features
     cfw = MagicMock(spec=ComputeFramework)
     cfw.uuid = "framework-id"
+    cfw.run_context = RunContext()
 
     native = {"col": [1, 2]}
 

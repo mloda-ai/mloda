@@ -10,8 +10,9 @@ from __future__ import annotations
 import contextvars
 import re
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from numbers import Integral
+from uuid import UUID
 
 _REASON = re.compile(r"[A-Za-z0-9_.-]{1,64}")
 
@@ -24,13 +25,17 @@ class FailedRows:
     column: str
     rows: tuple[int, ...]
     reason: str
+    step_uuid: UUID | None = field(default=None, compare=False)
+    twin_key: str | None = field(default=None, compare=False)
 
 
 class FailedRowsCollector:
     """One step's collector: the feature group name and the entries reported while it is open."""
 
-    def __init__(self, feature_group: str) -> None:
+    def __init__(self, feature_group: str, *, step_uuid: UUID | None = None, twin_key: str | None = None) -> None:
         self.feature_group = feature_group
+        self.step_uuid = step_uuid
+        self.twin_key = twin_key
         self.entries: list[FailedRows] = []
         self._tokens: list[contextvars.Token[FailedRowsCollector | None]] = []
 
@@ -71,7 +76,9 @@ def report_failed_rows(column: str, rows: Iterable[int], reason: str) -> None:
     collector = _COLLECTOR.get()
     if collector is None or not normalized:
         return
-    collector.entries.append(FailedRows(collector.feature_group, column, tuple(normalized), reason))
+    collector.entries.append(
+        FailedRows(collector.feature_group, column, tuple(normalized), reason, collector.step_uuid, collector.twin_key)
+    )
 
 
 def collect_failed_rows(feature_group: str) -> FailedRowsCollector:

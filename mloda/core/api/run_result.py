@@ -1,6 +1,6 @@
 """Run results that carry the resolved plan of the run that produced them."""
 
-from collections.abc import Generator
+from collections.abc import Generator, Sequence
 from dataclasses import dataclass, field
 from types import TracebackType
 from typing import TYPE_CHECKING, Any
@@ -168,6 +168,27 @@ def steps_for_feature(feature: "Feature", steps: list[PlanStep], connection_hand
             matched = []
     fewest = min((len(_group_of(step)) for step in matched), default=0)
     return [step for step in matched if len(_group_of(step)) == fewest]
+
+
+def request_indices(
+    features: Sequence["Feature"], steps: Sequence[PlanStep], connection_handles: dict[int, str]
+) -> dict[UUID, tuple[int, ...]]:
+    """Per compute step uuid, the sorted indices of the requested features that step answers."""
+    compute = [step for step in steps if step.step_kind == "compute"]
+    found: dict[UUID, set[int]] = {}
+    for index, feature in enumerate(features):
+        asked = (
+            {f"{feature.name}~{part}" for part in feature.requested_parts}
+            if feature.parts_only
+            else {str(feature.name)}
+        )
+        named = [step for step in compute if asked & set(step.requested_feature_names)]
+        matched = steps_for_feature(feature, named, connection_handles) if len(named) > 1 else named
+        for step in matched or named:
+            if step.step_uuid is None:
+                continue
+            found.setdefault(step.step_uuid, set()).add(index)
+    return {uuid: tuple(sorted(indices)) for uuid, indices in found.items()}
 
 
 def _group_of(step: PlanStep) -> Any:

@@ -44,6 +44,7 @@ from tests.helpers.plugin_stubs import StubFeatureGroup
 from tests.test_interfaces.source_groups import (
     FAILED,
     FAILED_COLUMN_LONG,
+    FAILED_CONSUMER,
     FAILED_CTRL,
     FAILED_ENTRIES,
     FAILED_ENTRY_COUNT,
@@ -56,6 +57,7 @@ from tests.test_interfaces.source_groups import (
     MISSING_INPUT,
     RAISE,
     RAISE_SECRET,
+    RunnerFailedConsumerMcp5,
     RunnerFailedRowsMcp5,
     RunnerMissingInputMcp5,
     RunnerRaiseMcp5,
@@ -76,7 +78,7 @@ REQUEST: dict[str, Any] = {"features": FEATURES}
 CLASSIFICATION = {"customer_id": "personal", "income": "internal", "segment": "public"}
 CUSTOMER_IDS = [f"C9X7{index:03d}" for index in range(1, 21)]
 RUN_KEYS = {"status", "tables", "audit_id"}
-TABLE_KEYS = {"row_count", "columns", "preview"}
+TABLE_KEYS = {"row_count", "columns", "preview", "requests"}
 AUDIT_ID = re.compile(r"^run_[0-9a-f]{16,}$")
 PROBE_CALLS: list[str] = []
 LOCK_PROBES: list[bool] = []
@@ -229,6 +231,7 @@ def _base(*extra: type[FeatureGroup]) -> PluginCollector:
         RunnerDeniedMcp5,
         RunnerRaiseMcp5,
         RunnerFailedRowsMcp5,
+        RunnerFailedConsumerMcp5,
         RunnerMissingInputMcp5,
         ApiDataFG,
     }
@@ -292,12 +295,12 @@ def _success(result: Mapping[str, Any]) -> dict[str, Any]:
     return dict(result)
 
 
-def _only_table(result: Mapping[str, Any]) -> dict[str, Any]:
+def _only_table(result: Mapping[str, Any], *, trusted: bool = False) -> dict[str, Any]:
     tables = _success(result)["tables"]
     assert isinstance(tables, list)
     assert len(tables) == 1, tables
     table: dict[str, Any] = tables[0]
-    assert set(table) == TABLE_KEYS
+    assert set(table) == (TABLE_KEYS | {"twin_key"} if trusted else TABLE_KEYS)
     return table
 
 
@@ -806,7 +809,7 @@ class TestPaging:
         _, result, _ = self._start(tmp_path, trusted_caller=True)
 
         assert "result_id" not in result
-        assert "next_cursor" not in _only_table(result)["preview"]
+        assert "next_cursor" not in _only_table(result, trusted=True)["preview"]
 
     def test_full_run_has_no_result_id(self, tmp_path: Path) -> None:
         settings = _settings(tmp_path, trusted_caller=True, **self.PAGED)
@@ -1019,7 +1022,7 @@ class TestJsonSafety:
 
 
 class TestFull:
-    FULL_KEYS = {"row_count", "columns", "rows"}
+    FULL_KEYS = {"row_count", "columns", "rows", "requests", "twin_key"}
 
     def _full(self, tmp_path: Path, request: Mapping[str, Any] = REQUEST, **kwargs: Any) -> dict[str, Any]:
         planner = _planner(_settings(tmp_path, **{"trusted_caller": True, **kwargs}))
@@ -1092,13 +1095,14 @@ class TestFull:
 
 
 class TestFailedRows:
-    ENTRY_KEYS = {"column", "reason", "row_count", "rows", "truncated"}
+    ENTRY_KEYS = {"column", "reason", "row_count", "rows", "truncated", "table"}
 
     def test_reported_rows_are_listed(self, tmp_path: Path) -> None:
         result = _success(_run(tmp_path, {"features": ["customer_id", FAILED]}))
 
+        table = next(i for i, t in enumerate(result["tables"]) if t["requests"] == [1])
         assert result["failed_rows"] == [
-            {"column": FAILED, "reason": "timeout", "row_count": 2, "rows": [1, 3], "truncated": False}
+            {"column": FAILED, "reason": "timeout", "row_count": 2, "rows": [1, 3], "truncated": False, "table": table}
         ]
         json.dumps(result, allow_nan=False)
 
@@ -1145,6 +1149,53 @@ class TestFailedRows:
         assert entry["column"].endswith("col")
         assert not any(ord(char) < 32 for char in entry["column"])
         assert entry["reason"] == "ctrl"
+
+    def test_failed_rows_of_two_twin_tables_stay_two_entries(self, tmp_path: Path) -> None:
+        result = _twin_run(tmp_path, trusted=True)
+
+        entries = {entry["table"]: entry for entry in result["failed_rows"]}
+        assert len(result["failed_rows"]) == 2
+        assert set(entries) == {0, 1}
+        for index, table in enumerate(result["tables"]):
+            assert entries[index]["twin_key"] == table["twin_key"]
+            assert entries[index]["rows"] == [1, 3]
+
+    def test_failed_rows_of_a_step_that_is_not_a_result_table_have_a_null_table(self, tmp_path: Path) -> None:
+        (entry,) = _success(_run(tmp_path, {"features": [FAILED_CONSUMER]}))["failed_rows"]
+
+        assert set(entry) == self.ENTRY_KEYS
+        assert entry["table"] is None
+
+
+TWIN_REQUEST: dict[str, Any] = {"features": [{"name": FAILED, "options": {"k": v}} for v in ("b", "a")]}
+
+
+def _twin_run(tmp_path: Path, *, trusted: bool, full: bool = False) -> dict[str, Any]:
+    planner = _planner(_settings(tmp_path, allow_options=("k",), trusted_caller=trusted))
+    plan_id = _plan_id(planner, TWIN_REQUEST)
+    return _success(Runner(planner).run(plan_id, full=full))
+
+
+class TestTwinLabels:
+    @pytest.mark.parametrize("full", [False, True])
+    def test_trusted_twin_tables_list_their_requests_and_distinct_keys(self, tmp_path: Path, full: bool) -> None:
+        tables = _twin_run(tmp_path, trusted=True, full=full)["tables"]
+
+        assert [table["requests"] for table in tables] == [[0], [1]]
+        assert all(isinstance(table["twin_key"], str) for table in tables)
+        assert len({table["twin_key"] for table in tables}) == 2
+
+    def test_untrusted_tables_and_failed_rows_carry_requests_but_no_twin_key(self, tmp_path: Path) -> None:
+        result = _twin_run(tmp_path, trusted=False)
+
+        assert [table["requests"] for table in result["tables"]] == [[0], [1]]
+        assert all("twin_key" not in table for table in result["tables"])
+        assert all("twin_key" not in entry for entry in result["failed_rows"])
+
+    def test_one_table_answering_two_requests_lists_both(self, tmp_path: Path) -> None:
+        table = _only_table(_run(tmp_path, {"features": [FAILED, FAILED_MANY]}))
+
+        assert table["requests"] == [0, 1]
 
 
 class TestLock:

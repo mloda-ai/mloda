@@ -2,6 +2,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
+from uuid import UUID
 
 from mloda.core.abstract_plugins.components.read_only_dict import _frozen_dict
 
@@ -44,6 +45,9 @@ class RunContext:
     plugin_versions: Mapping[str, str | None] | None = field(default=None, hash=False)
     run_inputs: RunInputs = field(default_factory=RunInputs)
     structure_hash: str | None = field(default=None, compare=False)
+    _twin_keys: Mapping[UUID, str] = field(
+        default_factory=lambda: _frozen_dict({}), hash=False, compare=False, repr=False
+    )
 
     def __post_init__(self) -> None:
         # Copy on ingest so a hook mutating the carrier never reaches the caller's dict.
@@ -51,6 +55,7 @@ class RunContext:
             object.__setattr__(self, "carrier", _frozen_dict(self.carrier))
         if self.plugin_versions is not None:
             object.__setattr__(self, "plugin_versions", _frozen_dict(dict(self.plugin_versions)))
+        object.__setattr__(self, "_twin_keys", _frozen_dict(dict(self._twin_keys)))
 
     def __setstate__(self, state: dict[str, Any]) -> None:
         for name, value in state.items():
@@ -59,3 +64,4 @@ class RunContext:
             object.__setattr__(self, "carrier", _frozen_dict(self.carrier))
         if self.plugin_versions is not None:
             object.__setattr__(self, "plugin_versions", _frozen_dict(dict(self.plugin_versions)))
+        object.__setattr__(self, "_twin_keys", _frozen_dict(dict(self._twin_keys)))

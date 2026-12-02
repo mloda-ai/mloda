@@ -1303,6 +1303,7 @@ class ComputeFramework(ABC):
         input_check: InputCheck | None = None
         specialized_from: tuple[str, ...] = ()
         step_uuid: UUID | None = None
+        twin_key: str | None = None
         credential_handles: tuple[str, ...] = ()
         bound_credential_handle: str | None = None
         implementation: str | None = None
@@ -1322,6 +1323,8 @@ class ComputeFramework(ABC):
                     lambda: as_str(impl.version()), None, field=f"{implementation}.version", warn_once_for=impl
                 )
             step_uuid = facts.step_uuid
+            if step_uuid is not None:
+                twin_key = self.run_context._twin_keys.get(step_uuid)
             credential_handles = facts.credential_handles
             bound_credential_handle = facts.bound_credential_handle
             feature_names = facts.feature_names
@@ -1360,6 +1363,7 @@ class ComputeFramework(ABC):
             plan_id=self.run_context.plan_id,
             structure_hash=self.run_context.structure_hash,
             step_uuid=step_uuid,
+            twin_key=twin_key,
             credential_handles=credential_handles,
             bound_credential_handle=bound_credential_handle,
             carrier=self.run_context.carrier,

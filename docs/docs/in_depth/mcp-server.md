@@ -103,6 +103,7 @@ the only registered credential; with several, set `data_access_handle` in `[mcp.
 | `mloda_run_request` | Runs a `plan_id`; only offered when `mode = "execute"` |
 | `mloda_fetch_rows` | Pages through a run result by `result_id`; only offered when `mode = "execute"` and `result_paging = true` |
 
+Each run table has `requests`, the indices of the request features it answers (the address of a table when twins share a feature name), and, for trusted callers only, `twin_key`.
 A run whose preview is truncated returns a `result_id`, and each truncated table's preview a `next_cursor`.
 `mloda_fetch_rows` returns pages of the preview-allowed columns only (`limit` up to `max_preview_rows`) and never
 re-runs the plan. Results expire after 15 minutes and share a total size cap (oldest evicted
@@ -235,6 +236,6 @@ A credential handle refusal (a misspelled or unset handle) shows its text, namin
 and on stderr. The MCP server reports it as `internal` and logs the text with the audit id; `describe` does the same, and also reports a plugin raise that escaped resolution as `internal`, naming only its class.
 
 A completed run result has a `failed_rows` list only when feature groups reported rows that got no value. Each entry has
-`column`, `reason` (a short code), `row_count`, `rows` and `truncated`; `rows` holds at most 1000 positions unless
+`column`, `reason` (a short code), `row_count`, `rows`, `truncated`, `table` (the index of the table its step produced, else `null`) and, for trusted callers, `twin_key`; `rows` holds at most 1000 positions unless
 `--full` is used, and at most 100 entries are listed. The positions are rows of the feature group's own output. With
-`--format jsonl` or `csv` the entries go to stderr as a short summary and stdout is unchanged.
+`--format jsonl` or `csv` the entries go to stderr as a short summary and stdout is unchanged. With several tables, `jsonl` writes a line `{"table": {"index": i, "requests": [...], "twin_key": "..."}}` before each table's rows; rows are objects of scalar values, so a line whose only key is `table` with an object value is never a row.

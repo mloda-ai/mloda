@@ -25,7 +25,8 @@ from mloda.interfaces.service.errors import (
 )
 from mloda.interfaces.service.planner import Planner
 from mloda.interfaces.service.request import MAX_NAME_LENGTH, Problem
-from mloda.user import PlanStep
+from mloda.core.api.run_result import request_indices
+from mloda.user import Feature, PlanStep
 
 FAILED_ROWS_CAP = 1000
 MAX_FAILED_ROW_ENTRIES = 100
@@ -129,11 +130,19 @@ class Runner:
         except Exception as error:  # plugin boundary: the exception text may hold data, so only the type is reported
             return failure_result("The run", error, trusted=self._planner.settings.trusted_caller)
         stored: list[dict[str, list[Any]]] = []
+        trusted = self._planner.settings.trusted_caller
+        requested = [Feature(f) if isinstance(f, str) else f for f in planned.parsed.features]
+        indices = request_indices(requested, result.plan, {})
+        pairs = result.frames()
+        labels = [self._labels(step, indices, trusted) for step, _ in pairs]
         if full:
-            tables = [self._full_table(frame, planned.names, result.plan) for frame in result]
+            tables = [
+                {**self._full_table(frame, planned.names, result.plan), **label}
+                for (_, frame), label in zip(pairs, labels)
+            ]
         else:
-            built = [self._table(frame, planned.names, result.plan) for frame in result]
-            tables = [table for table, _ in built]
+            built = [self._table(frame, planned.names, result.plan) for _, frame in pairs]
+            tables = [{**table, **label} for (table, _), label in zip(built, labels)]
             stored = [columns for _, columns in built]
         max_rows = self._planner.settings.max_rows
         over = [table["row_count"] for table in tables if max_rows is not None and table["row_count"] > max_rows]
@@ -142,7 +151,9 @@ class Runner:
             return error_result("limit_exceeded", f"A result table has more rows than max_rows ({max_rows}).", details)
         completed: dict[str, Any] = {"status": "completed", "tables": tables, "audit_id": f"run_{secrets.token_hex(8)}"}
         if result.failed_rows:
-            completed["failed_rows"] = self._failed_rows(result.failed_rows, full)
+            completed["failed_rows"] = self._failed_rows(
+                result.failed_rows, full, [step.step_uuid for step, _ in pairs], trusted
+            )
         settings = self._planner.settings
         if not full and not settings.trusted_caller and settings.result_paging and stored:
             self._store(completed, stored)
@@ -194,23 +205,36 @@ class Runner:
         }
 
     @staticmethod
-    def _failed_rows(entries: Sequence[FailedRows], full: bool) -> list[dict[str, Any]]:
-        merged: dict[tuple[str, str], list[int]] = {}
+    def _labels(step: PlanStep, indices: Mapping[Any, tuple[int, ...]], trusted: bool) -> dict[str, Any]:
+        labels: dict[str, Any] = {"requests": list(indices.get(step.step_uuid, ()))}
+        if trusted:
+            labels["twin_key"] = step.twin_key
+        return labels
+
+    @staticmethod
+    def _failed_rows(
+        entries: Sequence[FailedRows], full: bool, table_steps: Sequence[Any], trusted: bool
+    ) -> list[dict[str, Any]]:
+        merged: dict[tuple[Any, str, str], list[int]] = {}
+        twin_keys: dict[Any, str | None] = {}
         for entry in entries:
-            merged.setdefault((_column_label(entry.column), entry.reason), []).extend(entry.rows)
+            merged.setdefault((entry.step_uuid, _column_label(entry.column), entry.reason), []).extend(entry.rows)
+            twin_keys.setdefault(entry.step_uuid, entry.twin_key)
         listed = []
-        for (column, reason), rows in list(merged.items())[:MAX_FAILED_ROW_ENTRIES]:
+        for (step_uuid, column, reason), rows in list(merged.items())[:MAX_FAILED_ROW_ENTRIES]:
             ordered = sorted(set(rows))
             shown = ordered if full else ordered[:FAILED_ROWS_CAP]
-            listed.append(
-                {
-                    "column": column,
-                    "reason": reason,
-                    "row_count": len(ordered),
-                    "rows": shown,
-                    "truncated": len(shown) < len(ordered),
-                }
-            )
+            item: dict[str, Any] = {
+                "column": column,
+                "reason": reason,
+                "row_count": len(ordered),
+                "rows": shown,
+                "truncated": len(shown) < len(ordered),
+                "table": table_steps.index(step_uuid) if step_uuid in table_steps else None,
+            }
+            if trusted:
+                item["twin_key"] = twin_keys[step_uuid]
+            listed.append(item)
         return listed
 
     def _frame_parts(

@@ -83,6 +83,7 @@ class _WorkerIndexRecordingExtender(Extender):
                         "run_id": context.run_id,
                         "plan_id": context.plan_id,
                         "structure_hash": context.structure_hash,
+                        "content_hash": context.content_hash,
                         "step_uuid": str(context.step_uuid),
                         "carrier": context.carrier,
                         "specialized_from": list(context.specialized_from),
@@ -134,6 +135,9 @@ class TestWorkerIndexReachesHookContextUnderMultiprocessing:
         assert session.plan_context.structure_hash is not None
         assert recorded_one["structure_hash"] == session.plan_context.structure_hash
         assert recorded_two["structure_hash"] == session.plan_context.structure_hash
+        assert session.plan_context.content_hash is not None
+        assert recorded_one["content_hash"] == session.plan_context.content_hash
+        assert recorded_two["content_hash"] == session.plan_context.content_hash
         assert recorded_one["run_id"] is not None
         assert recorded_one["run_id"] == recorded_two["run_id"]
         assert recorded_one["run_id"] != session.plan_id

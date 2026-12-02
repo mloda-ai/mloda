@@ -1,8 +1,14 @@
 import hashlib
 import heapq
 import hmac
+import pickle  # nosec B403
 import secrets
 from collections.abc import Collection, Iterable, Mapping
+from datetime import date, time, timedelta
+from decimal import Decimal
+from enum import Enum
+from pathlib import PurePath
+from types import SimpleNamespace
 from dataclasses import dataclass, field
 from typing import Any, Literal, TYPE_CHECKING
 from uuid import UUID
@@ -15,7 +21,11 @@ from mloda.core.abstract_plugins.components.credential_scrub import (
     mask_literals,
     redact_option_value,
 )
-from mloda.core.abstract_plugins.components.credential import Credential
+from mloda.core.abstract_plugins.components.credential import Credential, RegisteredCredential
+from mloda.core.abstract_plugins.components.credential_access import ResolvedCredential
+from mloda.core.abstract_plugins.components.domain import Domain
+from mloda.core.abstract_plugins.components.feature import Feature
+from mloda.core.abstract_plugins.components.index.index import Index
 from mloda.core.abstract_plugins.components.divergence import Divergence
 from mloda.core.abstract_plugins.components.credential_handle import credential_handle_keys
 from mloda.core.abstract_plugins.components.error_utils import internal_invariant_error
@@ -189,6 +199,7 @@ class PlanStep:
     _hash_options: Options | None = field(default=None, compare=False)
     _match_digests: Mapping[Any, str] = field(default_factory=dict, compare=False, hash=False, repr=False)
     _match_key_id: str = field(default="", compare=False, hash=False, repr=False)
+    _context_digest: str | None = field(default=None, compare=False, hash=False, repr=False)
 
     @property
     def content_options(self) -> Options | None:
@@ -312,6 +323,95 @@ def _masked_group(group: Mapping[str, Any], feature_group: "type[FeatureGroup] |
     kept = {k: v for k, v in group.items() if k in handle_keys and isinstance(v, str)}
     masked: dict[str, Any] = _mask_secret_keys({k: v for k, v in group.items() if k not in kept})
     return {**masked, **kept}
+
+
+_KEPT_AS_IS = (
+    type(None),
+    bool,
+    int,
+    float,
+    complex,
+    str,
+    Enum,
+    Decimal,
+    UUID,
+    date,
+    time,
+    timedelta,
+    PurePath,
+    Feature,
+    Options,
+    Index,
+    Domain,
+)
+
+
+def _pickle_digest(value: Any) -> str:
+    digest = hashlib.sha256()
+    pickle.Pickler(
+        SimpleNamespace(write=digest.update),
+        protocol=5,
+        buffer_callback=lambda buffer: digest.update(buffer.raw()),
+    ).dump(value)
+    return digest.hexdigest()
+
+
+def _opaque_form(value: Any) -> str:
+    name = f"{type(value).__module__}.{type(value).__qualname__}"
+    digest = safe_field(
+        lambda: _pickle_digest(value),
+        safe_field(lambda: hashlib.sha256(stable_text(value).encode()).hexdigest(), None),
+    )
+    return name if digest is None else f"<{name} sha256:{digest[:16]}>"
+
+
+def _content_form(value: Any, ancestors: frozenset[int] = frozenset()) -> Any:
+    """Walk a context value into a form `stable_text` renders losslessly; opaque objects become a pickle digest."""
+    if isinstance(value, (Credential, RegisteredCredential, ResolvedCredential)) or isinstance(value, _KEPT_AS_IS):
+        return value
+    if isinstance(value, (Mapping, list, tuple, set, frozenset)):
+        if id(value) in ancestors:
+            return "<cycle>"
+        inner = ancestors | {id(value)}
+        if isinstance(value, Mapping):
+            return {
+                key: "***" if isinstance(key, str) and _SECRET_KEY.fullmatch(key) else _content_form(item, inner)
+                for key, item in value.items()
+            }
+        items = [_content_form(item, inner) for item in value]
+        if isinstance(value, (set, frozenset)):
+            return frozenset(items)
+        if isinstance(value, tuple):
+            return type(value)._make(items) if hasattr(value, "_fields") else tuple(items)  # type: ignore[attr-defined]
+        return items
+    return _opaque_form(value)
+
+
+def _step_context_digest(step: FeatureGroupStep, auto_handles: Collection[str]) -> str | None:
+    """Sha256 of the step's scrubbed non-runtime context values, None when it has none."""
+    handle_keys = frozenset(credential_handle_keys(step.feature_group))
+    names = concrete_source_groups().keys()
+    entries = []
+    for feature in step.features.features:
+        context = {k: v for k, v in feature.options.context.items() if k not in step.features.runtime_parameters}
+        if not context:
+            continue
+        walked = {
+            key: value
+            if (key in handle_keys and isinstance(value, str))
+            or (isinstance(key, str) and _SECRET_KEY.fullmatch(key))
+            or key in names
+            else _content_form(value)
+            for key, value in context.items()
+        }
+        scrubbed = snapshot_group(walked, handle_keys)
+        handle = scrubbed.get(CONNECTION_HANDLE_OPTION)
+        if isinstance(handle, str) and handle in auto_handles:
+            scrubbed[CONNECTION_HANDLE_OPTION] = "<unnamed>"
+        entries.append((str(feature.name), stable_text(_masked_group(scrubbed, step.feature_group))))
+    if not entries:
+        return None
+    return hashlib.sha256(stable_text(sorted(entries)).encode()).hexdigest()
 
 
 def _twin_key_text(
@@ -512,6 +612,7 @@ def build_plan_steps(
                     twin_key=_twin_digest(twin_text),
                     _match_digests=match_digests(options.group) if options else {},
                     _match_key_id=_key_id(),
+                    _context_digest=_step_context_digest(step, auto_handles),
                     input_feature_edges={
                         name: tuple(sorted(inputs))
                         for name, inputs in (step.features.declared_input_feature_edges or {}).items()

@@ -15,6 +15,7 @@ from pathlib import Path
 from collections.abc import Callable
 from typing import Any, cast
 
+import pandas as pd
 import pytest
 
 from mloda.core.api.plan_lock import PLAN_LOCK_FORMAT, _build, _lock_text
@@ -1190,6 +1191,133 @@ def test_plan_content_hash_ignores_the_run_input_keys(step_inputs: dict[str, Any
 
     assert plan_content_hash(with_key) == plan_content_hash(without)
     assert plan_structure_hash(with_key) != plan_structure_hash(without)
+
+
+class CtxLockFG(DataCreatorFeatureGroup):
+    """One runtime key and one context default; matches only 'ctxlock_col'."""
+
+    PROPERTY_MAPPING = {
+        "ctxlock_rt": property_spec("Runtime.", runtime=True, default="r"),
+        "ctxlock_dflt": property_spec("Context default.", default="d"),
+    }
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"ctxlock_col"}
+
+    @classmethod
+    def compute_framework_rule(cls) -> set[type[ComputeFramework]]:
+        return {PythonDictFramework}
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        return {"ctxlock_col": [1]}
+
+
+def _ctx_plan(context: dict[str, Any], extra_groups: set[type[FeatureGroup]] | None = None) -> list[PlanStep]:
+    return mloda.explain(
+        [Feature("ctxlock_col", options=Options(context=context))],
+        compute_frameworks=[PythonDictFramework],
+        plugin_collector=PluginCollector.enabled_feature_groups({CtxLockFG, *(extra_groups or set())}),
+    )
+
+
+def _frame(cell: int) -> pd.DataFrame:
+    frame = pd.DataFrame({"a": range(100)})
+    frame.iloc[50, 0] = cell
+    return frame
+
+
+def _self_holding() -> dict[str, Any]:
+    held: dict[str, Any] = {"n": 1}
+    held["me"] = held
+    return held
+
+
+_SHARED_LAMBDA = lambda: 1  # noqa: E731
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        ({"ctxlock_val": 1}, {"ctxlock_val": 2}),
+        ({"ctxlock_val": {"a": {"b": 1}}}, {"ctxlock_val": {"a": {"b": 2}}}),
+        ({"ctxlock_val": _frame(0)}, {"ctxlock_val": _frame(1)}),
+        ({}, {"ctxlock_dflt": "other"}),
+    ],
+    ids=["scalar", "nested-dict", "frame-one-cell", "context-default"],
+)
+def test_a_context_value_change_changes_the_content_hash_but_not_the_lock(
+    first: dict[str, Any], second: dict[str, Any]
+) -> None:
+    if "ctxlock_val" in first and isinstance(first["ctxlock_val"], pd.DataFrame):
+        assert repr(first["ctxlock_val"]) == repr(second["ctxlock_val"])
+    plan_a = _ctx_plan(first)
+    plan_b = _ctx_plan(second)
+
+    assert plan_content_hash(plan_a) != plan_content_hash(plan_b)
+    assert _lock_text(plan_a) == _lock_text(plan_b)
+    assert plan_structure_hash(plan_a) == plan_structure_hash(plan_b)
+
+
+@pytest.mark.parametrize(
+    "make_context",
+    [
+        lambda: {"ctxlock_val": Feature("ctxlock_inner")},
+        lambda: {"ctxlock_val": frozenset({Feature("ctxlock_a"), Feature("ctxlock_b")})},
+        lambda: {"ctxlock_val": _SHARED_LAMBDA},
+        lambda: {"ctxlock_val": _self_holding()},
+        lambda: {"ctxlock_val": _frame(0)},
+        lambda: {"ctxlock_dflt": "d"},
+    ],
+    ids=["feature", "frozenset-of-features", "lambda", "cycle", "frame-twice", "default-set-explicitly"],
+)
+def test_equal_context_values_give_equal_content_hashes(make_context: Callable[[], dict[str, Any]]) -> None:
+    base = plan_content_hash(_ctx_plan({}))
+    first = plan_content_hash(_ctx_plan(make_context()))
+    second = plan_content_hash(_ctx_plan(make_context()))
+
+    assert first == second
+    if "ctxlock_dflt" not in make_context():
+        assert first != base
+    else:
+        assert first == base
+
+
+def test_a_runtime_key_context_value_leaves_the_content_hash_equal() -> None:
+    plain = plan_content_hash(_ctx_plan({"ctxlock_val": 1, "ctxlock_rt": "x"}))
+
+    assert plain == plan_content_hash(_ctx_plan({"ctxlock_val": 1, "ctxlock_rt": "y"}))
+    assert plain != plan_content_hash(_ctx_plan({"ctxlock_val": 2, "ctxlock_rt": "x"}))
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        ({"password": "s3cret-A"}, {"password": "s3cret-B"}),  # nosec B105
+        ({"cfg": {"password": "s3cret-A"}}, {"cfg": {"password": "s3cret-B"}}),  # nosec B105
+    ],
+    ids=["top-level", "nested"],
+)
+def test_a_secret_shaped_context_key_hashes_equal_and_never_reaches_the_lock(
+    first: dict[str, Any], second: dict[str, Any]
+) -> None:
+    plan_a = _ctx_plan({"ctxlock_val": 1, **first})
+    plan_b = _ctx_plan({"ctxlock_val": 1, **second})
+
+    assert plan_content_hash(plan_a) == plan_content_hash(plan_b)
+    assert plan_content_hash(plan_a) != plan_content_hash(_ctx_plan({"ctxlock_val": 2, **first}))
+    assert "s3cret" not in _lock_text(plan_a)
+
+
+def test_a_context_key_named_after_a_source_group_hashes_by_its_key_names_only() -> None:
+    def plan(value: dict[str, Any]) -> str:
+        return plan_content_hash(_ctx_plan({"SqliteFG": value}, {SqliteFG}))
+
+    one = plan({"ctxlock_k": "one"})
+
+    assert one == plan({"ctxlock_k": "two"})
+    assert one != plan({"ctxlock_other": "one"})
 
 
 @pytest.mark.parametrize(

@@ -189,6 +189,7 @@ class TestHookArguments:
         assert start[2].content_hash is None
         assert complete[2].content_hash == expected_content
         assert run_start[3].content_hash == expected_content
+        assert run_start[2].content_hash == expected_content
         assert session.plan_context.content_hash == expected_content
         assert start[2] == complete[2]
         assert start[2].plan_id == complete[2].plan_id
@@ -221,6 +222,7 @@ class TestHookArguments:
         assert session.plan_context.structure_hash is None
         assert session.plan_context.content_hash is None
         assert session._build_run_context(None, None).structure_hash is None
+        assert session._build_run_context(None, None).content_hash is None
 
     def test_plan_start_fires_before_the_match_hook_and_plan_complete_after_it(self) -> None:
         log: list[tuple[Any, ...]] = []

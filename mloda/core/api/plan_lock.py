@@ -121,6 +121,8 @@ def _build(plan: Sequence[PlanStep]) -> tuple[dict[str, Any], dict[str, Any]]:
             wide_record["options"] = (
                 None if options is None else stable_text(_masked_group(options.group, step.feature_group))
             )
+            if step._context_digest is not None:
+                wide_record["context"] = step._context_digest
             wide["compute"].append(wide_record)
         elif step.step_kind == "join":
             record = {
@@ -182,7 +184,7 @@ def plan_structure_hash(plan: Sequence[PlanStep]) -> str:
 
 
 def plan_content_hash(plan: Sequence[PlanStep]) -> str:
-    """Return the sha256 of the lock content minus format and the keys _build leaves out, plus scrubbed options."""
+    """Return the sha256 of the lock content minus format and the keys _build leaves out, plus scrubbed options and context values."""
     text = json.dumps(_build(plan)[1], sort_keys=True)
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 

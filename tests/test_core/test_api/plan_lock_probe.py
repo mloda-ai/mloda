@@ -79,25 +79,43 @@ class LockProbeAnyFramework(DataCreatorFeatureGroup):
         return pa.table({"lock_probe_any_value": [1, 2, 3]})
 
 
-def collect() -> dict[str, str]:
-    link = Link.inner(JoinSpec(LockProbeLeftPandas, "lock_probe_jid"), JoinSpec(LockProbeRightArrow, "lock_probe_jid"))
-    plugins = PluginCollector.enabled_feature_groups(
-        {LockProbeLeftPandas, LockProbeRightArrow, LockProbeConsumer, LockProbeAnyFramework}
-    )
-    features: list[Feature | str] = [
+def _features(tag: str) -> list[Feature | str]:
+    return [
         Feature(
             "LockProbeConsumer",
-            options={
-                "probe_set": {"alpha", "beta", "gamma", "delta", "epsilon"},
-                "probe_dict": {"x": {"q", "r", "s"}, "y": 2, "z": 3},
-            },
+            options=Options(
+                group={
+                    "probe_set": {"alpha", "beta", "gamma", "delta", "epsilon"},
+                    "probe_dict": {"x": {"q", "r", "s"}, "y": 2, "z": 3},
+                },
+                context={
+                    "probe_ctx_set": {"alpha", "beta", "gamma", "delta", "epsilon"},
+                    "probe_ctx_frame": pd.DataFrame({"a": range(100), "b": [str(i) for i in range(100)]}),
+                    "probe_ctx_feature": Feature("lock_probe_ctx_inner"),
+                    "probe_ctx_tag": tag,
+                },
+            ),
         ),
         Feature("lock_probe_any_value", compute_framework="PandasDataFrame"),
         Feature("lock_probe_any_value", compute_framework="PyArrowTable"),
         Feature("lock_probe_any_value", compute_framework="PandasDataFrame", options={"lock_probe_twin": "b"}),
     ]
+
+
+def collect() -> dict[str, str]:
+    link = Link.inner(JoinSpec(LockProbeLeftPandas, "lock_probe_jid"), JoinSpec(LockProbeRightArrow, "lock_probe_jid"))
+    plugins = PluginCollector.enabled_feature_groups(
+        {LockProbeLeftPandas, LockProbeRightArrow, LockProbeConsumer, LockProbeAnyFramework}
+    )
+    features = _features("one")
     plan = mloda.explain(
         features,
+        compute_frameworks=[PandasDataFrame, PyArrowTable],
+        links={link},
+        plugin_collector=plugins,
+    )
+    changed = mloda.explain(
+        _features("two"),
         compute_frameworks=[PandasDataFrame, PyArrowTable],
         links={link},
         plugin_collector=plugins,
@@ -139,6 +157,7 @@ def collect() -> dict[str, str]:
         "structure_hash": str(session.plan_context.structure_hash),
         "expected_structure_hash": plan_structure_hash(session.resolved_plan()),
         "plan_content_hash": plan_content_hash(plan),
+        "changed_context_hash": plan_content_hash(changed),
         "content_hash": str(session.plan_context.content_hash),
         "expected_content_hash": plan_content_hash(session.resolved_plan()),
     }

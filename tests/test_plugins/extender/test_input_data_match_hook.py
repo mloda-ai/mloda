@@ -705,6 +705,7 @@ class TestContext:
         assert context.feature_group_version is None
         assert context.compute_framework_name is None
         assert context.structure_hash is None
+        assert context.content_hash is None
         assert context.step_uuid is None
 
     @_BY_KIND

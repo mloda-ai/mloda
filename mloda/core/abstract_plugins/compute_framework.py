@@ -1362,6 +1362,7 @@ class ComputeFramework(ABC):
             run_id=self.run_context.run_id,
             plan_id=self.run_context.plan_id,
             structure_hash=self.run_context.structure_hash,
+            content_hash=self.run_context.content_hash,
             step_uuid=step_uuid,
             twin_key=twin_key,
             credential_handles=credential_handles,

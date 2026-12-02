@@ -96,6 +96,7 @@ class HookContext:
     run_id: str | None = None
     plan_id: str | None = None
     structure_hash: str | None = None
+    content_hash: str | None = None
     step_uuid: UUID | None = None
     twin_key: str | None = None
     data_access_identity: str | None = None

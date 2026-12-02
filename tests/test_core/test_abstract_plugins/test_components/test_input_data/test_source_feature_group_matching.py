@@ -2518,21 +2518,24 @@ class TestDeclaredPartsAsKeyColumns:
         assert len(seen) == len(expected)
         assert set(seen) == expected
 
+    @pytest.mark.parametrize("left", [_AnyPartsDeclaredFG, _DeclinesWholePartNamesFG], ids=["any", "declines_whole"])
     @pytest.mark.parametrize("read", [_JoinedFG, _JoinedSFG], ids=["other_part", "key_part_itself"])
-    def test_a_link_keyed_on_a_part_joins_on_that_part_column(self, read: type[_JoinedFG]) -> None:
+    def test_a_link_keyed_on_a_part_joins_on_that_part_column(
+        self, read: type[_JoinedFG], left: type[_RecordingDeclaredFG]
+    ) -> None:
         link = Link.inner(
-            left=JoinSpec(_AnyPartsDeclaredFG, Index((f"{_CONN}~s",))),
+            left=JoinSpec(left, Index((f"{_CONN}~s",))),
             right=JoinSpec(_OtherKeyedFG, Index(("toyfmt_other_key",))),
         )
         results: list[Any] = []
         column = f"toyfmt_joined_{read.READ}"
 
         seen = _load_seen(
-            _AnyPartsDeclaredFG,
+            left,
             [column],
             False,
             dac=_LINK_DAC,
-            groups={_AnyPartsDeclaredFG, _OtherKeyedFG, read},
+            groups={left, _OtherKeyedFG, read},
             links={link},
             results=results,
         )
@@ -2598,7 +2601,7 @@ class TestWholeNameClaimsStayWhole:
 
 
 class TestPartNameMatchesWithoutPartResolution:
-    """Paths that never retry the base (global filters) match the full name."""
+    """The hook without resolve_parts matches a declared part name as a whole."""
 
     def test_the_hook_without_resolve_parts_matches_a_declared_part_name(self) -> None:
         outcome = call_match_hook(_AnyPartsDeclaredFG, f"{_CONN}~s", Options(), toy_dac(h1=_PART_COLUMNS))

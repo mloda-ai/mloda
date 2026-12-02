@@ -928,6 +928,8 @@ class Engine:
         index: Index,
         link: Link | None,
         may_raise: bool = False,
+        part: tuple[str, str] | None = None,
+        part_resolved: bool = False,
     ) -> None:
         """Creates and adds a new index feature; a link's key columns are probed through the INPUT_DATA_MATCH gate."""
         if link is not None:
@@ -945,7 +947,8 @@ class Engine:
                         f"{outcome.refused}"
                     ) from outcome.error
         new_index_feature = create_index_feature(index, feature_group, feature)
-        part = self._index_column_part(feature_group_class, feature, index.index[0])
+        if not part_resolved:
+            part = self._index_column_part(feature_group_class, feature, index.index[0])
         if part is not None:
             self._set_feature_name(new_index_feature, feature_group, part)
         new_index_feature.link_key_only = link is not None
@@ -1409,16 +1412,18 @@ class Engine:
                     if not hook.matched:
                         continue
                     if rank == 0:
-                        match = (group, root)
+                        match = (group, root, hook.part)
                         break
                     if match is None:
-                        match = (group, root)
+                        match = (group, root, hook.part)
                 if match is None:
                     raise ValueError(
                         f"Feature '{feature.name}' keeps index column '{column}', but no input feature group "
                         f"provides it; the column must be matched by one of the feature's root input feature groups."
                     )
-                self._create_and_add_index_feature(match[0], match[0](), match[1], None, Index((column,)), None)
+                self._create_and_add_index_feature(
+                    match[0], match[0](), match[1], None, Index((column,)), None, part=match[2], part_resolved=True
+                )
 
     def _merge_host_into(self, existing: Feature, host: Feature) -> None:
         """Folds a displaced host into its equal feature, as the duplicate path of add_feature_to_collection does."""

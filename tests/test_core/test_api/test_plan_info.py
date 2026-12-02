@@ -3806,6 +3806,10 @@ class TestInputFeatureNamesMatchTheRuntimeHookContext:
         assert all(u is not None for u in hook_uuids)
         assert len(set(hook_uuids)) == 2
         assert set(hook_uuids) == set(plan_uuids)
+        plan_keys = {step.step_uuid: step.twin_key for step in compute_steps}
+        assert all(key is not None for key in plan_keys.values())
+        assert len(set(plan_keys.values())) == 2
+        assert {context.step_uuid: context.twin_key for context in recorder.captured} == plan_keys
 
 
 class TestInputFeatureEdgesExcludeInjectedFeatures:

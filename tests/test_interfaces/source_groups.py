@@ -131,6 +131,33 @@ class RunnerFailedRowsMcp5(FeatureGroup):
         return columns
 
 
+FAILED_CONSUMER = "income__mcp5_failed_consumer"
+
+
+class RunnerFailedConsumerMcp5(FeatureGroup):
+    """Reads the FAILED column, so the reporting step's output is not a result table."""
+
+    @classmethod
+    def match_feature_group_criteria(
+        cls,
+        feature_name: FeatureName | str,
+        options: Options,
+        data_access_collection: DataAccessCollection | None = None,
+    ) -> bool:
+        return str(feature_name) == FAILED_CONSUMER
+
+    @classmethod
+    def compute_framework_rule(cls) -> set[type[ComputeFramework]] | None:
+        return {PythonDictFramework}
+
+    def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
+        return {Feature(FAILED)}
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        return {FAILED_CONSUMER: list(data[FAILED])}
+
+
 MISSING = "income__mcp5_missing"
 MISSING_INPUT = "mcp5_absent_input"
 

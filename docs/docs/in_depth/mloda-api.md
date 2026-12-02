@@ -151,6 +151,8 @@ for step in results.plan:
 
 It times the `calculate_feature` call only, not a `FEATURE_GROUP_CALCULATE_FEATURE` extender's own time, filters, transforms or joins. A nested `INPUT_DATA_LOAD` counts (with its extenders); a file the framework reads after a source group returned an `InputDataDescriptor` does not. A lazy framework measures building the frame, not executing it. A calculate extender that returns without calling `func` leaves no entry, and one that calls `func` more than once reports its last successful call.
 
+Each `FailedRows` entry carries `step_uuid` and `twin_key` of the step that reported it (join on `PlanStep.step_uuid`); both are excluded from equality, and `None` outside a run.
+
 ```python
 budget_seconds = 5.0
 assert results.step_durations

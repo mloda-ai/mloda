@@ -543,9 +543,19 @@ class TestExecute:
         result = _assert_envelope(ran)
         assert ran.is_error is False
         assert result["status"] == "completed"
+        entry_table = next(i for i, t in enumerate(result["tables"]) if t["requests"] == [1])
         assert result["failed_rows"] == [
-            {"column": FAILED, "reason": "timeout", "row_count": 2, "rows": [1, 3], "truncated": False}
+            {
+                "column": FAILED,
+                "reason": "timeout",
+                "row_count": 2,
+                "rows": [1, 3],
+                "truncated": False,
+                "table": entry_table,
+            }
         ]
+        assert sorted(t["requests"] for t in result["tables"]) == [[0], [1]]
+        assert all("twin_key" not in t for t in result["tables"])
 
     async def test_run_missing_input_is_an_error_with_its_own_code(self, tmp_path: Path) -> None:
         settings = _settings(tmp_path, "execute")

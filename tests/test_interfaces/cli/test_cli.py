@@ -598,9 +598,19 @@ class TestRunFailedRows:
         assert outcome.code == 3, outcome.err
         result = outcome.json()
         assert result["status"] == "completed"
-        assert result["failed_rows"] == [
-            {"column": FAILED, "reason": "timeout", "row_count": 2, "rows": [1, 3], "truncated": False}
-        ]
+        (entry,) = result["failed_rows"]
+        table_index = next(i for i, t in enumerate(result["tables"]) if t["requests"] == [1])
+        twin_key = entry.pop("twin_key")
+        assert isinstance(twin_key, str)
+        assert entry == {
+            "column": FAILED,
+            "reason": "timeout",
+            "row_count": 2,
+            "rows": [1, 3],
+            "truncated": False,
+            "table": table_index,
+        }
+        assert result["tables"][table_index]["twin_key"] == twin_key
 
     @pytest.mark.parametrize("output_format", ["jsonl", "csv"])
     def test_failed_rows_summary_goes_to_stderr_for_row_formats(
@@ -616,7 +626,7 @@ class TestRunFailedRows:
         assert outcome.code == 3, outcome.err
         lines = outcome.err.strip().splitlines()
         assert len(lines) == 1
-        for part in (FAILED, "timeout", "2", "1", "3"):
+        for part in (FAILED, "timeout", "2", "1", "3", "table 0", "twin_key "):
             assert part in lines[0]
         assert "failed_rows" not in outcome.out
 
@@ -854,9 +864,38 @@ class TestRunFormats:
         outcome = _cli(["run", str(request), "--config", str(config), "--format", "jsonl"])
 
         assert outcome.code == 0, outcome.err
-        rows = [json.loads(line) for line in outcome.out.splitlines()]
-        expected = [{"income": 10 * i} for i in range(1, 6)] + [{"order_id": i} for i in range(1, 4)]
-        assert sorted(rows, key=json.dumps) == sorted(expected, key=json.dumps)
+        lines = [json.loads(line) for line in outcome.out.splitlines()]
+        rows_by_table: dict[int, list[Any]] = {}
+        headers: dict[int, Any] = {}
+        current = -1
+        for line in lines:
+            if set(line) == {"table"} and isinstance(line["table"], dict):
+                current = line["table"]["index"]
+                headers[current] = line["table"]
+                rows_by_table[current] = []
+            else:
+                rows_by_table[current].append(line)
+        assert sorted(rows_by_table) == [0, 1]
+        assert sorted(header["requests"] for header in headers.values()) == [[0], [1]]
+        assert all(isinstance(header["twin_key"], str) for header in headers.values())
+        income = next(i for i, header in headers.items() if header["requests"] == [0])
+        assert rows_by_table[income] == [{"income": 10 * i} for i in range(1, 6)]
+        assert rows_by_table[1 - income] == [{"order_id": i} for i in range(1, 4)]
+
+    def test_jsonl_writes_a_table_line_before_a_table_without_preview_rows(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        config = _config(tmp_path, CONFIG.replace('order_id = "public"\n', "") + ORDERS_SOURCE)
+        _elsewhere(tmp_path, monkeypatch)
+        request = _request_file(tmp_path, {"features": ["income", "order_id"]})
+
+        outcome = _cli(["run", str(request), "--config", str(config), "--format", "jsonl"])
+
+        assert outcome.code == 0, outcome.err
+        lines = [json.loads(line) for line in outcome.out.splitlines()]
+        headers = [line["table"] for line in lines if set(line) == {"table"}]
+        assert sorted(header["requests"] for header in headers) == [[0], [1]]
+        assert len(lines) == len(headers) + 5
 
     def test_csv_prints_header_and_preview_rows(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         config = _config(tmp_path)

@@ -42,6 +42,7 @@ import pytest
 # with the ``mloda`` mlodaAPI alias imported below.
 import mloda.user as mloda_user
 from mloda.core.api.request import Engine
+from mloda.core.api.run_result import request_indices
 from mloda.core.abstract_plugins.function_extender import Extender, ExtenderHook
 from mloda.core.abstract_plugins.hook_context import HookContext
 from mloda.provider import ComputeFramework, FeatureSet, DataCreatorFeatureGroup, PropertySpec
@@ -1240,3 +1241,80 @@ class TestRunAllListOrderMatchesPlanOrder:
         expected_order = _order_probe_ids_in_plan(results.plan)
         actual_order = [frame["run_result_order_probe_value"].iloc[0] for frame in list(results)]
         assert actual_order == expected_order
+
+
+class TestRequestIndices:
+    """request_indices maps each compute step uuid to the indices of the requested features it answers."""
+
+    @staticmethod
+    def _indices(features: list[Feature], steps: list[PlanStep], strict: bool = False) -> dict[Any, tuple[int, ...]]:
+        if strict:
+            return request_indices(features, steps, {}, strict=True)
+        return request_indices(features, steps, {})
+
+    def test_twins_map_to_their_request_positions(self) -> None:
+        features = [Feature("run_result_probe_value", options={"source_table": t}) for t in ("B", "A")]
+        plan = mloda.explain(features, compute_frameworks=[PandasDataFrame], plugin_collector=_PROBE_PLUGINS)
+        steps = [s for s in plan if s.step_kind == "compute"]
+
+        indices = self._indices(features, steps)
+
+        by_table = {}
+        for step in steps:
+            assert step.feature_set_options is not None
+            by_table[step.feature_set_options.get("source_table")] = indices[step.step_uuid]
+        assert by_table == {"B": (0,), "A": (1,)}
+
+    def test_one_step_answering_two_requested_names_lists_both(self) -> None:
+        step = PlanStep(
+            "compute", ("x", "y"), None, None, None, None, requested_feature_names=("x", "y"), step_uuid=uuid4()
+        )
+
+        assert self._indices([Feature("y"), Feature("x")], [step]) == {step.step_uuid: (0, 1)}
+
+    def test_a_part_request_matches_its_step(self) -> None:
+        step = PlanStep("compute", ("x",), None, None, None, None, requested_feature_names=("x~p",), step_uuid=uuid4())
+        feature = Feature("x")
+        feature.record_part("p")
+
+        assert self._indices([Feature("other"), feature], [step]) == {step.step_uuid: (1,)}
+
+    def test_a_step_without_uuid_and_a_non_compute_step_are_absent(self) -> None:
+        compute = PlanStep("compute", ("x",), None, None, None, None, requested_feature_names=("x",), step_uuid=uuid4())
+        no_uuid = PlanStep("compute", ("x",), None, None, None, None, requested_feature_names=("x",), step_uuid=None)
+        join = PlanStep("join", ("x",), None, None, None, None, requested_feature_names=("x",), step_uuid=uuid4())
+
+        assert self._indices([Feature("x")], [compute, no_uuid, join]) == {compute.step_uuid: (0,)}
+
+    @staticmethod
+    def _mode_steps(*modes: str) -> list[PlanStep]:
+        return [
+            PlanStep(
+                "compute",
+                ("x",),
+                None,
+                None,
+                None,
+                None,
+                requested_feature_names=("x",),
+                feature_set_options=Options(group={"mode": mode}),
+                step_uuid=uuid4(),
+            )
+            for mode in modes
+        ]
+
+    @pytest.mark.parametrize("strict", [False, True])
+    def test_options_matching_no_twin(self, strict: bool) -> None:
+        steps = self._mode_steps("a", "b")
+
+        indices = self._indices([Feature("x", options={"mode": "c"})], steps, strict=strict)
+
+        for step in steps:
+            assert indices.get(step.step_uuid) == (None if strict else (0,))
+
+    def test_strict_gives_no_index_to_a_single_step_whose_options_do_not_match(self) -> None:
+        (step,) = self._mode_steps("a")
+        feature = Feature("x", options={"mode": "c"})
+
+        assert self._indices([feature], [step], strict=True).get(step.step_uuid) is None
+        assert self._indices([feature], [step]) == {step.step_uuid: (0,)}

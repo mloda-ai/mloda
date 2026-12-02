@@ -41,7 +41,7 @@ from mloda.core.prepare.resolution_types import (
     ResolutionRecord,
 )
 from mloda.core.api.run_surface import RunSurface
-from mloda.core.api.run_result import ResultStream, RunResult, _StreamOutcome, steps_for_feature
+from mloda.core.api.run_result import ResultStream, RunResult, _StreamOutcome, request_indices
 from mloda.core.api.prepare.setup_compute_framework import SetupComputeFramework
 from mloda.core.prepare.accessible_plugins import (
     EnvironmentPreconditionError,
@@ -232,6 +232,13 @@ class mlodaAPI:
                             output_framework,
                         )
                         self._plan_steps = tuple(self._resolve_plan_steps())
+                        twin_keys: dict[UUID, str] = {
+                            step.step_uuid: step.twin_key
+                            for step in self._plan_steps
+                            if step.step_kind == "compute" and step.step_uuid is not None and step.twin_key is not None
+                        }
+                        engine = cast(Engine, self.engine)
+                        engine.run_context = replace(engine.run_context, _twin_keys=twin_keys)
                         # A prepared FeatureSet skips the compute-boundary defaults fill, so no materialized stamp is needed.
                         self._artifact_steps = tuple(
                             (step.uuid, step.features)
@@ -1445,19 +1452,10 @@ class mlodaAPI:
             return items
         handles = dict(self._connection_handles)
 
-        first: dict[int, int] = {}
-        for index, feature in enumerate(self.features.collection):
-            asked = (
-                {f"{feature.name}~{part}" for part in feature.requested_parts}
-                if feature.parts_only
-                else {str(feature.name)}
-            )
-            named = [steps[o[0]] for o in twins if asked & set(steps[o[0]].requested_feature_names)]
-            for matched in steps_for_feature(feature, named, handles):
-                first.setdefault(id(matched), index)
+        indices = request_indices(list(self.features.collection), [steps[o[0]] for o in twins], handles, strict=True)
 
         def request_index(item: tuple[UUID, Any]) -> int:
-            return first.get(id(steps[item[0]]), len(self.features.collection))
+            return min(indices.get(item[0], (len(self.features.collection),)))
 
         refill = iter(sorted(twins, key=request_index))
         twin_ids = {id(item) for item in twins}

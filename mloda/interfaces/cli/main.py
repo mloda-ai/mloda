@@ -326,9 +326,14 @@ def _load_request(args: argparse.Namespace, stdin: TextIO) -> tuple[Any, str | N
 def _write_failed_rows_summary(result: Mapping[str, Any], stderr: TextIO) -> None:
     for entry in result.get("failed_rows", ()):
         rows = ",".join(str(row) for row in entry["rows"])
+        where = ""
+        if entry.get("table") is not None:
+            where += f", table {entry['table']}"
+        if entry.get("twin_key") is not None:
+            where += f", twin_key {entry['twin_key']}"
         stderr.write(
             f"mloda: failed rows: column {entry['column']}, reason {entry['reason']}, "
-            f"row_count {entry['row_count']}, rows {rows}\n"
+            f"row_count {entry['row_count']}, rows {rows}{where}\n"
         )
 
 
@@ -343,7 +348,12 @@ def _write_result(
     elif output_format == "jsonl":
         if stderr is not None:
             _write_failed_rows_summary(result, stderr)
-        for table in tables:
+        for index, table in enumerate(tables):
+            if len(tables) > 1:
+                label: dict[str, Any] = {"index": index, "requests": table["requests"]}
+                if "twin_key" in table:
+                    label["twin_key"] = table["twin_key"]
+                stdout.write(json.dumps({"table": label}) + "\n")
             for row in table["rows"] if full else table["preview"]["rows"]:
                 stdout.write(json.dumps(row) + "\n")
     else:

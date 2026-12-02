@@ -1,8 +1,9 @@
 """Prints the plan-lock text a fresh interpreter produces, for the hash-seed stability test.
 Also prints the explain order with framework names and reasons."""
 
+import dataclasses
 import json
-from typing import Any
+from typing import Any, NamedTuple
 
 import pandas as pd
 import pyarrow as pa
@@ -79,6 +80,18 @@ class LockProbeAnyFramework(DataCreatorFeatureGroup):
         return pa.table({"lock_probe_any_value": [1, 2, 3]})
 
 
+_WORDS = frozenset({"alpha", "beta", "gamma", "delta", "epsilon", "zeta"})
+
+
+@dataclasses.dataclass(frozen=True)
+class LockProbeHolder:
+    words: frozenset[str]
+
+
+class LockProbeNamed(NamedTuple):
+    words: frozenset[str]
+
+
 def _features(tag: str) -> list[Feature | str]:
     return [
         Feature(
@@ -92,6 +105,8 @@ def _features(tag: str) -> list[Feature | str]:
                     "probe_ctx_set": {"alpha", "beta", "gamma", "delta", "epsilon"},
                     "probe_ctx_frame": pd.DataFrame({"a": range(100), "b": [str(i) for i in range(100)]}),
                     "probe_ctx_feature": Feature("lock_probe_ctx_inner"),
+                    "probe_ctx_opaque": LockProbeHolder(_WORDS),
+                    "probe_ctx_named": LockProbeNamed(_WORDS),
                     "probe_ctx_tag": tag,
                 },
             ),

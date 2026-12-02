@@ -160,7 +160,7 @@ When it fires:
 What it sets:
 
 - It sets `reader_class`, `data_access_format` (the group's `data_access_name()`), the probed `feature_names`, the planning identity and `plan_id`; `declared_attributes` holds the group's `declared_attributes(None)` (`None` when that raises, which a gate should treat as a refusal).
-- `feature_group_class`, `compute_framework_name`, `run_id`, `structure_hash` and `step_uuid` are `None`, so a gate should key on `reader_class`, and `status`, `duration_seconds` and `rows_out` stay `None` because the probe is not instrumented.
+- `feature_group_class`, `compute_framework_name`, `run_id`, `structure_hash`, `content_hash` and `step_uuid` are `None`, so a gate should key on `reader_class`, and `status`, `duration_seconds` and `rows_out` stay `None` because the probe is not instrumented.
 
 Refusals:
 

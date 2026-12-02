@@ -346,9 +346,22 @@ _KEPT_AS_IS = (
 )
 
 
+class _StablePickler(pickle.Pickler):
+    """Pickler that keeps set order, random uuids and raw credentials out of the stream."""
+
+    def persistent_id(self, obj: Any) -> Any:
+        if isinstance(obj, (set, frozenset)):
+            return ("set", tuple(sorted(_pickle_digest(item) for item in obj)))
+        if isinstance(obj, (Feature, Options, Index, Domain)):
+            return ("text", stable_text(obj))
+        if isinstance(obj, (Credential, RegisteredCredential, ResolvedCredential)):
+            return ("credential", repr(obj))
+        return None
+
+
 def _pickle_digest(value: Any) -> str:
     digest = hashlib.sha256()
-    pickle.Pickler(
+    _StablePickler(
         SimpleNamespace(write=digest.update),
         protocol=5,
         buffer_callback=lambda buffer: digest.update(buffer.raw()),
@@ -358,11 +371,10 @@ def _pickle_digest(value: Any) -> str:
 
 def _opaque_form(value: Any) -> str:
     name = f"{type(value).__module__}.{type(value).__qualname__}"
-    digest = safe_field(
-        lambda: _pickle_digest(value),
-        safe_field(lambda: hashlib.sha256(stable_text(value).encode()).hexdigest(), None),
-    )
-    return name if digest is None else f"<{name} sha256:{digest[:16]}>"
+    digest = safe_field(lambda: _pickle_digest(value), None)
+    if digest is None:
+        digest = safe_field(lambda: hashlib.sha256(stable_text(value).encode()).hexdigest(), None)
+    return name if digest is None else f"<{name} sha256:{digest}>"
 
 
 def _content_form(value: Any, ancestors: frozenset[int] = frozenset()) -> Any:
@@ -380,9 +392,11 @@ def _content_form(value: Any, ancestors: frozenset[int] = frozenset()) -> Any:
             }
         items = [_content_form(item, inner) for item in value]
         if isinstance(value, (set, frozenset)):
-            return frozenset(items)
+            return ("<set>", tuple(sorted(stable_text(item) for item in items)))
         if isinstance(value, tuple):
-            return type(value)._make(items) if hasattr(value, "_fields") else tuple(items)  # type: ignore[attr-defined]
+            if hasattr(value, "_fields"):
+                return (f"{type(value).__module__}.{type(value).__qualname__}", tuple(items))
+            return tuple(items)
         return items
     return _opaque_form(value)
 

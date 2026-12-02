@@ -1255,6 +1255,11 @@ class _CtxColor(enum.Enum):
 _SHARED_LAMBDA = lambda: 1  # noqa: E731
 
 
+@dataclasses.dataclass(frozen=True)
+class _FeatureHolder:
+    feature: Feature
+
+
 @pytest.mark.parametrize(
     ("first", "second"),
     [
@@ -1305,9 +1310,18 @@ def test_the_one_cell_frames_have_equal_reprs() -> None:
         (lambda: {"ctxlock_val": _SHARED_LAMBDA}, False),
         (lambda: {"ctxlock_val": _self_holding()}, False),
         (lambda: {"ctxlock_val": _frame(0)}, False),
+        (lambda: {"ctxlock_val": _FeatureHolder(Feature("ctxlock_held"))}, False),
         (lambda: {"ctxlock_dflt": "d"}, True),
     ],
-    ids=["feature", "frozenset-of-features", "lambda", "cycle", "frame-twice", "default-set-explicitly"],
+    ids=[
+        "feature",
+        "frozenset-of-features",
+        "lambda",
+        "cycle",
+        "frame-twice",
+        "opaque-object-holding-feature",
+        "default-set-explicitly",
+    ],
 )
 def test_equal_context_values_give_equal_content_hashes(
     make_context: Callable[[], dict[str, Any]], expect_equal_to_base: bool

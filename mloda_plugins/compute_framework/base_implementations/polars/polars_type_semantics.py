@@ -3,6 +3,7 @@
 Works for both ``pl.DataFrame`` and ``pl.LazyFrame`` via ``collect_schema``.
 """
 
+from datetime import UTC, datetime
 from typing import Any
 
 from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnKind, ColumnSemantics, TimeUnit
@@ -53,6 +54,26 @@ def null_or_nan(col: Any, dtype: Any) -> Any:
     if dtype is not None and dtype.is_float():
         return col.is_null() | col.is_nan()
     return col.is_null()
+
+
+def utc_bound(bound: Any) -> Any:
+    """Return the bound in UTC; a nanosecond pandas timestamp becomes a native ns Series."""
+    import polars as pl
+
+    utc = bound.astimezone(UTC)
+    if getattr(utc, "nanosecond", 0):
+        return pl.Series([utc.value], dtype=pl.Int64).cast(pl.Datetime("ns", "UTC"))
+    return utc
+
+
+def instant_operands(col: Any, dtype: Any, *bounds: Any) -> tuple[Any, ...]:
+    """Return the column and bounds, compared in UTC when the column is an aware datetime."""
+    import polars as pl
+
+    if not (isinstance(dtype, pl.Datetime) and dtype.time_zone is not None):
+        return (col, *bounds)
+    utc_bounds = [utc_bound(b) if isinstance(b, datetime) and b.tzinfo else b for b in bounds]
+    return (col.dt.convert_time_zone("UTC"), *utc_bounds)
 
 
 def is_in_values(values: Any, dtype: Any) -> Any:

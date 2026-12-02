@@ -80,8 +80,11 @@ class TestPolarsExprMaskEngine(MaskEngineSuite):
         "method,arg",
         [
             ("equal", None),
+            ("equal", "active"),
             ("greater_equal", 1.0),
             ("greater_than", 1.0),
+            ("less_equal", 1.0),
+            ("less_than", 1.0),
             ("is_in", [1]),
         ],
     )

@@ -1,4 +1,3 @@
-from datetime import UTC, datetime
 from typing import Any
 from mloda.core.abstract_plugins.components.mask.null_or_nan import split_null_or_nan
 from mloda.provider import BaseFilterEngine
@@ -20,22 +19,11 @@ class PolarsFilterEngine(BaseFilterEngine):
         return True
 
     @classmethod
-    def _utc_bound(cls, bound: datetime) -> Any:
-        """The bound in UTC; a nanosecond pandas timestamp becomes a native ns literal."""
-        utc = bound.astimezone(UTC)
-        if getattr(utc, "nanosecond", 0):
-            return pl.lit(utc.value, dtype=pl.Datetime("ns", "UTC"))  # type: ignore[attr-defined]
-        return utc
-
-    @classmethod
     def _instant_operands(cls, data: Any, column_name: str, *bounds: Any) -> tuple[Any, ...]:
         """The column and bounds, compared in UTC when the column is an aware datetime."""
-        dtype = data.collect_schema().get(column_name)
-        col = pl.col(column_name)
-        if not (isinstance(dtype, pl.Datetime) and dtype.time_zone is not None):
-            return (col, *bounds)
-        utc_bounds = [cls._utc_bound(b) if isinstance(b, datetime) and b.tzinfo else b for b in bounds]
-        return (col.dt.convert_time_zone("UTC"), *utc_bounds)
+        return polars_type_semantics.instant_operands(
+            pl.col(column_name), data.collect_schema().get(column_name), *bounds
+        )
 
     @classmethod
     def do_range_filter(cls, data: Any, filter_feature: SingleFilter) -> Any:

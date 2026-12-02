@@ -222,6 +222,7 @@ class TestPyArrowMergeEngineMultiIndex(MergeEngineSuite):
         "test_merge_append": Cause.BACKEND,
         "test_merge_union": Cause.NOT_IMPLEMENTED,
         "test_merge_union_with_multi_index": Cause.NOT_IMPLEMENTED,
+        "test_merge_union_keeps_distinct_instants": Cause.NOT_IMPLEMENTED,
     }
 
     @classmethod
@@ -238,3 +239,6 @@ class TestPyArrowMergeEngineMultiIndex(MergeEngineSuite):
 
     @pytest.mark.skip(reason="PyArrow does not support UNION operations - see GitHub issue #30950")
     def test_merge_union_with_multi_index(self, adapter: FrameworkAdapter, merge_engine: Any) -> None: ...
+
+    @pytest.mark.skip(reason="PyArrow does not support UNION operations")
+    def test_merge_union_keeps_distinct_instants(self, adapter: FrameworkAdapter, merge_engine: Any) -> None: ...

@@ -4,6 +4,7 @@ from mloda.core.abstract_plugins.components.mask.base_mask_engine import BaseMas
 from mloda.core.abstract_plugins.components.mask.null_or_nan import is_null_or_nan, split_null_or_nan
 from mloda.core.abstract_plugins.components.utils import require_value_collection
 from mloda_plugins.compute_framework.base_implementations.polars.polars_type_semantics import (
+    instant_operands,
     is_in_values,
     nan_as_null,
     null_or_nan,
@@ -38,25 +39,28 @@ class PolarsMaskEngine(BaseMaskEngine):
     def equal(cls, data: Any, column: str, value: Any) -> Any:
         if is_null_or_nan(value):
             return null_or_nan(data[column], data[column].dtype)
-        return data[column].eq_missing(value)
+        col, value = instant_operands(data[column], data[column].dtype, value)
+        return col.eq_missing(value)
 
     @classmethod
     def greater_equal(cls, data: Any, column: str, value: Any) -> Any:
-        col = nan_as_null(data[column], data[column].dtype)
-        return (col >= value).fill_null(False)
+        col, value = instant_operands(data[column], data[column].dtype, value)
+        return (nan_as_null(col, data[column].dtype) >= value).fill_null(False)
 
     @classmethod
     def less_equal(cls, data: Any, column: str, value: Any) -> Any:
-        return (data[column] <= value).fill_null(False)
+        col, value = instant_operands(data[column], data[column].dtype, value)
+        return (col <= value).fill_null(False)
 
     @classmethod
     def less_than(cls, data: Any, column: str, value: Any) -> Any:
-        return (data[column] < value).fill_null(False)
+        col, value = instant_operands(data[column], data[column].dtype, value)
+        return (col < value).fill_null(False)
 
     @classmethod
     def greater_than(cls, data: Any, column: str, value: Any) -> Any:
-        col = nan_as_null(data[column], data[column].dtype)
-        return (col > value).fill_null(False)
+        col, value = instant_operands(data[column], data[column].dtype, value)
+        return (nan_as_null(col, data[column].dtype) > value).fill_null(False)
 
     @classmethod
     def is_in(cls, data: Any, column: str, values: Any) -> Any:

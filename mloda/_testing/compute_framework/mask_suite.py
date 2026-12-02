@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from datetime import date
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any, ClassVar
 
@@ -354,6 +354,30 @@ class MaskEngineSuite(ComputeFrameworkSuite, suite_base=True):
         mask = getattr(engine, op)(date_data, "d", date(2023, 1, 2))
         assert self.is_boolean_mask(adapter, mask, date_data)
         assert self.evaluate_mask(adapter, mask, date_data) == expected
+
+    @pytest.mark.parametrize(
+        ("op", "expected"),
+        [
+            pytest.param("equal", [False, True, False, False], id="equal"),
+            pytest.param("greater_equal", [False, True, True, False], id="greater_equal"),
+            pytest.param("greater_than", [False, False, True, False], id="greater_than"),
+            pytest.param("less_equal", [True, True, False, False], id="less_equal"),
+            pytest.param("less_than", [True, False, False, False], id="less_than"),
+        ],
+    )
+    def test_aware_bound_compares_by_instant_across_zones(
+        self, engine: Any, adapter: FrameworkAdapter, op: str, expected: list[bool]
+    ) -> None:
+        """A UTC bound compares by instant against a Europe/Berlin column; the null row is False."""
+        pa = require("pyarrow", "building zoned mask columns")
+        bound = datetime(2023, 1, 2, 12, tzinfo=UTC)
+        values = [bound - timedelta(hours=1), bound, bound + timedelta(hours=1), None]
+        frame = adapter.from_arrow(pa.table({"ts": pa.array(values, pa.timestamp("us", tz="Europe/Berlin"))}))
+
+        mask = getattr(engine, op)(frame, "ts", bound)
+
+        assert self.is_boolean_mask(adapter, mask, frame)
+        assert self.evaluate_mask(adapter, mask, frame) == expected
 
 
 class SqlMaskEngineSuite(MaskEngineSuite, suite_base=True):

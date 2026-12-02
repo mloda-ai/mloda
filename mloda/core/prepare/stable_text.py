@@ -2,6 +2,7 @@
 
 import re
 
+from mloda.core.abstract_plugins.components.feature import Feature
 from mloda.core.abstract_plugins.components.options import Options, _str_option_dict
 from mloda.core.abstract_plugins.components.plan_freeze import ReadOnlyDict, ReadOnlyList, ReadOnlySet
 
@@ -28,6 +29,16 @@ def _stable_text(value: object, path: frozenset[int]) -> str:
         if value.cascade_context_keys:
             parts += f", cascade_context_keys={_stable_text(value.cascade_context_keys, inner)}"
         return f"Options({parts})"
+    if isinstance(value, Feature):
+        if id(value) in path:
+            return "Feature(...)"
+        inner = path | {id(value)}
+        return (
+            f"Feature(name={str(value.name)!r}, options={_stable_text(value.options, inner)}, "
+            f"data_type={_stable_text(value.data_type, inner)}, domain={_stable_text(value.domain, inner)}, "
+            f"compute_frameworks={_stable_text(value.compute_frameworks, inner)}, "
+            f"implementation={_stable_text(value.implementation_pin, inner)})"
+        )
     if type(value) is dict or type(value) is ReadOnlyDict:
         if id(value) in path:
             return "{...}"

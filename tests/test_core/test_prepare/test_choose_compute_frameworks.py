@@ -8,14 +8,16 @@ import sys
 import time
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 from uuid import UUID
 
 import pyarrow as pa
 import pytest
 
 from mloda.core.abstract_plugins.components.data_types import DataType
+from mloda.core.abstract_plugins.components.domain import Domain
 from mloda.core.abstract_plugins.components.feature import Feature
+from mloda.core.abstract_plugins.components.index.index import Index
 from mloda.core.abstract_plugins.components.options import Options
 from mloda.core.abstract_plugins.components.link import JoinSpec, Link
 from mloda.core.abstract_plugins.compute_framework import ComputeFramework
@@ -2015,10 +2017,42 @@ def test_stable_text_keeps_a_mapping_pointer_raw_so_ordering_keys_differ() -> No
     assert choose_compute_frameworks.stable_text(first) != choose_compute_frameworks.stable_text(second)
 
 
+class _IndexHolder(NamedTuple):
+    key: Index
+
+
 @pytest.mark.parametrize(
     ("a", "b"),
-    [("1", 1), (["None"], [None]), (["a, b"], ["a", "b"])],
-    ids=["str_vs_int", "none_text_vs_none", "joined_vs_split"],
+    [
+        ("1", 1),
+        (["None"], [None]),
+        (["a, b"], ["a", "b"]),
+        ({"in": frozenset({Feature("a")})}, {"in": frozenset({Feature("b")})}),
+        (Feature("a", {"k": 1}), Feature("a", {"k": 2})),
+        (Feature("a", Options(context={"k": 1})), Feature("a", Options(context={"k": 2}))),
+        (Feature("a"), Feature("a", data_type=DataType.INT32)),
+        (Feature("a", domain="x"), Feature("a", domain="y")),
+        (Feature("a", compute_framework="PandasDataFrame"), Feature("a", compute_framework="PyArrowTable")),
+        (Feature("a", implementation="impl_a"), Feature("a", implementation="impl_b")),
+        (Index(("a",)), Index(("b",))),
+        (Domain("x"), Domain("y")),
+        (_IndexHolder(Index(("a",))), _IndexHolder(Index(("b",)))),
+    ],
+    ids=[
+        "str_vs_int",
+        "none_text_vs_none",
+        "joined_vs_split",
+        "feature_in_set",
+        "feature_options",
+        "feature_context_options",
+        "feature_data_type",
+        "feature_domain",
+        "feature_compute_framework_pin",
+        "feature_implementation_pin",
+        "index",
+        "domain",
+        "namedtuple_index",
+    ],
 )
 def test_stable_text_keeps_distinct_values_distinct(a: Any, b: Any) -> None:
     assert choose_compute_frameworks.stable_text(Options(group={"k": a})) != choose_compute_frameworks.stable_text(
@@ -2047,6 +2081,15 @@ def test_stable_text_matches_str_for_plain_options() -> None:
     options = Options(group={"a": "x", "b": 2, "c": [1, "y"]}, context={"d": 3})
 
     assert choose_compute_frameworks.stable_text(options) == str(options)
+
+
+def test_stable_text_pins_the_text_of_a_feature_by_content() -> None:
+    options = Options(group={"k": 1}, context={"c": 2})
+
+    assert choose_compute_frameworks.stable_text(Feature("a", options, data_type=DataType.INT32)) == (
+        "Feature(name='a', options=Options(group={'k': 1}, context={'c': 2}), "
+        "data_type=<DataType.INT32: 'INT32'>, domain=None, compute_frameworks=None, implementation=None)"
+    )
 
 
 def _block_data_types(types: list[DataType]) -> list[str]:

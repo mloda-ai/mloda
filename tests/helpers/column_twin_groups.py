@@ -485,3 +485,23 @@ class TwinSparkAppend(FeatureGroup):
             mode = feature.options.get("mode")
             data = data.withColumn(str(feature.name), F.concat(F.lit(mode), F.col("value").cast("string")))
         return data
+
+
+class TwinSparkConsumer(TwinSparkAppend):
+    """Spark consumer of 'twin_spark' (the consumer's options forward)."""
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"twin_spark_c"}
+
+    def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
+        return {Feature("twin_spark")}
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        import pyspark.sql.functions as F
+
+        for feature in features.features:
+            mode = feature.options.get("mode")
+            data = data.withColumn(str(feature.name), F.concat(F.lit(mode), F.col("twin_spark")))
+        return data

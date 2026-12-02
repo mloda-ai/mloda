@@ -285,6 +285,7 @@ _FORK_CASES = [
     pytest.param(DuckDBFramework, _SYNC, id="DuckDBFramework-SYNC"),
     pytest.param(SqliteFramework, _SYNC, id="SqliteFramework-SYNC"),
 ]
+_JOIN_CASES = [case for case in _FORK_CASES if case.values[0] is not IcebergFramework]  # Iceberg has no merge engine
 _FORK_FRAMEWORKS = [
     PyArrowTable,
     PandasDataFrame,
@@ -667,7 +668,7 @@ def _assert_join_frames(shape: str, frames: list[dict[str, list[Any]]]) -> None:
 
 class TestForkedJoinConsumers:
     @pytest.mark.parametrize("kind", ["inner", "asof"])
-    @pytest.mark.parametrize(("framework", "mode"), _FORK_CASES)
+    @pytest.mark.parametrize(("framework", "mode"), _JOIN_CASES)
     def test_a_join_consumer_of_one_twin_next_to_a_direct_twin(
         self, framework: type[ComputeFramework], mode: ParallelizationMode, kind: str
     ) -> None:

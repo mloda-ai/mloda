@@ -32,6 +32,7 @@ from mloda_plugins.compute_framework.base_implementations.pyarrow.arrow_build im
     nested_cells,
     null_gaps,
     only_datetimes,
+    only_time_cells,
     utc_copy,
 )
 from mloda_plugins.compute_framework.base_implementations.polars.polars_pyarrow_transformer import (
@@ -193,8 +194,8 @@ class PolarsDataFrame(ComputeFramework):
                     nested = pl.Series(name, utc_copy(values))
                     series[name] = nested.cast(_with_polars_zone(nested.dtype, zones))
                     continue
-                if unit is not None and not only_datetimes(values) and any(_is_datetime64(v) for v in values):
-                    raise ValueError(f"Column {name!r}: numpy.datetime64 cells cannot be mixed with other cell types.")
+                if unit is not None and not only_time_cells(values):
+                    raise ValueError(f"Column {name!r}: time cells cannot be mixed with other cell types.")
                 zone = aware_zone(values, name)
                 if zone is not None:
                     reject_sub_hour_zone(name, zone)

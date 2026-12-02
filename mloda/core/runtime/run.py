@@ -25,7 +25,7 @@ from mloda.core.abstract_plugins.components.feature_set import ArtifactBinding
 from mloda.core.core.cfw_manager import CfwManager, drop_proxy_connection, release_shared_manager, shared_manager
 from mloda.core.abstract_plugins.components.parallelization_modes import ParallelizationMode, runs_in_worker
 from mloda.core.runtime.flight.flight_server import FlightServer
-from mloda.core.runtime.flight.runner_flight_server import ParallelRunnerFlightServer
+from mloda.core.runtime.flight.runner_flight_server import ParallelRunnerFlightServer, location_publish_timeout_seconds
 from mloda.core.core.step.feature_group_step import FeatureGroupStep
 from mloda.core.core.step.join_step import JoinStep
 from mloda.core.core.step.transform_frame_work_step import TransformFrameworkStep
@@ -666,6 +666,8 @@ class ExecutionOrchestrator:
         raise_on_unpicklable_child_bootstrap(run_context.child_bootstrap)
         raise_on_unpicklable_extender(function_extender)
         raise_on_missing_flight_server(self.execution_planner, parallelization_modes, self.flight_server)
+        if self.flight_server:
+            location_publish_timeout_seconds()
 
     def __enter__(
         self,

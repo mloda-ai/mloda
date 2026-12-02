@@ -12,6 +12,7 @@ import pytest
 from mloda._testing.time_rule import SHIFT_CASES, WINDOW_CASES, ShiftCase, WindowCase, assert_time_rule
 from mloda.core.abstract_plugins.components.contract.time_rule import DEFAULT_TIME_RULE, TimeRule
 from mloda.core.abstract_plugins.components.contract.comparison_contract import TimeValueError
+from tests.helpers.time_zones import NoOffsetZone
 
 NY = ZoneInfo("America/New_York")
 IST = timezone(timedelta(hours=5, minutes=30))
@@ -22,6 +23,22 @@ FIXED = TimeRule(calendar_units="fixed_length")
 @pytest.mark.parametrize("case", SHIFT_CASES, ids=[c.id for c in SHIFT_CASES])
 def test_the_reference_gives_every_pinned_shift_case(case: ShiftCase) -> None:
     assert_time_rule(cases=[case])
+
+
+@pytest.mark.parametrize(
+    ("unit", "expected_naive"),
+    [
+        ("hour", datetime(2024, 1, 31, 13)),
+        ("day", datetime(2024, 2, 1, 12)),
+        ("month", datetime(2024, 2, 29, 12)),
+    ],
+)
+def test_shift_treats_a_no_offset_tz_as_naive_and_keeps_the_tzinfo(unit: str, expected_naive: datetime) -> None:
+    value = datetime(2024, 1, 31, 12, tzinfo=NoOffsetZone())
+    result = DEFAULT_TIME_RULE.shift(value, 1, unit)
+
+    assert result.replace(tzinfo=None) == expected_naive
+    assert result.tzinfo is value.tzinfo
 
 
 @pytest.mark.parametrize("cases", [SHIFT_CASES, WINDOW_CASES], ids=["shift", "window"])

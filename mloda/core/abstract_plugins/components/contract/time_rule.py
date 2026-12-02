@@ -80,7 +80,7 @@ class TimeRule:
         """Return value plus amount units on the value's own zone."""
         if self.clock(unit) == "elapsed":
             delta = timedelta(seconds=amount * _SECONDS[unit])
-            if value.tzinfo is None:
+            if value.utcoffset() is None:
                 return value + delta
             return (value.astimezone(UTC) + delta).astimezone(value.tzinfo)
         wall = value.replace(tzinfo=None)
@@ -96,9 +96,10 @@ class TimeRule:
                     "set month_end to 'clamp' to take the month's last day."
                 )
             wall = wall.replace(year=year, month=month0 + 1, day=min(wall.day, last))
-        if value.tzinfo is None:
-            return wall
-        return localize(wall, value.tzinfo, self, source_offset=value.utcoffset())
+        zone, offset = value.tzinfo, value.utcoffset()
+        if zone is None or offset is None:
+            return wall.replace(tzinfo=zone)
+        return localize(wall, zone, self, source_offset=offset)
 
     def shift_ns(self, instant_ns: int, amount: int, unit: str, zone: tzinfo | None) -> int:
         """shift on integer nanoseconds since the epoch; UTC instants for a zone, wall clock when zone is None."""

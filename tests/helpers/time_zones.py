@@ -26,6 +26,19 @@ class MyZone(tzinfo):
         return "MYZONE"
 
 
+class NoOffsetZone(tzinfo):
+    """A tzinfo whose utcoffset is None, so the datetime is effectively naive."""
+
+    def utcoffset(self, dt: datetime | None) -> timedelta | None:
+        return None
+
+    def dst(self, dt: datetime | None) -> timedelta | None:
+        return None
+
+    def tzname(self, dt: datetime | None) -> str | None:
+        return "NOOFFSET"
+
+
 def keyless_ny() -> ZoneInfo:
     """A ZoneInfo without a key, read from the system America/New_York tzfile; skips when absent."""
     for root in zoneinfo.TZPATH:

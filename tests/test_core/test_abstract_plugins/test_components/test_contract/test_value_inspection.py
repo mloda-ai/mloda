@@ -19,6 +19,7 @@ from mloda.core.abstract_plugins.components.contract.value_inspection import (
     iso8601_text_awareness,
     values_semantics,
 )
+from tests.helpers.time_zones import NoOffsetZone
 
 
 class TestReturnsNone:
@@ -189,19 +190,6 @@ class _UnnameableTz(tzinfo):
         return "weird"
 
 
-class _NoOffsetTz(tzinfo):
-    """A tzinfo whose utcoffset is None, so the datetime is effectively naive."""
-
-    def utcoffset(self, dt: datetime | None) -> timedelta | None:
-        return None
-
-    def dst(self, dt: datetime | None) -> timedelta | None:
-        return None
-
-    def tzname(self, dt: datetime | None) -> str | None:
-        return "nooffset"
-
-
 class TestValuesSemantics:
     """values_semantics maps Python values to a ColumnSemantics; None when there is nothing to classify."""
 
@@ -226,7 +214,7 @@ class TestValuesSemantics:
             ([b"x"], ColumnSemantics(ColumnKind.OTHER)),
             ([[1, 2]], ColumnSemantics(ColumnKind.OTHER)),
             (
-                [datetime(2024, 1, 1, tzinfo=_NoOffsetTz())],
+                [datetime(2024, 1, 1, tzinfo=NoOffsetZone())],
                 ColumnSemantics(ColumnKind.WALL_TIME, unit=TimeUnit.MICROSECOND),
             ),
             (
@@ -312,15 +300,27 @@ class TestValuesSemantics:
         assert semantics.kind is ColumnKind.INSTANT
         assert semantics.zone == "UTC"
 
-    def test_pandas_nat_is_skipped(self) -> None:
-        pd = pytest.importorskip("pandas")
-        assert values_semantics([pd.NaT]) is None
-        assert values_semantics([pd.NaT, datetime(2024, 1, 1, tzinfo=UTC)]) == ColumnSemantics(
+    @pytest.mark.parametrize(
+        "make",
+        [
+            pytest.param(lambda: pytest.importorskip("pandas").NaT, id="pd_nat"),
+            pytest.param(lambda: pytest.importorskip("numpy").datetime64("NaT"), id="np_datetime64_nat"),
+            pytest.param(lambda: pytest.importorskip("numpy").timedelta64("NaT"), id="np_timedelta64_nat"),
+            pytest.param(lambda: pytest.importorskip("pandas").NA, id="pd_na"),
+            pytest.param(lambda: Decimal("NaN"), id="decimal_nan"),
+            pytest.param(lambda: Decimal("sNaN"), id="decimal_snan"),
+        ],
+    )
+    def test_gaps_are_skipped(self, make: Callable[[], Any]) -> None:
+        gap = make()
+        assert values_semantics([gap]) is None
+        assert values_semantics([gap, datetime(2024, 1, 1, tzinfo=UTC)]) == ColumnSemantics(
             ColumnKind.INSTANT, unit=TimeUnit.MICROSECOND, zone="UTC"
         )
-        assert values_semantics([datetime(2024, 1, 1), pd.NaT]) == ColumnSemantics(
+        assert values_semantics([datetime(2024, 1, 1), gap]) == ColumnSemantics(
             ColumnKind.WALL_TIME, unit=TimeUnit.MICROSECOND
         )
+        assert values_semantics([1, gap, 2]) == ColumnSemantics(ColumnKind.NUMBER, is_integer=True)
 
     @pytest.mark.parametrize(
         "make, expected",
@@ -351,7 +351,6 @@ class TestValuesSemantics:
         [
             pytest.param(lambda np: np.datetime64("2024-01-01T00:00"), id="datetime64"),
             pytest.param(lambda np: np.timedelta64(5, "s"), id="timedelta64"),
-            pytest.param(lambda np: np.datetime64("NaT"), id="nat"),
         ],
     )
     def test_numpy_temporal_scalars_are_other(self, make: Callable[[Any], Any]) -> None:

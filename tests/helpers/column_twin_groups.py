@@ -332,3 +332,33 @@ class TwinPartsGroup(FeatureGroup):
                 data = append_column(data, "twin_w", [f"whole[{policy}]{v}" for v in source])
             data = append_column(data, "twin_w~part", [f"part[{policy}]{v}" for v in source])
         return data
+
+
+class TwinSparkAppend(FeatureGroup):
+    """Appending group on Spark over the 'value' column of the Spark test source."""
+
+    @classmethod
+    def compute_framework_rule(cls) -> set[type[ComputeFramework]]:
+        from mloda_plugins.compute_framework.base_implementations.spark.spark_framework import SparkFramework
+
+        return {SparkFramework}
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"twin_spark"}
+
+    @classmethod
+    def match_feature_group_criteria(cls, feature_name: Any, options: Any, data_access_collection: Any = None) -> bool:
+        return str(feature_name) in cls.feature_names_supported()
+
+    def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
+        return {Feature("value", forward_group=False)}
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        import pyspark.sql.functions as F
+
+        for feature in features.features:
+            mode = feature.options.get("mode")
+            data = data.withColumn(str(feature.name), F.concat(F.lit(mode), F.col("value").cast("string")))
+        return data

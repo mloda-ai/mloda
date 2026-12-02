@@ -17,6 +17,7 @@ from mloda.user import DataAccessCollection, Feature, FeatureName, Features, Ind
 from mloda.user import ParallelizationMode
 from mloda.user import PluginCollector, mloda
 from mloda_plugins.compute_framework.base_implementations.duckdb.duckdb_framework import DuckDBFramework
+from mloda_plugins.compute_framework.base_implementations.iceberg.iceberg_framework import IcebergFramework
 from mloda_plugins.compute_framework.base_implementations.pandas.dataframe import PandasDataFrame
 from mloda_plugins.compute_framework.base_implementations.polars.dataframe import PolarsDataFrame
 from mloda_plugins.compute_framework.base_implementations.polars.lazy_dataframe import PolarsLazyDataFrame
@@ -256,7 +257,14 @@ _TWIN_GROUPS: set[type[FeatureGroup]] = {TwinSource, TwinAppend, TwinAppendExclu
 _SYNC = ParallelizationMode.SYNC
 _FORK_CASES = [
     pytest.param(framework, mode, id=f"{framework.__name__}-{mode.name}")
-    for framework in (PyArrowTable, PandasDataFrame, PolarsDataFrame, PolarsLazyDataFrame, PythonDictFramework)
+    for framework in (
+        PyArrowTable,
+        PandasDataFrame,
+        PolarsDataFrame,
+        PolarsLazyDataFrame,
+        PythonDictFramework,
+        IcebergFramework,
+    )
     for mode in (_SYNC, ParallelizationMode.THREADING)
 ] + [
     pytest.param(DuckDBFramework, _SYNC, id="DuckDBFramework-SYNC"),
@@ -270,6 +278,7 @@ _FORK_FRAMEWORKS = [
     PythonDictFramework,
     DuckDBFramework,
     SqliteFramework,
+    IcebergFramework,
 ]
 
 

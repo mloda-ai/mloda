@@ -427,9 +427,17 @@ class TestArrowBuild:
             pytest.param(np.array([1 + 2j]), pa.ArrowNotImplementedError, id="complex_ndarray"),
         ],
     )
-    def test_table_names_the_column_of_a_failed_build(self, values: Any, cause: tuple[type, ...]) -> None:
+    @pytest.mark.parametrize("named", ["arrow_table", "arrow_array"])
+    def test_table_names_the_column_of_a_failed_build(self, named: str, values: Any, cause: tuple[type, ...]) -> None:
+        builders = _builders()
+
+        def build() -> Any:
+            if named == "arrow_table":
+                return builders.arrow_table({"n": values})
+            return builders.arrow_array(values, column="n")
+
         with pytest.raises(ValueError) as err:
-            _builders().arrow_table({"n": values})
+            build()
         assert "Column 'n': " in str(err.value)
         assert isinstance(err.value.__cause__, cause)
 
@@ -1266,6 +1274,16 @@ def _arrow_array_columns(data: dict[str, list[Any]]) -> Any:
     return pa.table({name: _builders().arrow_array(values, column=name) for name, values in data.items()})
 
 
+_TIME_FIRSTS: list[Any] = [
+    np.datetime64("2024-01-01T00:00", "s"),
+    pd.Timestamp("2024-01-01 00:00:00.000000001"),
+    np.datetime64("2024-01-01T00:00:00.000000001", "ns"),
+    datetime(2024, 1, 1),
+    datetime(2024, 1, 1, tzinfo=UTC),
+    date(2024, 1, 1),
+]
+_TIME_FIRST_IDS = ["second_unit", "pd_ns", "np_ns", "naive_datetime", "aware_datetime", "date"]
+
 _DATETIME64_ENTRY_POINTS: list[Callable[[dict[str, list[Any]]], Any]] = [
     *[build for build in _ENTRY_POINTS if build is not _sqlite_from_dict],
     _arrow_table,
@@ -1668,27 +1686,58 @@ class TestBuildsDatetime64Cells:
             assert text in str(error.value)
 
     @pytest.mark.parametrize("build", _DATETIME64_ENTRY_POINTS, ids=lambda f: f.__name__.lstrip("_"))
+    @pytest.mark.parametrize("first", _TIME_FIRSTS, ids=_TIME_FIRST_IDS)
+    def test_time_cell_then_int_builds_or_raises_value_error(
+        self, build: Callable[[dict[str, list[Any]]], Any], first: Any
+    ) -> None:
+        with contextlib.suppress(ValueError):
+            build({"t": [first, 3]})
+
+    @pytest.mark.parametrize("build", _DATETIME64_ENTRY_POINTS, ids=lambda f: f.__name__.lstrip("_"))
+    @pytest.mark.parametrize("first", _TIME_FIRSTS, ids=_TIME_FIRST_IDS)
+    def test_time_cell_then_string_raises_value_error_naming_the_column(
+        self, build: Callable[[dict[str, list[Any]]], Any], first: Any
+    ) -> None:
+        with pytest.raises(ValueError) as error:
+            build({"t": [first, "x"]})
+        assert "Column 't'" in str(error.value)
+
+    @pytest.mark.parametrize("build", _POLARS_ENTRY_POINTS, ids=lambda f: f.__name__.lstrip("_"))
     @pytest.mark.parametrize("second", ["x", 3], ids=["string", "int"])
-    @pytest.mark.parametrize(
-        "first",
-        [
-            np.datetime64("2024-01-01T00:00", "s"),
-            pd.Timestamp("2024-01-01 00:00:00.000000001"),
-            np.datetime64("2024-01-01T00:00:00.000000001", "ns"),
-        ],
-        ids=["second_unit", "pd_ns", "np_ns"],
-    )
-    def test_datetime64_then_non_temporal_cell_never_raises_attribute_error(
+    @pytest.mark.parametrize("first", _TIME_FIRSTS, ids=_TIME_FIRST_IDS)
+    def test_polars_time_cell_then_non_time_cell_raises_cannot_be_mixed(
         self, build: Callable[[dict[str, list[Any]]], Any], first: Any, second: Any
     ) -> None:
-        cells = [first, second]
-        with contextlib.suppress(ValueError, TypeError):
-            build({"t": cells})
-
-    def test_table_names_the_column_of_datetime64_then_string(self) -> None:
         with pytest.raises(ValueError) as error:
-            _builders().arrow_table({"t": [np.datetime64("2024-01-01T00:00", "s"), "x"]})
+            build({"t": [first, second]})
         assert "Column 't'" in str(error.value)
+        assert "cannot be mixed" in str(error.value)
+
+    @pytest.mark.parametrize("build", [_polars_framework, _polars_lazy_framework], ids=lambda f: f.__name__.lstrip("_"))
+    def test_polars_gap_first_time_cell_then_string_raises_cannot_be_mixed(
+        self, build: Callable[[dict[str, list[Any]]], Any]
+    ) -> None:
+        with pytest.raises(ValueError) as error:
+            build({"t": [None, pd.Timestamp("2024-01-01 00:00:00.000000001"), "x"]})
+        assert "Column 't'" in str(error.value)
+        assert "cannot be mixed" in str(error.value)
+
+    @pytest.mark.parametrize("build", _POLARS_ENTRY_POINTS, ids=lambda f: f.__name__.lstrip("_"))
+    def test_polars_all_date_column_with_gap_still_builds(self, build: Callable[[dict[str, list[Any]]], Any]) -> None:
+        table = _arrow_of(build({"d": [date(2024, 1, 1), None]}))
+
+        assert table.schema.field("d").type == pa.date32()
+        assert table.column("d").to_pylist() == [date(2024, 1, 1), None]
+
+    @pytest.mark.parametrize("build", _POLARS_ENTRY_POINTS, ids=lambda f: f.__name__.lstrip("_"))
+    def test_polars_object_series_time_cell_then_string_raises_cannot_be_mixed(
+        self, build: Callable[[dict[str, list[Any]]], Any]
+    ) -> None:
+        values: Any = pd.Series([pd.Timestamp("2024-01-01 00:00:00.000000001"), "x"], dtype=object)
+        with pytest.raises(ValueError) as error:
+            build({"t": values})
+        assert "Column 't'" in str(error.value)
+        assert "cannot be mixed" in str(error.value)
 
     @pytest.mark.parametrize("build", _DATETIME64_ENTRY_POINTS, ids=lambda f: f.__name__.lstrip("_"))
     @pytest.mark.parametrize(

@@ -276,6 +276,11 @@ def only_datetimes(values: Any) -> bool:
     return all(is_gap(v) or isinstance(v, datetime) or _is_datetime64(v) for v in values)
 
 
+def only_time_cells(values: Any) -> bool:
+    """True when every non-gap cell is a date, datetime, pd.Timestamp or np.datetime64."""
+    return all(is_gap(v) or isinstance(v, date) or _is_datetime64(v) for v in values)
+
+
 def _wall_where(column: str | None, path: tuple[str, ...]) -> str:
     field = ".".join(path)
     if column is None:
@@ -417,11 +422,23 @@ def _gaps_to_none(values: Any) -> list[Any]:
     return [None if type(v) is not datetime and _is_gap(v) else v for v in values]
 
 
+def _build_errors() -> tuple[type[Exception], ...]:
+    return (pa.ArrowInvalid, pa.ArrowTypeError, pa.ArrowNotImplementedError, OverflowError)
+
+
 def arrow_array(values: Any, type: pa.DataType | None = None, column: str | None = None) -> pa.Array:
-    """Build an array; aware datetimes, flat, in nested lists or in struct fields, keep their instants and zone."""
+    """Build an array; aware datetimes, flat, in nested lists or in struct fields, keep their instants and zone.
+
+    With ``column``, build errors are ValueErrors naming it.
+    """
     values = nested_cells(values) if type is None else values
     timed = type is None and (isinstance(values, (list, tuple)) or is_object_container(values))
-    return _build_array(values, type, column, check_time_column(values, column) if timed else None)
+    try:
+        return _build_array(values, type, column, check_time_column(values, column) if timed else None)
+    except _build_errors() as error:
+        if column is None:
+            raise
+        raise ValueError(f"Column {column!r}: {error}") from error
 
 
 def _build_array(values: Any, type: pa.DataType | None, column: str | None, unit: TimeUnit | None) -> pa.Array:
@@ -485,7 +502,7 @@ def arrow_table(data: Mapping[str, Any]) -> pa.Table:
                 columns[name] = _build_array(col, None, name, unit)
             else:
                 columns[name] = pa.table({name: col}).column(0)
-        except (pa.ArrowInvalid, pa.ArrowTypeError, pa.ArrowNotImplementedError, OverflowError) as error:
+        except _build_errors() as error:
             raise ValueError(f"Column {name!r}: {error}") from error
     lengths = {name: len(col) for name, col in columns.items()}
     if lengths:

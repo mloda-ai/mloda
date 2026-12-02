@@ -400,7 +400,7 @@ def _timedelta_scenario(
     direction: str = "backward",
     expected_rv: list[Any] | None = None,
 ) -> AsofScenario:
-    """Two left rows, one near (gap 2) and one far (gap 92) from the single right row; only the near one matches."""
+    """Two left rows and one right row; expected_rv holds the matched right value per left row."""
     scenario: AsofScenario = {
         "description": description,
         "left": TypedTestData({"k": (_I, [1, 1]), "t": (time_type, left_t), "lv": (_I, [1, 2])}),
@@ -976,7 +976,8 @@ class AsofMergeEngineSuite(ComputeFrameworkSuite, suite_base=True):
         """Exception types raised when opt-in time-column coercion hits a value that is not ISO-8601."""
         return (ValueError,)
 
-    def coerced_time(self, iso: str) -> Any:
+    @classmethod
+    def coerced_time(cls, iso: str) -> Any:
         """The value coerce_time_columns makes of an ISO string; override where the backend coerces to another form."""
         return datetime.fromisoformat(iso)
 
@@ -1490,7 +1491,7 @@ class AsofMergeEngineSuite(ComputeFrameworkSuite, suite_base=True):
             self.rows(adapter, result)
 
     def test_coerce_preserves_nulls_and_transforms_strings(self, adapter: FrameworkAdapter, merge_engine: Any) -> None:
-        """validate_asof_time_columns returns pair and config; coercion turns ISO strings into non-strings, nulls stay."""
+        """validate_asof_time_columns coerces an ISO string to the exact backend time value; nulls stay null."""
         iso = "2025-06-01T08:30:00"
         data = TypedTestData({"k": (_S, ["a", "a"]), "t": (_S, [iso, None]), "lv": (_I, [1, 2])})
         left = self.frame(adapter, "nulls_left", data)

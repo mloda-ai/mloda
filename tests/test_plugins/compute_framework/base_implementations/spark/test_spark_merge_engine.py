@@ -24,6 +24,8 @@ from collections.abc import Iterator
 from typing import Any
 import pytest
 from mloda._testing.compute_framework.merge_suite import MergeEngineSuite
+import pyarrow as pa
+from mloda.core.abstract_plugins.components.contract.comparison_contract import TimeValueError
 from mloda.provider import Cause
 from mloda._testing.framework_adapter import FrameworkAdapter, SparkAdapter
 from mloda.user import Index
@@ -128,6 +130,10 @@ class TestSparkMergeEngineSuite(MergeEngineSuite):
         "test_merge_left_with_multi_index": Cause.NOT_IMPLEMENTED,
         "test_merge_full_outer_with_multi_index": Cause.NOT_IMPLEMENTED,
     }
+
+    @classmethod
+    def alignment_overflow_error_types(cls) -> tuple[type[BaseException], ...]:
+        return (TimeValueError, pa.ArrowInvalid)
 
     @pytest.fixture
     def adapter(self, spark_session: Any) -> Iterator[FrameworkAdapter]:

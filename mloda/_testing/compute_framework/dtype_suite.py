@@ -458,6 +458,7 @@ class DataTypeValidatorSuite(ComputeFrameworkSuite, suite_base=True):
             with pytest.raises(self.unsupported_error_types()) as raised:
                 self.frame(adapter, case_id, data)
             assert case_id in str(raised.value)
+            assert zone_name in str(raised.value)
             return
         frame = self.frame(adapter, case_id, data)
         read = self.column_values(adapter, frame, case_id)

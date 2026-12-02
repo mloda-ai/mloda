@@ -863,7 +863,7 @@ class TestBoom(DataTypeValidatorSuite):
 """
 
 
-def test_zoned_column_test_fails_hosts_that_lose_the_zone_or_raise_without_naming_it(
+def test_zoned_column_test_fails_hosts_that_lose_the_zone_or_raise_on_an_undeclared_case(
     pytester: pytest.Pytester,
 ) -> None:
     pytester.makepyfile(test_inner=ZONED_INNER)
@@ -898,12 +898,17 @@ class OddError(Exception):
 
 class _TimeValueAdapter(PyArrowAdapter):
     def from_arrow(self, table):
-        raise TimeValueError(f"Column '{table.column_names[0]}' has a zone this backend cannot hold")
+        raise TimeValueError(f"Column '{table.column_names[0]}' has zone {table.schema.field(0).type.tz} this backend cannot hold")
+
+
+class _UnnamedAdapter(PyArrowAdapter):
+    def from_arrow(self, table):
+        raise TimeValueError("this backend cannot hold the zone")
 
 
 class _OddAdapter(PyArrowAdapter):
     def from_arrow(self, table):
-        raise OddError(f"Column '{table.column_names[0]}' has a zone this backend cannot hold")
+        raise OddError(f"Column '{table.column_names[0]}' has zone {table.schema.field(0).type.tz} this backend cannot hold")
 
 
 class TestDeclaredButKept(DataTypeValidatorSuite):
@@ -917,6 +922,11 @@ class TestUndeclaredRaises(DataTypeValidatorSuite):
 
 class TestDeclaredRaises(DataTypeValidatorSuite):
     adapter_class = _TimeValueAdapter
+    unsupported_cases = ZONED
+
+
+class TestDeclaredUnnamed(DataTypeValidatorSuite):
+    adapter_class = _UnnamedAdapter
     unsupported_cases = ZONED
 
 
@@ -944,6 +954,7 @@ def test_zoned_column_test_asserts_the_error_of_a_declared_case_and_the_value_of
     passed = [line for line in lines if line.startswith("PASSED ")]
     assert any("TestDeclaredButKept" in line for line in failed), failed
     assert any("TestUndeclaredRaises" in line for line in failed), failed
+    assert any("TestDeclaredUnnamed" in line for line in failed), failed
     assert all("TestDeclaredRaises" not in line for line in failed), failed
     assert any("TestDeclaredRaises::" in line for line in passed), passed
     assert any("TestDeclaredRaisesOwnType" in line for line in passed), passed

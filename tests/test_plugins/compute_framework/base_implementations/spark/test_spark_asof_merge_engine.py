@@ -16,6 +16,7 @@ from collections.abc import Iterator
 from datetime import datetime
 from types import SimpleNamespace
 from typing import Any
+from zoneinfo import ZoneInfo
 import pytest
 
 from mloda._testing.compute_framework.merge_suite import AsofMergeEngineSuite, make_merge_link
@@ -196,9 +197,15 @@ class TestSparkAsofMergeEngineSuite(AsofMergeEngineSuite):
     unsupported_cases = {"asof_us_ns_aware": (Cause.BACKEND, "Spark timestamps have microsecond resolution only")}
     switched_off = {"test_timedelta_tolerance_duration": Cause.NOT_IMPLEMENTED}
 
-    def coerced_time(self, iso: str) -> Any:
+    @classmethod
+    def coerced_time(cls, iso: str) -> Any:
         """Spark coerces naive ISO text in the session time zone to an instant, read back as an aware datetime."""
-        return datetime.fromisoformat(iso).astimezone()
+        from pyspark.sql import SparkSession
+
+        session = SparkSession.getActiveSession()
+        assert session is not None
+        zone = str(session.conf.get("spark.sql.session.timeZone"))
+        return datetime.fromisoformat(iso).replace(tzinfo=ZoneInfo(zone))
 
     @pytest.mark.skip(reason="Spark does not treat a day-time interval column as an ordered as-of time column")
     def test_timedelta_tolerance_duration(self, adapter: FrameworkAdapter, merge_engine: Any) -> None: ...

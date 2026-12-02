@@ -143,7 +143,7 @@ plugin does not re-implement parsing, epoch math or zone lookup.
 | `elapsed(later, earlier)` | The true elapsed time, correct across a repeated hour |
 | `check_time_column(values, column, field)` | Raises naming the column on a date/datetime, naive/aware or two-zone mix; returns the `TimeUnit` the cells need, or `None` when there is nothing to check or the column is nested (it is checked, and needs no unit) |
 
-An IANA key needs a time zone database, either the system one or the `tzdata` package, which mloda installs on Windows; `UTC` and `+HH:MM` offsets resolve without one. Without one, the error says so and names `pip install tzdata`.
+An IANA key needs a time zone database, either the system one or the `tzdata` package, which mloda installs on Windows. `UTC` and `+HH:MM` offsets need neither. If no database is found, the error names `pip install tzdata`.
 
 `check_time_column` also checks nested list, tuple and struct cells, per field (a struct field is named by its path joined with `.`). A column or field whose first non-gap value is not temporal is not checked.
 

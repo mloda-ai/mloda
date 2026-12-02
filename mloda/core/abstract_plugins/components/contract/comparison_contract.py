@@ -136,7 +136,6 @@ def _known_zones() -> frozenset[str]:
 
 
 def _no_database_hint() -> str:
-    """Install hint for when Python finds no time zone database."""
     if _known_zones():
         return ""
     return " No time zone database was found, so IANA zone keys cannot be resolved; run pip install tzdata to add one."

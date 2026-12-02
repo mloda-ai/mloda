@@ -372,7 +372,7 @@ class PythonDictMergeEngine(BaseMergeEngine):
         result: list[dict[str, Any]] = []
 
         for row in left_rows + right_rows:
-            signature = tuple(row.get(col) for col in out_columns)
+            signature = tuple(instant_key(row.get(col)) for col in out_columns)
             if signature not in seen:
                 seen.add(signature)
                 result.append(row)

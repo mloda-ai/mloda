@@ -741,6 +741,21 @@ class MergeEngineSuite(ComputeFrameworkSuite, suite_base=True):
 
         self._run_merge_test(adapter, merge_engine, "union_with_duplicates", "merge_union", checks)
 
+    def test_merge_union_keeps_distinct_instants(self, adapter: FrameworkAdapter, merge_engine: Any) -> None:
+        """UNION dedups by instant: the repeated hour keeps both rows, a same-instant duplicate collapses."""
+        berlin = ("us", "Europe/Berlin")
+        left = adapter.from_arrow(_arrow_table({"ts": (berlin, [_REPEATED_FIRST]), "v": (None, [1])}))
+        right = adapter.from_arrow(
+            _arrow_table({"ts": (berlin, [_REPEATED_SECOND, _REPEATED_FIRST]), "v": (None, [1, 1])})
+        )
+        index = Index(("ts",))
+
+        rows = self.rows(adapter, merge_engine.merge(left, right, make_merge_link(JoinType.UNION, index, index)))
+
+        assert len(rows) == 2
+        assert sorted(row["ts"].astimezone(UTC) for row in rows) == [_REPEATED_FIRST, _REPEATED_SECOND]
+        assert {row["ts"].utcoffset() for row in rows} == {timedelta(hours=2), timedelta(hours=1)}
+
     @pytest.mark.parametrize("entry", ["merge", "direct"])
     @pytest.mark.parametrize("join_name", JOIN_TYPE_NAMES)
     def test_mismatched_index_lengths_raises(

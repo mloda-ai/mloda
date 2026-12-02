@@ -77,6 +77,7 @@ from mloda.core.abstract_plugins.components.input_data.match_cache import run_ma
 from mloda.core.abstract_plugins.components.handle_option_names import CONNECTION_HANDLE_OPTION, HANDLE_OPTION_NAMES
 from mloda.core.abstract_plugins.components.options import Options
 from mloda.core.abstract_plugins.components.property_spec import (
+    declared_split_keys,
     group_only_keys,
     group_scoped_keys,
     routing_keys,
@@ -1068,7 +1069,8 @@ class Engine:
         for group_class, collection in sorted(
             self.feature_group_collection.items(), key=lambda item: format_feature_group_class(item[0])
         ):
-            split_keys = frozenset(k for f in collection for k in f.options.split_context_keys)
+            declared = declared_split_keys(group_class)
+            split_keys = declared | frozenset(k for f in collection for k in f.options.split_context_keys)
             buckets: dict[str, list[Feature]] = defaultdict(list)
             for member in collection:
                 buckets[str(member.name)].append(member)
@@ -1105,7 +1107,9 @@ class Engine:
                         ):
                             continue
                         name_derived = self._name_derived_keys(group_class, name)
-                        explicit = a.options.explicit_split_context_keys | b.options.explicit_split_context_keys
+                        explicit = (
+                            a.options.explicit_split_context_keys | b.options.explicit_split_context_keys | declared
+                        )
                         keys = sorted(
                             str(k)
                             for k in set(a.options.context) | set(b.options.context)
@@ -1119,11 +1123,13 @@ class Engine:
                             if not parents:
                                 remedy = (
                                     "Give every request the same values, mark the keys with split_context_keys, "
+                                    "have the feature group declare them with PropertySpec(split_key=True), "
                                     "or make them group options."
                                 )
                             elif group_class.replaces_rows():
                                 remedy = (
                                     "Give every request the same values, mark the keys with split_context_keys, "
+                                    "have the feature group declare them with PropertySpec(split_key=True), "
                                     "push context keys with cascade_context_keys so the inputs split too, or make "
                                     "them group options forwarded to the inputs."
                                 )

@@ -30,7 +30,12 @@ from mloda.core.abstract_plugins.components.feature_chainer.feature_chain_parser
 from mloda.core.abstract_plugins.components.feature_chainer.feature_chain_parser_mixin import (
     FeatureChainParserMixin,
 )
-from mloda.core.abstract_plugins.components.property_spec import _NoDefault, is_no_default, routing_keys
+from mloda.core.abstract_plugins.components.property_spec import (
+    _NoDefault,
+    declared_split_keys,
+    is_no_default,
+    routing_keys,
+)
 from mloda.core.abstract_plugins.components.feature_set import FeatureSet
 from mloda.core.abstract_plugins.components.options import Options
 from mloda.core.abstract_plugins.feature_group import FeatureGroup
@@ -828,6 +833,52 @@ class TestPropertySpecRouting:
             PropertySpec("d", routing=flag)
         with pytest.raises(ValueError, match="routing must be a bool"):
             property_spec("d", routing=flag)
+
+
+class TestPropertySpecSplitKey:
+    """The split_key flag marks a key that splits a group's calls by value."""
+
+    @pytest.mark.parametrize(
+        "flags,expected",
+        [
+            ("absent", set()),
+            (None, set()),
+            ({"a": "not a spec", "b": False}, set()),
+            ({"a": "not a spec", "b": True}, {"b"}),
+            ({"a": True, "b": False, "c": True}, {"a", "c"}),
+        ],
+        ids=["no_mapping", "none_mapping", "non_spec_value", "one", "mixed"],
+    )
+    def test_declared_split_keys_of_plain_classes(self, flags: Any, expected: set[str]) -> None:
+        mapping = flags if flags is None or flags == "absent" else {}
+        if isinstance(flags, dict):
+            for key, flag in flags.items():
+                mapping[key] = flag if isinstance(flag, str) else property_spec(key, split_key=flag)
+        attrs: dict[str, Any] = {} if flags == "absent" else {"PROPERTY_MAPPING": mapping}
+
+        assert declared_split_keys(type("PlainGroup", (), attrs)) == frozenset(expected)
+
+    def test_defaults_false_and_passes_through_builder(self) -> None:
+        assert PropertySpec("d").split_key is False
+        assert property_spec("d").split_key is False
+        assert property_spec("d", split_key=True).split_key is True
+        assert property_spec("d", split_key=True) == PropertySpec("d", split_key=True)
+
+    @pytest.mark.parametrize("flag", [1, "yes", None])
+    def test_split_key_requires_a_bool(self, flag: Any) -> None:
+        with pytest.raises(ValueError, match="split_key must be a bool"):
+            PropertySpec("d", split_key=flag)
+        with pytest.raises(ValueError, match="split_key must be a bool"):
+            property_spec("d", split_key=flag)
+
+    @pytest.mark.parametrize("other", ["routing", "runtime"])
+    def test_split_key_refuses_routing_and_runtime(self, other: str) -> None:
+        match = f"split_key=True cannot be combined with {other}=True"
+        flags: dict[str, Any] = {other: True}
+        with pytest.raises(ValueError, match=match):
+            PropertySpec("d", split_key=True, **flags)
+        with pytest.raises(ValueError, match=match):
+            property_spec("d", split_key=True, **flags)
 
 
 class TestCredentialHandleSpecBuilder:

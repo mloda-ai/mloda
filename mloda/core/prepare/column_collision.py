@@ -9,6 +9,7 @@ from mloda.core.abstract_plugins.column_collision_error import ColumnCollisionEr
 from mloda.core.abstract_plugins.components.feature import Feature
 from mloda.core.abstract_plugins.components.hashable_dict import _deep_equal
 from mloda.core.abstract_plugins.components.link import JoinType
+from mloda.core.abstract_plugins.components.property_spec import declared_split_keys
 from mloda.core.abstract_plugins.compute_framework import ComputeFramework
 from mloda.core.core.step.feature_group_step import FeatureGroupStep
 from mloda.core.core.step.join_step import JoinStep
@@ -193,8 +194,17 @@ def _resolve_twins(
     typed = _data_types_error(collision, twins, graph, fmap)
     if typed is not None:
         raise typed
-    if not _differing_keys(_twin_features(twins, collision.feature))[0]:
-        return  # context-only twins are the engine's concern (_reject_twins_sharing_a_frame)
+    group_keys, context_keys = _differing_keys(_twin_features(twins, collision.feature))
+    if not group_keys:
+        declared = declared_split_keys(twins[0].feature_group)
+        if declared.intersection(context_keys):
+            detail = (
+                f"is reached twice with differing values for context key(s) {context_keys}, and both steps would "
+                f"write the column '{collision.name}' into one frame on {twins[0].compute_framework.get_class_name()}. "
+                "Give every request the same values, or request them in separate runs."
+            )
+            raise _error(twins, collision.feature, collision.name, graph, fmap, "context", detail)
+        return  # other context-only twins are the engine's concern (_reject_twins_sharing_a_frame)
     shape = _shape(twins, steps, graph, fmap)
     if shape not in _FORKABLE_SHAPES:
         detail = shape

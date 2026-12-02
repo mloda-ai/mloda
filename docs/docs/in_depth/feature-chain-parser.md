@@ -320,7 +320,9 @@ instead: the keys must already be in the feature's `options.context`
 (otherwise `ValueError`), and the declaration only marks them. Within the feature group's
 scope every feature then splits on the key by value, so a direct request of the same input
 with another value computes separately; equal values still share one call. Duplicate
-requests of a feature union their markers; `Feature` equality is unchanged.
+requests of a feature union their markers; `Feature` equality is unchanged. A provider
+declares the split itself, for every request, with `PropertySpec(split_key=True)`, see
+[Context propagation](property-mapping.md#context-propagation).
 
 ```python
 from mloda.user import Feature, Options

@@ -85,6 +85,7 @@ rename, and the mixin `_build_effective_options` pass-through.
 | `required_when` end to end, including the context-key remedy in the failure report | `tests/.../feature_chainer/test_property_mapping_required_when.py` |
 | Plugin specs behave identically across containers | `tests/test_plugins/feature_group/experimental/test_property_mapping_container_invariance.py` |
 | `property_spec` builder surface | `tests/.../feature_chainer/test_property_spec_builder.py` |
+| `split_key=True` splits a group's calls by the key's value wherever it comes from; refused with `routing` or `runtime` | `tests/.../feature_chainer/test_property_spec_builder.py` (`TestPropertySpecSplitKey`), `tests/test_core/test_core/test_engine_explicit_context_split.py`, `tests/test_core/test_api/test_plan_info.py` |
 | A `group_only` key in the context is refused at plan time | `tests/test_core/test_api/test_prepare_run.py` |
 | Rejection reasons surfaced to the end user | `tests/test_core/test_prepare/test_identify_feature_group_error_message.py` |
 | The universal-matcher diagnostic (no required key besides in_features) and its `ALLOW_UNIVERSAL_MATCHER` escape hatch | `tests/.../feature_chainer/test_universal_optional_matcher.py` |

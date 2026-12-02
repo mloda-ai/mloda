@@ -91,6 +91,7 @@ from mloda.provider import (
     Implementation,
     NamePolicy,
     OperationFeatureGroup,
+    PropertySpec,
     SourceMatch,
 )
 from tests.test_core.test_abstract_plugins.test_components.test_input_data.toy_worker_implementation import ToyWorkerFG
@@ -1707,20 +1708,31 @@ class TestPlanStepTwinKey:
         assert twins[0].twin_key == twins[1].twin_key
 
     @pytest.mark.parametrize(
-        ("twin", "sibling", "plugins", "marked"),
+        ("twin", "sibling", "plugins", "marked", "declared"),
         [
-            ("twin_src", "twin_other", {TwinSource}, True),
-            ("twin_src", "twin_other", {TwinSource}, False),
-            ("twin_r", "twin_r2", {TwinSource, TwinReplace}, False),
+            ("twin_src", "twin_other", {TwinSource}, True, False),
+            ("twin_src", "twin_other", {TwinSource}, False, False),
+            ("twin_r", "twin_r2", {TwinSource, TwinReplace}, False, False),
+            ("twin_src", "twin_other", {TwinSource}, False, True),
         ],
-        ids=["twins", "sibling", "replaces_rows_sibling"],
+        ids=["twins", "sibling", "replaces_rows_sibling", "declared"],
     )
     def test_context_twins_with_a_split_context_key_get_different_keys(
-        self, twin: str, sibling: str, plugins: set[type[FeatureGroup]], marked: bool
+        self,
+        twin: str,
+        sibling: str,
+        plugins: set[type[FeatureGroup]],
+        marked: bool,
+        declared: bool,
+        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
+        if declared:
+            mapping = {"top_k": PropertySpec("The split value.", context=True, split_key=True)}
+            monkeypatch.setattr(TwinSource, "PROPERTY_MAPPING", mapping, raising=False)
         keys = {"top_k"} if marked else set()
+        sibling_keys = set() if declared else {"top_k"}
         features = [Feature(twin, Options(context={"top_k": k}), split_context_keys=keys) for k in (1, 2)]
-        features.append(Feature(sibling, Options(context={"top_k": 3}), split_context_keys={"top_k"}))
+        features.append(Feature(sibling, Options(context={"top_k": 3}), split_context_keys=sibling_keys))
 
         plan = mloda.explain(
             features,

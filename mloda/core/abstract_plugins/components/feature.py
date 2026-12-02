@@ -788,8 +788,8 @@ class Feature:
         When split_keys is None it falls back to THIS feature's own options.split_context_keys, a
         per-feature convenience. Production grouping in
         ExecutionPlan.group_features_by_compute_framework_and_options passes the resolution-wide
-        union of every in-scope feature's split_context_keys; any caller performing grouping
-        must pass that resolution-wide split_keys rather than relying on the per-feature default.
+        union of every in-scope feature's split_context_keys plus the group's split_key keys; any caller
+        performing grouping must pass that resolution-wide split_keys rather than relying on the per-feature default.
         data_type is excluded when None so None-typed features can join typed groups.
         """
         return self._grouping_hash(split_keys, include_data_type=True)
@@ -800,8 +800,8 @@ class Feature:
         split_keys follows the same rule as similarity_hash: None falls back to THIS feature's own
         options.split_context_keys (a per-feature convenience), whereas production grouping in
         ExecutionPlan.group_features_by_compute_framework_and_options passes the resolution-wide
-        union of every in-scope feature's split_context_keys. Any caller performing grouping
-        must pass that resolution-wide split_keys rather than relying on the per-feature default.
+        union of every in-scope feature's split_context_keys plus the group's split_key keys. Any caller
+        performing grouping must pass that resolution-wide split_keys rather than relying on the per-feature default.
         """
         return self._grouping_hash(split_keys, include_data_type=False)
 

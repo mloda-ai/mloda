@@ -3359,6 +3359,20 @@ class TestLocatorIdentity:
     def test_scheme_less_locator(self, locator: str, expected: str) -> None:
         assert locator_identity(locator) == expected
 
+    @pytest.mark.parametrize(
+        "build",
+        [
+            pytest.param(lambda n: "b/token=S" + "::" * n + "/x.ttl", id="colon-run"),
+            pytest.param(lambda n: "b/token=S" + "'a" * n + "/x.ttl", id="quote-run"),
+            pytest.param(lambda n: "b/token=S" + "'" * n + "/x.ttl", id="bare-quote-run"),
+            pytest.param(lambda n: "%25" * n + ";x/x.ttl", id="encoded-head"),
+            pytest.param(lambda n: "token=S/" * n, id="key-value-segments"),
+            pytest.param(lambda n: "u:p@" * n, id="userinfo-shaped-run"),
+        ],
+    )
+    def test_long_scheme_less_locator_runs_linearly(self, build: Callable[[int], str]) -> None:
+        assert_runs_linearly(locator_identity, build, 8000, "scheme-less locator identity of a long run")
+
     def test_source_identity_default_is_unchanged(self) -> None:
         from mloda.core.abstract_plugins.components.credential_scrub import source_identity
 

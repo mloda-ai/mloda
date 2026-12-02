@@ -258,8 +258,17 @@ class TestArrowBuild:
             ([{"a": 1}], pa.list_(pa.timestamp("s")), pa.ArrowTypeError),
             (["x"], pa.struct([("a", pa.timestamp("s"))]), pa.ArrowTypeError),
             ([5], pa.map_(pa.int64(), pa.timestamp("s")), pa.ArrowTypeError),
+            ([2**63], None, OverflowError),
         ],
-        ids=["ragged_depth", "scalar_and_list", "int_for_list", "dict_for_list", "string_for_struct", "int_for_map"],
+        ids=[
+            "ragged_depth",
+            "scalar_and_list",
+            "int_for_list",
+            "dict_for_list",
+            "string_for_struct",
+            "int_for_map",
+            "int_past_int64",
+        ],
     )
     def test_nested_shape_mismatch_raises_arrow_error(
         self, values: list[Any], target: pa.DataType | None, error: type[Exception]
@@ -409,6 +418,12 @@ class TestArrowBuild:
             assert "column" not in message.lower()
         else:
             assert column in message
+
+    def test_arrow_array_with_explicit_type_names_the_column_of_a_failed_build(self) -> None:
+        with pytest.raises(ValueError) as err:
+            _builders().arrow_array(["x"], type=pa.int64(), column="n")
+        assert "Column 'n': " in str(err.value)
+        assert isinstance(err.value.__cause__, pa.ArrowInvalid)
 
     def test_table_keeps_instants_and_zone(self) -> None:
         table = _builders().arrow_table({"t": [NOON_NY, LATER_NY], "n": [1, 2]})
@@ -1290,6 +1305,8 @@ _DATETIME64_ENTRY_POINTS: list[Callable[[dict[str, list[Any]]], Any]] = [
     _arrow_array_columns,
 ]
 
+_NON_POLARS_DATETIME64_ENTRY_POINTS = [b for b in _DATETIME64_ENTRY_POINTS if b not in _POLARS_ENTRY_POINTS]
+
 # SQLite has no list or struct cells.
 _NESTED_ENTRY_POINTS = [build for build in _ENTRY_POINTS if build is not _sqlite_from_dict]
 
@@ -1685,7 +1702,7 @@ class TestBuildsDatetime64Cells:
         for text in texts:
             assert text in str(error.value)
 
-    @pytest.mark.parametrize("build", _DATETIME64_ENTRY_POINTS, ids=lambda f: f.__name__.lstrip("_"))
+    @pytest.mark.parametrize("build", _NON_POLARS_DATETIME64_ENTRY_POINTS, ids=lambda f: f.__name__.lstrip("_"))
     @pytest.mark.parametrize("first", _TIME_FIRSTS, ids=_TIME_FIRST_IDS)
     def test_time_cell_then_int_builds_or_raises_value_error(
         self, build: Callable[[dict[str, list[Any]]], Any], first: Any
@@ -1693,7 +1710,7 @@ class TestBuildsDatetime64Cells:
         with contextlib.suppress(ValueError):
             build({"t": [first, 3]})
 
-    @pytest.mark.parametrize("build", _DATETIME64_ENTRY_POINTS, ids=lambda f: f.__name__.lstrip("_"))
+    @pytest.mark.parametrize("build", _NON_POLARS_DATETIME64_ENTRY_POINTS, ids=lambda f: f.__name__.lstrip("_"))
     @pytest.mark.parametrize("first", _TIME_FIRSTS, ids=_TIME_FIRST_IDS)
     def test_time_cell_then_string_raises_value_error_naming_the_column(
         self, build: Callable[[dict[str, list[Any]]], Any], first: Any

@@ -20,6 +20,7 @@ import pytest
 from mloda.core.abstract_plugins.components.credential import RegisteredCredential
 from mloda.core.abstract_plugins.components.credential_scrub import (
     _SECRET_KEY,
+    locator_identity,
     redact_mapping,
     redact_option_value,
     scrub_credentials,
@@ -3337,6 +3338,34 @@ _LITERAL = "Zq81Lm5Vx0Rb7Ye3Hw29"  # nosec B105
 _OTHER_LITERAL = "Ab12Cd34Ef56Gh78Ij90"  # nosec B105
 
 
+class TestLocatorIdentity:
+    @pytest.mark.parametrize(
+        "locator, expected",
+        [
+            pytest.param("graph.ttl?token=S", "graph.ttl", id="query"),
+            pytest.param("host:7687/db;password=S", "host:7687/db;***", id="path-parameter"),
+            pytest.param("/data/token=S/graph.ttl", "/data/token=***/graph.ttl", id="credential-segment"),
+            pytest.param("x@host/v2.ttl", "x@host/v2.ttl", id="at-sign-kept"),
+            pytest.param("user:pw@host:7687/db", "user:pw@host:7687/db", id="userinfo-kept-without-scheme"),
+            pytest.param("data/g.ttl#frag", "data/g.ttl", id="fragment"),
+            pytest.param("", "", id="empty"),
+            pytest.param("?x", "", id="query-only"),
+            pytest.param(";z", ";***", id="parameter-only"),
+            pytest.param(r"C:\data\g.ttl?token=S", r"C:\data\g.ttl", id="windows-path"),
+            pytest.param("a?u=http://x/y", "a", id="query-holding-uri"),
+            pytest.param("d;token=abc/x", "d;***/x", id="parameter-region-cut"),
+        ],
+    )
+    def test_scheme_less_locator(self, locator: str, expected: str) -> None:
+        assert locator_identity(locator) == expected
+
+    @pytest.mark.parametrize("path", ["graph.ttl?token=S", "d;token=abc/x"])
+    def test_source_identity_default_is_unchanged(self, path: str) -> None:
+        from mloda.core.abstract_plugins.components.credential_scrub import source_identity
+
+        assert source_identity(path) == os.path.abspath(path)
+
+
 class TestRegisteredSecretsScope:
     """registered_secrets_scope adds exact literals to scrub_credentials for the current context only."""
 
@@ -3386,10 +3415,13 @@ class TestRegisteredSecretsScope:
         collection = DataAccessCollection(credentials={"source": {key: literal}})
         outside = source_identity(uri)
         assert outside == uri
+        outside_locator = locator_identity("bucket/dataset-2026/data.csv")
+        assert outside_locator == "bucket/dataset-2026/data.csv"
 
         with registered_secrets_scope(collection.secret_literals(), collection.identity_literals()):
             assert scrub_credentials(uri) == redacted
             assert source_identity(uri) == outside
+            assert locator_identity("bucket/dataset-2026/data.csv") == outside_locator
 
     def test_a_multi_line_block_and_a_registered_literal_on_a_sibling_line_are_both_masked(self) -> None:
         from mloda.core.abstract_plugins.components.credential_scrub import registered_secrets_scope

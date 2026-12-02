@@ -713,6 +713,11 @@ class TestFileSourceUriProjection:
             identity = provider.source_identity(uri)
             if identity != expected:
                 failures.append(f"{label}: source_identity {identity!r} != {expected!r}")
+            bare = provider.locator_identity(uri.partition("://")[2])
+            if bare != expected.partition("://")[2]:
+                failures.append(f"{label}: locator_identity of the bare tail {bare!r}")
+            if provider.locator_identity(uri) != identity:
+                failures.append(f"{label}: locator_identity {provider.locator_identity(uri)!r} != {identity!r}")
 
         assert cases == 2592
         assert not failures, f"{len(failures)} failures, first 20:\n" + "\n".join(failures[:20])

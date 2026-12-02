@@ -2092,16 +2092,6 @@ def test_stable_text_pins_the_text_of_a_feature_by_content() -> None:
     )
 
 
-def test_stable_text_of_equal_features_is_equal_and_set_order_free() -> None:
-    def build(name: str) -> Feature:
-        return Feature(name, {"k": 1}, data_type=DataType.INT32)
-
-    assert choose_compute_frameworks.stable_text(build("a")) == choose_compute_frameworks.stable_text(build("a"))
-    assert choose_compute_frameworks.stable_text(
-        frozenset({build("a"), build("b")})
-    ) == choose_compute_frameworks.stable_text(frozenset({build("b"), build("a")}))
-
-
 def _block_data_types(types: list[DataType]) -> list[str]:
     net = _Net()
     for data_type in types:

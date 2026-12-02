@@ -16,7 +16,7 @@ from mloda.core.abstract_plugins.components.contract.comparison_contract import 
     TimeUnit,
     zone_name_or_none,
 )
-from mloda.core.abstract_plugins.components.contract.time_value import parse_iso_or_none
+from mloda.core.abstract_plugins.components.contract.time_value import parse_iso_or_none, time_kind
 
 
 def is_iso8601_string(value: Any) -> bool:
@@ -52,33 +52,34 @@ def iso8601_text_awareness(values: Iterable[Any], sample_size: int = 100) -> boo
     return all(aware)
 
 
-def _value_kind(value: Any) -> ColumnKind:
+def _value_kind(value: Any) -> ColumnKind | None:
+    """Kind of one value; None marks a gap to skip (None, NaN, pandas NaT)."""
+    if value is None or (isinstance(value, float) and math.isnan(value)):
+        return None
     if isinstance(value, bool):
         return ColumnKind.BOOLEAN
     if isinstance(value, (int, float, Decimal)):
         return ColumnKind.NUMBER
-    if isinstance(value, datetime):
-        return ColumnKind.WALL_TIME if value.tzinfo is None else ColumnKind.INSTANT
-    if isinstance(value, date):
-        return ColumnKind.DATE
-    if isinstance(value, time):
-        return ColumnKind.TIME_OF_DAY if value.tzinfo is None else ColumnKind.OTHER
-    if isinstance(value, timedelta):
-        return ColumnKind.DURATION
+    if isinstance(value, (datetime, date, time, timedelta)):
+        kind = time_kind(value)
+        if kind is not None:
+            return ColumnKind.from_time_kind(kind)
+        # The only datetime without a kind is pandas NaT, a gap.
+        return None if isinstance(value, datetime) else ColumnKind.OTHER
     if isinstance(value, str):
         return ColumnKind.TEXT
     return ColumnKind.OTHER
 
 
 def values_semantics(values: Iterable[Any]) -> ColumnSemantics | None:
-    """Classify Python values, skipping None and NaN; None when no value is left, OTHER on any mix."""
+    """Classify Python values, skipping None, NaN and pandas NaT; None if none is left, OTHER on any mix."""
     kind: ColumnKind | None = None
     first: Any = None
     all_int = True
     for value in values:
-        if value is None or (isinstance(value, float) and math.isnan(value)):
-            continue
         value_kind = _value_kind(value)
+        if value_kind is None:
+            continue
         if kind is None:
             kind, first = value_kind, value
         if value_kind is not kind or kind is ColumnKind.OTHER:

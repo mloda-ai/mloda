@@ -21,6 +21,7 @@ from tests.helpers.column_twin_groups import (
     TwinConsumer,
     TwinDiamond,
     TwinHop,
+    TwinHopConsumer,
     TwinJoinedInput,
     TwinLeft,
     TwinPartsGroup,
@@ -41,6 +42,7 @@ _ALL = {
     TwinReadB,
     TwinArrowSource,
     TwinHop,
+    TwinHopConsumer,
     TwinPartsGroup,
     TwinReplace,
     TwinLeft,
@@ -156,6 +158,15 @@ class TestFrames:
 
         assert frame_map.frames_of(twin_a) == frozenset({("step", root.uuid)})
         assert frame_map.frames_of(consumer) == frozenset({("step", twin_a.uuid)})
+
+    def test_a_consumer_on_another_framework_is_a_hop_of_the_twin_frame(self, planned: Planned) -> None:
+        pinned = [Feature("twin_h", Options(group={"mode": m}), compute_framework="PyArrowTable") for m in "ab"]
+
+        steps, frame_map = planned([*pinned, twin("twin_hc", "a")], [PyArrowTable, PandasDataFrame])
+
+        (twin_a,) = [s for s in _steps(steps, TwinHop) if {f.options.get("mode") for f in s.features.features} == {"a"}]
+        (consumer,) = _steps(steps, TwinHopConsumer)
+        assert frame_map.frames_of(consumer) == frozenset({("hop", ("step", twin_a.uuid), PandasDataFrame)})
 
     def test_a_diamond_plans_one_reader_step_per_twin(self, planned: Planned) -> None:
         steps, _ = planned([Feature("twin_dia")])

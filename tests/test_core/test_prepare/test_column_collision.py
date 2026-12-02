@@ -10,6 +10,7 @@ import pytest
 
 from mloda.provider import ComputeFramework
 from mloda.user import ColumnCollisionError, DataType, Feature, Index, JoinSpec, Link, Options, PluginCollector, mloda
+from mloda_plugins.compute_framework.base_implementations.pandas.dataframe import PandasDataFrame
 from mloda_plugins.compute_framework.base_implementations.pyarrow.table import PyArrowTable
 from tests.helpers import column_twin_groups as groups
 from tests.helpers.column_twin_groups import (
@@ -75,6 +76,10 @@ def _right_link() -> set[Link]:
     return {Link.inner(JoinSpec(TwinRight, _INDEX), JoinSpec(TwinLeftAppend, _INDEX))}
 
 
+def _left_append_link() -> set[Link]:
+    return {Link.inner(JoinSpec(TwinLeftAppend, _INDEX), JoinSpec(TwinRight, _INDEX))}
+
+
 def _request(
     features: list[Feature],
     frameworks: list[type[ComputeFramework]],
@@ -92,6 +97,14 @@ SHAPES: dict[str, Callable[[], dict[str, Any]]] = {
     "one_consumer_of_both": lambda: _request([Feature("twin_both")], [PyArrowTable]),
     "join_consumer": lambda: _request([twin("twin_j", "a"), twin("twin_lx", "b")], [PyArrowTable], _inner_link),
     "asof_join_consumer": lambda: _request([twin("twin_j", "a"), twin("twin_lx", "b")], [PyArrowTable], _asof_link),
+    "join_over_twins_with_a_framework_change": lambda: _request(
+        [
+            Feature("twin_j", Options(group={"mode": "a"}), compute_framework="PandasDataFrame"),
+            Feature("twin_lx", Options(group={"mode": "b"}), compute_framework="PyArrowTable"),
+        ],
+        [PyArrowTable, PandasDataFrame],
+        _left_append_link,
+    ),
     "diamond": lambda: _request([Feature("twin_dia")], [PyArrowTable]),
     "twin_on_the_source_side_of_a_join": lambda: _request(
         [twin("twin_j", "a"), twin("twin_lx", "b")], [PyArrowTable], _right_link

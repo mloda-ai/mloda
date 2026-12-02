@@ -360,10 +360,6 @@ def _mode_step(mode: str, name: str = "twin_x") -> Any:
     )
 
 
-def _hop_twin(mode: str) -> Feature:
-    return Feature("twin_h", Options(group={"mode": mode}), compute_framework="PandasDataFrame")
-
-
 def _forked_join_run(framework: type[ComputeFramework]) -> tuple[list[FeatureGroupStep], Any, list[Feature]]:
     index = Index(("idx",))
     features = [twin("twin_lx", "a"), twin("twin_lx", "b"), twin("twin_jx", "c")]
@@ -478,25 +474,6 @@ class TestForkedTwins:
         assert all(step.own_frame for step in steps)
         assert read_column(results.frame_for(features[0]), "twin_lx") == twin_values("a")
         assert read_column(results.frame_for(features[1]), "twin_lx") == twin_values("b")
-
-    @pytest.mark.parametrize("mode", [_SYNC, ParallelizationMode.THREADING], ids=lambda m: m.name)
-    def test_same_framework_twins_over_a_hop_fork(self, mode: ParallelizationMode) -> None:
-        features = [_hop_twin("a"), _hop_twin("b")]
-        arguments: dict[str, Any] = {
-            "compute_frameworks": [PyArrowTable, PandasDataFrame],
-            "plugin_collector": PluginCollector.enabled_feature_groups({TwinArrowSource, TwinHop}),
-            "parallelization_modes": {mode},
-        }
-
-        steps = twin_steps(features, TwinHop, **arguments)
-        twins.CALLS.clear()
-        results = mloda.run_all(features, **arguments)
-
-        assert len(steps) == 2
-        assert all(step.own_frame for step in steps)
-        assert read_column(results.frame_for(features[0]), "twin_h") == twin_values("a")
-        assert read_column(results.frame_for(features[1]), "twin_h") == twin_values("b")
-        assert twins.CALLS == ["twin_asrc"]
 
 
 def _results_in_order(
@@ -750,6 +727,7 @@ _HOP_SETS = {
 }
 _HOP_SOURCES = {"source_on_pyarrow": "twin_asrc", "source_on_pandas": "twin_psrc"}
 _HOP_SHAPES: dict[str, list[tuple[str, str, str]]] = {
+    "h0": [("twin", "a", "other"), ("twin", "b", "other")],
     "h1": [("twin", "a", "here"), ("twin", "b", "other")],
     "h1r": [("twin", "a", "other"), ("twin", "b", "here")],
     "h2": [("consumer", "a", ""), ("twin", "b", "here")],

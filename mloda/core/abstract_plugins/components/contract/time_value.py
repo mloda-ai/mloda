@@ -9,6 +9,7 @@ import calendar
 import re
 from collections.abc import Collection, Iterable
 from datetime import UTC, date, datetime, time, timedelta, timezone, tzinfo
+from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo
 
@@ -167,7 +168,7 @@ def _epoch_count(value: Any, nanoseconds: bool, where: str) -> int | None:
         if rest:
             raise TimeValueError(f"{where or 'A'} value {value!r} has digits below the {_TARGET[nanoseconds]}.")
     else:
-        micros = wall_micros(value) if value.tzinfo is None else instant_micros(value)
+        micros = wall_micros(value) if value.utcoffset() is None else instant_micros(value)
         result = micros * 1000 if nanoseconds else micros
     if not -(2**63) < result < 2**63:
         raise TimeValueError(
@@ -387,6 +388,8 @@ def _mixed_zones(names: list[str], column: str | None, field: str | None) -> Tim
 def _is_gap(value: object) -> bool:
     if value is None or _is_nat(value) or _is_foreign(value, "pandas", "NAType"):
         return True
+    if isinstance(value, Decimal):
+        return value.is_nan()
     return isinstance(value, float) and value != value
 
 
@@ -474,7 +477,7 @@ def check_time_column(
         if cls is datetime or is_numpy or isinstance(value, datetime):
             has_datetime = True
             tz = None if is_numpy else value.tzinfo  # type: ignore[attr-defined]
-            if tz is None:
+            if is_numpy or tz is None or value.utcoffset() is None:  # type: ignore[attr-defined]
                 has_naive = True
             else:
                 has_aware = True

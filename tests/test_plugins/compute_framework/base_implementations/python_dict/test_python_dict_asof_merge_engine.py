@@ -15,9 +15,12 @@ from mloda._testing.framework_adapter import PythonDictAdapter
 from mloda.user import Index
 from mloda.core.abstract_plugins.components.link import AsOfJoinConfig, JoinType
 from mloda.core.abstract_plugins.components.contract.comparison_contract import TimeValueError
+from mloda_plugins.compute_framework.base_implementations.python_dict import python_dict_merge_engine as engine_module
 from mloda_plugins.compute_framework.base_implementations.python_dict.python_dict_merge_engine import (
     PythonDictMergeEngine,
 )
+from mloda.core.abstract_plugins.components.contract.time_value import parse_iso as real_parse_iso
+from tests.helpers.time_zones import NoOffsetZone
 
 import logging
 
@@ -230,6 +233,34 @@ class TestPythonDictAsofMergeEngine(AsofMergeEngineSuite):
         )
 
         assert result["rv"] == [1.0]
+
+    def test_coerce_no_offset_tz_counts_as_naive(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """A parsed value whose tzinfo has no utcoffset is naive, so it mixes with plain naive text."""
+        no_offset_text = "2025-06-01T02:00:00"
+
+        def parse_iso(text: str) -> Any:
+            parsed = real_parse_iso(text)
+            return (
+                parsed.replace(tzinfo=NoOffsetZone())
+                if isinstance(parsed, datetime) and text == no_offset_text
+                else parsed
+            )
+
+        monkeypatch.setattr(engine_module, "parse_iso", parse_iso)
+        left = {"k": ["a", "a"], "t": ["2025-06-01T00:00:00", no_offset_text], "lv": [1, 2]}
+        right = {"k": ["a", "a"], "t": ["2025-05-01T00:00:00", "2025-06-01T01:00:00"], "rv": [1.0, 2.0]}
+
+        cfg = AsOfJoinConfig(
+            left_time_column="t",
+            right_time_column="t",
+            direction="backward",
+            coerce_time_columns=True,
+        )
+        result = PythonDictMergeEngine().merge(
+            left, right, make_merge_link(JoinType.ASOF, Index(("k",)), Index(("k",)), cfg)
+        )
+
+        assert result["rv"] == [1.0, 2.0]
 
     def test_coerce_mixed_tz_naive_and_aware_raises(self) -> None:
         """Coercion of a column mixing tz-aware and tz-naive ISO strings must raise ValueError:

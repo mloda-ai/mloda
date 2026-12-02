@@ -182,7 +182,7 @@ def utc_copy(values: Any) -> Any:
         return {utc_copy(k): utc_copy(v) for k, v in values.items()}
     if is_gap(values):
         return None
-    return values.astimezone(UTC) if isinstance(values, datetime) and values.tzinfo is not None else values
+    return values.astimezone(UTC) if isinstance(values, datetime) and values.utcoffset() is not None else values
 
 
 def _map_leaves(
@@ -234,7 +234,7 @@ def _aware_values(values: Any, column: str | None = None, field: str | None = No
         if not isinstance(v, datetime):
             return None
         present.append(v)
-        if v.tzinfo is None:
+        if v.utcoffset() is None:
             has_naive = True
         else:
             has_aware = True

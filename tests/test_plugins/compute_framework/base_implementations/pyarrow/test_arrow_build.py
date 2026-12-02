@@ -39,7 +39,7 @@ from mloda_plugins.feature_group.experimental.data_quality.missing_value.pyarrow
 from mloda_plugins.feature_group.experimental.time_window.base import TimeWindowFeatureGroup
 from mloda_plugins.feature_group.experimental.time_window.pyarrow import PyArrowTimeWindow
 from mloda_plugins.feature_group.input_data.db_sources.sqlite_fg import SqliteFG
-from tests.helpers.time_zones import bad_zone_values
+from tests.helpers.time_zones import NoOffsetZone, bad_zone_values
 from tests.mixins.reader_feature_groups.format_file_writers import write_sqlite
 
 NY = ZoneInfo("America/New_York")
@@ -986,10 +986,19 @@ class TestArrowBuildUnchanged:
             "+01:00",
             id="dateutil_tzoffset_named_cet",
         ),
+        pytest.param([_NAIVE, datetime(2023, 3, 11, 12, 0, tzinfo=NoOffsetZone())], None, id="no_offset_tz_is_naive"),
     ],
 )
 def test_aware_zone(values: list[Any], expected: str | None) -> None:
     assert _builders().aware_zone(values) == expected
+
+
+def test_utc_copy_keeps_a_no_offset_tz_value_unchanged() -> None:
+    value = datetime(2023, 3, 11, 12, 0, tzinfo=NoOffsetZone())
+    result = _builders().utc_copy(value)
+
+    assert result == value
+    assert result.tzinfo is value.tzinfo
 
 
 def test_aware_zone_names_slash_less_dst_keys() -> None:

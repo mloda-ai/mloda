@@ -135,8 +135,8 @@ class PythonDictMergeEngine(BaseMergeEngine):
             parsed = read if isinstance(read, datetime) else datetime.combine(read, time())
             new_column.append(parsed)
             parsed_values.append(parsed)
-        has_naive = any(p.tzinfo is None for p in parsed_values)
-        has_aware = any(p.tzinfo is not None for p in parsed_values)
+        has_naive = any(p.utcoffset() is None for p in parsed_values)
+        has_aware = any(p.utcoffset() is not None for p in parsed_values)
         if has_naive and has_aware:
             raise TimeValueError(
                 f"Cannot coerce as-of time column '{column}': mixed tz-naive and tz-aware values; "

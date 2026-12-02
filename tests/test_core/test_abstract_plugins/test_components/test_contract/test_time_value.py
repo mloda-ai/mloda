@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from collections.abc import Callable
 from datetime import UTC, date, datetime, time, timedelta, timezone
+from decimal import Decimal
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -40,7 +41,7 @@ from mloda.core.abstract_plugins.components.contract.time_value import (
     zone_info,
     zone_name,
 )
-from tests.helpers.time_zones import MyZone
+from tests.helpers.time_zones import MyZone, NoOffsetZone
 from tests.test_core.test_optional_pyarrow._pyarrow_blocker import run_blocked
 
 BERLIN = ZoneInfo("Europe/Berlin")
@@ -661,6 +662,12 @@ _DATE = date(2025, 6, 1)
         ([_AWARE, _NAIVE], "t", "f", ["Column 't' field 'f'", "naive", "aware"]),
         ([date(2025, 6, 1), _NAIVE], None, "f", ["Field 'f' mixes dates and datetimes"]),
         ([_AWARE, _NAIVE], None, None, ["Values mix naive and aware"]),
+        (
+            [datetime(2025, 6, 1, 12, tzinfo=NoOffsetZone()), _AWARE],
+            "t",
+            None,
+            ["Column 't'", "naive", "aware"],
+        ),
         ("np_naive_aware", "t", None, ["Column 't'", "naive", "aware"]),
         ("np_date_datetime64", "t", None, ["Column 't' mixes dates and datetimes"]),
         ("nested_np_day_and_date", "t", None, ["Column 't' mixes dates and datetimes"]),
@@ -704,6 +711,7 @@ _DATE = date(2025, 6, 1)
         "field",
         "field-only",
         "no-column",
+        "no-offset-tz-and-aware",
         "datetime64-aware",
         "date-datetime64",
         "nested-day-datetime64-and-date",
@@ -748,7 +756,7 @@ def _check_cases() -> list[Any]:
         ("typed", lambda: _pd().Series(["2025-06-01"], dtype="datetime64[ns]"), None),
         ("typed-int", lambda: _np().array([1, 2]), None),
         ("empty", lambda: [], None),
-        ("gaps", lambda: [None, _pd().NaT, _np().datetime64("NaT"), _pd().NA, float("nan")], None),
+        ("gaps", lambda: [None, _pd().NaT, _np().datetime64("NaT"), _pd().NA, float("nan"), Decimal("NaN")], None),
         ("first-non-temporal", lambda: ["a", _AWARE, _NAIVE], None),
         ("first-int", lambda: [1, _AWARE, _NAIVE], None),
         ("nested-consistent-lists", lambda: [[_NAIVE, None], [_NAIVE]], None),
@@ -768,7 +776,16 @@ def _check_cases() -> list[Any]:
         ("none-first-then-nested", lambda: [None, [_NAIVE, None]], None),
         ("none-first-then-struct", lambda: [None, {"k": _AWARE}], None),
         ("later-non-temporal", lambda: [_NAIVE, "x", 3], TimeUnit.MICROSECOND),
-        ("gaps-then-cells", lambda: [None, float("nan"), _pd().NaT, _NAIVE, _NAIVE], TimeUnit.MICROSECOND),
+        (
+            "gaps-then-cells",
+            lambda: [None, float("nan"), _pd().NaT, Decimal("NaN"), _NAIVE, _NAIVE],
+            TimeUnit.MICROSECOND,
+        ),
+        (
+            "no-offset-tz-is-naive",
+            lambda: [_NAIVE, datetime(2025, 6, 1, 12, tzinfo=NoOffsetZone())],
+            TimeUnit.MICROSECOND,
+        ),
         (
             "same-zone-distinct-tzinfo",
             lambda: [_AWARE, datetime(2025, 6, 2, tzinfo=ZoneInfo.no_cache("America/New_York"))],
@@ -805,6 +822,15 @@ def _check_cases() -> list[Any]:
 )
 def test_check_time_column_result(build: Callable[[], Any], expected: TimeUnit | None) -> None:
     assert check_time_column(build(), "t") is expected
+
+
+@pytest.mark.parametrize("nanoseconds", [False, True], ids=["micros", "nanos"])
+def test_epoch_count_reads_no_offset_tz_as_wall_and_decimal_nan_as_gap(nanoseconds: bool) -> None:
+    value = datetime(2024, 1, 1, 12, tzinfo=NoOffsetZone())
+    expected = wall_micros(datetime(2024, 1, 1, 12)) * (1000 if nanoseconds else 1)
+
+    assert time_value._epoch_count(value, nanoseconds, "t") == expected
+    assert time_value._epoch_count(Decimal("NaN"), nanoseconds, "t") is None
 
 
 # --------------------------------------------------- stdlib only (no numpy)

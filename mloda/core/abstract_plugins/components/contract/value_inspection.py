@@ -4,7 +4,6 @@ Classify Python values into a ColumnSemantics, and read the timezone awareness o
 ISO-8601 text samples (used by the SQLite guards).
 """
 
-import math
 from collections.abc import Iterable
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
@@ -16,7 +15,7 @@ from mloda.core.abstract_plugins.components.contract.comparison_contract import 
     TimeUnit,
     zone_name_or_none,
 )
-from mloda.core.abstract_plugins.components.contract.time_value import parse_iso_or_none, time_kind
+from mloda.core.abstract_plugins.components.contract.time_value import _is_gap, parse_iso_or_none, time_kind
 
 
 def is_iso8601_string(value: Any) -> bool:
@@ -53,8 +52,8 @@ def iso8601_text_awareness(values: Iterable[Any], sample_size: int = 100) -> boo
 
 
 def _value_kind(value: Any) -> ColumnKind | None:
-    """Kind of one value; None marks a gap to skip (None, NaN, pandas NaT)."""
-    if value is None or (isinstance(value, float) and math.isnan(value)):
+    """Kind of one value; None for a gap (see _is_gap)."""
+    if _is_gap(value):
         return None
     if isinstance(value, bool):
         return ColumnKind.BOOLEAN
@@ -64,15 +63,14 @@ def _value_kind(value: Any) -> ColumnKind | None:
         kind = time_kind(value)
         if kind is not None:
             return ColumnKind.from_time_kind(kind)
-        # The only datetime without a kind is pandas NaT, a gap.
-        return None if isinstance(value, datetime) else ColumnKind.OTHER
+        return ColumnKind.OTHER
     if isinstance(value, str):
         return ColumnKind.TEXT
     return ColumnKind.OTHER
 
 
 def values_semantics(values: Iterable[Any]) -> ColumnSemantics | None:
-    """Classify Python values, skipping None, NaN and pandas NaT; None if none is left, OTHER on any mix."""
+    """Classify Python values, skipping gaps (_is_gap); None if none is left, OTHER on any mix."""
     kind: ColumnKind | None = None
     first: Any = None
     all_int = True

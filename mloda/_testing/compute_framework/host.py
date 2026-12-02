@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any, ClassVar
 import pytest
 
 from mloda._testing.compute_framework_shape import applicable_aspects
+from mloda.core.abstract_plugins.components.contract.comparison_contract import TimeValueError
 from mloda.core.abstract_plugins.components.divergence import Cause
 from mloda._testing.framework_adapter import FrameworkAdapter
 from mloda._testing.suite import ConformanceSuite, HookError, SwitchedOffError
@@ -88,8 +89,17 @@ class ComputeFrameworkSuite(ConformanceSuite, suite_base=True):
         """A frame whose two columns are both named "a", typed first_type then second_type."""
         return adapter.duplicate_column_frame(first_type, second_type)
 
+    def is_unsupported(self, case_id: str) -> bool:
+        """True when the host declares the case in unsupported_cases."""
+        return case_id in self.unsupported_cases
+
+    @classmethod
+    def unsupported_error_types(cls) -> tuple[type[BaseException], ...]:
+        """The errors a declared strict temporal case must raise; override when the host raises another type."""
+        return (TimeValueError,)
+
     def skip_unsupported_case(self, case_id: str) -> None:
-        """Skip the case with the host's declared reason when the backend cannot hold it."""
+        """Skip a declared non-strict case with the host's reason; a strict temporal case asserts the error instead."""
         entry = self.unsupported_cases.get(case_id)
         if entry is not None:
             pytest.skip(f"{entry[0].name}: {entry[1]}")

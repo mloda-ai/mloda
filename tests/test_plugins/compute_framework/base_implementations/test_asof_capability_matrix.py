@@ -15,6 +15,7 @@ from mloda._testing.framework_adapter import (
     FrameworkAdapter,
     PandasAdapter,
     PolarsAdapter,
+    PolarsLazyAdapter,
     PyArrowAdapter,
     PythonDictAdapter,
     SqliteAdapter,
@@ -39,6 +40,14 @@ ASOF_CAPABILITY_MATRIX: dict[str, dict[str, bool]] = {
         "timedelta_duration": True,
     },
     "polars": {
+        "nearest": True,
+        "exclude_exact": True,
+        "timedelta_naive": True,
+        "timedelta_aware": True,
+        "timedelta_date": True,
+        "timedelta_duration": True,
+    },
+    "polars_lazy": {
         "nearest": True,
         "exclude_exact": True,
         "timedelta_naive": True,
@@ -87,9 +96,13 @@ _RAISE_MATCH = {
     "timedelta_duration": "(?i)duration",
 }
 
+# Right value matched by a succeeding join.
+_MATCHED_RV = {"nearest": 1.0, "exclude_exact": 2.0}
+
 BACKEND_ADAPTERS: dict[str, type[FrameworkAdapter]] = {
     "pandas": PandasAdapter,
     "polars": PolarsAdapter,
+    "polars_lazy": PolarsLazyAdapter,
     "python_dict": PythonDictAdapter,
     "pyarrow": PyArrowAdapter,
     "duckdb": DuckDBAdapter,
@@ -155,6 +168,9 @@ def test_asof_capability_matrix(backend: str, capability: str) -> None:
             if capability in ASOF_SCENARIOS:
                 rows.sort(key=lambda row: row["lv"])
                 assert [_norm(row["rv"]) for row in rows] == ASOF_SCENARIOS[capability]["expected_rv"]
+            else:
+                assert [row["lv"] for row in rows] == [100]
+                assert [_norm(row["rv"]) for row in rows] == [_MATCHED_RV[capability]]
         else:
             with pytest.raises(ValueError, match=_RAISE_MATCH[capability]):
                 adapter.rows(engine.merge(left, right, link))

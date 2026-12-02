@@ -4,6 +4,7 @@ import pytest
 
 from mloda._testing.compute_framework.merge_suite import MergeEngineSuite, make_merge_link
 from mloda._testing.framework_adapter import PolarsAdapter
+from mloda.provider import Cause
 from mloda.user import JoinType
 from mloda.user import Index
 from mloda_plugins.compute_framework.base_implementations.polars.polars_merge_engine import PolarsMergeEngine
@@ -379,6 +380,7 @@ class TestPolarsMergeEngineMultiIndex(MergeEngineSuite):
     """Test PolarsMergeEngine using the shared merge suite."""
 
     adapter_class = PolarsAdapter
+    unsupported_cases = {"join_overflow": (Cause.BACKEND, "Polars raises when a key overflows nanoseconds")}
 
     @classmethod
     def alignment_overflow_error_types(cls) -> tuple[type[BaseException], ...]:

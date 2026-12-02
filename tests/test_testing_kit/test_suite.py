@@ -863,7 +863,7 @@ class TestBoom(DataTypeValidatorSuite):
 """
 
 
-def test_zoned_column_test_fails_hosts_that_lose_the_zone_or_raise_without_naming_it(
+def test_zoned_column_test_fails_hosts_that_lose_the_zone_or_raise_on_an_undeclared_case(
     pytester: pytest.Pytester,
 ) -> None:
     pytester.makepyfile(test_inner=ZONED_INNER)
@@ -878,3 +878,83 @@ def test_zoned_column_test_fails_hosts_that_lose_the_zone_or_raise_without_namin
     assert any("TestUtcOnly" in line for line in failed), failed
     assert any("TestBoom" in line for line in failed), failed
     assert result.parseoutcomes().get("passed", 0) > 0
+
+
+STRICT_ZONED_INNER = """
+from mloda._testing.compute_framework.dtype_suite import DataTypeValidatorSuite
+from mloda._testing.framework_adapter import PyArrowAdapter
+from mloda.core.abstract_plugins.components.contract.comparison_contract import TimeValueError
+from mloda.core.abstract_plugins.components.divergence import Cause
+
+ZONED = {
+    case: (Cause.BACKEND, "zones are not held")
+    for case in ("timestamp_us_dst_col", "timestamp_us_sub_hour_col", "timestamp_us_whole_hour_col")
+}
+
+
+class OddError(Exception):
+    pass
+
+
+class _TimeValueAdapter(PyArrowAdapter):
+    def from_arrow(self, table):
+        raise TimeValueError(f"Column '{table.column_names[0]}' has zone {table.schema.field(0).type.tz} this backend cannot hold")
+
+
+class _UnnamedAdapter(PyArrowAdapter):
+    def from_arrow(self, table):
+        raise TimeValueError("this backend cannot hold the zone")
+
+
+class _OddAdapter(PyArrowAdapter):
+    def from_arrow(self, table):
+        raise OddError(f"Column '{table.column_names[0]}' has zone {table.schema.field(0).type.tz} this backend cannot hold")
+
+
+class TestDeclaredButKept(DataTypeValidatorSuite):
+    adapter_class = PyArrowAdapter
+    unsupported_cases = ZONED
+
+
+class TestUndeclaredRaises(DataTypeValidatorSuite):
+    adapter_class = _TimeValueAdapter
+
+
+class TestDeclaredRaises(DataTypeValidatorSuite):
+    adapter_class = _TimeValueAdapter
+    unsupported_cases = ZONED
+
+
+class TestDeclaredUnnamed(DataTypeValidatorSuite):
+    adapter_class = _UnnamedAdapter
+    unsupported_cases = ZONED
+
+
+class TestDeclaredRaisesOwnType(DataTypeValidatorSuite):
+    adapter_class = _OddAdapter
+    unsupported_cases = ZONED
+
+    @classmethod
+    def unsupported_error_types(cls):
+        return (OddError,)
+"""
+
+
+def test_zoned_column_test_asserts_the_error_of_a_declared_case_and_the_value_of_an_undeclared_one(
+    pytester: pytest.Pytester,
+) -> None:
+    pytester.makepyfile(test_inner=STRICT_ZONED_INNER)
+
+    result = pytester.runpytest_inprocess(
+        "-p", "no:cacheprovider", "-p", "no:randomly", "--tb=short", "-rA", "-k", "zoned"
+    )
+
+    lines = result.stdout.str().splitlines()
+    failed = [line for line in lines if line.startswith("FAILED ")]
+    passed = [line for line in lines if line.startswith("PASSED ")]
+    assert any("TestDeclaredButKept" in line for line in failed), failed
+    assert any("TestUndeclaredRaises" in line for line in failed), failed
+    assert any("TestDeclaredUnnamed" in line for line in failed), failed
+    assert all("TestDeclaredRaises" not in line for line in failed), failed
+    assert any("TestDeclaredRaises::" in line for line in passed), passed
+    assert any("TestDeclaredRaisesOwnType" in line for line in passed), passed

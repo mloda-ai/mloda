@@ -736,13 +736,16 @@ class FilterEngineSuite(ComputeFrameworkSuite, suite_base=True):
         bound_zone: tzinfo | None,
         kind: str,
     ) -> None:
-        """An aware column in any zone or unit filters by instant against UTC or same-zone bounds."""
-        self.skip_unsupported_case(case_id)
+        """An aware column in any zone or unit filters by instant; a declared case raises at the build."""
         pa = require("pyarrow", "building zoned filter columns")
         days = [datetime(2023, 1, day, tzinfo=UTC) for day in range(1, 7)]
-        frame = adapter.from_arrow(
-            pa.table({"id": [1, 2, 3, 4, 5, 6], "ts": pa.array(days, pa.timestamp(unit, tz=zone_name))})
-        )
+        table = pa.table({"id": [1, 2, 3, 4, 5, 6], "ts": pa.array(days, pa.timestamp(unit, tz=zone_name))})
+        if self.is_unsupported(case_id):
+            with pytest.raises(self.unsupported_error_types()) as raised:
+                adapter.from_arrow(table)
+            assert "'ts'" in str(raised.value)
+            return
+        frame = adapter.from_arrow(table)
         expected = {
             "range": EXPECTED_IDS_RANGE_EXCLUSIVE,
             "min": EXPECTED_IDS_MIN,
@@ -763,12 +766,15 @@ class FilterEngineSuite(ComputeFrameworkSuite, suite_base=True):
     def test_do_filter_compares_the_repeated_dst_hour_by_instant(
         self, filter_engine: Any, adapter: FrameworkAdapter, kind: str, expected_ids: list[int]
     ) -> None:
-        """A Berlin 02:30 CET column value is not the fold-0 02:30 CEST bound, whatever the wall clock reads."""
-        self.skip_unsupported_case("filter_dst")
+        """A Berlin 02:30 CET column value is not the fold-0 02:30 CEST bound; a declared case raises at the build."""
         pa = require("pyarrow", "building zoned filter columns")
-        frame = adapter.from_arrow(
-            pa.table({"id": [1], "ts": pa.array([_DST_INSTANT], pa.timestamp("us", tz="Europe/Berlin"))})
-        )
+        table = pa.table({"id": [1], "ts": pa.array([_DST_INSTANT], pa.timestamp("us", tz="Europe/Berlin"))})
+        if self.is_unsupported("filter_dst"):
+            with pytest.raises(self.unsupported_error_types()) as raised:
+                adapter.from_arrow(table)
+            assert "'ts'" in str(raised.value)
+            return
+        frame = adapter.from_arrow(table)
         parameters: dict[str, tuple[FilterType, dict[str, Any]]] = {
             "equal": (FilterType.EQUAL, {"value": _DST_BOUND}),
             "categorical_inclusion": (FilterType.CATEGORICAL_INCLUSION, {"values": [_DST_BOUND]}),

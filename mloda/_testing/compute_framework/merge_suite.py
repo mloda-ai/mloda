@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import collections
-import contextlib
 import math
 import re
 import warnings
@@ -387,6 +386,8 @@ ASOF_SCENARIOS: dict[str, AsofScenario] = {
 }
 
 _T0 = datetime(2021, 1, 1, 0, 0, 8)
+_FIVE_S = timedelta(seconds=5)
+_ONE_US = timedelta(microseconds=1)
 
 
 def _timedelta_scenario(
@@ -399,7 +400,7 @@ def _timedelta_scenario(
     direction: str = "backward",
     expected_rv: list[Any] | None = None,
 ) -> AsofScenario:
-    """Two left rows, one near (gap 2) and one far (gap 92) from the single right row; only the near one matches."""
+    """Two left rows and one right row; expected_rv holds the matched right value per left row."""
     scenario: AsofScenario = {
         "description": description,
         "left": TypedTestData({"k": (_I, [1, 1]), "t": (time_type, left_t), "lv": (_I, [1, 2])}),
@@ -458,6 +459,36 @@ ASOF_SCENARIOS.update(
             DataType.INT64,
             timedelta(seconds=5),
             {"t": "duration[us]"},
+        ),
+        "timedelta_boundary_naive": _timedelta_scenario(
+            "Naive timestamps: a gap equal to the tolerance matches, 1 us past it is null.",
+            [_T0 + _FIVE_S, _T0 + _FIVE_S + _ONE_US],
+            [_T0],
+            DataType.TIMESTAMP_MICROS,
+            _FIVE_S,
+        ),
+        "timedelta_boundary_aware": _timedelta_scenario(
+            "UTC timestamps: a gap equal to the tolerance matches, 1 us past it is null.",
+            [(_T0 + _FIVE_S).replace(tzinfo=UTC), (_T0 + _FIVE_S + _ONE_US).replace(tzinfo=UTC)],
+            [_T0.replace(tzinfo=UTC)],
+            DataType.TIMESTAMP_MICROS_TZ,
+            _FIVE_S,
+        ),
+        "timedelta_boundary_forward": _timedelta_scenario(
+            "Forward naive timestamps: a gap equal to the tolerance matches, 1 us past it is null.",
+            [_T0 - _FIVE_S - _ONE_US, _T0 - _FIVE_S],
+            [_T0],
+            DataType.TIMESTAMP_MICROS,
+            _FIVE_S,
+            direction="forward",
+            expected_rv=[None, 7],
+        ),
+        "timedelta_boundary_date": _timedelta_scenario(
+            "Dates: a gap equal to the tolerance matches, 1 day past it is null.",
+            [date(2025, 6, 13), date(2025, 6, 14)],
+            [date(2025, 6, 8)],
+            DataType.DATE,
+            timedelta(days=5),
         ),
         "timedelta_max_backward": _timedelta_scenario(
             "timedelta.max on timestamps is no limit, backward: both left rows match.",
@@ -624,6 +655,30 @@ _ASOF_ZONE_CASES: list[_AsofZoneCase] = [
         timedelta(minutes=20),
         _REPEATED_FIRST + timedelta(minutes=30),
         _ASOF_DST_RIGHT,
+        None,
+    ),
+    (
+        "asof_dst_tolerance_30",
+        _BERLIN_US,
+        _BERLIN_US,
+        False,
+        "backward",
+        timedelta(minutes=30),
+        _REPEATED_FIRST + timedelta(minutes=30),
+        _ASOF_DST_RIGHT,
+        8,
+    ),
+    ("asof_utc_berlin_tolerance_inside", _US, _BERLIN_US, False, "backward", 2 * _HOUR, _T8, _ASOF_AROUND_8, 8),
+    ("asof_utc_berlin_tolerance_at", _US, _BERLIN_US, False, "backward", _HOUR, _T8, _ASOF_AROUND_8, 8),
+    (
+        "asof_utc_berlin_tolerance_outside",
+        _US,
+        _BERLIN_US,
+        False,
+        "backward",
+        _HOUR - _ONE_US,
+        _T8,
+        _ASOF_AROUND_8,
         None,
     ),
 ]
@@ -870,18 +925,23 @@ class MergeEngineSuite(ComputeFrameworkSuite, suite_base=True):
                 getattr(merge_engine, _PUBLIC_METHODS[join_name])(left, right, index, index)
 
     def test_equi_join_alignment_overflow_never_wraps(self, adapter: FrameworkAdapter, merge_engine: Any) -> None:
-        """Widening a us key at year 2500 to ns raises the host's declared error or keeps the left key, never loses it."""
-        self.skip_unsupported_case("join_overflow")
+        """Widening a us key at year 2500 to ns keeps the left key; a declared case raises the host's error."""
         naive_us, naive_ns = ("us", None), ("ns", None)
-        left = adapter.from_arrow(_arrow_table({"ts": (naive_us, [datetime(2500, 1, 1)]), "lv": (None, [1])}))
-        right = adapter.from_arrow(_arrow_table({"ts": (naive_ns, [_WRAPPED_2500_NS]), "rv": (None, [2])}))
         index = Index(("ts",))
 
-        with contextlib.suppress(*self.alignment_overflow_error_types()):
-            rows = self.rows(adapter, merge_engine.merge(left, right, make_merge_link(JoinType.LEFT, index, index)))
-            assert len(rows) == 1, rows
-            assert _norm(rows[0]["ts"]) == datetime(2500, 1, 1), f"the left key was lost or wrapped: {rows}"
-            assert _norm(rows[0].get("rv")) is None, f"the ns wrap-around matched the year 2500 key: {rows}"
+        def merge() -> Any:
+            left = adapter.from_arrow(_arrow_table({"ts": (naive_us, [datetime(2500, 1, 1)]), "lv": (None, [1])}))
+            right = adapter.from_arrow(_arrow_table({"ts": (naive_ns, [_WRAPPED_2500_NS]), "rv": (None, [2])}))
+            return merge_engine.merge(left, right, make_merge_link(JoinType.LEFT, index, index))
+
+        if self.is_unsupported("join_overflow"):
+            with pytest.raises(self.alignment_overflow_error_types()):
+                self.rows(adapter, merge())
+            return
+        rows = self.rows(adapter, merge())
+        assert len(rows) == 1, rows
+        assert _norm(rows[0]["ts"]) == datetime(2500, 1, 1), f"the left key was lost or wrapped: {rows}"
+        assert _norm(rows[0].get("rv")) is None, f"the ns wrap-around matched the year 2500 key: {rows}"
 
     @pytest.mark.parametrize("scenario_key", list(MERGE_CONFORMANCE_SCENARIOS))
     @pytest.mark.parametrize("join_name", JOIN_TYPE_NAMES)
@@ -915,6 +975,11 @@ class AsofMergeEngineSuite(ComputeFrameworkSuite, suite_base=True):
     def coercion_error_types(cls) -> tuple[type[BaseException], ...]:
         """Exception types raised when opt-in time-column coercion hits a value that is not ISO-8601."""
         return (ValueError,)
+
+    @classmethod
+    def coerced_time(cls, iso: str) -> Any:
+        """The value coerce_time_columns makes of an ISO string; override where the backend coerces to another form."""
+        return datetime.fromisoformat(iso)
 
     @pytest.fixture
     def merge_engine(self, adapter: FrameworkAdapter, framework: type[ComputeFramework]) -> Any:
@@ -1054,6 +1119,21 @@ class AsofMergeEngineSuite(ComputeFrameworkSuite, suite_base=True):
     def test_timedelta_tolerance_date(self, adapter: FrameworkAdapter, merge_engine: Any) -> None:
         """A timedelta tolerance on date columns: gap 2 days matches, gap 92 days is null."""
         self._run_asof_test(adapter, merge_engine, "timedelta_date")
+
+    @pytest.mark.parametrize(
+        "scenario_key",
+        [
+            "timedelta_boundary_naive",
+            "timedelta_boundary_aware",
+            "timedelta_boundary_forward",
+            "timedelta_boundary_date",
+        ],
+    )
+    def test_timedelta_tolerance_boundary(
+        self, adapter: FrameworkAdapter, merge_engine: Any, scenario_key: str
+    ) -> None:
+        """A gap equal to the tolerance matches; 1 us (1 day for dates) past it is null."""
+        self._run_asof_test(adapter, merge_engine, scenario_key)
 
     @pytest.mark.parametrize(
         "scenario_key", ["timedelta_max_backward", "timedelta_max_backward_ns", "timedelta_max_forward"]
@@ -1411,8 +1491,9 @@ class AsofMergeEngineSuite(ComputeFrameworkSuite, suite_base=True):
             self.rows(adapter, result)
 
     def test_coerce_preserves_nulls_and_transforms_strings(self, adapter: FrameworkAdapter, merge_engine: Any) -> None:
-        """validate_asof_time_columns returns pair and config; coercion turns ISO strings into non-strings, nulls stay."""
-        data = TypedTestData({"k": (_S, ["a", "a"]), "t": (_S, ["2025-06-01", None]), "lv": (_I, [1, 2])})
+        """validate_asof_time_columns coerces an ISO string to the exact backend time value; nulls stay null."""
+        iso = "2025-06-01T08:30:00"
+        data = TypedTestData({"k": (_S, ["a", "a"]), "t": (_S, [iso, None]), "lv": (_I, [1, 2])})
         left = self.frame(adapter, "nulls_left", data)
         right = self.frame(adapter, "nulls_right", data)
         cfg = AsOfJoinConfig(left_time_column="t", right_time_column="t", coerce_time_columns=True)
@@ -1422,10 +1503,7 @@ class AsofMergeEngineSuite(ComputeFrameworkSuite, suite_base=True):
 
         by_lv = {row["lv"]: row for row in self.rows(adapter, left_out)}
 
-        coerced = by_lv[1]["t"]
-        assert self._normalize_time_value(coerced) is not None, "Coerced ISO string must not become null"
-        assert not isinstance(coerced, str), f"'t' must no longer be a string after coercion, got {coerced!r}"
-
+        assert by_lv[1]["t"] == self.coerced_time(iso)
         assert self._normalize_time_value(by_lv[2]["t"]) is None, "Pre-existing null must stay null after coercion"
 
     def test_coerce_flag_noop_on_ordered_columns(self, adapter: FrameworkAdapter, merge_engine: Any) -> None:

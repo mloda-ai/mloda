@@ -57,6 +57,7 @@ Support per backend (`yes`: works; `raises`: `ValueError`):
 | --- | --- | --- | --- |
 | pandas | yes | yes | number, date, instant, wall time, duration |
 | polars | yes | yes | number, date, instant, wall time, duration |
+| polars (lazy) | yes | yes | number, date, instant, wall time, duration |
 | python_dict | yes | yes | number, date, instant, wall time, duration |
 | pyarrow | raises | raises | integer, date, instant, wall time (no durations) |
 | duckdb | raises | yes | number, date, instant, wall time, duration |
@@ -65,7 +66,7 @@ Support per backend (`yes`: works; `raises`: `ValueError`):
 
 One tolerance rule on every backend, checked once by `merge_asof()` before the engine's `_merge_asof` runs: on a date,
 timestamp or duration time column `tolerance` is a `timedelta`; on a numeric one it is a number in the
-column's unit. A `bool`, a negative value (both at `Link.asof(...)` construction), a number on a temporal
+column's unit. A gap equal to the tolerance matches (the tolerance is inclusive). A `bool`, a negative value (both at `Link.asof(...)` construction), a number on a temporal
 column, a `timedelta` on a numeric column and mismatched kinds (date vs timestamp, timestamp vs numeric)
 raise `TimeValueError` with the same message on every backend. Each engine converts a `timedelta` to its own
 form; `pyarrow` floors it to a whole number of the column's unit (a day on date columns). On two integer

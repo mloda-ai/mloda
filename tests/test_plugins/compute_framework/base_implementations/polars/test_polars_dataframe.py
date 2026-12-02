@@ -154,6 +154,7 @@ class TestPolarsDataTypeValidatorSuite(DataTypeValidatorSuite):
             Cause.BACKEND,
             "Polars has no second-precision datetime; it widens to ms (TIMESTAMP_MILLIS)",
         ),
+        "timestamp_us_sub_hour_col": (Cause.BACKEND, "Polars has no sub-hour fixed offset"),
     }
 
 

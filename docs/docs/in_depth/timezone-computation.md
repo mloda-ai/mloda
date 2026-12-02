@@ -207,6 +207,13 @@ case: an appended DST-zone column keeps instants and zone, mixed columns raise n
 are held or raise. The class variables `holds_nanoseconds`, `holds_aware_nanoseconds` and `holds_sub_hour_offsets` (all default True) declare
 the host's backend.
 
+A few temporal suite cases are strict: the zoned dtype case, the zoned and DST filter cases and the equi-join
+alignment overflow (`alignment_overflow_error_types`). Undeclared, the value is kept exactly; declared in the host's
+`unsupported_cases`, the case asserts the error (`unsupported_error_types`, default `TimeValueError`; the dtype case also
+names the column and the zone) instead of skipping. Other declared cases still skip.
+Hosts that raise another error type on a zoned case declare it and override `unsupported_error_types`.
+Override `AsofMergeEngineSuite.coerced_time` where the backend coerces an ISO string to another form.
+
 ## Core feature groups
 
 | Group | Application |

@@ -446,8 +446,7 @@ class DataTypeValidatorSuite(ComputeFrameworkSuite, suite_base=True):
         case_id: str,
         ignore_timezone: str | None,
     ) -> None:
-        """Instants and zone survive, or the build raises a ValueError naming the column and the zone."""
-        self.skip_unsupported_case(case_id)
+        """Instants and zone survive; a declared case raises naming the column and the zone."""
         if ignore_timezone is None:
             monkeypatch.delenv("PYARROW_IGNORE_TIMEZONE", raising=False)
         else:
@@ -455,13 +454,13 @@ class DataTypeValidatorSuite(ComputeFrameworkSuite, suite_base=True):
         zone, zone_name, instants = _ZONED_CASES[case_id]
         values = [None if v is None else v.astimezone(zone) for v in instants]
         data = TypedTestData({case_id: (DataType.TIMESTAMP_MICROS_TZ, values)})
-        # The rule allows either outcome: keep instants and zone, or reject with a ValueError naming column and zone.
-        try:
-            frame = self.frame(adapter, case_id, data)
-        except ValueError as error:
-            assert case_id in str(error)
-            assert zone_name in str(error)
+        if self.is_unsupported(case_id):
+            with pytest.raises(self.unsupported_error_types()) as raised:
+                self.frame(adapter, case_id, data)
+            assert case_id in str(raised.value)
+            assert zone_name in str(raised.value)
             return
+        frame = self.frame(adapter, case_id, data)
         read = self.column_values(adapter, frame, case_id)
         assert len(read) == len(values)
         for got, want in zip(read, values):

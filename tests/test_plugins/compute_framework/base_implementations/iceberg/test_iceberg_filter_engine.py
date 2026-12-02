@@ -24,6 +24,7 @@ try:
     import pyiceberg
     import pyarrow as pa
     import pyarrow.compute as pc
+    from pyiceberg.io.pyarrow import UnsupportedPyArrowTypeException
     from pyiceberg.table import Table as IcebergTable
     from pyiceberg.schema import Schema
     from pyiceberg.types import (
@@ -60,6 +61,7 @@ except ImportError:
     pyiceberg = None  # type: ignore
     pa = None  # type: ignore[assignment, unused-ignore]
     pc = None
+    UnsupportedPyArrowTypeException = None  # type: ignore
     IcebergTable = None  # type: ignore
     Schema = None  # type: ignore
     NestedField = None  # type: ignore
@@ -136,6 +138,10 @@ class TestIcebergFilterEngine(FilterEngineSuite):
         "filter_ns_utc_bound": (Cause.BACKEND, "Iceberg v2 tables hold no ns timestamps"),
         "filter_dst": (Cause.BACKEND, "Iceberg rejects non-UTC time zones"),
     }
+
+    @classmethod
+    def unsupported_error_types(cls) -> tuple[type[BaseException], ...]:
+        return (*super().unsupported_error_types(), UnsupportedPyArrowTypeException)
 
     @pytest.fixture(autouse=True)
     def _require_iceberg(self) -> None:

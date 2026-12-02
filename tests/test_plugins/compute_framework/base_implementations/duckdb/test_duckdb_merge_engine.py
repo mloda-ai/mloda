@@ -534,4 +534,7 @@ class TestDuckDBMergeEngineMultiIndex(MergeEngineSuite):
 
         return (duckdb.ConversionException,)
 
-    unsupported_cases = DUCKDB_1X_ZONED_NS_MERGE
+    unsupported_cases = {
+        **DUCKDB_1X_ZONED_NS_MERGE,
+        "join_overflow": (Cause.BACKEND, "DuckDB raises when a key overflows nanoseconds"),
+    }

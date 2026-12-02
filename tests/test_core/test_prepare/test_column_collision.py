@@ -4,14 +4,9 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from datetime import timedelta
-from typing import Any, cast
+from typing import Any
 
 import pytest
-
-from mloda.core.core.step.feature_group_step import FeatureGroupStep
-from mloda.core.prepare.column_collision import _data_types_error
-from mloda.core.prepare.frame_map import Collision, FrameMap
-from mloda.core.prepare.graph.graph import Graph
 
 from mloda.provider import ComputeFramework
 from mloda.user import ColumnCollisionError, DataType, Feature, Index, JoinSpec, Link, Options, PluginCollector, mloda
@@ -252,35 +247,20 @@ def test_two_explicit_data_types_of_one_output_part_are_refused_with_the_one_typ
     assert groups.CALLS == []
 
 
-class _StubFeatures:
-    def __init__(self, features: list[Feature]) -> None:
-        self.features = set(features)
-        self._ordered = features
+def test_a_data_type_collision_compares_only_the_features_writing_the_colliding_column() -> None:
+    first = Options(group={"mode": "a"})
+    features = [
+        Feature("twin_p~n", first, data_type=DataType.INT64),
+        Feature("twin_p~s", first, data_type=DataType.STRING),
+        Feature("twin_p~n", Options(group={"mode": "b"}), data_type=DataType.INT64),
+    ]
+    arguments = _request(features, [PyArrowTable])
+    arguments.pop("features")
 
-    def get_sorted_features(self) -> list[Feature]:
-        return self._ordered
+    steps = twin_steps(features, TwinParts, **arguments)
 
-
-class _StubStep:
-    def __init__(self, features: list[Feature]) -> None:
-        self.features = _StubFeatures(features)
-
-
-def _part_feature(data_type: DataType, part: str) -> Feature:
-    feature = Feature("x", data_type=data_type)
-    feature.record_part(part)
-    return feature
-
-
-@pytest.mark.parametrize("string_first", [True, False], ids=["string_first", "int_first"])
-def test_a_data_type_collision_compares_only_the_features_writing_the_colliding_column(string_first: bool) -> None:
-    ints, strings = _part_feature(DataType.INT64, "n"), _part_feature(DataType.STRING, "s")
-    merged = _StubStep([strings, ints] if string_first else [ints, strings])
-    other = _StubStep([_part_feature(DataType.INT64, "n")])
-    twins = cast(list[FeatureGroupStep], [merged, other])
-    collision = Collision("x~n", tuple(twins), "x")
-
-    assert _data_types_error(collision, twins, cast(Graph, None), cast(FrameMap, None)) is None
+    assert len(steps) == 2
+    assert all(step.own_frame for step in steps)
 
 
 def test_diagnose_propagates_the_error() -> None:

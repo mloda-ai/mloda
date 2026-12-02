@@ -174,7 +174,7 @@ class TwinAppend(_TwinBase):
 
 
 class TwinParts(_TwinBase):
-    """Appending group of 'twin_p' declaring any output part."""
+    """Appending group of 'twin_p' declaring any output part; plans only, it never writes part columns."""
 
     OUTPUT_PARTS = (ANY_OUTPUT_PART,)
 

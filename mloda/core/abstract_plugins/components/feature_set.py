@@ -340,12 +340,15 @@ class FeatureSet:
         return tuple(sorted(FeatureName(name) for name in names))
 
     def get_result_index_columns(self) -> dict[str, tuple[str, ...]]:
-        """Key columns kept next to each initially requested feature, by feature name; only non-empty."""
-        return {
-            str(feature.name): feature.result_index_columns
-            for feature in self.features
-            if feature.initial_requested_data and feature.result_index_columns
-        }
+        """Key columns kept next to each initially requested feature, by feature name; only non-empty.
+
+        Same-named features (one per declared type) union their columns, in a deterministic order."""
+        columns: dict[str, list[str]] = {}
+        for feature in sorted(self.features, key=lambda f: (str(f.name), f.result_index_columns)):
+            if feature.initial_requested_data and feature.result_index_columns:
+                kept = columns.setdefault(str(feature.name), [])
+                kept.extend(column for column in feature.result_index_columns if column not in kept)
+        return {name: tuple(kept) for name, kept in columns.items()}
 
     def get_name_of_one_feature(self) -> FeatureName:
         """Return the alphabetically smallest feature name added to the set (deterministic regardless of add() order)."""

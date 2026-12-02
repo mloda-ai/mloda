@@ -41,7 +41,7 @@ from mloda.provider import (
     SourceMatch,
 )
 from mloda.provider import FeatureGroup, FeatureSet
-from mloda.user import Feature, FeatureName, Options, PluginCollector, mloda
+from mloda.user import DataType, Feature, FeatureName, Index, Options, PluginCollector, mloda
 from mloda_plugins.compute_framework.base_implementations.pyarrow.table import PyArrowTable
 from mloda_plugins.feature_group.experimental.aggregated_feature_group.base import AggregatedFeatureGroup
 from mloda_plugins.feature_group.experimental.aggregated_feature_group.pyarrow import PyArrowAggregation
@@ -2399,6 +2399,29 @@ class TestDeclaredPartsOnADeclaredRoute:
         assert group.calls == 1
         assert len(result) == 1
         assert {f"{_CONN}~n", f"{_CONN}~s"} <= set(result[0].column_names)
+
+    @pytest.mark.parametrize("typed_first", [True, False], ids=["int_first", "str_first"])
+    def test_differently_typed_parts_keep_both_key_columns(self, typed_first: bool) -> None:
+        group = _CountingAnyPartsDeclaredFG
+        ints = Feature(f"{_CONN}~n", data_type=DataType.INT64, index=Index(("toyfmt_pre_id",)), keep_index=True)
+        strs = Feature(f"{_CONN}~s", data_type=DataType.STRING, index=Index(("toyfmt_pre_key",)), keep_index=True)
+        columns: dict[str, list[Any]] = {
+            f"{_CONN}~n": [1, 2],
+            f"{_CONN}~s": ["a", "b"],
+            _CONN: [0, 0],
+            "toyfmt_pre_id": [10, 11],
+            "toyfmt_pre_key": [20, 21],
+        }
+
+        result = mloda.run_all(
+            [ints, strs] if typed_first else [strs, ints],
+            compute_frameworks=[PyArrowTable],
+            plugin_collector=PluginCollector.enabled_feature_groups({group}),
+            data_access_collection=toy_dac(h1=columns),
+        )
+
+        assert len(result) == 1
+        assert {f"{_CONN}~n", f"{_CONN}~s", "toyfmt_pre_id", "toyfmt_pre_key"} <= set(result[0].column_names)
 
     @pytest.mark.parametrize("pointed", [True, False], ids=["pointed", "searched"])
     def test_an_undeclared_part_keeps_the_whole_name_claim(self, pointed: bool) -> None:

@@ -908,6 +908,17 @@ class Engine:
                     self._link_may_raise(link, feature, link.right_discriminator, left != right),
                 )
 
+    def _index_column_part(
+        self, feature_group_class: type[FeatureGroup], feature: Feature, column: str
+    ) -> tuple[str, str] | None:
+        """The (base, part) a key column resolves to on a group that declares output parts, else None."""
+        split = feature_group_class.split_output_part(column)
+        if split is None or feature_group_class.output_parts(split[0], feature.options._fork()) is None:
+            return None
+        return call_match_hook(
+            feature_group_class, column, feature.options._fork(), self.data_access_collection, resolve_parts=True
+        ).part
+
     def _create_and_add_index_feature(
         self,
         feature_group_class: type[FeatureGroup],
@@ -934,6 +945,9 @@ class Engine:
                         f"{outcome.refused}"
                     ) from outcome.error
         new_index_feature = create_index_feature(index, feature_group, feature)
+        part = self._index_column_part(feature_group_class, feature, index.index[0])
+        if part is not None:
+            self._set_feature_name(new_index_feature, feature_group, part)
         new_index_feature.link_key_only = link is not None
         self.add_feature_to_collection(feature_group_class, new_index_feature, child_uuid, True)
         if feature.uuid in self.variant_blocks:
@@ -1389,7 +1403,10 @@ class Engine:
                     rank = self._root_column_rank(group, root, column)
                     if rank is None or (rank == 1 and match is not None):
                         continue
-                    if not call_match_hook(group, column, root.options._fork(), self.data_access_collection).matched:
+                    hook = call_match_hook(
+                        group, column, root.options._fork(), self.data_access_collection, resolve_parts=True
+                    )
+                    if not hook.matched:
                         continue
                     if rank == 0:
                         match = (group, root)

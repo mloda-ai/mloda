@@ -15,11 +15,11 @@ from mloda._testing.framework_adapter import PythonDictAdapter
 from mloda.user import Index
 from mloda.core.abstract_plugins.components.link import AsOfJoinConfig, JoinType
 from mloda.core.abstract_plugins.components.contract.comparison_contract import TimeValueError
+from mloda.core.abstract_plugins.components.contract.time_value import parse_iso as real_parse_iso
 from mloda_plugins.compute_framework.base_implementations.python_dict import python_dict_merge_engine as engine_module
 from mloda_plugins.compute_framework.base_implementations.python_dict.python_dict_merge_engine import (
     PythonDictMergeEngine,
 )
-from mloda.core.abstract_plugins.components.contract.time_value import parse_iso as real_parse_iso
 from tests.helpers.time_zones import NoOffsetZone
 
 import logging

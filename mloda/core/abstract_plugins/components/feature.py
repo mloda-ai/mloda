@@ -782,8 +782,8 @@ class Feature:
         """Grouping hash over options, compute framework, split-key context values, and data type.
 
         Step building later re-merges groups that differ only in data type
-        (ExecutionPlan._merge_same_framework_groups), except artifact groups, overlapping names,
-        differing filters or a variant conflict.
+        (ExecutionPlan._merge_same_framework_groups), except artifact groups, overlapping written columns
+        (a name, or a shared part of it), differing filters or a variant conflict.
 
         When split_keys is None it falls back to THIS feature's own options.split_context_keys, a
         per-feature convenience. Production grouping in

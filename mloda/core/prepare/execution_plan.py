@@ -35,7 +35,7 @@ from mloda.core.prepare.declared_sides import (
 from mloda.core.prepare.join_decision import AppendOrUnionSides, DeclinedJoin, JoinDecision
 from mloda.core.prepare.joinstep_collection import JoinStepCollection
 from mloda.core.prepare.column_collision import resolve_column_collisions, stamp_planned_frames
-from mloda.core.prepare.frame_map import direct_ancestors as _direct_ancestors, root_frames_of
+from mloda.core.prepare.frame_map import direct_ancestors as _direct_ancestors, root_frames_of, writes_overlap
 from mloda.core.prepare.graph.graph import Graph
 from mloda.core.prepare.graph.properties import NodeProperties
 from mloda.core.prepare.stable_text import stable_text
@@ -4150,7 +4150,7 @@ Available join types:
                 if (
                     sig is not None
                     and sig == member_sig
-                    and not names & {f.name for f in members}
+                    and not any(writes_overlap(group, members, str(name)) for name in names & {f.name for f in members})
                     and (can_merge is None or can_merge(union))
                 ):
                     merged[index] = (first_key, union, member_sig)
@@ -4165,7 +4165,7 @@ Available join types:
 
         When building steps, run_feature_group then merges groups on one chosen framework that differ only in
         data type or allowed frameworks (_merge_same_framework_groups), except artifact groups, overlapping
-        names, differing filters, or a variant conflict. choose_compute_frameworks uses the groups as returned.
+        written columns (a name, or a shared part of it), differing filters, or a variant conflict. choose_compute_frameworks uses the groups as returned.
 
         Features with data_type=None are "lenient" - they join existing groups
         with matching base properties (options + compute_frameworks).

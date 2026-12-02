@@ -2117,11 +2117,20 @@ class TestPartAwareFrameworkCheck:
         assert "supports_compute_framework rejected" in str(exc_info.value)
         assert PartAwareProducer.calls == 0
 
-    def test_whole_and_unpinned_part_fold_into_one_step_on_the_narrower_framework(self) -> None:
-        results = _run(["pmeasure", "pmeasure~v"], PartAwareProducer, frameworks=[PythonDictFramework, PyArrowTable])
+    @pytest.mark.parametrize(
+        "frameworks",
+        [[PythonDictFramework, PyArrowTable], [PyArrowTable, PythonDictFramework]],
+        ids=["dict-first", "arrow-first"],
+    )
+    def test_whole_and_unpinned_part_fold_into_one_step_on_the_narrower_framework(
+        self, frameworks: list[type[ComputeFramework]]
+    ) -> None:
+        results = _run(["pmeasure", "pmeasure~v"], PartAwareProducer, frameworks=frameworks)
 
         assert PartAwareProducer.calls == 1
         assert PartAwareProducer.ran_on == ["PythonDictFramework"]
+        assert len(results) == 1
+        assert isinstance(results[0], list | dict)
         assert [sorted(_columns([f])) for f in results] == [["pmeasure", "pmeasure~v"]]
 
     def test_whole_and_part_pinned_to_different_frameworks_stay_two_steps(self) -> None:

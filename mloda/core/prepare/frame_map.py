@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
 
+from mloda.core.abstract_plugins.components.feature import Feature
 from mloda.core.core.step.feature_group_step import FeatureGroupStep
 from mloda.core.core.step.join_step import JoinStep
 from mloda.core.prepare.graph.graph import Graph
@@ -57,6 +58,23 @@ def _closure(frame: Frame) -> set[Frame]:
     return found
 
 
+def _parts(features: Iterable[Feature], name: str) -> frozenset[str] | None:
+    """The parts of `name` the features write, or None when one writes the whole feature."""
+    parts: set[str] = set()
+    for feature in features:
+        if str(feature.name) == name:
+            if not feature.parts_only:
+                return None
+            parts |= feature.requested_parts
+    return frozenset(parts)
+
+
+def writes_overlap(a: Iterable[Feature], b: Iterable[Feature], name: str) -> bool:
+    """Whether two writers of `name` overlap: unless both write only disjoint parts."""
+    parts_a, parts_b = _parts(a, name), _parts(b, name)
+    return parts_a is None or parts_b is None or bool(parts_a & parts_b)
+
+
 class FrameMap:
     def __init__(self, steps: Iterable[Any], graph: Graph) -> None:
         steps = list(steps)
@@ -101,21 +119,6 @@ class FrameMap:
                     return True
         return False
 
-    @staticmethod
-    def _parts(step: FeatureGroupStep, name: str) -> frozenset[str] | None:
-        """The parts of `name` the step writes, or None when it writes the whole feature."""
-        parts: set[str] = set()
-        for feature in step.features.features:
-            if str(feature.name) == name:
-                if not feature.parts_only:
-                    return None
-                parts |= feature.requested_parts
-        return frozenset(parts)
-
-    def _overlap(self, a: FeatureGroupStep, b: FeatureGroupStep, name: str) -> bool:
-        parts_a, parts_b = self._parts(a, name), self._parts(b, name)
-        return parts_a is None or parts_b is None or bool(parts_a & parts_b)
-
     def collisions(self) -> list[Collision]:
         by_name: dict[str, list[FeatureGroupStep]] = defaultdict(list)
         for step in self._steps:
@@ -124,11 +127,16 @@ class FrameMap:
         found: list[Collision] = []
         for name, group in by_name.items():
             involved = [
-                s for s in group if any(o is not s and self._meet(s, o) and self._overlap(s, o, name) for o in group)
+                s
+                for s in group
+                if any(
+                    o is not s and self._meet(s, o) and writes_overlap(s.features.features, o.features.features, name)
+                    for o in group
+                )
             ]
             if len(involved) < 2:
                 continue
-            parts = sorted({p for s in involved for p in (self._parts(s, name) or ())})
+            parts = sorted({p for s in involved for p in (_parts(s.features.features, name) or ())})
             found.append(Collision(f"{name}~{parts[0]}" if parts else name, tuple(involved), name))
         return sorted(found, key=lambda c: c.name)
 

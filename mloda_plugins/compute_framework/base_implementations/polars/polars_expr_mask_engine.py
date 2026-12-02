@@ -45,12 +45,10 @@ class PolarsExprMaskEngine(BaseMaskEngine):
 
     @classmethod
     def equal(cls, data: Any, column: str, value: Any) -> Any:
-        if is_null_or_nan(value):
-            cls._require_data(data, "equal")
-            dtype = data.collect_schema().get(column)
-            return null_or_nan(_require_polars().col(column), dtype)
         cls._require_data(data, "equal")
         dtype = data.collect_schema().get(column)
+        if is_null_or_nan(value):
+            return null_or_nan(_require_polars().col(column), dtype)
         col, value = instant_operands(_require_polars().col(column), dtype, value)
         return col.eq_missing(value)
 

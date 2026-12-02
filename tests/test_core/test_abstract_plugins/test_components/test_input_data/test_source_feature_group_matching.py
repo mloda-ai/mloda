@@ -20,7 +20,7 @@ from mloda.core.abstract_plugins.components.input_data.claim_route import featur
 from mloda.core.abstract_plugins.components.input_data.source_feature_group import (
     SourcePointerError,
 )
-from mloda.core.abstract_plugins.components.match_hook import call_match_hook
+from mloda.core.abstract_plugins.components.match_hook import call_match_hook, part_being_resolved
 from mloda.core.abstract_plugins.components.match_rejection import (
     INPUT_DATA_STAGE,
     CoreDeclineCode,
@@ -33,6 +33,7 @@ from mloda.core.abstract_plugins.components.property_spec import PropertySpec
 from mloda.core.abstract_plugins.compute_framework import ComputeFramework
 from mloda.provider import (
     ANY_OUTPUT_PART,
+    HANDLE_OPTION,
     ApiDataFG,
     ClaimRoute,
     SourceFeatureGroup,
@@ -41,7 +42,7 @@ from mloda.provider import (
     SourceMatch,
 )
 from mloda.provider import FeatureGroup, FeatureSet
-from mloda.user import Feature, FeatureName, Options, PluginCollector, mloda
+from mloda.user import Feature, FeatureName, Index, JoinSpec, Link, Options, PluginCollector, mloda
 from mloda_plugins.compute_framework.base_implementations.pyarrow.table import PyArrowTable
 from mloda_plugins.feature_group.experimental.aggregated_feature_group.base import AggregatedFeatureGroup
 from mloda_plugins.feature_group.experimental.aggregated_feature_group.pyarrow import PyArrowAggregation
@@ -2337,16 +2338,30 @@ class _OnlySPartDeclaredFG(_RecordingDeclaredFG):
 
 
 def _load_seen(
-    group: type[_RecordingDeclaredFG], requests: list[str], pointed: bool
+    group: type[_RecordingDeclaredFG],
+    requests: list[str],
+    pointed: bool,
+    *,
+    index: Index | None = None,
+    keep_index: bool = False,
+    dac: DataAccessCollection | None = None,
+    groups: set[type[FeatureGroup]] | None = None,
+    links: set[Link] | None = None,
+    results: list[Any] | None = None,
 ) -> list[tuple[str, frozenset[str]]]:
     group.seen = []
-    features = [Feature(r, feature_group=group) if pointed else Feature(r) for r in requests]
-    mloda.run_all(
+    features = [
+        Feature(r, index=index, keep_index=keep_index, feature_group=group if pointed else None) for r in requests
+    ]
+    result = mloda.run_all(
         features,
         compute_frameworks=[PyArrowTable],
-        plugin_collector=PluginCollector.enabled_feature_groups({group}),
-        data_access_collection=toy_dac(h1=_PART_COLUMNS),
+        plugin_collector=PluginCollector.enabled_feature_groups(groups or {group}),
+        data_access_collection=dac or toy_dac(h1=_PART_COLUMNS),
+        links=links,
     )
+    if results is not None:
+        results.extend(result)
     return group.seen
 
 
@@ -2372,6 +2387,163 @@ class TestDeclaredPartsOnADeclaredRoute:
         seen = _load_seen(_OnlySPartDeclaredFG, [f"{_CONN}~zzz"], pointed)
 
         assert seen == [(f"{_CONN}~zzz", frozenset())]
+
+
+class _DeclinesWholePartNamesFG(_AnyPartsDeclaredFG):
+    """Declines every full `~` name unless it is asked about as a split part, like the SPARQL plugin."""
+
+    @classmethod
+    def match_feature_group_criteria(
+        cls,
+        feature_name: FeatureName | str,
+        options: Options,
+        data_access_collection: DataAccessCollection | None = None,
+    ) -> bool:
+        if part_being_resolved() is None and "~" in str(feature_name):
+            return False
+        return super().match_feature_group_criteria(feature_name, options, data_access_collection)
+
+
+class _IndexedPartsDeclaredFG(_AnyPartsDeclaredFG):
+    @classmethod
+    def index_columns(cls) -> list[Index] | None:
+        return [Index((f"{_CONN}~s",))]
+
+
+class _OtherKeyedFG(ToyDeclaredFG):
+    """Second source group on another handle, keyed by `toyfmt_other_key`."""
+
+    @classmethod
+    def declared_names(cls) -> frozenset[str]:
+        return frozenset()
+
+    @classmethod
+    def declared_name_prefixes(cls) -> tuple[str, ...]:
+        return ("toyfmt_other_",)
+
+
+class _JoinedFG(FeatureGroup):
+    """Adds the part column named by READ to the other group's value; claims `toyfmt_joined_<READ>`."""
+
+    READ: ClassVar[str] = "o"
+
+    @classmethod
+    def match_feature_group_criteria(
+        cls,
+        feature_name: FeatureName | str,
+        options: Options,
+        data_access_collection: DataAccessCollection | None = None,
+    ) -> bool:
+        return str(feature_name) == f"toyfmt_joined_{cls.READ}"
+
+    def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
+        return {
+            Feature(f"{_CONN}~{self.READ}", {HANDLE_OPTION: "h1"}),
+            Feature("toyfmt_other_val", {HANDLE_OPTION: "h2"}),
+        }
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        summed = pc.add(data[f"{_CONN}~{cls.READ}"], data["toyfmt_other_val"])
+        return data.append_column(f"toyfmt_joined_{cls.READ}", summed)
+
+    @classmethod
+    def compute_framework_rule(cls) -> set[type[ComputeFramework]]:
+        return {PyArrowTable}
+
+
+class _JoinedSFG(_JoinedFG):
+    READ = "s"
+
+
+_LINK_DAC = toy_dac(
+    h1={f"{_CONN}~s": [1, 2, 3], f"{_CONN}~o": [10, 20, 30], _CONN: [0, 0, 0]},
+    h2={"toyfmt_other_key": [3, 1, 2], "toyfmt_other_val": [300, 100, 200]},
+)
+
+
+class TestDeclaredPartsAsKeyColumns:
+    """Index, keep_index and Link key columns `<base>~<part>` resolve as base plus part like requested ones."""
+
+    GROUPS = [_AnyPartsDeclaredFG, _NamedPartsDeclaredFG]
+
+    @pytest.mark.parametrize("pointed", [True, False], ids=["pointed", "searched"])
+    @pytest.mark.parametrize("group", GROUPS)
+    def test_a_kept_part_key_merges_into_the_requested_base(
+        self, group: type[_RecordingDeclaredFG], pointed: bool
+    ) -> None:
+        results: list[Any] = []
+        key = Index((f"{_CONN}~s",))
+
+        seen = _load_seen(group, [f"{_CONN}~o"], pointed, index=key, keep_index=True, results=results)
+
+        assert seen == [(_CONN, frozenset({"o", "s"}))]
+        assert {f"{_CONN}~o", f"{_CONN}~s"} <= set(results[0].column_names)
+
+    @pytest.mark.parametrize("pointed", [True, False], ids=["pointed", "searched"])
+    def test_a_hook_declining_whole_part_names_still_serves_the_kept_key(self, pointed: bool) -> None:
+        key = Index((f"{_CONN}~s",))
+
+        seen = _load_seen(_DeclinesWholePartNamesFG, [f"{_CONN}~o"], pointed, index=key, keep_index=True)
+
+        assert seen == [(_CONN, frozenset({"o", "s"}))]
+
+    @pytest.mark.parametrize("pointed", [True, False], ids=["pointed", "searched"])
+    def test_a_declared_index_column_resolves_as_a_part(self, pointed: bool) -> None:
+        seen = _load_seen(_IndexedPartsDeclaredFG, [f"{_CONN}~o"], pointed, keep_index=True)
+
+        assert seen == [(_CONN, frozenset({"o", "s"}))]
+
+    @pytest.mark.parametrize("pointed", [True, False], ids=["pointed", "searched"])
+    @pytest.mark.parametrize(
+        ("group", "requested", "key", "expected"),
+        [
+            (_OnlySPartDeclaredFG, "s", "zzz", {(_CONN, frozenset({"s"})), (f"{_CONN}~zzz", frozenset())}),
+            (_RecordingDeclaredFG, "o", "s", {(f"{_CONN}~o", frozenset()), (f"{_CONN}~s", frozenset())}),
+        ],
+        ids=["undeclared_part", "no_output_parts"],
+    )
+    def test_a_non_part_kept_key_keeps_the_whole_name_claim(
+        self,
+        group: type[_RecordingDeclaredFG],
+        requested: str,
+        key: str,
+        expected: set[tuple[str, frozenset[str]]],
+        pointed: bool,
+    ) -> None:
+        index = Index((f"{_CONN}~{key}",))
+
+        seen = _load_seen(group, [f"{_CONN}~{requested}"], pointed, index=index, keep_index=True)
+
+        assert len(seen) == len(expected)
+        assert set(seen) == expected
+
+    @pytest.mark.parametrize("left", [_AnyPartsDeclaredFG, _DeclinesWholePartNamesFG], ids=["any", "declines_whole"])
+    @pytest.mark.parametrize("read", [_JoinedFG, _JoinedSFG], ids=["other_part", "key_part_itself"])
+    def test_a_link_keyed_on_a_part_joins_on_that_part_column(
+        self, read: type[_JoinedFG], left: type[_RecordingDeclaredFG]
+    ) -> None:
+        link = Link.inner(
+            left=JoinSpec(left, Index((f"{_CONN}~s",))),
+            right=JoinSpec(_OtherKeyedFG, Index(("toyfmt_other_key",))),
+        )
+        results: list[Any] = []
+        column = f"toyfmt_joined_{read.READ}"
+
+        seen = _load_seen(
+            left,
+            [column],
+            False,
+            dac=_LINK_DAC,
+            groups={left, _OtherKeyedFG, read},
+            links={link},
+            results=results,
+        )
+
+        assert seen == [(_CONN, frozenset({"o", "s"}) if read.READ == "o" else frozenset({"s"}))]
+        by_key = {1: 100, 2: 200, 3: 300}
+        source = {1: 10, 2: 20, 3: 30} if read.READ == "o" else {1: 1, 2: 2, 3: 3}
+        assert sorted(results[0][column].to_pylist()) == sorted(source[k] + by_key[k] for k in by_key)
 
 
 class _RecordingMixin(ToySourceBase):
@@ -2429,7 +2601,7 @@ class TestWholeNameClaimsStayWhole:
 
 
 class TestPartNameMatchesWithoutPartResolution:
-    """Paths that never retry the base (global filters, kept index columns) match the full name."""
+    """The hook without resolve_parts matches a declared part name as a whole."""
 
     def test_the_hook_without_resolve_parts_matches_a_declared_part_name(self) -> None:
         outcome = call_match_hook(_AnyPartsDeclaredFG, f"{_CONN}~s", Options(), toy_dac(h1=_PART_COLUMNS))

@@ -33,6 +33,7 @@ from tests.helpers.column_twin_groups import (
     TwinLeftAppend,
     TwinMixConsumer,
     TwinNoSeedHop,
+    TwinParts,
     TwinReadA,
     TwinReadB,
     TwinRight,
@@ -45,6 +46,7 @@ from tests.helpers.shared_compute_frameworks import NoSeedPandasDataFrame, NoSee
 _ALL = {
     TwinSource,
     TwinAppend,
+    TwinParts,
     TwinConsumer,
     TwinConsumerBoth,
     TwinDiamond,
@@ -223,6 +225,24 @@ def test_two_explicit_data_types_are_refused_with_the_one_type_message(entry: st
     first = Feature("twin_x", Options(group={"mode": "a"}), data_type=DataType.INT64)
     second = Feature("twin_x", Options(group={"mode": second_mode}), data_type=DataType.DOUBLE)
     request = _request([first, second], [PyArrowTable])
+    call = mloda.prepare if entry == "prepare" else mloda.explain
+
+    with pytest.raises(ColumnCollisionError, match="request one type") as raised:
+        call(**request)
+
+    assert raised.value.reason == "data_types"
+    assert groups.CALLS == []
+
+
+@pytest.mark.parametrize("entry", ["prepare", "explain"])
+def test_two_explicit_data_types_of_one_output_part_are_refused_with_the_one_type_message(entry: str) -> None:
+    opts = Options(group={"mode": "a"})
+    features = [
+        Feature("twin_p~n", opts, data_type=DataType.INT64),
+        Feature("twin_p~s", opts, data_type=DataType.INT64),
+        Feature("twin_p~s", opts, data_type=DataType.DOUBLE),
+    ]
+    request = _request(features, [PyArrowTable])
     call = mloda.prepare if entry == "prepare" else mloda.explain
 
     with pytest.raises(ColumnCollisionError, match="request one type") as raised:

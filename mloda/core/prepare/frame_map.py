@@ -136,8 +136,11 @@ class FrameMap:
             ]
             if len(involved) < 2:
                 continue
-            parts = sorted({p for s in involved for p in (_parts(s.features.features, name) or ())})
-            found.append(Collision(f"{name}~{parts[0]}" if parts else name, tuple(involved), name))
+            written = [_parts(s.features.features, name) for s in involved]
+            shared = sorted(
+                p for p in {p for w in written for p in w or ()} if sum(w is None or p in w for w in written) > 1
+            )
+            found.append(Collision(f"{name}~{shared[0]}" if shared else name, tuple(involved), name))
         return sorted(found, key=lambda c: c.name)
 
 

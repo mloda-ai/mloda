@@ -3,7 +3,7 @@ from typing import Any
 import pytest
 from unittest.mock import Mock, patch
 from mloda._testing.compute_framework.dtype_suite import DataTypeValidatorSuite, DtypeExtractionSuite
-from mloda._testing.compute_framework.frame_suite import AppendColumnsSuite, EmptyResultSuite
+from mloda._testing.compute_framework.frame_suite import AppendColumnsSuite, EmptyResultSuite, SeedSuite
 from mloda.provider import Cause
 from mloda._testing.framework_adapter import FrameworkAdapter, IcebergAdapter, to_arrow_table
 from mloda._testing.typed_data import TypedTestData
@@ -90,6 +90,10 @@ class TestIcebergFrameworkComputeFramework:
     def test_is_available(self) -> None:
         """Test that is_available returns True when dependencies are installed."""
         assert IcebergFramework.is_available() is True
+
+    def test_seed_frame_of_native_iceberg_table_is_none(self, iceberg_adapter: Any) -> None:
+        table = iceberg_adapter.from_arrow(pa.table({"a": [1, 2]}))
+        assert IcebergFramework.seed_frame(table) is None
 
     def test_expected_data_framework(self) -> None:
         """Test that expected_data_framework returns IcebergTable type."""
@@ -402,6 +406,18 @@ class TestIcebergAppendColumnsSuite(AppendColumnsSuite):
     def test_single_column_on_pinned_frame_appends_aligned(
         self, adapter: FrameworkAdapter, framework_instance: Any
     ) -> None: ...
+
+
+class TestIcebergSeedSuite(SeedSuite):
+    """A seed is only served on the post-transform Arrow shape, so frames are Arrow tables."""
+
+    adapter_class = IcebergAdapter
+
+    def frame(self, adapter: FrameworkAdapter, name: str, data: TypedTestData) -> Any:
+        return _arrow_frame(self, name, data)
+
+    def change_in_place(self, data: Any, column: str, values: list[Any]) -> Any:
+        return data.append_column(column, pa.array(values))
 
 
 @pytest.mark.skipif(

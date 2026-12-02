@@ -295,11 +295,13 @@ CONTRACTS: tuple[MixinContract, ...] = (
         "adapter_class",
         (
             f"{_FRAMEWORKS}.duckdb.test_duckdb_framework",
+            f"{_FRAMEWORKS}.iceberg.test_iceberg_framework",
             f"{_FRAMEWORKS}.pandas.test_pandas_dataframe",
             f"{_FRAMEWORKS}.polars.test_polars_dataframe",
             f"{_FRAMEWORKS}.polars.test_polars_lazy_dataframe",
             f"{_FRAMEWORKS}.pyarrow.test_pyarrow_table",
             f"{_FRAMEWORKS}.python_dict.test_python_dict_allow_empty_result",
+            f"{_FRAMEWORKS}.spark.test_spark_framework",
             f"{_FRAMEWORKS}.sqlite.test_sqlite_framework",
         ),
         resolver=_framework_of_adapter,

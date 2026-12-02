@@ -37,6 +37,7 @@ from mloda.user import ParallelizationMode
 from mloda_plugins.compute_framework.base_implementations.spark.spark_framework import SparkFramework
 from tests.test_plugins.integration_plugins.test_data_creator import ATestDataCreator
 from mloda.user import DataAccessCollection
+from tests.helpers.column_twin_groups import TwinSparkAppend, twin, twin_steps
 
 # Import shared fixtures and availability flags from conftest.py
 from tests.test_plugins.compute_framework.base_implementations.spark.conftest import PYSPARK_AVAILABLE
@@ -460,3 +461,64 @@ class TestSparkIntegrationWithMlodaAPI:
                 compute_frameworks=[SparkFramework],
                 plugin_collector=plugin_collector,
             )
+
+
+class SparkBareColumnFeatureGroup(ATestSparkFeatureGroup):
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"spark_bare_column_out"}
+
+    @classmethod
+    def replaces_rows(cls) -> bool:
+        return True
+
+    def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
+        return {Feature("value")}
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        return [1, 2, 3, 4, 5]
+
+
+@pytest.mark.skipif(not PYSPARK_AVAILABLE, reason="PySpark is not installed. Skipping this test.")
+class TestSparkBareColumnOwnFrame:
+    def test_spark_bare_column_succeeds(self, flight_server: Any, spark_session: Any) -> None:
+        result = mloda.run_all(
+            [Feature("spark_bare_column_out")],
+            flight_server=flight_server,
+            compute_frameworks=[SparkFramework],
+            plugin_collector=PluginCollector.enabled_feature_groups(
+                {SparkTestDataCreator, SparkBareColumnFeatureGroup}
+            ),
+            data_access_collection=DataAccessCollection(connections={spark_session}),
+            parallelization_modes={ParallelizationMode.SYNC},
+        )
+
+        assert len(result) == 1
+        assert [row["spark_bare_column_out"] for row in result[0].collect()] == [1, 2, 3, 4, 5]
+
+
+@pytest.mark.skipif(not PYSPARK_AVAILABLE, reason="PySpark is not installed. Skipping this test.")
+class TestSparkForkedTwins:
+    @staticmethod
+    def _arguments(spark_session: Any) -> dict[str, Any]:
+        return {
+            "compute_frameworks": [SparkFramework],
+            "plugin_collector": PluginCollector.enabled_feature_groups({SparkTestDataCreator, TwinSparkAppend}),
+            "data_access_collection": DataAccessCollection(connections={spark_session}),
+            "parallelization_modes": {ParallelizationMode.SYNC},
+        }
+
+    def test_two_twins_fork_onto_own_frames(self, flight_server: Any, spark_session: Any) -> None:
+        features = [twin("twin_spark", "a"), twin("twin_spark", "b")]
+
+        steps = twin_steps(features, TwinSparkAppend, **self._arguments(spark_session))
+        assert len(steps) == 2
+        assert all(step.own_frame for step in steps)
+
+        result = mloda.run_all(features, flight_server=flight_server, **self._arguments(spark_session))
+
+        assert len(result) == 2
+        for feature, mode in zip(features, ("a", "b")):
+            rows = result.frame_for(feature).collect()
+            assert sorted(row["twin_spark"] for row in rows) == [f"{mode}{v}" for v in (10, 20, 30, 40, 50)]

@@ -278,8 +278,8 @@ SERVES_SEED = [
     ("mloda.user.polars", "PolarsLazyDataFrame", True),
     ("mloda.user.duckdb", "DuckDBFramework", True),
     ("mloda.user.sqlite", "SqliteFramework", True),
-    ("mloda.user.spark", "SparkFramework", False),
-    ("mloda.user.iceberg", "IcebergFramework", False),
+    ("mloda.user.spark", "SparkFramework", True),
+    ("mloda.user.iceberg", "IcebergFramework", True),
 ]
 
 

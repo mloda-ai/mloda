@@ -85,6 +85,11 @@ class SparkFramework(ComputeFramework):
     def _connection_matches(cls, conn: Any) -> bool:
         return SparkSession is not None and isinstance(conn, SparkSession)
 
+    @classmethod
+    def seed_frame(cls, data: Any) -> Any:
+        """The DataFrame object cannot change in place; a plan over an external table still re-reads it."""
+        return data
+
     @staticmethod
     def is_available() -> bool:
         """pyspark and pyarrow (dict builds and the transformer need it) must both be installed."""

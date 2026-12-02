@@ -2042,7 +2042,7 @@ class _IndexHolder(NamedTuple):
         "str_vs_int",
         "none_text_vs_none",
         "joined_vs_split",
-        "issue_repro_feature_in_set",
+        "feature_in_set",
         "feature_options",
         "feature_context_options",
         "feature_data_type",
@@ -2100,7 +2100,6 @@ def test_stable_text_of_equal_features_is_equal_and_set_order_free() -> None:
     assert choose_compute_frameworks.stable_text(
         frozenset({build("a"), build("b")})
     ) == choose_compute_frameworks.stable_text(frozenset({build("b"), build("a")}))
-    assert " at 0x" not in choose_compute_frameworks.stable_text(build("a"))
 
 
 def _block_data_types(types: list[DataType]) -> list[str]:

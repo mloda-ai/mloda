@@ -135,10 +135,11 @@ def _known_zones() -> frozenset[str]:
     return frozenset(available_timezones())
 
 
-def _no_database_hint() -> str:
-    if _known_zones():
+def _no_database_hint(text: object) -> str:
+    """Install hint when ``text`` is an IANA key and Python finds no time zone database."""
+    if not isinstance(text, str) or text[:1] in "+-" or _known_zones():
         return ""
-    return " No time zone database was found, so IANA zone keys cannot be resolved; run pip install tzdata to add one."
+    return " No time zone database was found; run pip install tzdata, then restart Python."
 
 
 def _offset_name(offset: timedelta) -> str | None:
@@ -178,9 +179,12 @@ def unnameable_zone(tz: object, where: str, name: str | None = None) -> TimeValu
     label = tz.tzname(datetime(2000, 1, 1)) if isinstance(tz, tzinfo) and _overrides(tz, "tzname") else None
     extras = [text for text in (str(tz), label, name) if text and text != repr(tz)]
     detail = f"{tz!r} ({', '.join(extras)})" if extras else f"{tz!r}"
+    key = name
+    if key is None:
+        key = tz if isinstance(tz, str) else getattr(tz, "key", None) or getattr(tz, "zone", None)
     return TimeValueError(
         f"Cannot name the time zone {detail}{where}; use a ZoneInfo zone or a whole-minute fixed offset."
-        f"{_no_database_hint()}"
+        f"{_no_database_hint(key)}"
     )
 
 

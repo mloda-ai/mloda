@@ -518,6 +518,9 @@ def test_zone_info_names_utc_without_a_timezone_database(monkeypatch: pytest.Mon
     assert zone_info("+02:00") == timezone(timedelta(hours=2))
     with pytest.raises(TimeValueError, match="pip install tzdata"):
         zone_info("Etc/UTC")
+    with pytest.raises(TimeValueError) as exc_info:
+        zone_info("+0200")
+    assert "tzdata" not in str(exc_info.value)
 
 
 @pytest.mark.parametrize("name", ["Mars/Base", "", "+24:00", "+02:60", "+0200", "utc", "Europe/Berlin "])

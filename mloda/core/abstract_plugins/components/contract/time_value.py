@@ -519,7 +519,7 @@ def zone_info(name: str) -> tzinfo:
     canonical = _text_zone_name(name) if shape or name[:1] not in "+-" else None
     if canonical is None:
         raise TimeValueError(
-            f"Unknown time zone {name!r}; use UTC, a +HH:MM offset or an IANA zone key.{_no_database_hint()}"
+            f"Unknown time zone {name!r}; use UTC, a +HH:MM offset or an IANA zone key.{_no_database_hint(name)}"
         )
     if canonical == "UTC":
         return UTC

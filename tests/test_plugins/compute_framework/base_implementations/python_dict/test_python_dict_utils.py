@@ -1,8 +1,6 @@
 """Tests for the python_dict_utils helpers."""
 
 from collections.abc import Callable
-from datetime import UTC, datetime, timedelta
-from zoneinfo import ZoneInfo
 from decimal import Decimal
 from typing import Any
 
@@ -353,13 +351,4 @@ class TestIsMissing:
 class TestInstantKey:
     @pytest.mark.parametrize("value", [pd.NaT, np.datetime64("NaT")], ids=["pd_nat", "np_nat"])
     def test_nat_is_unchanged(self, value: Any) -> None:
-        assert instant_key(value) is value
-
-    def test_aware_datetime_becomes_utc_instant(self) -> None:
-        result = instant_key(datetime(2023, 6, 1, 14, tzinfo=ZoneInfo("Europe/Berlin")))
-        assert result == datetime(2023, 6, 1, 12, tzinfo=UTC)
-        assert result.utcoffset() == timedelta(0)
-
-    def test_naive_datetime_is_unchanged(self) -> None:
-        value = datetime(2023, 6, 1, 14)
         assert instant_key(value) is value

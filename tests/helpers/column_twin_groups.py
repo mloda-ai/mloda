@@ -232,6 +232,17 @@ class TwinReplace(_TwinBase):
         }
 
 
+class TwinReplaceConsumer(_TwinBase):
+    """Reads the replaces_rows twin 'twin_r'."""
+
+    SOURCE = "twin_r"
+    INPUTS = ("twin_r",)
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"twin_rc"}
+
+
 class TwinHop(_TwinBase):
     """Appending group on PyArrow or pandas over the PyArrow-only source 'twin_asrc'."""
 

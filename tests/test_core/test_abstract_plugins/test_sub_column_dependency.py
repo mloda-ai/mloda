@@ -2129,7 +2129,6 @@ class TestPartAwareFrameworkCheck:
 
         assert PartAwareProducer.calls == 1
         assert PartAwareProducer.ran_on == ["PythonDictFramework"]
-        assert len(results) == 1
         assert isinstance(results[0], list | dict)
         assert [sorted(_columns([f])) for f in results] == [["pmeasure", "pmeasure~v"]]
 

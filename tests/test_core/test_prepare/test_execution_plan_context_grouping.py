@@ -513,34 +513,22 @@ def _keeps_part_with_untyped_whole_vs_other_part() -> MergeCase:
 
 @pytest.mark.parametrize(
     "build, expected",
-    [(_merges_disjoint_parts_of_one_name, [["x", "x"]])],
+    [
+        (_merges_data_types, [["m_a", "m_b"]]),
+        (_merges_allowed_sets, [["m_a", "m_b"]]),
+        (_merges_typed_and_untyped, [["m_a", "m_b"]]),
+        (_merges_identical_filters, [["m_a", "m_b"]]),
+        (_merges_when_can_merge_accepts, [["m_a", "m_b"]]),
+        (_merges_disjoint_parts_of_one_name, [["x", "x"]]),
+    ],
 )
-def test_merge_same_framework_groups_merges_named(build: Callable[[], MergeCase], expected: list[list[str]]) -> None:
+def test_merge_same_framework_groups_merges(build: Callable[[], MergeCase], expected: list[list[str]]) -> None:
     groups, kwargs = build()
     assert len(groups) == 2
 
     merged = _merge(groups, **kwargs)
 
     assert _names_per_group(merged) == expected
-
-
-@pytest.mark.parametrize(
-    "build",
-    [
-        _merges_data_types,
-        _merges_allowed_sets,
-        _merges_typed_and_untyped,
-        _merges_identical_filters,
-        _merges_when_can_merge_accepts,
-    ],
-)
-def test_merge_same_framework_groups_merges(build: Callable[[], MergeCase]) -> None:
-    groups, kwargs = build()
-    assert len(groups) == 2
-
-    merged = _merge(groups, **kwargs)
-
-    assert _names_per_group(merged) == [["m_a", "m_b"]]
 
 
 @pytest.mark.parametrize(

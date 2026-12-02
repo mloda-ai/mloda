@@ -4165,7 +4165,8 @@ Available join types:
 
         When building steps, run_feature_group then merges groups on one chosen framework that differ only in
         data type or allowed frameworks (_merge_same_framework_groups), except artifact groups, overlapping
-        written columns (a name, or a shared part of it), differing filters, or a variant conflict. choose_compute_frameworks uses the groups as returned.
+        written columns (a name, or a shared part of it), differing filters, or a variant conflict.
+        choose_compute_frameworks uses the groups as returned.
 
         Features with data_type=None are "lenient" - they join existing groups
         with matching base properties (options + compute_frameworks).

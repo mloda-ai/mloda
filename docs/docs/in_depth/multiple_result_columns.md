@@ -146,7 +146,7 @@ assert list(result[0].columns) == ["measure~value"]
 
 If the parts depend on the feature name or options, override the classmethod `output_parts(feature_name, options)` instead.
 
-- `measure` is computed once if several parts are requested with the same options, whatever their declared data types; the step's FeatureSet then may hold `measure` once per declared type, each with its own `requested_parts`. A whole request beside a part of another declared type runs as its own step. Only the requested part columns are returned.
+- `measure` is computed once if several parts are requested with the same options, whatever their declared data types. A whole request beside a part of another declared type runs as its own step. Only the requested part columns are returned.
 - An undeclared part (`measure~bogus`) fails at resolution and lists the declared parts. With `ANY_OUTPUT_PART`, a part that was not produced fails after the computation.
 - A source group whose declared name prefix claims `measure~value` reads it as `measure` plus that part when it declares the part (or `ANY_OUTPUT_PART`); literal columns, fixed declared names and undeclared parts stay whole.
 - A name any group matches as a whole (a literal `a~b` column, or a config-based feature whose group declares no parts or `ANY_OUTPUT_PART`) is kept whole and wins over another group's part reading, except that a pointed open-route source's claim steps aside for a group computing the base of a declared part whose input chain resolves; a base name that itself contains `~` cannot have parts.
@@ -156,7 +156,7 @@ If the parts depend on the feature name or options, override the classmethod `ou
 - Groups that declare nothing still resolve `vec~1`, which returns only `vec~1`, and a global filter on `vec~1` filters by that column; a missing index fails after the computation.
 - `supports_compute_framework` and `Implementation.accepts` take a keyword-only `part`, the requested declared output part, so a part can run on a framework that refuses the whole. `feature_name` is then the base name (with `part=None` a `~` name can still arrive whole).
 - `match_feature_group_criteria` sees only the base name; artifacts are keyed by the base feature name.
-- A whole and a part request fold into one step on the whole's framework when one framework allows both and every consumer of the part is fixed to that framework; the part is then returned in the whole's frame whatever the order of `compute_frameworks`. Otherwise (pins, or a consumer that may run on another framework and would have to convert the whole frame) each runs as its own step computing the base, so a source group loads twice and the producer should honor `parts_only`.
+- A whole and a part request fold into one step on the whole's framework when one framework allows both and every consumer of the part is fixed to that framework; the part then comes back in the whole's frame whatever the order of `compute_frameworks`. Otherwise (pins, or a consumer that may run on another framework) each runs as its own step computing the base, so a source group loads twice and the producer should honor `parts_only`.
 - A trailing `~N` is also read against the declared parts: `measure~0` fails at resolution unless `0` is declared.
 - A part's declared data type is checked on its own column (`measure~value`).
 

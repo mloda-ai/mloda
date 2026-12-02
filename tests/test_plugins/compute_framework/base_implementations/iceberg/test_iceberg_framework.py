@@ -22,6 +22,7 @@ logger = logging.getLogger(__name__)
 try:
     import pyiceberg
     import pyarrow as pa
+    from pyiceberg.io.pyarrow import UnsupportedPyArrowTypeException
     from pyiceberg.table import Table as IcebergTable
     from pyiceberg.catalog import Catalog
     from pyiceberg.schema import Schema
@@ -41,6 +42,7 @@ except ImportError:
     logger.warning("PyIceberg or PyArrow is not installed. Some tests will be skipped.")
     pyiceberg = None  # type: ignore
     pa = None  # type: ignore[assignment, unused-ignore]
+    UnsupportedPyArrowTypeException = None  # type: ignore
     IcebergTable = None  # type: ignore
     Catalog = None  # type: ignore
     Schema = None  # type: ignore
@@ -329,6 +331,11 @@ class TestIcebergDataTypeValidatorSuite(DataTypeValidatorSuite):
         "timestamp_us_sub_hour_col": _UTC_ONLY,
         "timestamp_us_whole_hour_col": _UTC_ONLY,
     }
+
+    @classmethod
+    def unsupported_error_types(cls) -> tuple[type[BaseException], ...]:
+        return (*super().unsupported_error_types(), UnsupportedPyArrowTypeException)
+
     switched_off = {
         "test_timestamp_ms_column_strict_ms_passes": Cause.BACKEND,
         "test_timestamp_us_column_strict_ms_raises": Cause.BACKEND,

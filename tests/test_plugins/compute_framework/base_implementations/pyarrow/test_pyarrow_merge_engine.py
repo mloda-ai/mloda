@@ -224,6 +224,7 @@ class TestPyArrowMergeEngineMultiIndex(MergeEngineSuite):
         "test_merge_union_with_multi_index": Cause.NOT_IMPLEMENTED,
         "test_merge_union_keeps_distinct_instants": Cause.NOT_IMPLEMENTED,
     }
+    unsupported_cases = {"join_overflow": (Cause.BACKEND, "PyArrow raises when a key overflows nanoseconds")}
 
     @classmethod
     def alignment_overflow_error_types(cls) -> tuple[type[BaseException], ...]:

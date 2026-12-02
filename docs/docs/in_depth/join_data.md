@@ -57,6 +57,7 @@ Support per backend (`yes`: works; `raises`: `ValueError`):
 | --- | --- | --- | --- |
 | pandas | yes | yes | number, date, instant, wall time, duration |
 | polars | yes | yes | number, date, instant, wall time, duration |
+| polars (lazy) | yes | yes | number, date, instant, wall time, duration |
 | python_dict | yes | yes | number, date, instant, wall time, duration |
 | pyarrow | raises | raises | integer, date, instant, wall time (no durations) |
 | duckdb | raises | yes | number, date, instant, wall time, duration |

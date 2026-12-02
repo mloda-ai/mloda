@@ -5,6 +5,7 @@ Consumes the shared AsofMergeEngineSuite. SQLite native ASOF cannot express
 'nearest', so a negative test pins that 'nearest' raises a ValueError.
 """
 
+import sqlite3
 from datetime import date, datetime, timedelta, UTC
 from typing import Any
 
@@ -43,6 +44,13 @@ class TestSqliteAsofMergeEngine(AsofMergeEngineSuite):
         "test_timedelta_tolerance_duration": Cause.BACKEND,
         "test_coerce_time_columns_with_timedelta_tolerance": Cause.BACKEND,
     }
+
+    def coerced_time(self, iso: str) -> Any:
+        """SQLite coerces ISO text to the julianday day number."""
+        connection = sqlite3.connect(":memory:")
+        value = connection.execute("SELECT julianday(?)", (iso,)).fetchone()[0]
+        connection.close()
+        return value
 
     @pytest.mark.skip(reason="SQLite cannot hold a duration column")
     def test_timedelta_tolerance_duration(self, adapter: FrameworkAdapter, merge_engine: Any) -> None: ...

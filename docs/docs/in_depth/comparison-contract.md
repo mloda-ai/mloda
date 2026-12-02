@@ -64,15 +64,16 @@ These raise `TimeValueError`, a `ValueError` subclass exported from `mloda.provi
   (such as `MIN` or `MAX` in a `window` function, or GROUP BY in plugin SQL).
 - `ComparisonContract.validate(semantics, column)` checks a single column against the required
   dimensions. `require_compatible(left, right, ...)` checks two columns are comparable, using a
-  **strict timezone model**: mixing timezone-aware and timezone-naive temporal columns is an error.
+  **strict timezone model**: mixing timezone-aware and timezone-naive temporal columns is an error, and
+  so is comparing a date with a timestamp.
 
 ## Where it is applied
 
 | Operation | Check |
 |-----------|-------|
 | As-of joins | time columns must be as-of keys (opt-in `coerce_time_columns` coerces `text`); the two time columns must be of one kind and timezone-compatible |
-| Equi-joins (inner/left/right/outer) | when **both** join keys are temporal, they must be timezone-compatible; string / numeric / id keys are never affected |
-| Range / min / max / equal / categorical-inclusion filters | when a bound (or any categorical value) is a native `datetime`, its timezone-awareness must match the filtered column |
+| Equi-joins (inner/left/right/outer) | when **both** join keys are temporal, they must be timezone-compatible and a date key never meets a timestamp key; string / numeric / id keys are never affected |
+| Range / min / max / equal / categorical-inclusion filters | when a bound (or any categorical value) is a native `datetime`, its timezone-awareness must match the filtered column; a `datetime` bound on a date column and a `date` bound on a timestamp column raise (with a `column_classifier`); a day-unit `numpy.datetime64` bound fits both |
 | Time-window / forecasting | the reference time column must be a point in time (instant, wall time or date); forecasting additionally rejects a date |
 
 The timezone check only fires when both sides are genuinely temporal, so ordinary non-temporal

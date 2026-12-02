@@ -224,6 +224,12 @@ class TestPyArrowMergeEngineMultiIndex(MergeEngineSuite):
         "test_merge_union_with_multi_index": Cause.NOT_IMPLEMENTED,
     }
 
+    @classmethod
+    def alignment_overflow_error_types(cls) -> tuple[type[BaseException], ...]:
+        import pyarrow as pa
+
+        return (pa.ArrowInvalid,)
+
     @pytest.mark.skip(reason="PyArrow requires matching schemas for append, the plain scenario uses different columns")
     def test_merge_append(self, adapter: FrameworkAdapter, merge_engine: Any) -> None: ...
 

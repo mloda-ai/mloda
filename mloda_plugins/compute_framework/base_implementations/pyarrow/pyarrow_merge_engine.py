@@ -5,6 +5,7 @@ import numbers
 from datetime import timedelta
 from typing import Any
 
+from mloda.core.abstract_plugins.components.contract.comparison_contract import TimeUnit
 from mloda.core.abstract_plugins.components.contract.time_value import duration_micros
 from mloda.core.abstract_plugins.components.link import AsOfJoinConfig
 from mloda.user import Index
@@ -25,6 +26,23 @@ except ImportError:
 
 class PyArrowMergeEngine(BaseMergeEngine):
     column_classifier = pyarrow_type_semantics.column_semantics
+
+    def _align_time_keys(self, left_data: Any, right_data: Any, pairs: list[tuple[str, str]]) -> tuple[Any, Any]:
+        """Cast each key pair to the left zone and the finer unit with a safe cast."""
+        for left_col, right_col in pairs:
+            left_type = left_data.schema.field(left_col).type
+            right_type = right_data.schema.field(right_col).type
+            if left_type == right_type:
+                continue
+            unit = max(left_type.unit, right_type.unit, key=lambda u: TimeUnit(u).per_second)
+            target = pa.timestamp(unit, tz=left_type.tz)
+            left_data = left_data.set_column(
+                left_data.schema.get_field_index(left_col), left_col, pc.cast(left_data[left_col], target)
+            )
+            right_data = right_data.set_column(
+                right_data.schema.get_field_index(right_col), right_col, pc.cast(right_data[right_col], target)
+            )
+        return left_data, right_data
 
     @staticmethod
     def _normalize_string_types(table: pa.Table, key_columns: list[str]) -> pa.Table:

@@ -3,11 +3,12 @@
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Any
 
 import pytest
 
+import numpy as np
 import pandas as pd
 
 from mloda.core.abstract_plugins.components.contract.comparison_contract import (
@@ -241,3 +242,50 @@ def test_temporal_guard_skips_nat_bound_on_tz_aware_column(filter_type: FilterTy
 
     single_filter = SingleFilter(Feature("ts"), filter_type, parameter)
     assert AwareSemanticsFilterEngine.do_filter({"ts": list(TS_AWARE)}, single_filter) is sentinel
+
+
+# --------------------------------------------------------------------------- #
+# Date columns and date bounds: a date never compares with a timestamp.
+# --------------------------------------------------------------------------- #
+
+DATES: list[date] = [date(2023, 1, day) for day in range(1, 7)]
+_NAIVE_BOUND = datetime(2023, 1, 3)
+_DATE_BOUND = date(2023, 1, 3)
+
+
+def _bound_filter(filter_type: FilterType, bound: Any) -> SingleFilter:
+    if filter_type == FilterType.RANGE:
+        return SingleFilter(Feature("ts"), filter_type, {"min": bound, "max": bound, "max_exclusive": False})
+    if filter_type == FilterType.CATEGORICAL_INCLUSION:
+        return SingleFilter(Feature("ts"), filter_type, {"values": [bound]})
+    return SingleFilter(Feature("ts"), filter_type, {"value": bound})
+
+
+def test_day_unit_datetime64_bound_counts_as_a_date() -> None:
+    """Regression guard: a datetime64[D] bound on a date column passes the guard."""
+    bound = np.datetime64("2023-01-03", "D")
+    PandasFilterEngine._validate_temporal_filter_bounds(
+        pd.DataFrame({"ts": list(DATES)}), _bound_filter(FilterType.MIN, bound)
+    )
+
+
+def test_date_only_bounds_skip_the_guard_without_classifier() -> None:
+    sentinel = object()
+
+    class NoClassifierFilterEngine(BaseFilterEngine):
+        @classmethod
+        def do_min_filter(cls, data: Any, filter_feature: SingleFilter) -> Any:
+            return sentinel
+
+        @classmethod
+        def do_categorical_inclusion_filter(cls, data: Any, filter_feature: SingleFilter) -> Any:
+            return sentinel
+
+    data = {"ts": list(DATES)}
+    assert NoClassifierFilterEngine.do_filter(data, _bound_filter(FilterType.MIN, _DATE_BOUND)) is sentinel
+    assert (
+        NoClassifierFilterEngine.do_filter(data, _bound_filter(FilterType.CATEGORICAL_INCLUSION, _DATE_BOUND))
+        is sentinel
+    )
+    with pytest.raises(TimeValueError, match=r"column_classifier"):
+        NoClassifierFilterEngine.do_filter(data, _bound_filter(FilterType.MIN, _NAIVE_BOUND))

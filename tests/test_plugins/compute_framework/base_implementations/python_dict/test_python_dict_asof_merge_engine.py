@@ -4,7 +4,9 @@ Tests for PythonDictMergeEngine.merge_asof (point-in-time / as-of join).
 Consumes the shared AsofMergeEngineSuite. PythonDict's native format is a columnar dict.
 """
 
+from datetime import UTC, datetime
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -44,6 +46,20 @@ class TestPythonDictAsofMergeEngine(AsofMergeEngineSuite):
 
         assert len(result["rv"]) == 1
         assert result["rv"][0] == "A"
+
+    def test_nearest_across_the_dst_repeated_hour_picks_the_closer_instant(self) -> None:
+        """Berlin 02:00 CET is 30 min after 02:30 CEST and 40 min before 02:40 CET: the earlier instant wins."""
+        berlin = ZoneInfo("Europe/Berlin")
+        left = {"k": [1], "t": [datetime(2025, 10, 26, 1, 0, tzinfo=UTC).astimezone(berlin)], "lv": [1]}
+        right_times = [datetime(2025, 10, 26, 0, 30, tzinfo=UTC), datetime(2025, 10, 26, 1, 40, tzinfo=UTC)]
+        right = {"k": [1, 1], "t": [t.astimezone(berlin) for t in right_times], "rv": [8, 9]}
+        cfg = AsOfJoinConfig(left_time_column="t", right_time_column="t", direction="nearest")
+
+        result = PythonDictMergeEngine().merge(
+            left, right, make_merge_link(JoinType.ASOF, Index(("k",)), Index(("k",)), cfg)
+        )
+
+        assert result["rv"] == [8]
 
     @pytest.mark.parametrize(
         "left,right,expected",

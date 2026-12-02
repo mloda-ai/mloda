@@ -1,5 +1,7 @@
 from abc import ABC
-from typing import Any, ClassVar
+from copy import copy
+from dataclasses import replace
+from typing import Any, ClassVar, cast
 
 from mloda.core.abstract_plugins.components.contract.comparison_contract import (
     ColumnClassifier,
@@ -13,6 +15,30 @@ from mloda.core.abstract_plugins.components.contract.time_value import TimeKind,
 from mloda.core.filter.single_filter import SingleFilter
 
 TEMPORAL_GUARD_FILTER_TYPES = frozenset({"range", "min", "max", "equal", "categorical_inclusion"})
+
+
+def _is_date_bound(bound: Any) -> bool:
+    if time_kind(bound) is TimeKind.DATE:
+        return True
+    return (
+        type(bound).__module__ == "numpy" and type(bound).__name__ == "datetime64" and bound.dtype.str.endswith("[D]")
+    )
+
+
+def _is_numpy_day(bound: Any) -> bool:
+    return time_kind(bound) is not TimeKind.DATE and _is_date_bound(bound)
+
+
+def _has_numpy_day(value: Any) -> bool:
+    return isinstance(value, (tuple, frozenset)) and any(_is_numpy_day(v) for v in value)
+
+
+def _midnight(value: Any) -> Any:
+    if _is_numpy_day(value):
+        return value.astype("datetime64[us]").item()
+    if isinstance(value, (tuple, frozenset)):
+        return type(value)(_midnight(v) for v in value)
+    return value
 
 
 class BaseFilterEngine(ABC):
@@ -73,6 +99,7 @@ class BaseFilterEngine(ABC):
 
         if filter_feature.filter_type in TEMPORAL_GUARD_FILTER_TYPES:
             cls._validate_temporal_filter_bounds(data, filter_feature)
+            filter_feature = cls._day_bounds_as_midnight(data, filter_feature)
 
         if filter_feature.filter_type == "range":
             return cls.do_range_filter(data, filter_feature)
@@ -157,6 +184,19 @@ class BaseFilterEngine(ABC):
     def do_custom_filter(cls, data: Any, filter_feature: SingleFilter) -> Any:
         raise NotImplementedError
 
+    @classmethod
+    def _day_bounds_as_midnight(cls, data: Any, filter_feature: SingleFilter) -> SingleFilter:
+        """On a timestamp column, a day-unit numpy bound becomes a naive midnight datetime."""
+        raw = filter_feature.parameter._raw
+        if cls.column_classifier is None or not any(_is_numpy_day(v) or _has_numpy_day(v) for _, v in raw):
+            return filter_feature
+        col_sem = cls._classify(data, filter_feature.name)
+        if col_sem is None or col_sem.kind not in (ColumnKind.WALL_TIME, ColumnKind.INSTANT):
+            return filter_feature
+        converted = copy(filter_feature)
+        converted.parameter = replace(filter_feature.parameter, _raw=tuple((k, _midnight(v)) for k, v in raw))
+        return converted
+
     @staticmethod
     def _datetime_bounds(filter_feature: SingleFilter) -> list[Any]:
         param = filter_feature.parameter
@@ -168,6 +208,13 @@ class BaseFilterEngine(ABC):
     def _validate_temporal_filter_bounds(cls, data: Any, filter_feature: SingleFilter) -> None:
         """Guard that instant and wall-time filter bounds match the column's tz-awareness; needs a column_classifier."""
         datetime_bounds = cls._datetime_bounds(filter_feature)
+        param = filter_feature.parameter
+        candidates = [param.value, param.min_value, param.max_value, *(param.values or [])]
+        date_bounds = [b for b in candidates if _is_date_bound(b) and b == b]
+        if cls.column_classifier is None:
+            datetime_bounds = [b for b in datetime_bounds if not _is_date_bound(b)]
+        else:
+            datetime_bounds = [b for b in datetime_bounds if not _is_date_bound(b)] + date_bounds
         if not datetime_bounds:
             return
 
@@ -177,7 +224,13 @@ class BaseFilterEngine(ABC):
             return
         contract = ComparisonContract(required=frozenset())
         for bound in datetime_bounds:
-            contract.require_compatible(col_sem, cls._bound_semantics(bound), column, "filter bound")
+            if _is_date_bound(bound) and time_kind(bound) is not TimeKind.DATE:
+                kind = TimeKind.DATE if col_sem.kind is ColumnKind.DATE else TimeKind.WALL_TIME
+            else:
+                kind = TimeKind.DATE if _is_date_bound(bound) else cast(TimeKind, time_kind(bound))
+            contract.require_compatible(
+                col_sem, ColumnSemantics(ColumnKind.from_time_kind(kind)), column, "filter bound"
+            )
 
     @staticmethod
     def _bound_semantics(bound: Any) -> ColumnSemantics:

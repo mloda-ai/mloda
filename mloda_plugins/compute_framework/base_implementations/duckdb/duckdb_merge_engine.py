@@ -1,6 +1,7 @@
 from datetime import timedelta
 from typing import Any
 
+from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnKind, TimeUnit
 from mloda.core.abstract_plugins.components.contract.time_value import duration_micros
 from mloda.core.abstract_plugins.components.index.index import Index
 from mloda.core.abstract_plugins.components.link import AsOfJoinConfig
@@ -18,6 +19,15 @@ try:
 except ImportError:
     duckdb = None  # type: ignore[assignment]
 
+_FINER = [TimeUnit.SECOND, TimeUnit.MILLISECOND, TimeUnit.MICROSECOND, TimeUnit.NANOSECOND]
+_WALL_TYPES = {
+    TimeUnit.SECOND: "TIMESTAMP_S",
+    TimeUnit.MILLISECOND: "TIMESTAMP_MS",
+    TimeUnit.MICROSECOND: "TIMESTAMP",
+    TimeUnit.NANOSECOND: "TIMESTAMP_NS",
+}
+_INSTANT_TYPES = {TimeUnit.MICROSECOND: "TIMESTAMPTZ", TimeUnit.NANOSECOND: "TIMESTAMPTZ_NS"}
+
 
 class DuckDBMergeEngine(SqlBaseMergeEngine):
     column_classifier = duckdb_type_semantics.column_semantics
@@ -25,6 +35,32 @@ class DuckDBMergeEngine(SqlBaseMergeEngine):
     def check_import(self) -> None:
         if duckdb is None:
             raise ImportError("DuckDB is not installed. To be able to use this framework, please install duckdb.")
+
+    def _align_time_keys(self, left_data: Any, right_data: Any, pairs: list[tuple[str, str]]) -> tuple[Any, Any]:
+        """Cast the coarser column of each key pair to the finer unit; DuckDB compares zones natively."""
+        left_casts: dict[str, str] = {}
+        right_casts: dict[str, str] = {}
+        for left_col, right_col in pairs:
+            left_sem = duckdb_type_semantics.column_semantics(left_data, left_col)
+            right_sem = duckdb_type_semantics.column_semantics(right_data, right_col)
+            if left_sem is None or right_sem is None or left_sem.unit is None or right_sem.unit is None:
+                continue
+            if left_sem.unit is right_sem.unit:
+                continue
+            types = _INSTANT_TYPES if left_sem.kind is ColumnKind.INSTANT else _WALL_TYPES
+            finer = max(left_sem.unit, right_sem.unit, key=_FINER.index)
+            if left_sem.unit is not finer:
+                left_casts[left_col] = types[finer]
+            else:
+                right_casts[right_col] = types[finer]
+        return self._cast_columns(left_data, left_casts), self._cast_columns(right_data, right_casts)
+
+    @staticmethod
+    def _cast_columns(data: Any, casts: dict[str, str]) -> Any:
+        if not casts:
+            return data
+        replaced = ", ".join(f"CAST({quote_ident(c)} AS {t}) AS {quote_ident(c)}" for c, t in casts.items())
+        return data.project(f"* REPLACE ({replaced})")
 
     def _merge_relations(self, left_data: Any, right_data: Any, union_all: bool) -> Any:
         if self.framework_connection is None:

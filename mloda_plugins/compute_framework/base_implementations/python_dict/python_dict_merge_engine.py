@@ -5,7 +5,10 @@ from mloda.core.abstract_plugins.components.contract.time_value import parse_iso
 from mloda.core.abstract_plugins.components.link import AsOfJoinConfig, JoinType
 from mloda.core.abstract_plugins.components.merge.base_merge_engine import BaseMergeEngine
 from mloda.core.abstract_plugins.components.index.index import Index
-from mloda_plugins.compute_framework.base_implementations.python_dict.python_dict_utils import columnar_to_rows
+from mloda_plugins.compute_framework.base_implementations.python_dict.python_dict_utils import (
+    columnar_to_rows,
+    instant_key,
+)
 from mloda_plugins.compute_framework.base_implementations.python_dict import python_dict_type_semantics
 
 
@@ -50,7 +53,7 @@ class PythonDictMergeEngine(BaseMergeEngine):
         # Maps each join key to every matching row so duplicate keys fan out instead of collapsing.
         groups: dict[tuple[Any, ...], list[dict[str, Any]]] = {}
         for row in rows:
-            groups.setdefault(tuple(row.get(col) for col in cols), []).append(row)
+            groups.setdefault(tuple(instant_key(row.get(col)) for col in cols), []).append(row)
         return groups
 
     def _merge_inner(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
@@ -94,7 +97,7 @@ class PythonDictMergeEngine(BaseMergeEngine):
 
         right_by_groups: dict[tuple[Any, ...], list[dict[str, Any]]] = {}
         for r in right_rows:
-            key = tuple(r.get(col) for col in right_by)
+            key = tuple(instant_key(r.get(col)) for col in right_by)
             right_by_groups.setdefault(key, []).append(r)
 
         left_keys = set(left_data.keys())
@@ -103,7 +106,7 @@ class PythonDictMergeEngine(BaseMergeEngine):
 
         result_rows = []
         for left in left_rows:
-            key = tuple(left.get(col) for col in left_by)
+            key = tuple(instant_key(left.get(col)) for col in left_by)
             left_time = left.get(lt)
             match = self._select_asof_match(
                 right_by_groups.get(key, []), rt, left_time, direction, allow_exact, tolerance, right_by
@@ -156,9 +159,10 @@ class PythonDictMergeEngine(BaseMergeEngine):
         tolerance: float | int | timedelta | None,
         by_cols: list[str],
     ) -> dict[str, Any] | None:
+        left_time = instant_key(left_time)
         eligible = []
         for r in candidates:
-            right_time = r.get(rt)
+            right_time = instant_key(r.get(rt))
             if right_time is None or left_time is None:
                 continue
             if direction == "backward":
@@ -176,14 +180,14 @@ class PythonDictMergeEngine(BaseMergeEngine):
         # Pick the winning time per direction (largest for backward, smallest for forward,
         # nearest abs gap otherwise). max/min here only select the time value, not the row.
         if direction == "backward":
-            best_time = max(r[rt] for r in eligible)
-            tied = [r for r in eligible if r[rt] == best_time]
+            best_time = max(instant_key(r[rt]) for r in eligible)
+            tied = [r for r in eligible if instant_key(r[rt]) == best_time]
         elif direction == "forward":
-            best_time = min(r[rt] for r in eligible)
-            tied = [r for r in eligible if r[rt] == best_time]
+            best_time = min(instant_key(r[rt]) for r in eligible)
+            tied = [r for r in eligible if instant_key(r[rt]) == best_time]
         else:
-            best_gap = min(abs(r[rt] - left_time) for r in eligible)
-            tied = [r for r in eligible if abs(r[rt] - left_time) == best_gap]
+            best_gap = min(abs(instant_key(r[rt]) - left_time) for r in eligible)
+            tied = [r for r in eligible if abs(instant_key(r[rt]) - left_time) == best_gap]
 
         # Tie-break deterministically and independent of input order: among rows tied on the
         # primary time criterion, the smallest right non-key column values win (ascending),
@@ -192,7 +196,7 @@ class PythonDictMergeEngine(BaseMergeEngine):
         non_key_cols = sorted({c for r in tied for c in r.keys() if c not in by_set})
         best = min(tied, key=lambda r: tuple(r.get(c) for c in non_key_cols))
 
-        if tolerance is not None and abs(best[rt] - left_time) > tolerance:
+        if tolerance is not None and abs(instant_key(best[rt]) - left_time) > tolerance:
             return None
         return best
 
@@ -240,7 +244,7 @@ class PythonDictMergeEngine(BaseMergeEngine):
         out_columns = self._ordered_columns(left_data.keys(), right_data.keys())
         result = []
         for left in left_rows:
-            key = tuple(left.get(col) for col in left_cols)
+            key = tuple(instant_key(left.get(col)) for col in left_cols)
             for right in right_groups.get(key, []):
                 result.append({**left, **right})
 
@@ -259,7 +263,7 @@ class PythonDictMergeEngine(BaseMergeEngine):
 
         result = []
         for left in left_rows:
-            key = tuple(left.get(col) for col in left_cols)
+            key = tuple(instant_key(left.get(col)) for col in left_cols)
             matches = right_groups.get(key)
             if matches:
                 for right in matches:
@@ -285,7 +289,7 @@ class PythonDictMergeEngine(BaseMergeEngine):
 
         result = []
         for right in right_rows:
-            key = tuple(right.get(col) for col in right_cols)
+            key = tuple(instant_key(right.get(col)) for col in right_cols)
             matches = left_groups.get(key)
             if matches:
                 for left in matches:
@@ -316,14 +320,14 @@ class PythonDictMergeEngine(BaseMergeEngine):
         no_row: dict[str, Any] = {}
         pairs: list[tuple[tuple[Any, ...], dict[str, Any], dict[str, Any]]] = []
         for left in left_rows:
-            key = tuple(left.get(col) for col in left_cols)
+            key = tuple(instant_key(left.get(col)) for col in left_cols)
             matches = right_groups.get(key)
             if matches:
                 pairs.extend((key, left, right) for right in matches)
             else:
                 pairs.append((key, left, no_row))
         for right in right_rows:
-            key = tuple(right.get(col) for col in right_cols)
+            key = tuple(instant_key(right.get(col)) for col in right_cols)
             if key not in left_groups:
                 pairs.append((key, no_row, right))
 
@@ -333,15 +337,16 @@ class PythonDictMergeEngine(BaseMergeEngine):
 
             # Start with the key values
             if left_cols == right_cols:
-                for i, col in enumerate(left_cols):
-                    merged[col] = key[i]
+                source = left_row if left_row else right_row
+                for col in left_cols:
+                    merged[col] = source.get(col)
             else:
                 if key in left_groups:
-                    for i, col in enumerate(left_cols):
-                        merged[col] = key[i]
+                    for col in left_cols:
+                        merged[col] = left_row.get(col)
                 if key in right_groups:
-                    for i, col in enumerate(right_cols):
-                        merged[col] = key[i]
+                    for col in right_cols:
+                        merged[col] = right_row.get(col)
 
             for col in left_columns:
                 if col not in left_cols:

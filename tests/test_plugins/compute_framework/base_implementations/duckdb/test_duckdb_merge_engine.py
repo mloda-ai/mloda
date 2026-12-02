@@ -4,6 +4,7 @@ import pytest
 
 from mloda._testing.compute_framework.merge_suite import MergeEngineSuite, make_merge_link
 from mloda._testing.framework_adapter import DuckDBAdapter
+from mloda.provider import Cause
 from mloda.user import JoinType
 from mloda.user import Index
 from mloda.core.abstract_plugins.components.link import AsOfJoinConfig
@@ -21,6 +22,15 @@ except ImportError:
     logger.warning("DuckDB or PyArrow is not installed. Some tests will be skipped.")
     duckdb = None  # type: ignore[assignment]
     pa = None  # type: ignore[assignment, unused-ignore]
+
+DUCKDB_1X_ZONED_NS_MERGE = (
+    {
+        "join_us_ns_aware": (Cause.BACKEND, "DuckDB 1.x holds a zoned ns timestamp at microseconds"),
+        "join_multi_key": (Cause.BACKEND, "DuckDB 1.x needs pytz to read zoned timestamps in this path"),
+    }
+    if duckdb is not None and duckdb.__version__.startswith("1.")
+    else {}
+)
 
 
 @pytest.mark.skipif(duckdb is None or pa is None, reason="DuckDB or PyArrow is not installed. Skipping this test.")
@@ -517,3 +527,11 @@ class TestDuckDBMergeEngineMultiIndex(MergeEngineSuite):
     """Test DuckDBMergeEngine using the shared merge suite."""
 
     adapter_class = DuckDBAdapter
+
+    @classmethod
+    def alignment_overflow_error_types(cls) -> tuple[type[BaseException], ...]:
+        import duckdb
+
+        return (duckdb.ConversionException,)
+
+    unsupported_cases = DUCKDB_1X_ZONED_NS_MERGE

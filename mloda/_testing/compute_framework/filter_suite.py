@@ -3,15 +3,17 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta, timezone, tzinfo
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any
+from zoneinfo import ZoneInfo
 
 import pytest
 
 from mloda._testing.compute_framework.host import ComputeFrameworkSuite
 from mloda._testing.framework_adapter import FrameworkAdapter
 from mloda._testing.typed_data import TypedTestData
+from mloda.core.abstract_plugins.components.contract.comparison_contract import TimeValueError
 from mloda.core.abstract_plugins.components.data_types import DataType
 from mloda.core.abstract_plugins.compute_framework import ComputeFramework
 from mloda.core.optional_dependency import require
@@ -102,10 +104,27 @@ MAX_BOUND = datetime(2023, 1, 3, tzinfo=UTC)
 EXPECTED_IDS_MAX: list[int] = [1, 2, 3]
 
 
+_BERLIN = ZoneInfo("Europe/Berlin")
+_PLUS2 = timezone(timedelta(hours=2))
+_ZONED_FILTER_CASES: list[tuple[str, str, str, tzinfo | None]] = [
+    ("filter_berlin_utc_bound", "us", "Europe/Berlin", None),
+    ("filter_berlin_same_zone_bound", "us", "Europe/Berlin", _BERLIN),
+    ("filter_plus2_utc_bound", "us", "+02:00", None),
+    ("filter_plus2_same_zone_bound", "us", "+02:00", _PLUS2),
+    ("filter_ms_utc_bound", "ms", "UTC", None),
+    ("filter_ns_utc_bound", "ns", "UTC", None),
+]
+_FILTER_KINDS = ["range", "min", "max", "equal", "categorical_inclusion"]
+# 02:30 on 2025-10-26 in Berlin happens twice; a fold-0 bound is 00:30Z, the column holds the later 01:30Z.
+_DST_BOUND = datetime(2025, 10, 26, 2, 30, tzinfo=_BERLIN)
+_DST_INSTANT = datetime(2025, 10, 26, 1, 30, tzinfo=UTC)
+
+
 class FilterEngineSuite(ComputeFrameworkSuite, suite_base=True):
     """Contract tests of the filter engine of the host's compute framework."""
 
     aspect = "filter"
+    case_ids = frozenset(c[0] for c in _ZONED_FILTER_CASES) | {"filter_dst"}
 
     @pytest.fixture
     def filter_engine(self, framework: type[ComputeFramework]) -> Any:
@@ -566,9 +585,9 @@ class FilterEngineSuite(ComputeFrameworkSuite, suite_base=True):
         assert self.decimal_dtype(adapter, result) == self.decimal_dtype(adapter, decimal_data)
 
     @staticmethod
-    def _temporal_filter(kind: str, aware: bool) -> SingleFilter:
+    def _temporal_filter(kind: str, aware: bool, zone: tzinfo | None = None) -> SingleFilter:
         def bound(value: datetime) -> datetime:
-            return value if aware else value.replace(tzinfo=None)
+            return value.astimezone(zone) if zone is not None else value if aware else value.replace(tzinfo=None)
 
         day3 = datetime(2023, 1, 3, tzinfo=UTC)
         parameters: dict[str, tuple[FilterType, dict[str, Any]]] = {
@@ -633,6 +652,27 @@ class FilterEngineSuite(ComputeFrameworkSuite, suite_base=True):
             )
 
     @pytest.mark.parametrize(
+        ("filter_type", "expected_ids"),
+        [(FilterType.MIN, [3, 4, 5, 6]), (FilterType.EQUAL, [3])],
+        ids=["min", "equal"],
+    )
+    def test_do_filter_day_unit_numpy_bound_on_naive_timestamp_is_midnight(
+        self,
+        filter_engine: Any,
+        adapter: FrameworkAdapter,
+        naive_time_data: Any,
+        filter_type: FilterType,
+        expected_ids: list[int],
+    ) -> None:
+        """A day-unit numpy bound on a naive timestamp column is a wall time at midnight, not a date."""
+        np = pytest.importorskip("numpy")
+        single_filter = SingleFilter(Feature("ts"), filter_type, {"value": np.datetime64("2023-01-03")})
+
+        result = filter_engine.do_filter(self.per_filter_frame(adapter, naive_time_data), single_filter)
+
+        assert sorted(self.column_values(adapter, result, "id")) == expected_ids
+
+    @pytest.mark.parametrize(
         ("kind", "expected_ids"),
         [
             ("range", EXPECTED_IDS_RANGE_EXCLUSIVE),
@@ -681,3 +721,95 @@ class FilterEngineSuite(ComputeFrameworkSuite, suite_base=True):
         result = filter_engine.do_filter(self.per_filter_frame(adapter, date_data), single_filter)
 
         assert sorted(self.column_values(adapter, result, "id")) == expected_ids
+
+    @pytest.mark.parametrize("kind", _FILTER_KINDS)
+    @pytest.mark.parametrize(
+        ("case_id", "unit", "zone_name", "bound_zone"), _ZONED_FILTER_CASES, ids=[c[0] for c in _ZONED_FILTER_CASES]
+    )
+    def test_do_filter_compares_aware_instants_across_zones(
+        self,
+        filter_engine: Any,
+        adapter: FrameworkAdapter,
+        case_id: str,
+        unit: str,
+        zone_name: str,
+        bound_zone: tzinfo | None,
+        kind: str,
+    ) -> None:
+        """An aware column in any zone or unit filters by instant against UTC or same-zone bounds."""
+        self.skip_unsupported_case(case_id)
+        pa = require("pyarrow", "building zoned filter columns")
+        days = [datetime(2023, 1, day, tzinfo=UTC) for day in range(1, 7)]
+        frame = adapter.from_arrow(
+            pa.table({"id": [1, 2, 3, 4, 5, 6], "ts": pa.array(days, pa.timestamp(unit, tz=zone_name))})
+        )
+        expected = {
+            "range": EXPECTED_IDS_RANGE_EXCLUSIVE,
+            "min": EXPECTED_IDS_MIN,
+            "max": EXPECTED_IDS_MAX,
+            "equal": [3],
+            "categorical_inclusion": [2, 4],
+        }[kind]
+
+        result = filter_engine.do_filter(
+            self.per_filter_frame(adapter, frame), self._temporal_filter(kind, aware=True, zone=bound_zone)
+        )
+
+        assert sorted(self.column_values(adapter, result, "id")) == expected
+
+    @pytest.mark.parametrize(
+        ("kind", "expected_ids"), [("equal", []), ("categorical_inclusion", []), ("max", []), ("min", [1])]
+    )
+    def test_do_filter_compares_the_repeated_dst_hour_by_instant(
+        self, filter_engine: Any, adapter: FrameworkAdapter, kind: str, expected_ids: list[int]
+    ) -> None:
+        """A Berlin 02:30 CET column value is not the fold-0 02:30 CEST bound, whatever the wall clock reads."""
+        self.skip_unsupported_case("filter_dst")
+        pa = require("pyarrow", "building zoned filter columns")
+        frame = adapter.from_arrow(
+            pa.table({"id": [1], "ts": pa.array([_DST_INSTANT], pa.timestamp("us", tz="Europe/Berlin"))})
+        )
+        parameters: dict[str, tuple[FilterType, dict[str, Any]]] = {
+            "equal": (FilterType.EQUAL, {"value": _DST_BOUND}),
+            "categorical_inclusion": (FilterType.CATEGORICAL_INCLUSION, {"values": [_DST_BOUND]}),
+            "max": (FilterType.MAX, {"value": _DST_BOUND}),
+            "min": (FilterType.MIN, {"value": _DST_BOUND}),
+        }
+        filter_type, parameter = parameters[kind]
+
+        result = filter_engine.do_filter(
+            self.per_filter_frame(adapter, frame), SingleFilter(Feature("ts"), filter_type, parameter)
+        )
+
+        assert sorted(self.column_values(adapter, result, "id")) == expected_ids
+
+    @pytest.mark.parametrize("kind", _FILTER_KINDS)
+    @pytest.mark.parametrize("column", ["date_column_datetime_bound", "timestamp_column_date_bound"])
+    def test_do_filter_rejects_date_vs_timestamp(
+        self,
+        filter_engine: Any,
+        adapter: FrameworkAdapter,
+        date_data: Any,
+        naive_time_data: Any,
+        kind: str,
+        column: str,
+    ) -> None:
+        """A date column never compares with a datetime bound, nor a timestamp column with a date bound."""
+        frame, name, bound = (
+            (date_data, "d", datetime(2023, 1, 3))
+            if column == "date_column_datetime_bound"
+            else (naive_time_data, "ts", date(2023, 1, 3))
+        )
+        parameters: dict[str, tuple[FilterType, dict[str, Any]]] = {
+            "range": (FilterType.RANGE, {"min": bound, "max": bound, "max_exclusive": False}),
+            "min": (FilterType.MIN, {"value": bound}),
+            "max": (FilterType.MAX, {"value": bound}),
+            "equal": (FilterType.EQUAL, {"value": bound}),
+            "categorical_inclusion": (FilterType.CATEGORICAL_INCLUSION, {"values": [bound]}),
+        }
+        filter_type, parameter = parameters[kind]
+
+        with pytest.raises(TimeValueError, match="date with a timestamp"):
+            filter_engine.do_filter(
+                self.per_filter_frame(adapter, frame), SingleFilter(Feature(name), filter_type, parameter)
+            )

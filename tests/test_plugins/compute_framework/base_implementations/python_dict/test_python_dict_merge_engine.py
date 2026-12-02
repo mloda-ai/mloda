@@ -1,4 +1,5 @@
-from datetime import datetime
+from datetime import UTC, datetime
+from zoneinfo import ZoneInfo
 from typing import Any
 import pytest
 
@@ -191,6 +192,30 @@ class TestPythonDictEquiJoinTimezoneGuard:
 
         result = engine.merge(left_data, right_data, link)
         assert result == {"k": ["a"], "lv": [1], "rv": [2]}
+
+    def test_outer_join_with_differing_key_names_keeps_original_datetimes(self) -> None:
+        """Alignment compares by instant but the output keeps each side's own datetime values and tzinfo."""
+        berlin = ZoneInfo("Europe/Berlin")
+        matched = datetime(2025, 6, 1, 8, tzinfo=UTC)
+        left_only = datetime(2025, 6, 1, 9, tzinfo=UTC).astimezone(berlin)
+        right_only = datetime(2025, 6, 1, 12, tzinfo=UTC)
+        left_data = {"ts_l": [matched.astimezone(berlin), left_only], "lv": [1, 2]}
+        right_data = {"ts_r": [matched, right_only], "rv": [10, 20]}
+        link = make_merge_link(JoinType.OUTER, Index(("ts_l",)), Index(("ts_r",)))
+
+        result = PythonDictMergeEngine().merge(left_data, right_data, link)
+
+        rows = {
+            (lv, rv): (tl, tr) for tl, tr, lv, rv in zip(result["ts_l"], result["ts_r"], result["lv"], result["rv"])
+        }
+        assert set(rows) == {(1, 10), (2, None), (None, 20)}
+        assert rows[(1, 10)][0] == matched
+        assert rows[(1, 10)][0].tzinfo is berlin
+        assert rows[(1, 10)][1].tzinfo is UTC
+        assert rows[(2, None)] == (left_only, None)
+        assert rows[(2, None)][0].tzinfo is berlin
+        assert rows[(None, 20)] == (None, right_only)
+        assert rows[(None, 20)][1].tzinfo is UTC
 
 
 class TestPythonDictMergeEngineOneToMany:

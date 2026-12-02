@@ -14,6 +14,7 @@ from mloda._testing.compute_framework.filter_suite import EXPECTED_IDS_MIN, Filt
 from mloda._testing.typed_data import TypedTestData
 from mloda.core.abstract_plugins.components.data_types import DataType
 from mloda._testing.framework_adapter import FrameworkAdapter, IcebergAdapter
+from mloda.provider import Cause
 
 import logging
 
@@ -127,6 +128,14 @@ class TestIcebergFilterEngine(FilterEngineSuite):
     """Unit tests for the IcebergFilterEngine class."""
 
     adapter_class = IcebergAdapter
+    unsupported_cases = {
+        "filter_berlin_utc_bound": (Cause.BACKEND, "Iceberg rejects non-UTC time zones"),
+        "filter_berlin_same_zone_bound": (Cause.BACKEND, "Iceberg rejects non-UTC time zones"),
+        "filter_plus2_utc_bound": (Cause.BACKEND, "Iceberg rejects non-UTC time zones"),
+        "filter_plus2_same_zone_bound": (Cause.BACKEND, "Iceberg rejects non-UTC time zones"),
+        "filter_ns_utc_bound": (Cause.BACKEND, "Iceberg v2 tables hold no ns timestamps"),
+        "filter_dst": (Cause.BACKEND, "Iceberg rejects non-UTC time zones"),
+    }
 
     @pytest.fixture(autouse=True)
     def _require_iceberg(self) -> None:
@@ -596,20 +605,28 @@ class TestIcebergFilterEngine(FilterEngineSuite):
         scan_spy.assert_called_once()
         assert sorted(result["id"].to_pylist()) == EXPECTED_IDS_MIN
 
+    @pytest.mark.parametrize(
+        ("bound", "match"),
+        [
+            pytest.param(
+                datetime.datetime(2024, 1, 2, tzinfo=datetime.UTC), "incompatible timezone awareness", id="aware"
+            ),
+            pytest.param(datetime.datetime(2024, 1, 2), "date with a timestamp", id="naive"),
+        ],
+    )
     def test_apply_filters_rejects_unpushed_datetime_bound_on_date_column_before_scan(
-        self, adapter: FrameworkAdapter
+        self, adapter: FrameworkAdapter, bound: datetime.datetime, match: str
     ) -> None:
         dates = [datetime.date(2024, 1, day) for day in (1, 2, 3)]
         frame = self.frame(
             adapter, "date", TypedTestData({"id": (DataType.INT64, [1, 2, 3]), "d": (DataType.DATE, dates)})
         )
-        aware = datetime.datetime(2024, 1, 2, tzinfo=datetime.UTC)
         feature_set = self._ts_feature_set(
-            [SingleFilter(Feature("d"), FilterType.EQUAL, {"value": aware})], ["id", "d"]
+            [SingleFilter(Feature("d"), FilterType.EQUAL, {"value": bound})], ["id", "d"]
         )
 
         with patch.object(frame, "scan", wraps=frame.scan) as scan_spy:
-            with pytest.raises(ValueError, match="incompatible timezone awareness"):
+            with pytest.raises(ValueError, match=match):
                 IcebergFilterEngine.apply_filters(frame, feature_set)
 
         scan_spy.assert_not_called()
@@ -725,13 +742,6 @@ class TestIcebergFilterEngineStructAndTypePinning:
                 [2],
                 [200],
                 id="equal_numpy_int64_on_long_not_pushed",
-            ),
-            pytest.param(
-                lambda: SingleFilter(Feature("d"), FilterType.EQUAL, {"value": datetime.datetime(2024, 1, 1)}),
-                lambda: AlwaysTrue(),
-                [1],
-                [100],
-                id="equal_datetime_on_date_not_pushed",
             ),
             pytest.param(
                 lambda: SingleFilter(Feature("l"), FilterType.CATEGORICAL_INCLUSION, {"values": [True]}),

@@ -1,3 +1,4 @@
+from mloda.core.abstract_plugins.components.contract.comparison_contract import TimeValueError
 from typing import Any
 import pytest
 
@@ -378,3 +379,7 @@ class TestPolarsMergeEngineMultiIndex(MergeEngineSuite):
     """Test PolarsMergeEngine using the shared merge suite."""
 
     adapter_class = PolarsAdapter
+
+    @classmethod
+    def alignment_overflow_error_types(cls) -> tuple[type[BaseException], ...]:
+        return (TimeValueError,)

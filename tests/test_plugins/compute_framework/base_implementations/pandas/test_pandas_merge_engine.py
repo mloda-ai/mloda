@@ -6,3 +6,9 @@ class TestPandasMergeEngine(MergeEngineSuite):
     """Test PandasMergeEngine using the shared merge suite."""
 
     adapter_class = PandasAdapter
+
+    @classmethod
+    def alignment_overflow_error_types(cls) -> tuple[type[BaseException], ...]:
+        from pandas.errors import OutOfBoundsDatetime
+
+        return (OutOfBoundsDatetime,)

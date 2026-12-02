@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from mloda.core.abstract_plugins.components.contract import comparison_contract
+from mloda.core.abstract_plugins.components.contract import comparison_contract, time_value
 from mloda.core.abstract_plugins.components.contract.time_rule import TimeRule
 from mloda.core.abstract_plugins.components.contract.time_value import (
     EPOCH_DATE,
@@ -254,6 +254,11 @@ def test_time_kind(make: Callable[[], object], expected: TimeKind | None) -> Non
     assert time_kind(make()) is expected
 
 
+def test_time_enums_have_one_definition() -> None:
+    assert time_value.TimeUnit is comparison_contract.TimeUnit
+    assert time_value.TimeKind is comparison_contract.TimeKind
+
+
 def test_time_unit_members() -> None:
     assert {u.name: (u.value, u.per_second) for u in TimeUnit} == {
         "SECOND": ("s", 1),
@@ -263,6 +268,11 @@ def test_time_unit_members() -> None:
     }
     assert TimeUnit.NANOSECOND == "ns"  # type: ignore[comparison-overlap]
     assert MICROS_PER_SECOND == 1_000_000
+
+
+def test_time_unit_formats_as_its_value() -> None:
+    assert str(TimeUnit.MICROSECOND) == "us"
+    assert f"{TimeUnit.NANOSECOND}" == "ns"
 
 
 # ------------------------------------------------------ normalize_time_value

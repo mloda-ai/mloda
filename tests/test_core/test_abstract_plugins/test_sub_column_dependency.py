@@ -1482,7 +1482,8 @@ class TestDeclaredOutputParts:
         np.testing.assert_array_equal(results[0]["measure_consumer_output"].values, _SOURCE * 2)
 
     @pytest.mark.parametrize(
-        "name, part", [("measure~bogus", "bogus"), ("measure~0", "0"), ("measure~value~x", "value~x")]
+        "name, part",
+        [("measure~bogus", "bogus"), ("measure~0", "0"), ("measure~value~x", "value~x"), ("measure~val ue", "val ue")],
     )
     def test_undeclared_part_fails_at_resolution_and_lists_declared(self, name: str, part: str) -> None:
         with pytest.raises(ValueError) as exc_info:
@@ -1599,12 +1600,13 @@ class TestDeclaredOutputParts:
         np.testing.assert_array_equal(results[0]["cfg~a"].values, _SOURCE)
         assert ConfigPartProducer.handed == ["cfg"]
 
-    def test_configuration_path_group_with_parts_refuses_an_undeclared_part(self) -> None:
+    @pytest.mark.parametrize("name, part", [("cfg~c", "c"), ("cfg~c d", "c d")])
+    def test_configuration_path_group_with_parts_refuses_an_undeclared_part(self, name: str, part: str) -> None:
         with pytest.raises(ValueError) as exc_info:
-            _run([_cfg("cfg~c")], ConfigPartProducer)
+            _run([_cfg(name)], ConfigPartProducer)
 
         message = str(exc_info.value)
-        assert "ConfigPartProducer (feature name): 'c' is not an output part" in message
+        assert f"ConfigPartProducer (feature name): '{part}' is not an output part" in message
         assert message.count("[code: output_part_unknown]") == 1
         assert "declared parts: ['a', 'b']" in message
         assert ConfigPartProducer.handed == []
@@ -1625,7 +1627,7 @@ class TestDeclaredOutputParts:
 
         assert ConfigPartProducer.match_feature_group_criteria(FeatureName("cfg~a"), options, None) is True
 
-    @pytest.mark.parametrize("name", ["measure~", "measure~val ue", "measure~value\n"])
+    @pytest.mark.parametrize("name", ["measure~", "measure~value\n", "measure~value "])
     def test_malformed_part_is_not_a_part(self, name: str) -> None:
         with pytest.raises(ValueError):
             _run([name], MeasureProducer)
@@ -1659,8 +1661,17 @@ class TestSplitOutputPart:
             ("measure", None),
             ("~x", None),
             ("measure~", None),
-            ("measure~val ue", None),
+            ("measure~val ue", ("measure", "val ue")),
+            ("kuzu_cypher__q~COUNT(DISTINCT p.age)", ("kuzu_cypher__q", "COUNT(DISTINCT p.age)")),
             ("measure~value\n", None),
+            ("measure~ value", None),
+            ("measure~value ", None),
+            ("measure~ ", None),
+            ("measure~a\tb", None),
+            ("measure~a\u00a0b", None),
+            ("measure~~x", None),
+            ("a~0__op~x y", ("a~0__op", "x y")),
+            ("x~a b__op", None),
         ],
     )
     def test_split(self, name: str, expected: tuple[str, str] | None) -> None:

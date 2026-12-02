@@ -583,7 +583,11 @@ class FeatureGroup(ABC):
         base = prefix + chain_separator + base_tail
         if not separator or not base_tail:
             return None
-        if not part.split(COLUMN_SEPARATOR)[0] or any(char.isspace() for char in part):
+        if (
+            not part.split(COLUMN_SEPARATOR)[0]
+            or part != part.strip()
+            or any(char.isspace() and char != " " for char in part)
+        ):
             return None
         return base, part
 

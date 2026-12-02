@@ -2311,7 +2311,9 @@ class TestHasSource:
 
 
 _CONN = "toyfmt_conn__rows"
-_PART_COLUMNS: dict[str, list[Any]] = {f"{_CONN}~{p}": [1] for p in ("s", "o", "zzz")} | {_CONN: [1]}
+_PART_COLUMNS: dict[str, list[Any]] = {f"{_CONN}~{p}": [1] for p in ("s", "o", "zzz", "COUNT(DISTINCT p.age)")} | {
+    _CONN: [1]
+}
 
 
 class _RecordingDeclaredFG(ToyDeclaredFG):
@@ -2407,6 +2409,12 @@ class TestDeclaredPartsOnADeclaredRoute:
     @pytest.mark.parametrize("group", GROUPS)
     def test_two_parts_load_one_merged_base(self, group: type[_RecordingDeclaredFG], pointed: bool) -> None:
         assert _load_seen(group, [f"{_CONN}~s", f"{_CONN}~o"], pointed) == [(_CONN, frozenset({"s", "o"}))]
+
+    @pytest.mark.parametrize("pointed", [True, False], ids=["pointed", "searched"])
+    def test_a_part_with_spaces_loads_the_base_with_the_part(self, pointed: bool) -> None:
+        seen = _load_seen(_AnyPartsDeclaredFG, [f"{_CONN}~COUNT(DISTINCT p.age)"], pointed)
+
+        assert seen == [(_CONN, frozenset({"COUNT(DISTINCT p.age)"}))]
 
     @pytest.mark.parametrize("pointed", [True, False], ids=["pointed", "searched"])
     def test_an_undeclared_part_keeps_the_whole_name_claim(self, pointed: bool) -> None:
@@ -2626,12 +2634,14 @@ def _load_whole(group: type[_RecordingMixin], request: str, pointed: bool) -> li
 class TestWholeNameClaimsStayWhole:
     """A literal or declared `<base>~<part>` name the source claims whole is not split into base plus part."""
 
+    @pytest.mark.parametrize("name", ["toyfmt_lit~b", "toyfmt_lit~a b"])
     @pytest.mark.parametrize("pointed", [True, False], ids=["pointed", "searched"])
-    def test_a_checked_literal_column_loads_whole(self, pointed: bool) -> None:
-        assert _load_whole(_AnyPartsCheckedFG, "toyfmt_lit~b", pointed) == [("toyfmt_lit~b", frozenset())]
+    def test_a_checked_literal_column_loads_whole(self, name: str, pointed: bool) -> None:
+        assert _load_whole(_AnyPartsCheckedFG, name, pointed) == [(name, frozenset())]
 
-    def test_a_pointed_open_literal_column_loads_whole(self) -> None:
-        assert _load_whole(_AnyPartsOpenFG, "toyfmt_lit~b", True) == [("toyfmt_lit~b", frozenset())]
+    @pytest.mark.parametrize("name", ["toyfmt_lit~b", "toyfmt_lit~a b"])
+    def test_a_pointed_open_literal_column_loads_whole(self, name: str) -> None:
+        assert _load_whole(_AnyPartsOpenFG, name, True) == [(name, frozenset())]
 
     @pytest.mark.parametrize("pointed", [True, False], ids=["pointed", "searched"])
     def test_a_fixed_declared_name_with_a_part_loads_whole(self, pointed: bool) -> None:

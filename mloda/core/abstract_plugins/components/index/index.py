@@ -49,5 +49,8 @@ class Index:
     def __str__(self) -> str:
         return f"{self.index}"
 
+    def __repr__(self) -> str:
+        return f"Index({self.index!r})"
+
     def is_multi_index(self) -> bool:
         return len(self.index) > 1

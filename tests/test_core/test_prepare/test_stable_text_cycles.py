@@ -96,6 +96,13 @@ def test_a_cycle_closing_through_options_has_a_text(build: Any, expected: str) -
     assert stable_text(build()) == expected
 
 
+def test_a_feature_holding_itself_in_its_options_has_a_text() -> None:
+    feature = Feature("a")
+    feature.options.group["self"] = [feature]
+
+    assert stable_text(feature).startswith("Feature(name='a', options=Options(group={'self': [Feature(...)]}")
+
+
 def _tuple_cycle() -> tuple[Any, ...]:
     inner: list[Any] = []
     outer = (inner,)

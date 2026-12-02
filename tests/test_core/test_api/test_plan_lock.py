@@ -787,6 +787,14 @@ def test_plan_content_hash_changes_with_a_content_field(changed: Callable[[], li
     assert plan_content_hash(changed()) != plan_content_hash(_content_plan())
 
 
+def test_plan_content_hash_follows_the_content_of_a_nested_feature() -> None:
+    def hashed(name: str) -> str:
+        return plan_content_hash([_compute_step(feature_set_options=Options(group={"in": [Feature(name)]}))])
+
+    assert hashed("a") != hashed("b")
+    assert hashed("a") == hashed("a")
+
+
 _Conns = collections.namedtuple("_Conns", ["items"])
 _OtherConns = collections.namedtuple("_OtherConns", ["items"])
 

@@ -2464,6 +2464,58 @@ class TestLogMaskingCommandDispatch:
         assert [call.args for call in worker_manager.send_command.call_args_list] == expected
 
 
+def _twin_session(features: list[Any], frameworks: list[Any], links: Any = None, groups: set[Any] | None = None) -> Any:
+    """Prepare a SYNC session over the twin groups (the default set, or groups)."""
+    from mloda.user import PluginCollector, mloda
+    from tests.helpers import column_twin_groups as g
+
+    enabled = (
+        groups
+        if groups is not None
+        else {
+            g.TwinSource,
+            g.TwinAppend,
+            g.TwinConsumer,
+            g.TwinArrowSource,
+            g.TwinHop,
+            g.TwinLeft,
+            g.TwinRight,
+            g.TwinJoinedInput,
+        }
+    )
+    return mloda.prepare(
+        features,
+        compute_frameworks=frameworks,
+        plugin_collector=PluginCollector.enabled_feature_groups(enabled),
+        links=links,
+        parallelization_modes={ParallelizationMode.SYNC},
+    )
+
+
+def _twin_shape(name: str) -> tuple[list[Any], list[Any], Any, set[Any] | None]:
+    from mloda.user import Feature, Index, JoinSpec, Link, Options
+    from mloda_plugins.compute_framework.base_implementations.pandas.dataframe import PandasDataFrame
+    from mloda_plugins.compute_framework.base_implementations.pyarrow.table import PyArrowTable
+    from tests.helpers import column_twin_groups as g
+
+    arrow = [PyArrowTable]
+    if name == "chain":
+        return [g.twin("twin_x", "a")], arrow, None, None
+    if name == "join":
+        index = Index(("idx",))
+        links = {Link.inner(JoinSpec(g.TwinLeft, index), JoinSpec(g.TwinRight, index))}
+        return [g.twin("twin_jx", "a")], arrow, links, None
+    if name == "hop":
+        hopped = Feature("twin_h", Options(group={"mode": "a"}), compute_framework="PandasDataFrame")
+        return [hopped], [PyArrowTable, PandasDataFrame], None, None
+    if name == "forked":
+        return [g.twin("twin_x", "a"), g.twin("twin_x", "b")], arrow, None, None
+    if name == "forked_consumer":
+        return [g.twin("twin_c", "a"), g.twin("twin_x", "b")], arrow, None, None
+    assert name == "replaces_rows"
+    return [g.twin("twin_rc", "a")], arrow, None, {g.TwinSource, g.TwinReplace, g.TwinReplaceConsumer}
+
+
 class TestPlannedFrameStamp:
     """The planner stamps FeatureGroupStep.planned_frame; a run checks it against the frame it resolves to."""
 
@@ -2509,26 +2561,7 @@ class TestPlannedFrameStamp:
 
     @staticmethod
     def _planned_steps(features: list[Any], frameworks: list[Any], links: Any = None) -> list[FeatureGroupStep]:
-        from mloda.user import PluginCollector, mloda
-        from tests.helpers import column_twin_groups as g
-
-        groups = {
-            g.TwinSource,
-            g.TwinAppend,
-            g.TwinConsumer,
-            g.TwinArrowSource,
-            g.TwinHop,
-            g.TwinLeft,
-            g.TwinRight,
-            g.TwinJoinedInput,
-        }
-        session = mloda.prepare(
-            features,
-            compute_frameworks=frameworks,
-            plugin_collector=PluginCollector.enabled_feature_groups(groups),
-            links=links,
-            parallelization_modes={ParallelizationMode.SYNC},
-        )
+        session = _twin_session(features, frameworks, links)
         assert session.engine is not None
         steps = [s for s in session.engine.execution_planner if isinstance(s, FeatureGroupStep)]
         assert len(steps) > 1
@@ -2539,41 +2572,32 @@ class TestPlannedFrameStamp:
         return [s.planned_frame for s in cls._planned_steps(features, frameworks, links)]
 
     def test_no_step_of_a_plan_with_a_join_is_stamped(self) -> None:
-        from mloda.user import Index, JoinSpec, Link
-        from mloda_plugins.compute_framework.base_implementations.pyarrow.table import PyArrowTable
-        from tests.helpers.column_twin_groups import TwinLeft, TwinRight, twin
+        features, frameworks, links, _ = _twin_shape("join")
 
-        index = Index(("idx",))
-        links = {Link.inner(JoinSpec(TwinLeft, index), JoinSpec(TwinRight, index))}
-
-        frames = self._planned_frames([twin("twin_jx", "a")], [PyArrowTable], links)
+        frames = self._planned_frames(features, frameworks, links)
 
         assert all(frame is None for frame in frames)
 
     def test_no_step_of_a_plan_with_a_transform_hop_is_stamped(self) -> None:
-        from mloda.user import Feature, Options
-        from mloda_plugins.compute_framework.base_implementations.pandas.dataframe import PandasDataFrame
-        from mloda_plugins.compute_framework.base_implementations.pyarrow.table import PyArrowTable
+        features, frameworks, _, _ = _twin_shape("hop")
 
-        hopped = Feature("twin_h", Options(group={"mode": "a"}), compute_framework="PandasDataFrame")
-
-        frames = self._planned_frames([hopped], [PyArrowTable, PandasDataFrame])
+        frames = self._planned_frames(features, frameworks)
 
         assert all(frame is None for frame in frames)
 
     def test_a_forked_twin_step_is_not_stamped(self) -> None:
-        from mloda_plugins.compute_framework.base_implementations.pyarrow.table import PyArrowTable
-        from tests.helpers.column_twin_groups import twin
+        features, frameworks, _, _ = _twin_shape("forked")
 
-        frames = self._planned_frames([twin("twin_x", "a"), twin("twin_x", "b")], [PyArrowTable])
+        frames = self._planned_frames(features, frameworks)
 
         assert all(frame is None for frame in frames)
 
     def test_a_consumer_of_a_forked_twin_is_stamped_with_the_twin_step(self) -> None:
-        from mloda_plugins.compute_framework.base_implementations.pyarrow.table import PyArrowTable
-        from tests.helpers.column_twin_groups import TwinAppend, TwinConsumer, twin
+        from tests.helpers.column_twin_groups import TwinAppend, TwinConsumer
 
-        steps = self._planned_steps([twin("twin_c", "a"), twin("twin_x", "b")], [PyArrowTable])
+        features, frameworks, _, _ = _twin_shape("forked_consumer")
+
+        steps = self._planned_steps(features, frameworks)
 
         (twin_a,) = [
             s
@@ -2583,3 +2607,129 @@ class TestPlannedFrameStamp:
         (consumer,) = [s for s in steps if s.feature_group is TwinConsumer]
         assert twin_a.planned_frame is None
         assert consumer.planned_frame == twin_a.uuid
+
+
+def _record_frames(monkeypatch: pytest.MonkeyPatch) -> dict[UUID, set[UUID]]:
+    """Record, per step uuid, the frame uuids prepare_execute_step returns (plus an own-frame step's source)."""
+    records: dict[UUID, set[UUID]] = {}
+    original = ComputeFrameworkExecutor.prepare_execute_step
+
+    def recording(self: ComputeFrameworkExecutor, step: Any, mode: ParallelizationMode) -> UUID:
+        frame = original(self, step, mode)
+        frames = records.setdefault(step.uuid, set())
+        frames.add(frame)
+        if getattr(step, "own_frame", False):
+            frames.add(self.own_frame_sources[step.uuid])
+        return frame
+
+    monkeypatch.setattr(ComputeFrameworkExecutor, "prepare_execute_step", recording)
+    return records
+
+
+def _frame_sharers(steps: list[Any], frames: dict[UUID, set[UUID]]) -> list[tuple[Any, Any]]:
+    """(creator, sharer) pairs: a feature group step ran on a frame another plan step created at its dispatch."""
+    group_steps = [s for s in steps if isinstance(s, FeatureGroupStep)]
+    return [(x, y) for x in steps for y in group_steps if y is not x and x.uuid in frames.get(y.uuid, set())]
+
+
+def _pair_names(pairs: list[tuple[Any, Any]]) -> set[tuple[str, str]]:
+    def name(step: Any) -> str:
+        return step.feature_group.__name__ if isinstance(step, FeatureGroupStep) else type(step).__name__
+
+    return {(name(x), name(y)) for x, y in pairs}
+
+
+def _waits_for(step: Any, target: Any, steps: list[Any]) -> bool:
+    producers = {u: s for s in steps for u in s.get_uuids()}
+    seen: set[UUID] = set()
+    pending = list(step.get_wait_uuids())
+    while pending:
+        token = pending.pop()
+        if token in seen or token not in producers:
+            continue
+        seen.add(token)
+        if producers[token] is target:
+            return True
+        pending.extend(producers[token].get_wait_uuids())
+    return False
+
+
+def _unwaited_sharers(steps: list[Any], frames: dict[UUID, set[UUID]]) -> list[tuple[Any, Any]]:
+    return [(x, y) for x, y in _frame_sharers(steps, frames) if not _waits_for(y, x, steps)]
+
+
+def _stub_group_step(step_uuid: UUID, feature_uuid: UUID, waits: set[UUID]) -> Mock:
+    step = Mock(spec=FeatureGroupStep)
+    step.uuid = step_uuid
+    step.get_uuids.return_value = {feature_uuid}
+    step.get_wait_uuids.return_value = waits
+    return step
+
+
+class TestFrameCreatedAtDispatch:
+    """A step takes no hold on a frame its own dispatch creates, so every feature group step on that frame must wait.
+
+    Run in SYNC under scheduling jitter, which varies the dispatch order of ready steps."""
+
+    @pytest.mark.parametrize(
+        ("waits", "reported"),
+        [
+            pytest.param("none", True, id="independent_sharer"),
+            pytest.param("direct", False, id="direct_waiter"),
+            pytest.param("through_step", False, id="waiter_through_an_intermediate_step"),
+            pytest.param("unrelated", False, id="unrelated_step_on_its_own_frame"),
+        ],
+    )
+    def test_the_checker_reports_only_a_sharer_that_does_not_wait(self, waits: str, reported: bool) -> None:
+        creator_feature = uuid4()
+        creator = _stub_group_step(uuid4(), creator_feature, set())
+        middle = Mock(spec=JoinStep)
+        middle.uuid = uuid4()
+        middle.get_uuids.return_value = {middle.uuid}
+        middle.get_wait_uuids.return_value = {creator_feature}
+        waited = {"none": set(), "direct": {creator_feature}, "through_step": {middle.uuid}, "unrelated": set()}[waits]
+        user = _stub_group_step(uuid4(), uuid4(), waited)
+        frames = {creator.uuid: {creator.uuid}, user.uuid: {creator.uuid if waits != "unrelated" else user.uuid}}
+        steps = [creator, middle, user]
+
+        assert bool(_unwaited_sharers(steps, frames)) is reported
+        assert bool(_frame_sharers(steps, frames)) is (waits != "unrelated")
+
+    @pytest.mark.parametrize(
+        ("shape", "pairs"),
+        [
+            pytest.param("chain", {("TwinSource", "TwinAppend")}, id="chain"),
+            pytest.param("join", {("TwinLeft", "TwinJoinedInput")}, id="join"),
+            pytest.param("hop", {("TransformFrameworkStep", "TwinHop")}, id="hop"),
+            pytest.param("forked", {("TwinSource", "TwinAppend")}, id="forked_twins"),
+            pytest.param(
+                "forked_consumer",
+                {("TwinSource", "TwinAppend"), ("TwinAppend", "TwinConsumer")},
+                id="forked_twin_with_a_consumer",
+            ),
+            pytest.param(
+                "replaces_rows",
+                {("TwinSource", "TwinReplace"), ("TwinReplace", "TwinReplaceConsumer")},
+                id="replaces_rows_with_a_consumer",
+            ),
+        ],
+    )
+    def test_no_step_runs_on_a_frame_another_step_created_without_waiting_for_it(
+        self, monkeypatch: pytest.MonkeyPatch, shape: str, pairs: set[tuple[str, str]]
+    ) -> None:
+        from tests.test_core.test_runtime.scheduling_jitter import run_under_scheduling_jitter
+
+        records = _record_frames(monkeypatch)
+        features, frameworks, links, groups = _twin_shape(shape)
+
+        def run_once() -> tuple[list[Any], dict[UUID, set[UUID]]]:
+            records.clear()
+            session = _twin_session(features, frameworks, links, groups)
+            session.run()
+            return list(session.engine.execution_planner), dict(records)
+
+        for _, (steps, frames) in run_under_scheduling_jitter(run_once, [1, 2, 3], monkeypatch):
+            group_steps = [s for s in steps if isinstance(s, FeatureGroupStep)]
+            assert {s.uuid for s in group_steps} <= set(frames)
+            assert _unwaited_sharers(steps, frames) == []
+            assert _pair_names(_frame_sharers(steps, frames)) == pairs

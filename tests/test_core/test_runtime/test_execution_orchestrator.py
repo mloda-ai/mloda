@@ -798,6 +798,18 @@ class TestEnterPrestartsStandbyWorkers:
 
         worker_manager.prestart_workers.assert_not_called()
 
+    def test_invalid_flight_start_timeout_fails_enter_before_prestart(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("MLODA_FLIGHT_START_TIMEOUT_SECONDS", "abc")
+        worker_manager = Mock()
+        orchestrator = self._entering(worker_manager)
+        orchestrator.flight_server = Mock()
+
+        with patch("mloda.core.runtime.run.planned_worker_count", return_value=1):
+            with pytest.raises(ValueError, match="MLODA_FLIGHT_START_TIMEOUT_SECONDS"):
+                orchestrator.__enter__({ParallelizationMode.MULTIPROCESSING})
+
+        worker_manager.prestart_workers.assert_not_called()
+
     def test_multiprocessing_without_flight_server_is_refused_before_prestart(self) -> None:
         worker_manager = Mock()
         orchestrator = self._entering(worker_manager, plan=_chain_plan())

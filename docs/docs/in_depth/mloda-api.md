@@ -33,6 +33,8 @@ The **mlodaAPI** class serves as the primary interface for interacting with the 
         visible to it until `sys.path` changes or the interpreter restarts. Every worker of every multiprocessing
         run of the interpreter can reach that server, so runs are not isolated from each other's plugin code.
 -   flight_server (optional): Specify a flight server for multiprocessing only.
+    `MLODA_FLIGHT_START_TIMEOUT_SECONDS` (default 9.9) bounds how long a run waits for the Flight server child to
+    start; raise it when `__main__` imports slowly, since spawn re-imports it in the child.
 -   **column_ordering** (optional): Control the ordering of result columns.
     Accepts `"alphabetical"` (sort columns A-Z) or `"request_order"`
     (preserve the order features were requested). Default: `None` (sorted by name, the same in every process).

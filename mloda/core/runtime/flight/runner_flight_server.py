@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import math
 import multiprocessing
+import os
 import queue
+import re
 import threading
 import time
 
@@ -19,6 +22,19 @@ logger = logging.getLogger(__name__)
 
 LOCATION_PUBLISH_TIMEOUT_SECONDS = 9.9
 LOCATION_PUBLISH_POLL_SECONDS = 0.1
+LOCATION_PUBLISH_TIMEOUT_ENV = "MLODA_FLIGHT_START_TIMEOUT_SECONDS"
+_NUMBER_PATTERN = re.compile(r"[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?")
+
+
+def location_publish_timeout_seconds() -> float:
+    """Seconds to wait for the Flight server child, from the environment or the default."""
+    raw = os.environ.get(LOCATION_PUBLISH_TIMEOUT_ENV, "").strip()
+    if not raw:
+        return LOCATION_PUBLISH_TIMEOUT_SECONDS
+    value = float(raw) if _NUMBER_PATTERN.fullmatch(raw) else math.nan
+    if not math.isfinite(value) or value <= 0:
+        raise ValueError(f"{LOCATION_PUBLISH_TIMEOUT_ENV} must be a positive finite number of seconds, got {raw!r}.")
+    return value
 
 
 class ParallelRunnerFlightServer:
@@ -43,6 +59,7 @@ class ParallelRunnerFlightServer:
             return
         with self._start_lock:
             if not self.flight_server_process:
+                timeout = location_publish_timeout_seconds()
                 location = create_location()
                 ctx = mp_start_context()
                 location_queue: multiprocessing.Queue[Any] = ctx.Queue()
@@ -51,13 +68,13 @@ class ParallelRunnerFlightServer:
                 )
                 self.flight_server_process.start()
                 try:
-                    self.location = self.wait_for_flight_server_location(location_queue)
+                    self.location = self.wait_for_flight_server_location(location_queue, timeout)
                 except BaseException:
                     self.end_flight_server_process()
                     raise
 
-    def wait_for_flight_server_location(self, location_queue: multiprocessing.Queue[Any]) -> Any:
-        deadline = time.monotonic() + LOCATION_PUBLISH_TIMEOUT_SECONDS
+    def wait_for_flight_server_location(self, location_queue: multiprocessing.Queue[Any], timeout: float) -> Any:
+        deadline = time.monotonic() + timeout
         while True:
             try:
                 return location_queue.get(timeout=LOCATION_PUBLISH_POLL_SECONDS)
@@ -70,7 +87,7 @@ class ParallelRunnerFlightServer:
                         raise RuntimeError(self.flight_server_start_error_message()) from exc
 
                 if time.monotonic() >= deadline:
-                    raise TimeoutError(self.flight_server_start_error_message()) from exc
+                    raise TimeoutError(self.flight_server_timeout_message(timeout)) from exc
 
     def flight_server_start_error_message(self) -> str:
         exitcode = None if self.flight_server_process is None else self.flight_server_process.exitcode
@@ -79,6 +96,16 @@ class ParallelRunnerFlightServer:
             "ParallelRunnerFlightServer child process did not publish its Flight location.",
             actual_values=f"exitcode={exitcode}, is_alive={is_alive}",
             hint="Check the child process logs for FlightServer startup failures before retrying.",
+        )
+
+    def flight_server_timeout_message(self, timeout: float) -> str:
+        exitcode = None if self.flight_server_process is None else self.flight_server_process.exitcode
+        is_alive = False if self.flight_server_process is None else self.flight_server_process.is_alive()
+        return (
+            f"The Flight server child process did not publish its Flight location within {timeout:g} seconds "
+            f"(exitcode={exitcode}, is_alive={is_alive}). Under the spawn start method the child re-imports "
+            f"__main__, so slow module-level imports or work there delay it: guard that work with "
+            f'`if __name__ == "__main__":` or raise {LOCATION_PUBLISH_TIMEOUT_ENV}.'
         )
 
     def end_flight_server_process(self) -> None:

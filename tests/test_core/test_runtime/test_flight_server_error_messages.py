@@ -11,7 +11,7 @@ from unittest.mock import Mock
 import pytest
 
 from mloda.core.runtime import mp_context
-from mloda.core.runtime.flight.runner_flight_server import ParallelRunnerFlightServer
+from mloda.core.runtime.flight.runner_flight_server import ParallelRunnerFlightServer, location_publish_timeout_seconds
 
 
 class DeadProcess:
@@ -37,7 +37,74 @@ class DeadProcess:
         self.terminate_called = True
 
 
+class IdleProcess(DeadProcess):
+    """Child that stays alive and never publishes a location."""
+
+    def is_alive(self) -> bool:
+        return True
+
+
+class LatePublishingProcess(IdleProcess):
+    """Alive child that publishes its location after a few liveness checks."""
+
+    location = "grpc://127.0.0.1:39126"
+
+    def __init__(self, target: Any, args: tuple[Any, ...], **kwargs: Any) -> None:
+        super().__init__(target, args, **kwargs)
+        self.location_queue = args[-1]
+        self.checks = 0
+
+    def is_alive(self) -> bool:
+        self.checks += 1
+        if self.checks == 5:
+            self.location_queue.put(self.location)
+        return True
+
+
 class TestFlightServerProcessLocation:
+    def test_raised_timeout_lets_a_late_child_start(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr("mloda.core.runtime.flight.runner_flight_server.LOCATION_PUBLISH_TIMEOUT_SECONDS", 0.2)
+        monkeypatch.setenv("MLODA_FLIGHT_START_TIMEOUT_SECONDS", "5")
+        monkeypatch.setattr(
+            "mloda.core.runtime.flight.runner_flight_server.create_location", lambda: "grpc://127.0.0.1:0"
+        )
+
+        class FakeCtx:
+            Process = LatePublishingProcess
+            Queue: Any = staticmethod(queue.Queue)
+
+        monkeypatch.setattr("mloda.core.runtime.flight.runner_flight_server.mp_start_context", lambda: FakeCtx())
+
+        server = ParallelRunnerFlightServer()
+        server.start_flight_server_process()
+
+        assert server.location == LatePublishingProcess.location
+
+    def test_never_publishing_child_raises_timeout_error_after_configured_timeout(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("MLODA_FLIGHT_START_TIMEOUT_SECONDS", "0.2")
+        monkeypatch.setattr(
+            "mloda.core.runtime.flight.runner_flight_server.create_location", lambda: "grpc://127.0.0.1:0"
+        )
+
+        class FakeCtx:
+            Process = IdleProcess
+            Queue: Any = staticmethod(queue.Queue)
+
+        monkeypatch.setattr("mloda.core.runtime.flight.runner_flight_server.mp_start_context", lambda: FakeCtx())
+
+        server = ParallelRunnerFlightServer()
+        with pytest.raises(TimeoutError, match="did not publish its Flight location") as exc_info:
+            server.start_flight_server_process()
+
+        message = str(exc_info.value)
+        for expected in ("0.2", "MLODA_FLIGHT_START_TIMEOUT_SECONDS", "__main__", "exitcode", "is_alive"):
+            assert expected in message
+        assert "Internal error" not in message
+        assert server.flight_server_process is None
+        assert server.location is None
+
     def test_start_flight_server_process_publishes_child_bound_location(self, monkeypatch: pytest.MonkeyPatch) -> None:
         published_location = "grpc://127.0.0.1:39123"
 
@@ -107,10 +174,6 @@ class TestFlightServerProcessLocation:
     def test_interrupt_during_location_wait_propagates_and_resets_the_server(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        class IdleProcess(DeadProcess):
-            def is_alive(self) -> bool:
-                return True
-
         class FakeCtx:
             Process = IdleProcess
             Queue: Any = staticmethod(queue.Queue)
@@ -120,7 +183,7 @@ class TestFlightServerProcessLocation:
         )
         monkeypatch.setattr("mloda.core.runtime.flight.runner_flight_server.mp_start_context", lambda: FakeCtx())
 
-        def interrupted(location_queue: Any) -> Any:
+        def interrupted(location_queue: Any, timeout: float) -> Any:
             raise KeyboardInterrupt
 
         server = ParallelRunnerFlightServer()
@@ -170,6 +233,49 @@ class TestFlightServerProcessLocation:
         assert server.flight_server_process is None
         assert server.location is None
         assert len(attempts) == threads
+
+
+class TestLocationPublishTimeoutSetting:
+    ENV = "MLODA_FLIGHT_START_TIMEOUT_SECONDS"
+
+    @pytest.mark.parametrize(("raw", "expected"), [(None, 9.9), ("  ", 9.9), (" 30 ", 30.0), ("1e3", 1000.0)])
+    def test_valid_values(self, monkeypatch: pytest.MonkeyPatch, raw: str | None, expected: float) -> None:
+        if raw is None:
+            monkeypatch.delenv(self.ENV, raising=False)
+        else:
+            monkeypatch.setenv(self.ENV, raw)
+
+        assert location_publish_timeout_seconds() == expected
+
+    @pytest.mark.parametrize("raw", ["abc", "0", "-1", "nan", "inf", "-inf", "1_0", "infinity"])
+    def test_invalid_values_raise_naming_the_variable(self, monkeypatch: pytest.MonkeyPatch, raw: str) -> None:
+        monkeypatch.setenv(self.ENV, raw)
+
+        with pytest.raises(ValueError, match=self.ENV):
+            location_publish_timeout_seconds()
+
+    def test_invalid_value_raises_before_any_child_is_built(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        built: list[Any] = []
+
+        class RecordingProcess(DeadProcess):
+            def __init__(self, target: Any, args: tuple[Any, ...], **kwargs: Any) -> None:
+                super().__init__(target, args, **kwargs)
+                built.append(self)
+
+        class FakeCtx:
+            Process = RecordingProcess
+            Queue: Any = staticmethod(queue.Queue)
+
+        monkeypatch.setenv(self.ENV, "abc")
+        monkeypatch.setattr(
+            "mloda.core.runtime.flight.runner_flight_server.create_location", lambda: "grpc://127.0.0.1:0"
+        )
+        monkeypatch.setattr("mloda.core.runtime.flight.runner_flight_server.mp_start_context", lambda: FakeCtx())
+
+        with pytest.raises(ValueError, match=self.ENV):
+            ParallelRunnerFlightServer().start_flight_server_process()
+
+        assert built == []
 
 
 class TestFlightServerProcessDaemon:

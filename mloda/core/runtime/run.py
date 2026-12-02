@@ -791,6 +791,8 @@ class ExecutionOrchestrator:
         framework, so at most one feature group step may occupy it at a time, and a step run in a worker
         process holds its frame until the parent has read the result from the frame's Flight table.
         An own-frame step occupies its source frame, since its own frame does not exist yet.
+        No step occupies a frame its own dispatch creates: the plan makes every feature group step that
+        resolves to such a frame wait for its creator.
         """
 
         with self._step_lock:

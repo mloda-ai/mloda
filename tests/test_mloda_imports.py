@@ -220,6 +220,11 @@ def test_import_provider_base_classes() -> None:
 
     assert source_identity is core_source_identity
     assert "source_identity" in provider_module.__all__
+    from mloda.core.abstract_plugins.components.credential_scrub import locator_identity as core_locator_identity
+    from mloda.provider import locator_identity
+
+    assert locator_identity is core_locator_identity
+    assert "locator_identity" in provider_module.__all__
     # Source probe outcome: what SourceFeatureGroup.gated_probe returns
     from mloda.core.abstract_plugins.components.input_data.reader_probe import SourceProbeOutcome as CoreOutcome
     from mloda.provider import SourceProbeOutcome

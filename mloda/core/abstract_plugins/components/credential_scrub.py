@@ -870,6 +870,16 @@ def _cut_path_parameter_regions(uri: str) -> str:
     return "".join(out)
 
 
+def locator_identity(locator: str) -> str:
+    """source_identity's URI recipe for any locator, scheme or not, never made absolute.
+
+    Not for file paths (`?`, `#`, `;` are filename characters there); userinfo is dropped only after `scheme://`.
+    """
+    return _cut_path_parameter_regions(
+        mask_identity_credentials(strip_uri_userinfo(locator)).partition("?")[0].partition("#")[0]
+    )
+
+
 def source_identity(path: str) -> str:
     """The source identity core's file groups publish; independent of registered credential literals.
 
@@ -878,9 +888,7 @@ def source_identity(path: str) -> str:
     """
     if "://" not in path:
         return os.path.abspath(path)
-    return _cut_path_parameter_regions(
-        mask_identity_credentials(strip_uri_userinfo(path)).partition("?")[0].partition("#")[0]
-    )
+    return locator_identity(path)
 
 
 _REGISTERED_SECRETS: ContextVar[frozenset[str]] = ContextVar("mloda_registered_secrets", default=frozenset())

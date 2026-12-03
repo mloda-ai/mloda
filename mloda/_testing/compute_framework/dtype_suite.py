@@ -89,22 +89,10 @@ _ARROW_OVERRIDES: dict[str, Callable[[Any], Any]] = {
 }
 
 
-_TEMPORAL_CASES = frozenset({"timestamp_us_tz_col", "timestamp_s_col", "timestamp_ns_col", "timestamp_ns_tz_col"})
-_TEMPORAL_SEMANTIC_CASES = frozenset(
-    {
-        "sem_ts_s",
-        "sem_ts_ms",
-        "sem_ts_us",
-        "sem_ts_ns",
-        "sem_ts_utc_us",
-        "sem_ts_utc_ns",
-        "sem_date32",
-        "sem_date64",
-        "sem_time32",
-        "sem_time64",
-        "sem_duration",
-    }
+_TEMPORAL_TYPES = frozenset(
+    {DataType.DATE, DataType.TIMESTAMP_MILLIS, DataType.TIMESTAMP_MICROS, DataType.TIMESTAMP_MICROS_TZ}
 )
+_TEMPORAL_CASES = frozenset(case_id for case_id, (declared, _) in _CASES.items() if declared in _TEMPORAL_TYPES)
 
 # Semantics case id -> (Arrow type factory, integer values the Arrow type accepts, expected semantics). The Arrow
 # meaning is the expectation; a framework that stores a case differently lists it in unsupported_cases and the
@@ -180,6 +168,14 @@ _SEMANTIC_DECLARED: dict[str, DataType] = {
 }
 
 
+_TEMPORAL_KINDS = frozenset({_K.INSTANT, _K.WALL_TIME, _K.DATE, _K.TIME_OF_DAY, _K.DURATION})
+_TEMPORAL_SEMANTIC_CASES = frozenset(
+    case_id
+    for case_id, (_, _, expected) in _SEMANTIC_CASES.items()
+    if expected is not None and expected.kind in _TEMPORAL_KINDS
+)
+
+
 def _assert_readback(adapter: FrameworkAdapter, frame: Any, data: TypedTestData) -> None:
     """Every column of a test frame keeps its declared type (None means the adapter cannot tell)."""
     for column, declared in data.types.items():
@@ -193,6 +189,7 @@ class DtypeExtractionSuite(ComputeFrameworkSuite, suite_base=True):
 
     aspect = "dtype extraction"
     case_ids = frozenset(_SEMANTIC_CASES)
+    stored_as_case_ids = frozenset(_SEMANTIC_CASES)
 
     def _serves(self, adapter: FrameworkAdapter, framework: type[ComputeFramework]) -> bool:
         return True
@@ -342,6 +339,7 @@ class DataTypeValidatorSuite(ComputeFrameworkSuite, suite_base=True):
 
     aspect = "datatype validator"
     case_ids = frozenset(_CASES) | frozenset(_ZONED_CASES)
+    stored_as_case_ids = frozenset(_CASES)
 
     def _serves(self, adapter: FrameworkAdapter, framework: type[ComputeFramework]) -> bool:
         return True
@@ -494,9 +492,8 @@ class DataTypeValidatorSuite(ComputeFrameworkSuite, suite_base=True):
         values = [None if v is None else v.astimezone(zone) for v in instants]
         data = TypedTestData({case_id: (DataType.TIMESTAMP_MICROS_TZ, values)})
         if self.is_unsupported(case_id):
-            with pytest.raises(self.unsupported_error_types()) as raised:
+            with self.declared_error(case_id, column=case_id) as raised:
                 self.frame(adapter, case_id, data)
-            assert case_id in str(raised.value)
             assert zone_name in str(raised.value)
             return
         frame = self.frame(adapter, case_id, data)

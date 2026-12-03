@@ -25,7 +25,7 @@ except ImportError:
     pa = None  # type: ignore[assignment, unused-ignore]
 
 NEEDS_PYTZ = duckdb is not None and duckdb.__version__.startswith("1.") and importlib.util.find_spec("pytz") is None
-DUCKDB_1X_ZONED_NS_MERGE = (
+DUCKDB_1X_NO_PYTZ_MERGE = (
     {"join_multi_key": (Cause.BACKEND, "DuckDB 1.x needs pytz to read zoned timestamps in this path")}
     if NEEDS_PYTZ
     else {}
@@ -541,6 +541,6 @@ class TestDuckDBMergeEngineMultiIndex(MergeEngineSuite):
         return (*base, duckdb.InvalidInputException) if NEEDS_PYTZ else base
 
     unsupported_cases = {
-        **DUCKDB_1X_ZONED_NS_MERGE,
+        **DUCKDB_1X_NO_PYTZ_MERGE,
         "join_overflow": (Cause.BACKEND, "DuckDB raises when a key overflows nanoseconds"),
     }

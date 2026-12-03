@@ -846,6 +846,23 @@ def test_unsupported_cases_are_validated_at_class_creation() -> None:
             unsupported_cases = {"int8_col": (Cause.BACKEND, "reason")}
             stored_as = {"timestamp_s_col": DataType.TIMESTAMP_MILLIS}
 
+    from mloda._testing.compute_framework.merge_suite import MergeEngineSuite
+    from mloda._testing.framework_adapter import PyArrowAdapter
+
+    with pytest.raises(SwitchedOffError, match="timestamp_us_dst_col"):
+
+        class _DeclaredNotRead(DataTypeValidatorSuite):
+            adapter_class = PandasAdapter
+            unsupported_cases = {"timestamp_us_dst_col": (Cause.BACKEND, "reason")}
+            stored_as = {"timestamp_us_dst_col": DataType.TIMESTAMP_MICROS}
+
+    with pytest.raises(SwitchedOffError, match="join_utc_berlin"):
+
+        class _MergeDeclaredNotRead(MergeEngineSuite):
+            adapter_class = PyArrowAdapter
+            unsupported_cases = {"join_utc_berlin": (Cause.BACKEND, "reason")}
+            stored_as = {"join_utc_berlin": DataType.TIMESTAMP_MICROS}
+
 
 ZONED_INNER = """
 import pyarrow as pa
@@ -1088,11 +1105,20 @@ def test_semantics_test_asserts_stored_as_or_the_error_of_a_declared_temporal_ca
 
 STRICT_VALIDATOR_INNER = """
 from mloda._testing.compute_framework.dtype_suite import DataTypeValidatorSuite
+import pyarrow as pa
 from mloda._testing.framework_adapter import PyArrowAdapter
 from mloda.core.abstract_plugins.components.data_types import DataType
+from mloda.core.abstract_plugins.components.contract.comparison_contract import TimeValueError
 from mloda.core.abstract_plugins.components.divergence import Cause
 
 TS = {"timestamp_s_col": (Cause.BACKEND, "seconds are not held")}
+
+
+class _TimeValueAdapter(PyArrowAdapter):
+    def from_arrow(self, table):
+        if any(pa.types.is_timestamp(f.type) for f in table.schema):
+            raise TimeValueError(f"Column '{table.column_names[0]}' has a unit this backend cannot hold")
+        return table
 
 
 class TestStoredCorrect(DataTypeValidatorSuite):
@@ -1115,6 +1141,11 @@ class TestDeclaredButKept(DataTypeValidatorSuite):
 class TestNonTemporalSkips(DataTypeValidatorSuite):
     adapter_class = PyArrowAdapter
     unsupported_cases = {"int8_col": (Cause.BACKEND, "int8 is not held here")}
+
+
+class TestDeclaredRaises(DataTypeValidatorSuite):
+    adapter_class = _TimeValueAdapter
+    unsupported_cases = TS
 """
 
 
@@ -1144,6 +1175,8 @@ def test_validator_test_asserts_stored_as_or_the_error_of_a_declared_temporal_ca
     assert any("TestDeclaredButKept" in line for line in failed), failed
     assert any("int8 is not held here" in line for line in skipped), skipped
     assert not any("TestNonTemporalSkips" in line for line in failed), failed
+    assert any("TestDeclaredRaises" in line and "timestamp_s_col" in line for line in passed), (passed, failed)
+    assert all("TestDeclaredRaises" not in line for line in failed), failed
 
 
 STRICT_MERGE_INNER = """

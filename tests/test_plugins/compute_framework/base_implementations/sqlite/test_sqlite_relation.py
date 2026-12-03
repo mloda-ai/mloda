@@ -1224,6 +1224,8 @@ class TestSqliteDatetimeAdapter:
             ([np.timedelta64("NaT"), None, np.timedelta64(1, "D")], "durations"),
             ([datetime.timedelta(seconds=1, microseconds=5), None], "durations"),
             ([pd.Timedelta(hours=2), pd.NaT], "durations"),
+            ([datetime.time(1, 2, 3), None], ""),
+            ([None, datetime.time(1, 2, 3, 5)], ""),
         ],
         ids=[
             "datetime64_then_aware",
@@ -1234,12 +1236,14 @@ class TestSqliteDatetimeAdapter:
             "timedelta64_after_gaps",
             "datetime_timedelta",
             "pd_timedelta",
+            "time_of_day",
+            "time_of_day_after_gap",
         ],
     )
     def test_from_dict_invalid_temporal_cells_raises_naming_column_and_leaves_no_table(
         self, connection: sqlite3.Connection, cells: list[Any], fragment: str
     ) -> None:
-        with pytest.raises(ValueError) as error:
+        with pytest.raises(TimeValueError) as error:
             SqliteRelation.from_dict(connection, {"ts": cells})
         assert "'ts'" in str(error.value)
         assert fragment in str(error.value)

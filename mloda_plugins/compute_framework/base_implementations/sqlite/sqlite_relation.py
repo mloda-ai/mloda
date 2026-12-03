@@ -114,7 +114,13 @@ def _duration_error(column: str) -> TimeValueError:
     )
 
 
-def _assert_arrow_no_durations(arrow_table: pa.Table) -> None:
+def _time_of_day_error(column: str) -> TimeValueError:
+    return TimeValueError(
+        f"Column {column!r} holds times of day; SQLite has no time-of-day type, convert them to a number first."
+    )
+
+
+def _assert_arrow_storable_temporal(arrow_table: pa.Table) -> None:
     """Reject duration and time-of-day columns holding any non-null value."""
     for column in arrow_table.column_names:
         col = arrow_table.column(column)
@@ -123,9 +129,7 @@ def _assert_arrow_no_durations(arrow_table: pa.Table) -> None:
         if pa.types.is_duration(col.type):
             raise _duration_error(column)
         if pa.types.is_time(col.type):
-            raise TimeValueError(
-                f"Column {column!r} holds times of day; SQLite has no time-of-day type, convert them to a number first."
-            )
+            raise _time_of_day_error(column)
 
 
 def _assert_dict_microsecond_precision(data: dict[str, list[Any]]) -> None:
@@ -135,11 +139,13 @@ def _assert_dict_microsecond_precision(data: dict[str, list[Any]]) -> None:
             raise sub_microsecond_error(column, "SQLite")
 
 
-def _assert_dict_no_durations(data: dict[str, list[Any]]) -> None:
-    """Reject duration cells; SQLite has no duration type."""
+def _assert_dict_storable_temporal(data: dict[str, list[Any]]) -> None:
+    """Reject duration and time-of-day cells; SQLite has neither type."""
     for column, values in data.items():
         if any(not is_gap(v) and _is_duration(v) for v in values):
             raise _duration_error(column)
+        if any(isinstance(v, datetime.time) for v in values):
+            raise _time_of_day_error(column)
 
 
 def _assert_params_no_durations(params: tuple[Any, ...]) -> None:
@@ -904,7 +910,7 @@ class SqliteRelation(SqlBaseRelation):
         cols = arrow_table.column_names
         ensure_distinct_identifiers(cols, "from_arrow")
         assert_arrow_microsecond_precision(arrow_table, "SQLite")
-        _assert_arrow_no_durations(arrow_table)
+        _assert_arrow_storable_temporal(arrow_table)
         table_name = _next_table_name()
 
         col_defs = ", ".join(
@@ -936,7 +942,7 @@ class SqliteRelation(SqlBaseRelation):
             raise ValueError("Cannot create relation from empty dictionary")
         ensure_distinct_identifiers(cols, "from_dict")
         _assert_dict_microsecond_precision(data)
-        _assert_dict_no_durations(data)
+        _assert_dict_storable_temporal(data)
         data = {c: _numpy_cells_as_python(c, data[c]) for c in cols}
 
         types = [_infer_arrow_type_from_values(data[column], column) for column in cols]

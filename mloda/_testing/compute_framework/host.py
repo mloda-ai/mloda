@@ -34,6 +34,7 @@ class ComputeFrameworkSuite(ConformanceSuite, suite_base=True):
     case_ids: ClassVar[frozenset[str]] = frozenset()
     unsupported_cases: ClassVar[Mapping[str, tuple[Cause, str]]] = MappingProxyType({})
     stored_as: ClassVar[Mapping[str, Any]] = MappingProxyType({})
+    stored_as_case_ids: ClassVar[frozenset[str]] = frozenset()
     unsupported_error_names_column: ClassVar[bool] = True
 
     def __init_subclass__(cls, suite_base: bool = False, **kwargs: Any) -> None:
@@ -102,10 +103,10 @@ class ComputeFrameworkSuite(ConformanceSuite, suite_base=True):
         return (TimeValueError,)
 
     @contextmanager
-    def declared_error(self, case_id: str, column: str | None = None) -> Iterator[None]:
+    def declared_error(self, case_id: str, column: str | None = None) -> Iterator[pytest.ExceptionInfo[BaseException]]:
         """Assert the block raises the host's unsupported error, naming column when the host's errors do."""
         with pytest.raises(self.unsupported_error_types()) as info:
-            yield
+            yield info
         if column is not None and self.unsupported_error_names_column:
             assert column in str(info.value), f"{case_id}: the error does not name {column!r}: {info.value}"
 
@@ -148,6 +149,8 @@ def _invalid_unsupported_cases(cls: type[ComputeFrameworkSuite]) -> list[str]:
         for case_id in stored:
             if case_id not in cases:
                 problems.append(f"stored_as key '{case_id}' is not declared in unsupported_cases")
+            elif case_id not in cls.stored_as_case_ids:
+                problems.append(f"stored_as key '{case_id}' is not a case this suite reads stored_as for")
     return problems
 
 

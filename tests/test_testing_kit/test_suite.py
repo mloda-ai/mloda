@@ -1025,6 +1025,30 @@ class TestNonTemporalSkips(DtypeExtractionSuite):
 class TestDeclaredRaises(DtypeExtractionSuite):
     adapter_class = _TimeValueAdapter
     unsupported_cases = TS_S
+
+
+class TestNonTemporalStoredAs(DtypeExtractionSuite):
+    adapter_class = PyArrowAdapter
+    unsupported_cases = {"sem_text": (Cause.BACKEND, "text is not held here")}
+    stored_as = {"sem_text": ColumnSemantics(ColumnKind.TEXT)}
+
+
+class _UnnamedTimeValueAdapter(PyArrowAdapter):
+    def from_arrow(self, table):
+        if any(pa.types.is_timestamp(f.type) for f in table.schema):
+            raise TimeValueError("a unit this backend cannot hold")
+        return table
+
+
+class TestDeclaredUnnamed(DtypeExtractionSuite):
+    adapter_class = _UnnamedTimeValueAdapter
+    unsupported_cases = TS_S
+
+
+class TestDeclaredUnnamedOptOut(DtypeExtractionSuite):
+    adapter_class = _UnnamedTimeValueAdapter
+    unsupported_cases = TS_S
+    unsupported_error_names_column = False
 """
 
 
@@ -1054,7 +1078,72 @@ def test_semantics_test_asserts_stored_as_or_the_error_of_a_declared_temporal_ca
     assert any("TestDeclaredButKept" in line for line in failed), failed
     assert any("TestDeclaredRaises" in line and "sem_ts_s" in line for line in passed), (passed, failed)
     assert any("text is not held here" in line for line in skipped), skipped
-    assert all("TestNonTemporalSkips" not in line for line in failed if "sem_text" in line), failed
+    assert not any("TestNonTemporalSkips" in line for line in failed), failed
+    assert any("TestNonTemporalStoredAs" in line and "sem_text" in line for line in passed), (passed, failed)
+    assert all("TestNonTemporalStoredAs" not in line for line in failed), failed
+    assert any("TestDeclaredUnnamed::" in line for line in failed), failed
+    assert any("TestDeclaredUnnamedOptOut" in line and "sem_ts_s" in line for line in passed), (passed, failed)
+    assert all("TestDeclaredUnnamedOptOut" not in line for line in failed), failed
+
+
+STRICT_VALIDATOR_INNER = """
+from mloda._testing.compute_framework.dtype_suite import DataTypeValidatorSuite
+from mloda._testing.framework_adapter import PyArrowAdapter
+from mloda.core.abstract_plugins.components.data_types import DataType
+from mloda.core.abstract_plugins.components.divergence import Cause
+
+TS = {"timestamp_s_col": (Cause.BACKEND, "seconds are not held")}
+
+
+class TestStoredCorrect(DataTypeValidatorSuite):
+    adapter_class = PyArrowAdapter
+    unsupported_cases = TS
+    stored_as = {"timestamp_s_col": DataType.TIMESTAMP_MICROS}
+
+
+class TestStoredWrong(DataTypeValidatorSuite):
+    adapter_class = PyArrowAdapter
+    unsupported_cases = TS
+    stored_as = {"timestamp_s_col": DataType.INT64}
+
+
+class TestDeclaredButKept(DataTypeValidatorSuite):
+    adapter_class = PyArrowAdapter
+    unsupported_cases = TS
+
+
+class TestNonTemporalSkips(DataTypeValidatorSuite):
+    adapter_class = PyArrowAdapter
+    unsupported_cases = {"int8_col": (Cause.BACKEND, "int8 is not held here")}
+"""
+
+
+def test_validator_test_asserts_stored_as_or_the_error_of_a_declared_temporal_case(
+    pytester: pytest.Pytester,
+) -> None:
+    pytester.makepyfile(test_inner=STRICT_VALIDATOR_INNER)
+
+    result = pytester.runpytest_inprocess(
+        "-p",
+        "no:cacheprovider",
+        "-p",
+        "no:randomly",
+        "--tb=short",
+        "-rA",
+        "-k",
+        "test_extended_column_resolves_to_expected_data_type and (timestamp_s_col or int8_col)",
+    )
+
+    lines = result.stdout.str().splitlines()
+    failed = [line for line in lines if line.startswith("FAILED ")]
+    passed = [line for line in lines if line.startswith("PASSED ")]
+    skipped = [line for line in lines if line.startswith("SKIPPED ")]
+    assert any("TestStoredCorrect" in line and "timestamp_s_col" in line for line in passed), (passed, failed)
+    assert all("TestStoredCorrect" not in line for line in failed), failed
+    assert any("TestStoredWrong" in line for line in failed), failed
+    assert any("TestDeclaredButKept" in line for line in failed), failed
+    assert any("int8 is not held here" in line for line in skipped), skipped
+    assert not any("TestNonTemporalSkips" in line for line in failed), failed
 
 
 STRICT_MERGE_INNER = """
@@ -1063,7 +1152,10 @@ from mloda._testing.framework_adapter import PyArrowAdapter
 from mloda.core.abstract_plugins.components.contract.comparison_contract import TimeValueError
 from mloda.core.abstract_plugins.components.divergence import Cause
 
-JOIN = {"join_utc_berlin": (Cause.BACKEND, "zones are not held")}
+JOIN = {
+    "join_utc_berlin": (Cause.BACKEND, "zones are not held"),
+    "join_multi_key": (Cause.BACKEND, "zones are not held"),
+}
 ASOF = {"asof_utc_berlin": (Cause.BACKEND, "zones are not held")}
 
 
@@ -1105,14 +1197,17 @@ def test_merge_tests_assert_the_error_of_a_declared_temporal_case(pytester: pyte
         "-rA",
         "-k",
         "(test_equi_join_matches_by_instant and join_utc_berlin)"
+        " or (test_equi_join_aligned_key_with_other_keys_or_nulls and join_multi_key)"
         " or (test_asof_across_zones_and_units and asof_utc_berlin and not tolerance)",
     )
 
     lines = result.stdout.str().splitlines()
     failed = [line for line in lines if line.startswith("FAILED ")]
     passed = [line for line in lines if line.startswith("PASSED ")]
-    assert any("TestEquiDeclaredButKept" in line for line in failed), failed
+    assert any("TestEquiDeclaredButKept" in line and "join_utc_berlin" in line for line in failed), failed
+    assert any("TestEquiDeclaredButKept" in line and "join_multi_key" in line for line in failed), failed
     assert any("TestAsofDeclaredButKept" in line for line in failed), failed
     assert all("DeclaredRaises" not in line for line in failed), failed
-    assert any("TestEquiDeclaredRaises" in line for line in passed), passed
+    assert any("TestEquiDeclaredRaises" in line and "join_utc_berlin" in line for line in passed), passed
+    assert any("TestEquiDeclaredRaises" in line and "join_multi_key" in line for line in passed), passed
     assert any("TestAsofDeclaredRaises" in line for line in passed), passed

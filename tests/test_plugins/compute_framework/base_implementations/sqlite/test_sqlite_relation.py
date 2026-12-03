@@ -1185,35 +1185,27 @@ class TestSqliteDatetimeAdapter:
         assert "'e'" in str(error.value)
         assert "durations" in str(error.value)
 
-    def test_from_arrow_duration_column_raises_naming_column_and_leaves_no_table(
-        self, connection: sqlite3.Connection
-    ) -> None:
-        table = pa.table({"d": pa.array([datetime.timedelta(seconds=1), None], pa.duration("us"))})
-        with pytest.raises(TimeValueError) as error:
-            SqliteRelation.from_arrow(connection, table)
-        assert "'d'" in str(error.value)
-        assert "durations" in str(error.value)
-        assert connection.execute("SELECT name FROM sqlite_temp_master WHERE type = 'table'").fetchall() == []
-
-        rel = SqliteRelation.from_arrow(connection, pa.table({"d": pa.array([None, None], pa.duration("us"))}))
-        assert rel.to_arrow_table().column("d").to_pylist() == [None, None]
-
     @pytest.mark.parametrize(
-        ("arrow_type", "value"),
-        [(pa.time32("ms"), datetime.time(1, 2, 3)), (pa.time64("ns"), datetime.time(1, 2, 3))],
-        ids=["time32", "time64"],
+        ("arrow_type", "value", "fragment"),
+        [
+            (pa.duration("us"), datetime.timedelta(seconds=1), "durations"),
+            (pa.time32("ms"), datetime.time(1, 2, 3), ""),
+            (pa.time64("ns"), datetime.time(1, 2, 3), ""),
+        ],
+        ids=["duration", "time32", "time64"],
     )
-    def test_from_arrow_time_of_day_column_raises_naming_column_and_leaves_no_table(
-        self, connection: sqlite3.Connection, arrow_type: pa.DataType, value: datetime.time
+    def test_from_arrow_duration_or_time_of_day_column_raises_naming_column_and_leaves_no_table(
+        self, connection: sqlite3.Connection, arrow_type: pa.DataType, value: object, fragment: str
     ) -> None:
-        table = pa.table({"t": pa.array([value, None], arrow_type)})
+        table = pa.table({"c": pa.array([value, None], arrow_type)})
         with pytest.raises(TimeValueError) as error:
             SqliteRelation.from_arrow(connection, table)
-        assert "'t'" in str(error.value)
+        assert "'c'" in str(error.value)
+        assert fragment in str(error.value)
         assert connection.execute("SELECT name FROM sqlite_temp_master WHERE type = 'table'").fetchall() == []
 
-        rel = SqliteRelation.from_arrow(connection, pa.table({"t": pa.array([None, None], arrow_type)}))
-        assert rel.to_arrow_table().column("t").to_pylist() == [None, None]
+        rel = SqliteRelation.from_arrow(connection, pa.table({"c": pa.array([None, None], arrow_type)}))
+        assert rel.to_arrow_table().column("c").to_pylist() == [None, None]
 
     @pytest.mark.parametrize(
         ("cells", "fragment"),

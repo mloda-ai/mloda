@@ -223,7 +223,6 @@ def test_a_broken_time_window_implementation_fails_the_suite_and_a_faithful_one_
     assert all("TestBroken" in line or "TestDeclared::" in line for line in failed), failed
     assert not any("TestDeclaredRaises" in line for line in failed), failed
     assert any("TestDeclared::" in line and "dst_short_day_calendar" in line for line in failed), failed
-    assert any("dst_short_day_calendar" in line for line in failed)
     assert any("TestBroken" in line and "fixed_length_short_day" in line for line in failed)
     passed = [line for line in lines if line.startswith("PASSED ")]
     assert any("TestDeclaredRaises" in line and "dst_short_day_calendar" in line for line in passed), passed

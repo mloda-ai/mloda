@@ -867,13 +867,19 @@ class MergeEngineSuite(ComputeFrameworkSuite, suite_base=True):
         join_name: str,
     ) -> None:
         """Timestamp keys of differing zone or unit match when they are the same instant, for every join type."""
-        self.skip_unsupported_case(case_id)
         left_key, right_key = ("ts_l", "ts_r") if case_id == "join_differing_key_names" else ("ts", "ts")
-        left = adapter.from_arrow(_arrow_table({left_key: (left_spec, [left_value]), "lv": (None, [1])}))
-        right = adapter.from_arrow(_arrow_table({right_key: (right_spec, [right_value]), "rv": (None, [2])}))
-        link = make_merge_link(JoinType[join_name], Index((left_key,)), Index((right_key,)))
 
-        rows = self.rows(adapter, merge_engine.merge(left, right, link))
+        def run_declared_join() -> list[dict[str, Any]]:
+            left = adapter.from_arrow(_arrow_table({left_key: (left_spec, [left_value]), "lv": (None, [1])}))
+            right = adapter.from_arrow(_arrow_table({right_key: (right_spec, [right_value]), "rv": (None, [2])}))
+            link = make_merge_link(JoinType[join_name], Index((left_key,)), Index((right_key,)))
+            return self.rows(adapter, merge_engine.merge(left, right, link))
+
+        if self.is_unsupported(case_id):
+            with self.declared_error(case_id):
+                run_declared_join()
+            return
+        rows = run_declared_join()
 
         expected_rows = 1 if matches else {"INNER": 0, "LEFT": 1, "RIGHT": 1, "OUTER": 2}[join_name]
         assert len(rows) == expected_rows, rows
@@ -884,7 +890,6 @@ class MergeEngineSuite(ComputeFrameworkSuite, suite_base=True):
         self, adapter: FrameworkAdapter, merge_engine: Any, case_id: str
     ) -> None:
         """A temporal key of differing zones joins beside an int key; a null in it matches nothing and does not raise."""
-        self.skip_unsupported_case(case_id)
         berlin = ("us", "Europe/Berlin")
         if case_id == "join_multi_key":
             left_cols: dict[str, tuple[_Spec, list[Any]]] = {
@@ -903,8 +908,15 @@ class MergeEngineSuite(ComputeFrameworkSuite, suite_base=True):
             right_cols = {"ts": (berlin, [_T8]), "rv": (None, [9])}
             index, expected = Index(("ts",)), [(2, 9)]
 
-        left, right = adapter.from_arrow(_arrow_table(left_cols)), adapter.from_arrow(_arrow_table(right_cols))
-        rows = self.rows(adapter, merge_engine.merge(left, right, make_merge_link(JoinType.INNER, index, index)))
+        def run_declared_join() -> list[dict[str, Any]]:
+            left, right = adapter.from_arrow(_arrow_table(left_cols)), adapter.from_arrow(_arrow_table(right_cols))
+            return self.rows(adapter, merge_engine.merge(left, right, make_merge_link(JoinType.INNER, index, index)))
+
+        if self.is_unsupported(case_id):
+            with self.declared_error(case_id):
+                run_declared_join()
+            return
+        rows = run_declared_join()
 
         assert [(row["lv"], row["rv"]) for row in rows] == expected
 
@@ -1183,25 +1195,33 @@ class AsofMergeEngineSuite(ComputeFrameworkSuite, suite_base=True):
         expected: int | None,
     ) -> None:
         """Time columns or by-keys of differing zone or unit join by instant; the repeated DST hour stays ordered."""
-        self.skip_unsupported_case(case_id)
         left_key: _Spec = _US if by_zones else None
         right_key: _Spec = _BERLIN_US if by_zones else None
         key = _T8
-        left = adapter.from_arrow(
-            _arrow_table({"k": (left_key, [key if by_zones else 1]), "t": (left_spec, [left_time]), "lv": (None, [1])})
-        )
-        right = adapter.from_arrow(
-            _arrow_table(
-                {
-                    "k": (right_key, [key if by_zones else 1] * 2),
-                    "t": (right_spec, right_times),
-                    "rv": (None, [8, 9]),
-                }
-            )
-        )
         cfg = AsOfJoinConfig(left_time_column="t", right_time_column="t", direction=direction, tolerance=tolerance)
 
-        rows = self.rows(adapter, self._asof(merge_engine, left, right, Index(("k",)), Index(("k",)), cfg))
+        def run_declared_join() -> list[dict[str, Any]]:
+            left = adapter.from_arrow(
+                _arrow_table(
+                    {"k": (left_key, [key if by_zones else 1]), "t": (left_spec, [left_time]), "lv": (None, [1])}
+                )
+            )
+            right = adapter.from_arrow(
+                _arrow_table(
+                    {
+                        "k": (right_key, [key if by_zones else 1] * 2),
+                        "t": (right_spec, right_times),
+                        "rv": (None, [8, 9]),
+                    }
+                )
+            )
+            return self.rows(adapter, self._asof(merge_engine, left, right, Index(("k",)), Index(("k",)), cfg))
+
+        if self.is_unsupported(case_id):
+            with self.declared_error(case_id):
+                run_declared_join()
+            return
+        rows = run_declared_join()
 
         assert [_norm(row["rv"]) for row in rows] == [expected]
 

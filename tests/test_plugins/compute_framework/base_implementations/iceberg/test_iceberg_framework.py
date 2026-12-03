@@ -5,6 +5,7 @@ from unittest.mock import Mock, patch
 from mloda._testing.compute_framework.dtype_suite import DataTypeValidatorSuite, DtypeExtractionSuite
 from mloda._testing.compute_framework.frame_suite import AppendColumnsSuite, EmptyResultSuite, SeedSuite
 from mloda.provider import Cause
+from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnKind, ColumnSemantics, TimeUnit
 from mloda._testing.framework_adapter import FrameworkAdapter, IcebergAdapter, to_arrow_table
 from mloda._testing.typed_data import TypedTestData
 from mloda_plugins.compute_framework.base_implementations.iceberg.iceberg_framework import IcebergFramework
@@ -266,6 +267,15 @@ class TestIcebergDtypeExtractionSuite(DtypeExtractionSuite):
         "sem_duration": (Cause.BACKEND, "Iceberg has no duration type"),
         "sem_all_null": (Cause.BACKEND, "Iceberg format version 2 rejects the null type"),
     }
+    stored_as = {
+        "sem_ts_s": ColumnSemantics(ColumnKind.WALL_TIME, unit=TimeUnit.MICROSECOND),
+        "sem_ts_ms": ColumnSemantics(ColumnKind.WALL_TIME, unit=TimeUnit.MICROSECOND),
+    }
+
+    @classmethod
+    def unsupported_error_types(cls) -> tuple[type[BaseException], ...]:
+        return (*super().unsupported_error_types(), UnsupportedPyArrowTypeException)
+
     switched_off = {
         "test_extract_duplicate_column_dtype_returns_first_occurrence": Cause.BACKEND,
         "test_extract_duplicate_column_data_type_returns_first_occurrence": Cause.BACKEND,

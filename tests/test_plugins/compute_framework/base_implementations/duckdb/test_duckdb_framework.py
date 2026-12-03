@@ -9,6 +9,7 @@ from mloda._testing.framework_adapter import DuckDBAdapter, FrameworkAdapter
 from mloda_plugins.compute_framework.base_implementations.duckdb.duckdb_framework import DuckDBFramework
 from mloda_plugins.compute_framework.base_implementations.duckdb.duckdb_relation import DuckdbRelation
 from mloda.provider import Cause
+from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnKind, ColumnSemantics, TimeUnit
 from mloda.user import DataType, FeatureName
 from mloda.user import ParallelizationMode
 from tests.helpers.availability_test_helper import (
@@ -253,6 +254,16 @@ class TestDuckDBDtypeExtractionSuite(DtypeExtractionSuite):
                 "sem_ts_utc_ns": (Cause.BACKEND, "DuckDB 1.x holds a zoned ns timestamp at microseconds"),
                 "sem_all_null": (Cause.BACKEND, "DuckDB 1.x types an all-null column as INTEGER"),
             }
+            if duckdb is not None and duckdb.__version__.startswith("1.")
+            else {}
+        ),
+    }
+
+    stored_as = {
+        "sem_duration": ColumnSemantics(ColumnKind.DURATION),
+        "sem_time32": ColumnSemantics(ColumnKind.TIME_OF_DAY, unit=TimeUnit.MICROSECOND),
+        **(
+            {"sem_ts_utc_ns": ColumnSemantics(ColumnKind.INSTANT, unit=TimeUnit.MICROSECOND, zone="UTC")}
             if duckdb is not None and duckdb.__version__.startswith("1.")
             else {}
         ),

@@ -115,11 +115,17 @@ def _duration_error(column: str) -> TimeValueError:
 
 
 def _assert_arrow_no_durations(arrow_table: pa.Table) -> None:
-    """Reject duration columns holding any non-null value."""
+    """Reject duration and time-of-day columns holding any non-null value."""
     for column in arrow_table.column_names:
         col = arrow_table.column(column)
-        if pa.types.is_duration(col.type) and col.null_count < len(col):
+        if col.null_count == len(col):
+            continue
+        if pa.types.is_duration(col.type):
             raise _duration_error(column)
+        if pa.types.is_time(col.type):
+            raise TimeValueError(
+                f"Column {column!r} holds times of day; SQLite has no time-of-day type, convert them to a number first."
+            )
 
 
 def _assert_dict_microsecond_precision(data: dict[str, list[Any]]) -> None:

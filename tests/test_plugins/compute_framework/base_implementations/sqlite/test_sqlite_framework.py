@@ -224,7 +224,6 @@ class TestSqliteTfsConnectionInit(ConnectionPickSuite):
 class TestSqliteDtypeExtractionSuite(DtypeExtractionSuite):
     adapter_class = SqliteAdapter
     unsupported_cases = {
-        "sem_ts_ns": (Cause.BACKEND, "SQLite stores microseconds"),
         "sem_time32": (Cause.BACKEND, "SQLite cannot store time of day"),
         "sem_time64": (Cause.BACKEND, "SQLite cannot store time of day"),
         "sem_duration": (Cause.BACKEND, "SQLite has no duration type"),

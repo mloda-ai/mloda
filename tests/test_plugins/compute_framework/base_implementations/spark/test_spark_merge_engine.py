@@ -118,10 +118,13 @@ class TestSparkMergeEngine:
 class TestSparkMergeEngineSuite(MergeEngineSuite):
     adapter_class = SparkAdapter
     unsupported_cases = {
-        "join_us_ns_aware": (Cause.BACKEND, "Spark timestamps have microsecond resolution only"),
-        "join_us_ns_naive": (Cause.BACKEND, "Spark timestamps have microsecond resolution only"),
-        "join_multi_key": (Cause.NOT_IMPLEMENTED, "Spark merge engine has no multi-index join"),
+        "join_multi_key": (Cause.NOT_IMPLEMENTED, "Multi-key shape case: Spark merge engine has no multi-index join"),
     }
+
+    @classmethod
+    def unsupported_error_types(cls) -> tuple[type[BaseException], ...]:
+        return (ValueError,)
+
     switched_off = {
         "test_merge_inner_with_multi_index": Cause.NOT_IMPLEMENTED,
         "test_merge_left_with_multi_index": Cause.NOT_IMPLEMENTED,

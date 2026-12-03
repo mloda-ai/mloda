@@ -149,6 +149,7 @@ def dispatch_input_data_load(
         run_id=calc_context.run_id,
         plan_id=calc_context.plan_id,
         structure_hash=calc_context.structure_hash,
+        content_hash=calc_context.content_hash,
         step_uuid=calc_context.step_uuid,
         twin_key=calc_context.twin_key,
         credential_handles=calc_context.credential_handles,

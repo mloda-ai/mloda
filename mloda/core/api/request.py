@@ -1070,6 +1070,7 @@ class mlodaAPI:
             principal=identity.principal,
             run_inputs=run_inputs or RunInputs(),
             structure_hash=self.plan_context.structure_hash,
+            content_hash=self.plan_context.content_hash,
         )
 
     def _run_modes(self, modes: set[ParallelizationMode] | None) -> set[ParallelizationMode]:

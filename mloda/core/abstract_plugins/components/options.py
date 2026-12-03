@@ -324,7 +324,7 @@ class Options:
         self.non_forwarded_group_keys = self.non_forwarded_group_keys | frozenset({key})
 
     def add_to_context(self, key: str, value: Any) -> None:
-        """Add parameter to context (metadata only, doesn't affect splitting)."""
+        """Add a context parameter: it splits calls only as a split key, and, unless it is a runtime key, enters the plan content hash."""
         self._check_writable(key)
         OptionsValidator.validate_can_add_to_context(key, value, self.group, self.context)
         self.context[key] = value
@@ -338,15 +338,15 @@ class Options:
 
     def __hash__(self) -> int:
         """
-        Hash based only on group parameters.
-        Context parameters don't affect Feature Group resolution/splitting.
+        Hash based only on group parameters: context does not affect resolution or splitting.
+        plan_content_hash covers both.
         """
         return hash(_deep_hashable(self.group))
 
     def __eq__(self, other: object) -> bool:
         """
-        Equality based only on group parameters.
-        Context parameters don't affect Feature Group resolution/splitting.
+        Equality based only on group parameters: context does not affect resolution or splitting.
+        plan_content_hash covers both.
         """
         if not isinstance(other, Options):
             return False

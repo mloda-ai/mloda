@@ -1515,7 +1515,7 @@ class Engine:
                     raise ValueError(
                         f"Option '{key}' of feature '{feature.name}' is group-only for "
                         f"{feature_group_class.__name__} and must be a group option, not a context option: "
-                        f"only group options are part of a feature's identity."
+                        f"only group options and split-context keys split calls."
                     )
             if handle_keys:
                 validate_credential_handles(feature_group_class, resolved, self.data_access_collection)

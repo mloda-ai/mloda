@@ -2521,6 +2521,7 @@ class TestPlanLock:
         assert outputs[0]["content_hash"] != "None"
         assert outputs[0]["content_hash"] == outputs[0]["expected_content_hash"]
         assert outputs[0]["content_hash"] != outputs[0]["structure_hash"]
+        assert outputs[0]["content_hash"] != outputs[0]["changed_context_hash"]
         assert len({output["content_hash"] for output in outputs}) == 1
         assert len({output["plan_content_hash"] for output in outputs}) == 1
 
@@ -2662,7 +2663,9 @@ def _computes(plan: list[PlanStep]) -> list[PlanStep]:
     return [s for s in plan if s.step_kind == "compute"]
 
 
-def marker_plan(marker_first: bool) -> list[PlanStep]:
+def marker_plan(
+    marker_first: bool, in_context: bool = False, extra_context: dict[str, Any] | None = None
+) -> list[PlanStep]:
     marked = sqlite3.connect(":memory:")
     marked.execute("CREATE TABLE marker (x INTEGER)")
     plain = sqlite3.connect(":memory:")
@@ -2671,7 +2674,12 @@ def marker_plan(marker_first: bool) -> list[PlanStep]:
         dac = DataAccessCollection(connections=conns)
         handle = next(h for h, c in dac.connections.items() if c is marked)
         return requested_plan(
-            Feature("leave_marker_src", options={"connection_handle": handle}),
+            Feature(
+                "leave_marker_src",
+                options=Options(context={"connection_handle": handle, **(extra_context or {})})
+                if in_context
+                else {"connection_handle": handle},
+            ),
             {LeaveMarkerRoot},
             [SqliteFramework],
             dac,
@@ -3171,6 +3179,15 @@ class TestAutoHandleContentHash:
 
         assert plan_content_hash(first) == plan_content_hash(second)
         assert [(s.step_kind, s.feature_names) for s in first] == [(s.step_kind, s.feature_names) for s in second]
+
+    def test_a_handle_held_in_context_hashes_as_unnamed_whatever_the_collection_order(self) -> None:
+        first = marker_plan(marker_first=True, in_context=True)
+        second = marker_plan(marker_first=False, in_context=True)
+
+        assert plan_content_hash(first) == plan_content_hash(second)
+        assert plan_content_hash(first) != plan_content_hash(
+            marker_plan(marker_first=True, in_context=True, extra_context={"marker_extra": 1})
+        )
 
     def test_explain_keeps_the_real_handle_in_the_step_options(self) -> None:
         plan = marker_plan(marker_first=True)

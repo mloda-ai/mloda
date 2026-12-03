@@ -49,24 +49,31 @@ class TestRunContextPlanIdAndStartedAt:
         assert ctx.plan_id is None
         assert ctx.started_at is None
         assert ctx.structure_hash is None
+        assert ctx.content_hash is None
 
     def test_plan_id_and_started_at_round_trip_through_constructor_and_pickle(self) -> None:
         started = datetime.now(UTC)
-        ctx = RunContext(run_id="r", plan_id="p", started_at=started, structure_hash="abc")
+        ctx = RunContext(run_id="r", plan_id="p", started_at=started, structure_hash="abc", content_hash="def")
 
         restored = pickle.loads(pickle.dumps(ctx))  # nosec B301
 
-        assert (restored.plan_id, restored.started_at, restored.structure_hash) == ("p", started, "abc")
+        assert (restored.plan_id, restored.started_at, restored.structure_hash, restored.content_hash) == (
+            "p",
+            started,
+            "abc",
+            "def",
+        )
 
-    def test_structure_hash_is_excluded_from_equality_and_hash_and_precedes_the_last_field_twin_keys(self) -> None:
+    def test_the_hashes_are_excluded_from_equality_and_hash_and_precede_the_last_field_twin_keys(self) -> None:
         plain = RunContext(run_id="r")
-        hashed = RunContext(run_id="r", structure_hash="abc")
+        hashed = RunContext(run_id="r", structure_hash="abc", content_hash="def")
 
         assert hashed == plain
         assert hash(hashed) == hash(plain)
         assert dataclasses.fields(RunContext)[-1].name == "_twin_keys"
-        assert dataclasses.fields(RunContext)[-2].name == "structure_hash"
-        assert dataclasses.fields(RunContext)[-3].name == "run_inputs"
+        assert dataclasses.fields(RunContext)[-2].name == "content_hash"
+        assert dataclasses.fields(RunContext)[-3].name == "structure_hash"
+        assert dataclasses.fields(RunContext)[-4].name == "run_inputs"
         assert "credentials_read" not in {f.name for f in dataclasses.fields(RunContext)}
 
     def test_run_inputs_defaults_to_empty_and_round_trips(self) -> None:

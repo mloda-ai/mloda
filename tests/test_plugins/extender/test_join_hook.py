@@ -145,6 +145,8 @@ class TestJoinHookFiresWithCorrectContext:
         assert context.plan_id == session.plan_id
         assert context.structure_hash is not None
         assert context.structure_hash == session.plan_context.structure_hash
+        assert context.content_hash is not None
+        assert context.content_hash == session.plan_context.content_hash
         assert context.run_id != session.plan_id
         assert context.carrier == carrier
         assert context.worker_index is None

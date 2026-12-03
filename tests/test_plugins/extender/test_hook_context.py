@@ -204,6 +204,7 @@ class TestHookContextIsFrozenExceptOutcomeFields:
             ("run_id", "forged"),
             ("plan_id", "forged"),
             ("structure_hash", "forged"),
+            ("content_hash", "forged"),
             ("tenant_id", "forged"),
             ("principal", "forged"),
             ("carrier", {"forged": "yes"}),
@@ -388,6 +389,7 @@ class TestHookContextDataAccessAndJoinAndPlanFields:
         assert context.plan_node_count is None
         assert context.plan_depth is None
         assert context.structure_hash is None
+        assert context.content_hash is None
 
     def test_new_fields_can_be_set_via_constructor(self) -> None:
         context = _make_context(
@@ -401,6 +403,7 @@ class TestHookContextDataAccessAndJoinAndPlanFields:
             plan_node_count=12,
             plan_depth=3,
             structure_hash="abc",
+            content_hash="def",
         )
 
         assert context.data_access_format == "parquet"
@@ -413,6 +416,7 @@ class TestHookContextDataAccessAndJoinAndPlanFields:
         assert context.plan_node_count == 12
         assert context.plan_depth == 3
         assert context.structure_hash == "abc"
+        assert context.content_hash == "def"
 
 
 class TestHookContextCurrentScope:

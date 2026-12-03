@@ -38,6 +38,7 @@ Reference for the `Extender` basics in [Extender](../chapter1/extender.md): `Hoo
 | `run_id` | `str` or `None` | all except `FEATURE_GROUP_MATCHED`, `INPUT_DATA_MATCH` | Minted per execution (each `run()` and each stream). `None` on `FEATURE_GROUP_MATCHED` and `INPUT_DATA_MATCH`. |
 | `plan_id` | `str` or `None` | all | The prepared session's id (stable across its runs). The only id set during `FEATURE_GROUP_MATCHED`. |
 | `structure_hash` | `str` or `None` | calculate, validate, `JOIN`, `INPUT_DATA_LOAD` | The session's `PlanContext.structure_hash`, including in `MULTIPROCESSING` workers. `None` on `FEATURE_GROUP_MATCHED`, on `INPUT_DATA_MATCH`, and outside a planned run. |
+| `content_hash` | `str` or `None` | calculate, validate, `JOIN`, `INPUT_DATA_LOAD` | The session's `PlanContext.content_hash`, including in `MULTIPROCESSING` workers. `None` on `FEATURE_GROUP_MATCHED`, on `INPUT_DATA_MATCH`, and outside a planned run. |
 | `twin_key` | `str` or `None` | calculate, validate, `INPUT_DATA_LOAD` | The step's `PlanStep.twin_key`, a pseudonym that is the same for every run of a plan; twins that differ only in a scrubbed value share it (see [Plan Lock](plan-lock.md)). `None` where `step_uuid` is `None`. |
 | `step_uuid` | `UUID` or `None` | calculate, validate, `INPUT_DATA_LOAD` | The compute step's `PlanStep.step_uuid`. `None` on `FEATURE_GROUP_MATCHED`, on `JOIN`, on `INPUT_DATA_MATCH`, and for a `FeatureSet` assembled outside an execution plan. Minted per `prepare()` and the same across that session's runs, so two steps with the same feature group, feature names and framework stay apart. |
 | `data_access_identity` | `str` or `None` | `INPUT_DATA_LOAD` | String identity of the data-access handle/value, credential-masked; see `INPUT_DATA_LOAD` below. |
@@ -159,7 +160,7 @@ When it fires:
 What it sets:
 
 - It sets `reader_class`, `data_access_format` (the group's `data_access_name()`), the probed `feature_names`, the planning identity and `plan_id`; `declared_attributes` holds the group's `declared_attributes(None)` (`None` when that raises, which a gate should treat as a refusal).
-- `feature_group_class`, `compute_framework_name`, `run_id`, `structure_hash` and `step_uuid` are `None`, so a gate should key on `reader_class`, and `status`, `duration_seconds` and `rows_out` stay `None` because the probe is not instrumented.
+- `feature_group_class`, `compute_framework_name`, `run_id`, `structure_hash`, `content_hash` and `step_uuid` are `None`, so a gate should key on `reader_class`, and `status`, `duration_seconds` and `rows_out` stay `None` because the probe is not instrumented.
 
 Refusals:
 
@@ -331,7 +332,7 @@ No custom `__setstate__` is needed for `_drop_guard` itself: pickle reconstructs
     - `plan.structure_hash` (see [Plan Lock](plan-lock.md)) is `None` in `on_plan_start` and after a failed plan, and set in `on_plan_complete` and `on_run_start`.
     - The `PlanContext` passed to those two hooks is a new instance carrying the hash (it still compares equal to the one `on_plan_start` got), so read the hash from the context the later hook receives, not one kept from `on_plan_start`.
     - Unlike `plan_id` it is the same across sessions and processes for the same plan, and it is excluded from `PlanContext` equality.
-    - `RunContext.structure_hash` and `HookContext.structure_hash` carry the same value into each run and its per-calculation hooks.
+    - `RunContext.structure_hash`, `RunContext.content_hash` and the same `HookContext` fields carry the same value into each run and its per-calculation hooks.
     - `plan.content_hash` follows the same lifecycle; see [Plan Lock](plan-lock.md) for what it covers.
     - `on_plan_complete` also fires when planning raised (`diagnose()` reports its swallowed errors as `failed`).
 - `on_run_start(run, plan, steps)` fires once per `run()` or stream, before any setup or compute. `run` is the `RunContext`, `steps` a tuple of the session's `PlanStep` records (computed once per session). An exception it raises refuses the run when the extender's `raise_on_error` or `never_fall_back` is `True`; otherwise it is logged and the run proceeds. A refusal stops later extenders from seeing `on_run_start`, but they still get `on_run_complete`.

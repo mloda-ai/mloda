@@ -45,6 +45,7 @@ class RunContext:
     plugin_versions: Mapping[str, str | None] | None = field(default=None, hash=False)
     run_inputs: RunInputs = field(default_factory=RunInputs)
     structure_hash: str | None = field(default=None, compare=False)
+    content_hash: str | None = field(default=None, compare=False)
     _twin_keys: Mapping[UUID, str] = field(
         default_factory=lambda: _frozen_dict({}), hash=False, compare=False, repr=False
     )

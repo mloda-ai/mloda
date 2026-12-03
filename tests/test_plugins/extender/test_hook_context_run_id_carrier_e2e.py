@@ -214,6 +214,8 @@ class TestRunIdAndCarrierSurfaceOnHookContext:
         assert extender.captured.plan_id == session.plan_id
         assert extender.captured.structure_hash is not None
         assert extender.captured.structure_hash == session.plan_context.structure_hash
+        assert extender.captured.content_hash is not None
+        assert extender.captured.content_hash == session.plan_context.content_hash
         assert extender.captured.run_id != session.plan_id
         assert extender.captured.carrier == _CARRIER
 
@@ -325,3 +327,5 @@ class TestTwoFeatureGroupsShareSameRunId:
         assert {context.plan_id for context in extender.captured} == {session.plan_id}
         assert session.plan_context.structure_hash is not None
         assert {context.structure_hash for context in extender.captured} == {session.plan_context.structure_hash}
+        assert session.plan_context.content_hash is not None
+        assert {context.content_hash for context in extender.captured} == {session.plan_context.content_hash}

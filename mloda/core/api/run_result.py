@@ -48,7 +48,8 @@ class RunResult(_RunOutcomeFields, list[Any]):
     """The results list of a ``run_all`` or ``run()`` call, plus the resolved plan of the run that produced it.
 
     Slicing and concatenation return a plain ``list`` without ``plan`` (standard list-subclass behavior).
-    The list is in plan order, one element per step that produced requested output; ``frames()``
+    The list is in plan order (twins that differ in a group option in request order), one element per step
+    that produced requested output; ``frames()``
     pairs each frame with its ``PlanStep`` by step identity, regardless of order.
     """
 

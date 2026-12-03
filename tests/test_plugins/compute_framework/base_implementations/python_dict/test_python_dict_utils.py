@@ -13,6 +13,7 @@ from tests.test_plugins.feature_group.experimental.reference_contract import NAN
 from mloda_plugins.compute_framework.base_implementations.python_dict.python_dict_utils import (
     columnar_to_rows,
     homogenize_rows,
+    instant_key,
     is_columnar,
     is_missing,
     result_rows,
@@ -345,3 +346,9 @@ class TestIsMissing:
     @pytest.mark.parametrize("make", ODD_CELL_KINDS)
     def test_odd_cells_are_present_and_do_not_raise(self, make: Callable[[int], Any]) -> None:
         assert is_missing(make(1)) is False
+
+
+class TestInstantKey:
+    @pytest.mark.parametrize("value", [pd.NaT, np.datetime64("NaT")], ids=["pd_nat", "np_nat"])
+    def test_nat_is_unchanged(self, value: Any) -> None:
+        assert instant_key(value) is value

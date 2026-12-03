@@ -1,4 +1,7 @@
+from datetime import UTC, datetime
 from typing import Any
+
+import pytest
 
 from mloda._testing.compute_framework.mask_suite import MaskEngineSuite
 from mloda._testing.framework_adapter import FrameworkAdapter, PythonDictAdapter
@@ -91,3 +94,17 @@ class TestPythonDictMaskEngineMissingColumnNeverMatches:
         data = {"a": [1, 2, 3]}
         mask = PythonDictMaskEngine.is_in(data, "missing_col", [None])
         assert list(mask) == [False, False, False]
+
+
+class TestPythonDictMaskEngineNatWithAwareBound:
+    """A NaT row never matches an aware bound and does not crash."""
+
+    @pytest.mark.parametrize("op", ["equal", "greater_equal", "less_equal", "is_in"])
+    def test_nat_row_is_false(self, op: str) -> None:
+        pd = pytest.importorskip("pandas")
+        bound = datetime(2023, 1, 2, 12, tzinfo=UTC)
+        data = {"ts": [bound, pd.NaT]}
+
+        mask = getattr(PythonDictMaskEngine, op)(data, "ts", [bound] if op == "is_in" else bound)
+
+        assert list(mask) == [True, False]

@@ -19,7 +19,7 @@ verified once. Every run is traceable and auditable, and everything runs on your
   <a href="https://pypi.org/project/mloda/"><img alt="Python versions" src="https://img.shields.io/pypi/pyversions/mloda?logo=python&logoColor=white"></a>
   <a href="https://github.com/mloda-ai/mloda/actions/workflows/ci.yaml"><img alt="CI" src="https://github.com/mloda-ai/mloda/actions/workflows/ci.yaml/badge.svg?branch=main"></a>
   <a href="https://github.com/mloda-ai/mloda/blob/main/LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-blue"></a>
-  <a href="https://github.com/mloda-ai/mloda/tree/main/tests"><img alt="Tests: 27,000+" src="https://img.shields.io/badge/tests-27%2C000%2B-brightgreen"></a>
+  <a href="https://github.com/mloda-ai/mloda/tree/main/tests"><img alt="Tests: 32,000+" src="https://img.shields.io/badge/tests-32%2C000%2B-brightgreen"></a>
 </p>
 
 <p align="center">

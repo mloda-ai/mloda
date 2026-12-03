@@ -221,7 +221,8 @@ mloda run income segment -o model=small -c timeout:=30
 `--format text` ends a step line with `(possible NaN/null loss)` when the step record's `potential_nan_null_loss` is true. After the step lines it prints each compute framework record once with the steps it covers, for example `PandasDataFrame holds NaN as null: a float column that holds both reads them as one  (steps 1, 2)`. The text is for reading; parse the JSON output.
 
 The explain result (JSON output and `mloda_explain_request`) has a `lineage` map from each requested feature and kept
-index column to the sorted `alias.column` entries it comes from, following derived features back to their inputs:
+index column to the sorted `alias.column` entries it comes from (`set.column` for inline data), following derived
+features back to their inputs:
 
 ```json
 {"lineage": {"customer_id": ["sales.customer_id"], "income_band": ["sales.income"], "scored": []}}

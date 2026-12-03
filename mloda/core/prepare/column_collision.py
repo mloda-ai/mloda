@@ -2,14 +2,17 @@
 
 from collections import defaultdict
 from collections.abc import Sequence
-from typing import Any
+from typing import Any, cast
+from uuid import UUID
 
 from mloda.core.abstract_plugins.column_collision_error import ColumnCollisionError
 from mloda.core.abstract_plugins.components.feature import Feature
 from mloda.core.abstract_plugins.components.hashable_dict import _deep_equal
+from mloda.core.abstract_plugins.components.link import JoinType
 from mloda.core.abstract_plugins.compute_framework import ComputeFramework
 from mloda.core.core.step.feature_group_step import FeatureGroupStep
 from mloda.core.core.step.join_step import JoinStep
+from mloda.core.core.step.transform_frame_work_step import TransformFrameworkStep
 from mloda.core.prepare.frame_map import Collision, Frame, FrameMap, build_frame_map
 from mloda.core.prepare.graph.graph import Graph
 
@@ -204,16 +207,97 @@ def _resolve_twins(
     raise _error(twins, collision.feature, collision.name, graph, fmap, "options", detail)
 
 
+class _Stamper:
+    """Predicts the frame each stamped step resolves to, for an own-frame twin the frame it seeds from."""
+
+    def __init__(self, pre_tfs: Sequence[Any], final: Sequence[Any], graph: Graph) -> None:
+        self.fmap = build_frame_map(pre_tfs, graph)
+        self.ancestors = graph.parent_to_children_mapping
+        self.steps = [s for s in final if isinstance(s, FeatureGroupStep)]
+        self.hops = [s for s in final if isinstance(s, TransformFrameworkStep)]
+        self.joins = [s for s in final if isinstance(s, JoinStep)]
+        self.owner = {u: s for s in self.steps for u in s.get_uuids()}
+        self.steps_by_uuid: dict[UUID | None, FeatureGroupStep] = {s.uuid: s for s in self.steps}
+        self.has_joins_or_hops = bool(self.hops or self.joins)
+
+    def _ancestor_owners(self, step: FeatureGroupStep) -> list[FeatureGroupStep]:
+        uuids = set().union(*(self.ancestors.get(u, set()) for u in step.get_uuids()))
+        return [o for o in {self.owner[u] for u in uuids if u in self.owner} if o is not step]
+
+    def _fork_scoped(self, step: FeatureGroupStep) -> bool:
+        return step.own_frame or any(o.own_frame for o in self._ancestor_owners(step))
+
+    def _frames(self, step: FeatureGroupStep) -> frozenset[Frame]:
+        return frozenset({("step", step.uuid)}) if step.own_frame else self.fmap.frames_of(step)
+
+    def _hop_uuid(self, step: FeatureGroupStep, inner: Frame) -> UUID | None:
+        if step.reads_join_result:
+            return None
+        found = [
+            t
+            for t in self.hops
+            if t.uuid in step.tfs_ids
+            and t.to_framework is step.compute_framework
+            and not t.link_id
+            and not t.private_copy
+            and (source := self.steps_by_uuid.get(t.source_step_uuid)) is not None
+            and inner in self._frames(source)
+        ]
+        return found[0].uuid if len(found) == 1 else None
+
+    def _destination_uuid(self, join: JoinStep) -> UUID | None:
+        if join.destination_hop_uuid is not None:
+            return join.destination_hop_uuid
+        owners = {self.owner[u] for u in join.destination_framework_uuids if u in self.owner}
+        found = {self._owner_uuid(o) for o in owners}
+        return next(iter(found)) if len(found) == 1 else None
+
+    def _owner_uuid(self, owner: FeatureGroupStep) -> UUID | None:
+        if owner.own_frame:
+            return owner.uuid
+        return self._single_uuid(owner)
+
+    def _join_uuid(self, step: FeatureGroupStep, serving: frozenset[UUID]) -> UUID | None:
+        joins = [j for j in self.joins if j.uuid in serving]
+        if len(joins) != len(serving) or not joins:
+            return None
+        if any(
+            j.destination_framework is not step.compute_framework
+            or j.link.jointype in (JoinType.APPEND, JoinType.UNION)
+            for j in joins
+        ):
+            return None
+        destinations = {u for j in joins for u in j.destination_framework_uuids}
+        for ancestor in self._ancestor_owners(step):
+            if ancestor.own_frame and not set(ancestor.get_uuids()) & destinations:
+                return None
+        found = {self._destination_uuid(j) for j in joins}
+        return next(iter(found)) if len(found) == 1 else None
+
+    def _single_uuid(self, step: FeatureGroupStep) -> UUID | None:
+        frames = self.fmap.frames_of(step)
+        if len(frames) != 1:
+            return None
+        (frame,) = frames
+        if frame[0] == "step":
+            return cast(UUID, frame[1])
+        if not self.has_joins_or_hops:
+            return None
+        if frame[0] == "hop":
+            return self._hop_uuid(step, frame[1])
+        return self._join_uuid(step, frame[1])
+
+    def stamp(self) -> None:
+        if self.has_joins_or_hops and not any(s.own_frame for s in self.steps):
+            return
+        for step in self.steps:
+            if self.has_joins_or_hops and not self._fork_scoped(step):
+                continue
+            planned = self._single_uuid(step)
+            if planned is not None and planned != step.uuid:
+                step.planned_frame = planned
+
+
 def stamp_planned_frames(pre_tfs: Sequence[Any], final: Sequence[Any], graph: Graph) -> None:
-    """Record the frame-making step on each appending step with one same-framework frame; skip plans with joins or hops."""
-    if any(isinstance(s, JoinStep) or not isinstance(s, FeatureGroupStep) for s in final):
-        return
-    fmap = build_frame_map(pre_tfs, graph)
-    for step in final:
-        if step.own_frame:
-            continue
-        frames = fmap.frames_of(step)
-        if len(frames) == 1:
-            (frame,) = frames
-            if frame[0] == "step" and frame[1] != step.uuid:
-                step.planned_frame = frame[1]
+    """Plans with a join or a hop stamp only forked steps and the steps that read them."""
+    _Stamper(pre_tfs, final, graph).stamp()

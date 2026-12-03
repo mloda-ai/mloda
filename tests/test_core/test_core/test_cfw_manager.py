@@ -152,6 +152,24 @@ class TestCfwManagerFindLeftmostCycleDetection:
         assert cfw_register.find_leftmost(uuid_a, cls_name) == uuid_a
 
 
+class TestCfwManagerSameFrame:
+    def test_same_frame_is_true_for_a_uuid_and_the_frame_it_was_merged_into(self) -> None:
+        cfw_register = CfwManager({ParallelizationMode.SYNC})
+        uuid_a, uuid_b = uuid4(), uuid4()
+        cfw_register.add_to_merge_relation(uuid_a, uuid_b, "SomeComputeFramework")
+
+        assert cfw_register.same_frame(uuid_a, uuid_b, "SomeComputeFramework")
+        assert cfw_register.same_frame(uuid_b, uuid_a, "SomeComputeFramework")
+        assert cfw_register.same_frame(uuid_a, uuid_a, "SomeComputeFramework")
+
+    def test_same_frame_is_false_for_unrelated_frames(self) -> None:
+        cfw_register = CfwManager({ParallelizationMode.SYNC})
+        uuid_a, uuid_b, uuid_c = uuid4(), uuid4(), uuid4()
+        cfw_register.add_to_merge_relation(uuid_a, uuid_b, "SomeComputeFramework")
+
+        assert not cfw_register.same_frame(uuid_a, uuid_c, "SomeComputeFramework")
+
+
 class TestCfwManagerGetCfwUuidBackHopResolution:
     """A descendant reading both a root feature and a feature hopped back
     into the root's own framework must resolve to the back-hop's cfw, not the root's, even

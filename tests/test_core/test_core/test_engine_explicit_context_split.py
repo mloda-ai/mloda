@@ -670,12 +670,28 @@ NB_SOURCE = "split_nb_src"
 NB_NAME = f"{NB_SOURCE}__splitkc_5"
 
 
-@pytest.mark.parametrize(
-    "declared, replaces_rows",
-    [(False, False), (True, False), (True, True)],
-    ids=["undeclared", "declared_appending", "declared_replaces_rows"],
-)
-def test_requests_differing_only_in_the_written_form_of_a_name_bound_value(declared: bool, replaces_rows: bool) -> None:
+WRITTEN_SHAPES = [(False, False), (True, False), (True, True)]
+WRITTEN_SHAPE_IDS = ["undeclared", "declared_appending", "declared_replaces_rows"]
+WRITTEN_REQUESTS: dict[str, list[str | float | None]] = {
+    "name_then_str": [None, "5"],
+    "str_then_name": ["5", None],
+    "str_then_float": ["5", 5.0],
+    "float_then_str": [5.0, "5"],
+}
+
+
+def _written_requests(order: str) -> list[Feature | str]:
+    return [
+        Feature(NB_NAME) if value is None else Feature(NB_NAME, Options(context={"w": value}))
+        for value in WRITTEN_REQUESTS[order]
+    ]
+
+
+@pytest.mark.parametrize("order", list(WRITTEN_REQUESTS))
+@pytest.mark.parametrize("declared, replaces_rows", WRITTEN_SHAPES, ids=WRITTEN_SHAPE_IDS)
+def test_requests_differing_only_in_the_written_form_of_a_name_bound_value(
+    declared: bool, replaces_rows: bool, order: str
+) -> None:
     calls: list[list[str]] = []
     provider = make_name_bound_fg(
         "SplitKeyWritten",
@@ -690,17 +706,77 @@ def test_requests_differing_only_in_the_written_form_of_a_name_bound_value(decla
         split_keys=("w",) if declared else (),
     )
     source = make_root_fg("SplitKeyWritten", __name__, NB_SOURCE, [1, 2, 3])
-    requests: list[Feature | str] = [Feature(NB_NAME), Feature(NB_NAME, Options(context={"w": "5"}))]
 
-    if declared and not replaces_rows:
-        with pytest.raises(ColumnCollisionError) as excinfo:
-            _run(requests, {provider, source}, [PythonDictFramework])
-        assert excinfo.value.option_keys == ("w",)
-        return
+    results = _run(_written_requests(order), {provider, source}, [PythonDictFramework])
+
+    assert calls == [[NB_NAME]]
+    assert _columns(results).get(NB_NAME) == [[1, 2, 3]]
+
+
+@pytest.mark.parametrize("order", ["name_then_str", "str_then_float"])
+def test_written_forms_of_a_name_bound_value_return_one_appended_column_on_pyarrow(order: str) -> None:
+    provider = make_name_bound_fg(
+        "SplitKeyWrittenArrow",
+        __name__,
+        "splitkc",
+        ("w",),
+        converters={"w": int},
+        capture="[0-9]",
+        input_column=NB_SOURCE,
+        append_columns=True,
+    )
+    source = make_root_fg("SplitKeyWrittenArrow", __name__, NB_SOURCE, [1, 2, 3], append_columns=True)
+
+    results = _run(_written_requests(order), {provider, source}, [PyArrowTable])
+
+    tables = [frame for frame in results if isinstance(frame, pa.Table)]
+    assert len(tables) == 1
+    assert tables[0].column_names.count(NB_NAME) == 1
+    assert tables[0][NB_NAME].to_pylist() == [1, 2, 3]
+
+
+def test_a_written_form_request_that_also_differs_in_an_unbound_key_does_not_merge() -> None:
+    provider = make_name_bound_fg(
+        "SplitKeyWrittenUnbound",
+        __name__,
+        "splitkc",
+        ("w",),
+        unbound_keys=("u",),
+        converters={"w": int},
+        capture="[0-9]",
+        input_column=NB_SOURCE,
+    )
+    source = make_root_fg("SplitKeyWrittenUnbound", __name__, NB_SOURCE, [1, 2, 3])
+    requests: list[Feature | str] = [
+        Feature(NB_NAME, Options(context={"u": "a"})),
+        Feature(NB_NAME, Options(context={"w": "5", "u": "b"})),
+    ]
+
+    with pytest.raises(ColumnCollisionError) as excinfo:
+        _run(requests, {provider, source}, [PythonDictFramework])
+
+    assert excinfo.value.option_keys == ("u",)
+
+
+def test_a_value_contradicting_the_name_does_not_merge(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("MLODA_ALLOW_FORWARDED_NAME_MISMATCH", "1")
+    calls: list[list[str]] = []
+    provider = make_name_bound_fg(
+        "SplitKeyWrittenMismatch",
+        __name__,
+        "splitkc",
+        ("w",),
+        converters={"w": int},
+        capture="[0-9]",
+        input_column=NB_SOURCE,
+        calls=calls,
+    )
+    source = make_root_fg("SplitKeyWrittenMismatch", __name__, NB_SOURCE, [1, 2, 3])
+    requests: list[Feature | str] = [Feature(NB_NAME), Feature(NB_NAME, Options(context={"w": "6"}))]
 
     _run(requests, {provider, source}, [PythonDictFramework])
 
-    assert calls == ([[NB_NAME], [NB_NAME]] if declared else [[NB_NAME, NB_NAME]])
+    assert calls == [[NB_NAME, NB_NAME]]
 
 
 GAP_SOURCES = ("gap_src_a", "gap_src_b")

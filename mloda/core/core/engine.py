@@ -95,8 +95,12 @@ from mloda.core.abstract_plugins.components.credential_handle import (
 from mloda.core.abstract_plugins.components.link import JoinType, Link
 from mloda.core.abstract_plugins.components.match_hook import call_match_hook
 from mloda.core.abstract_plugins.components.validators.link_validator import LinkValidator
-from mloda.core.abstract_plugins.components.feature_chainer.feature_chain_parser import COLUMN_SEPARATOR
-from mloda.core.abstract_plugins.components.utils import is_nominal_subclass
+from mloda.core.abstract_plugins.components.feature_chainer.feature_chain_parser import (
+    COLUMN_SEPARATOR,
+    FeatureChainParser,
+)
+from mloda.core.abstract_plugins.components.feature_chainer.feature_chain_parser_mixin import FeatureChainParserMixin
+from mloda.core.abstract_plugins.components.utils import is_nominal_subclass, safe_field
 
 
 logger = logging.getLogger(__name__)
@@ -992,7 +996,10 @@ class Engine:
                 if declared.filter_feature.compute_frameworks:
                     feature = self._narrow_host_to_pin(feature_group_class, feature, match.filter_feature)
                 survivor = self._find_existing_feature(
-                    match.filter_feature, self.feature_group_collection[feature_group_class], allow_untyped_input=True
+                    match.filter_feature,
+                    self.feature_group_collection[feature_group_class],
+                    allow_untyped_input=True,
+                    group_class=feature_group_class,
                 )
                 if survivor is None:
                     raise ValueError(f"Filter feature {match.filter_feature.name} is missing from its group.")
@@ -1027,7 +1034,7 @@ class Engine:
             return host
         collection.discard(host)
         host.compute_frameworks = set(pin)
-        existing = self._find_existing_feature(host, collection)
+        existing = self._find_existing_feature(host, collection, group_class=feature_group_class)
         if existing is None:
             host.framework_pinned = True
             collection.add(host)
@@ -1543,7 +1550,9 @@ class Engine:
         feature.options = entry[1]
         feature_collection = self.feature_group_collection[feature_group_class]
 
-        existing_feature = self._find_existing_feature(feature, feature_collection, allow_untyped_input=True)
+        existing_feature = self._find_existing_feature(
+            feature, feature_collection, allow_untyped_input=True, group_class=feature_group_class
+        )
         if (
             existing_feature is not None
             and existing_feature != feature
@@ -1613,7 +1622,12 @@ class Engine:
         return False
 
     def _find_existing_feature(
-        self, feature: Feature, feature_collection: Iterable[Feature], *, allow_untyped_input: bool = False
+        self,
+        feature: Feature,
+        feature_collection: Iterable[Feature],
+        *,
+        allow_untyped_input: bool = False,
+        group_class: type[FeatureGroup] | None = None,
     ) -> Feature | None:
         """Prefer an equal twin; optionally let a typed request satisfy an untyped input."""
         if feature in feature_collection:
@@ -1650,7 +1664,56 @@ class Engine:
             ):
                 if compatible is None or _typed_reuse_key(f) < _typed_reuse_key(compatible):
                     compatible = f
+        if compatible is None and group_class is not None:
+            return self._find_written_form_twin(feature, feature_collection, group_class)
         return compatible
+
+    @staticmethod
+    def _find_written_form_twin(
+        feature: Feature, feature_collection: Iterable[Feature], group_class: type[FeatureGroup]
+    ) -> Feature | None:
+        """A same-named member equal to the feature once agreeing written forms of name-bound values are aligned."""
+        bindings = group_class.name_bindings(feature.name)
+        if not bindings:
+            return None
+        resolution = safe_field(
+            lambda: FeatureChainParser.resolve_name(
+                feature.name, group_class._get_prefix_patterns(), group_class.PROPERTY_MAPPING
+            ),
+            None,
+        )
+        raws = {key: resolution.value_for(key) if resolution is not None else None for key in bindings}
+        for member in feature_collection:
+            if (
+                member is feature
+                or member.name != feature.name
+                or member.options.cascade_context_keys != feature.options.cascade_context_keys
+            ):
+                continue
+            aligned: dict[str, Any] = {}
+            for key, bound in bindings.items():
+                if key not in feature.options.context or key not in member.options.context:
+                    continue
+                mine, theirs = feature.options.context[key], member.options.context[key]
+                if _deep_equal(mine, theirs):
+                    continue
+                if not all(
+                    FeatureChainParserMixin._agrees_with_binding(
+                        FeatureChainParser._unpack_property_value(value), bound, raws[key]
+                    )
+                    for value in (mine, theirs)
+                ):
+                    aligned = {}
+                    break
+                aligned[key] = theirs
+            if not aligned:
+                continue
+            probe = copy(feature)
+            probe.options = feature.options._fork()
+            probe.options.context.update(aligned)
+            if probe == member:
+                return member
+        return None
 
     def _warn_on_default_equivalent_merge(
         self, feature: Feature, declared_options: Options, existing_feature: Feature, *, at_intake: bool = True

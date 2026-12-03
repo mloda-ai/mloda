@@ -46,6 +46,7 @@ PROPERTY_MAPPING = {
 | `forward_to_inputs` | `bool` | `True` | `False`: input features do not inherit the key unless an explicit `forward_group` allowlist names it. Context is unaffected. |
 | `group_only` | `bool` | `False` | `True`: the key is a group option and a caller placing it in `Options(context=...)` is refused at plan time. Requires `context=False`. |
 | `routing` | `bool` | `False` | `True`: source groups only; the key only picks the source, so copies differing in it are not split or rejected. |
+| `split_key` | `bool` | `False` | `True`: calls of the group split by the key's value wherever it comes from; nothing is forwarded. Not combinable with `routing=True` or `runtime=True`. |
 | `scalar` | `bool` | `False` | `True`: one value only; a list, tuple, set, frozenset or mapping (empty ones too) is refused at match time, by `run(parameters=...)` and by `validate_property_values`, with or without `strict_validation`. A container default is refused at construction. |
 
 A key declared with `credential_handle_spec(...)` names a credential handle and may not be moved to context. See [Declaring a credential handle](named-data-access-handles.md#declaring-a-credential-handle). A `group_only=True` key is refused in the context the same way. A `Credential`, `RegisteredCredential` or `ResolvedCredential` value in any non-pointer option, nested in containers or dataclass instances (iterators and generators are not walked), is refused at plan time.
@@ -381,7 +382,7 @@ There is no `group` field: a group parameter is `context=False`.
 
 ```python
 PROPERTY_MAPPING = {
-    # Context parameter (the default): does not affect feature group splitting
+    # Context parameter (the default): does not affect feature group splitting (unless split_key=True)
     "aggregation_type": PropertySpec(
         "Aggregation to apply",
         allowed_values={"sum": "Sum aggregation"},
@@ -397,7 +398,7 @@ PROPERTY_MAPPING = {
 }
 ```
 
-Features with different group parameters belong to different feature group instances; the same group parameter with different context shares one (unless a context key is forwarded or declared, see [Context propagation](#context-propagation)):
+Features with different group parameters belong to different feature group instances; the same group parameter with different context shares one (unless a context key is forwarded or declared, or the group declares it with `split_key=True`, see [Context propagation](#context-propagation)):
 
 ```python
 from mloda.user import Feature, Options
@@ -681,9 +682,9 @@ with `inherit_context_keys`.
 
 Author-side forwarding (`forward_group_exclude`, an allowlist, `forward_group=False`, the child-side pull `inherit_context_keys`) is covered in [Forwarding Options to Input Features](feature-chain-parser.md#forwarding-options-to-input-features).
 
-A forwarded or declared key also splits FeatureSets by value, as does a key declared with `Feature(..., split_context_keys=...)` (see [Splitting on hand-set context](feature-chain-parser.md#splitting-on-hand-set-context-with-split_context_keys)). A key delivered via the push or the pull enters the child's `inherited_context_keys`, and features whose value differs (e.g. `env=prod` vs `env=staging`) compute in separate FeatureSets; equal values share one. The split is per-FeatureGroup and by value, not by provenance: once any feature in scope forwards the key, every feature in scope splits on it, including a sibling that set it directly in plain context. A key no feature in scope forwards or declares stays metadata.
+A forwarded or declared key also splits FeatureSets by value, as does a key declared with `Feature(..., split_context_keys=...)` (see [Splitting on hand-set context](feature-chain-parser.md#splitting-on-hand-set-context-with-split_context_keys)). A key delivered via the push or the pull enters the child's `inherited_context_keys`, and features whose value differs (e.g. `env=prod` vs `env=staging`) compute in separate FeatureSets; equal values share one. The split is per-FeatureGroup and by value, not by provenance: once any feature in scope forwards the key, every feature in scope splits on it, including a sibling that set it directly in plain context. A key no feature in scope forwards or declares stays metadata. A key declared with `split_key=True` splits every feature of the group by value wherever it comes from (caller context, the feature name, a declared default), with no marker and no forwarding.
 
-Same-named copies that differ in undeclared context keys but read the same inputs on one framework are rejected (this covers root features requested directly more than once and declared option keys the name does not bind); use the same values, `cascade_context_keys`, or a forwarded group option. A declared key the name does not bind (all of them when the group has no name patterns, the patterns do not match, or they cannot read the name) splits by value without a marker when a consumer reads one of the copies; `split_context_keys` splits copies that are all direct requests. A source group's keys declared `routing=True` are exempt, since they only pick the source.
+Same-named copies that differ in undeclared context keys but read the same inputs on one framework are rejected (this covers root features requested directly more than once and declared option keys the name does not bind); use the same values, `cascade_context_keys`, or a forwarded group option. A declared key the name does not bind (all of them when the group has no name patterns, the patterns do not match, or they cannot read the name) splits by value without a marker when a consumer reads one of the copies; `split_context_keys` splits copies that are all direct requests. A source group's keys declared `routing=True` are exempt, since they only pick the source. Same-named copies that differ in a `split_key=True` key compute separately on a root or `replaces_rows` group; on any other group they are rejected when both would write into one frame. A name-bound `split_key` is not exempt: a request that takes the value from the name and one that sets it in the context in another form (`5` and `"5"`) split or are rejected.
 
 ### Previewing the forwarded options
 

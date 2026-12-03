@@ -63,6 +63,7 @@ class TestTheConstructorIsTheSchema:
             "scalar",
             "group_only",
             "routing",
+            "split_key",
             "name_converter",
             "expected",
         }

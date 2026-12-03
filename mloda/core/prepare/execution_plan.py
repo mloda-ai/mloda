@@ -7,7 +7,7 @@ from uuid import UUID, uuid4
 from mloda.core.abstract_plugins.components.connection_requirement import ConnectionRequirement
 from mloda.core.abstract_plugins.components.credential_handle import declared_credential_handles
 from mloda.core.abstract_plugins.components.plan_freeze import ReadOnlyDict, ReadOnlySet, attribute_write_error
-from mloda.core.abstract_plugins.components.property_spec import runtime_parameter_keys
+from mloda.core.abstract_plugins.components.property_spec import declared_split_keys, runtime_parameter_keys
 from mloda.core.abstract_plugins.components.options import Options
 from mloda.core.abstract_plugins.components.data_access_collection import (
     RESERVED_HANDLE_NAMES,
@@ -189,8 +189,8 @@ class ExecutionPlan:
         # since a split with no ancestors can never be the actual cause of a missing-Links error.
         # Feeds the missing-Links error's option-split hint.
         self._option_split_buckets: dict[type[FeatureGroup], dict[Any, tuple[Feature, set[UUID]]]] = {}
-        # Per root or replaces_rows feature_group class, the union of split_context_keys used to hash its
-        # buckets (the actual split_keys `group_features_by_compute_framework_and_options` used).
+        # Per root or replaces_rows feature_group class, the union of split_context_keys and split_key keys used to hash
+        # its buckets (the actual split_keys `group_features_by_compute_framework_and_options` used).
         self._option_split_keys: dict[type[FeatureGroup], frozenset[Any]] = {}
 
     def __iter__(self) -> Generator[TransformFrameworkStep | JoinStep | FeatureGroupStep, None, None]:
@@ -3851,7 +3851,7 @@ Available join types:
         feature_group, features = feature_group_features[0], feature_group_features[1]
         group_uuids = {f.uuid for f in features} if feature_group.replaces_rows() else None
         features_grouped_by_framework_and_options: dict[Any, set[Feature]] = (
-            self.group_features_by_compute_framework_and_options(features)
+            self.group_features_by_compute_framework_and_options(features, declared_split_keys(feature_group))
         )
 
         def no_variant_conflict(members: set[Feature]) -> bool:
@@ -3870,7 +3870,9 @@ Available join types:
             None if nodes is None else no_variant_conflict,
         )
         is_root = not any(parent_to_children_mapping.get(feature.uuid) for feature in features)
-        split_keys = frozenset(key for feature in features for key in feature.options.split_context_keys)
+        split_keys = declared_split_keys(feature_group) | frozenset(
+            key for feature in features for key in feature.options.split_context_keys
+        )
         if is_root or feature_group.replaces_rows():
             self._option_split_keys[feature_group] = self._option_split_keys.get(feature_group, frozenset()) | (
                 split_keys
@@ -4112,7 +4114,9 @@ Available join types:
         """
         if len(groups) < 2 or feature_group.artifact() is not None:
             return groups
-        split_keys = frozenset(key for group in groups.values() for f in group for key in f.options.split_context_keys)
+        split_keys = declared_split_keys(feature_group) | frozenset(
+            key for group in groups.values() for f in group for key in f.options.split_context_keys
+        )
         collection = global_filter.collection if global_filter is not None else {}
         filters_by_name = {
             name: single_filters for (fg, name), single_filters in collection.items() if fg == feature_group
@@ -4160,7 +4164,9 @@ Available join types:
         return {key: members for key, members, _ in merged}
 
     @staticmethod
-    def group_features_by_compute_framework_and_options(features: set[Feature]) -> dict[int, set[Feature]]:
+    def group_features_by_compute_framework_and_options(
+        features: set[Feature], declared: frozenset[str] = frozenset()
+    ) -> dict[int, set[Feature]]:
         """Group features by compute framework, options, and data type.
 
         When building steps, run_feature_group then merges groups on one chosen framework that differ only in
@@ -4175,10 +4181,10 @@ Available join types:
         hash_collector: dict[int, set[Feature]] = defaultdict(set)
         none_typed_features: list[Feature] = []
 
-        # Any key inherited by some feature in scope splits all features by value, so equal
-        # effective config groups together and differing values stay isolated regardless of
-        # provenance (consistent with the provenance-blind Feature dedup).
-        split_keys: frozenset[str] = frozenset(
+        # Any key inherited by some feature in scope, or declared by the group with split_key=True, splits all
+        # features by value, so equal effective config groups together and differing values stay isolated
+        # regardless of provenance (consistent with the provenance-blind Feature dedup).
+        split_keys: frozenset[str] = declared | frozenset(
             key for feature in features for key in feature.options.split_context_keys
         )
 

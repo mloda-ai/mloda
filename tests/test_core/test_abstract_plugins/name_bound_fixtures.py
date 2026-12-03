@@ -34,6 +34,7 @@ def make_name_bound_fg(
     *,
     input_compute_framework: str | None = None,
     group_only: tuple[str, ...] = (),
+    split_keys: tuple[str, ...] = (),
 ) -> type[FeatureGroup]:
     """Pattern group binding ``bound_keys`` from ``<name>__<tag>_<x>_<y>``; records option tuples in ``seen``.
 
@@ -43,7 +44,7 @@ def make_name_bound_fg(
     gets one list of feature names (repeats kept) appended per calculate_feature call; ``append_columns``
     makes the group append one pyarrow column per feature instead of returning a dict; ``replaces_rows``
     makes the group declare ``replaces_rows()`` True; ``input_compute_framework`` pins each input feature
-    to that framework.
+    to that framework; ``split_keys`` lists keys declared with ``split_key=True``.
     """
     pattern = rf".*__{tag}_" + "_".join(rf"(?P<{key}>{capture})" for key in bound_keys) + "$"
     keys = (*bound_keys, *unbound_keys)
@@ -56,6 +57,8 @@ def make_name_bound_fg(
             extra["group_only"] = True
         if converters is not None and key in converters:
             extra["name_converter"] = converters[key]
+        if key in split_keys:
+            extra["split_key"] = True
         if defaults is None:
             mapping[key] = PropertySpec("Declared key.", context=context, **extra)
         else:

@@ -115,6 +115,8 @@ class PropertySpec:
     scalar: bool = False
     # Source groups only: the key only picks the source, so copies differing in it are not split or rejected.
     routing: bool = False
+    # Splits the group's calls by this key's value wherever it comes from; nothing is forwarded.
+    split_key: bool = False
 
     def __post_init__(self) -> None:
         prefix = f"PropertySpec({self.explanation!r})"
@@ -174,6 +176,15 @@ class PropertySpec:
 
         if not isinstance(self.routing, bool):
             raise ValueError(f"{prefix}: routing must be a bool, got {type(self.routing).__name__}.")
+
+        if not isinstance(self.split_key, bool):
+            raise ValueError(f"{prefix}: split_key must be a bool, got {type(self.split_key).__name__}.")
+
+        if self.split_key and self.routing:
+            raise ValueError(f"{prefix}: split_key=True cannot be combined with routing=True.")
+
+        if self.split_key and self.runtime:
+            raise ValueError(f"{prefix}: split_key=True cannot be combined with runtime=True.")
 
         if self.runtime:
             if not self.context:
@@ -307,6 +318,7 @@ def property_spec(
     group_only: bool = False,
     scalar: bool = False,
     routing: bool = False,
+    split_key: bool = False,
 ) -> PropertySpec:
     """Build a ``PropertySpec``; the ``strict=`` keyword sets the ``strict_validation`` field."""
     return PropertySpec(
@@ -328,6 +340,7 @@ def property_spec(
         group_only=group_only,
         scalar=scalar,
         routing=routing,
+        split_key=split_key,
     )
 
 
@@ -356,6 +369,12 @@ def routing_keys(feature_group: Any) -> frozenset[str]:
     """The group's declared routing keys."""
     mapping = getattr(feature_group, "PROPERTY_MAPPING", None) or {}
     return frozenset(str(key) for key, spec in mapping.items() if isinstance(spec, PropertySpec) and spec.routing)
+
+
+def declared_split_keys(feature_group: Any) -> frozenset[str]:
+    """The group's keys declared with split_key=True."""
+    mapping = getattr(feature_group, "PROPERTY_MAPPING", None) or {}
+    return frozenset(str(key) for key, spec in mapping.items() if isinstance(spec, PropertySpec) and spec.split_key)
 
 
 def group_scoped_keys(feature_group: Any) -> dict[str, PropertySpec]:

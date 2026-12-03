@@ -17,6 +17,7 @@ from mloda.core.abstract_plugins.components.handle_option_names import CONNECTIO
 from mloda.core.abstract_plugins.components.framework_transformer.cfw_transformer import ComputeFrameworkTransformer
 from mloda.core.abstract_plugins.components.input_data.source_feature_group import SourceFeatureGroup
 from mloda.core.abstract_plugins.components.link import JoinType, Link
+from mloda.core.abstract_plugins.components.property_spec import declared_split_keys
 from mloda.core.abstract_plugins.components.utils import is_nominal_subclass
 from mloda.core.abstract_plugins.components.validators.feature_validator import FeatureValidator
 from mloda.core.abstract_plugins.compute_framework import ComputeFramework, framework_rank_key
@@ -376,7 +377,9 @@ class ChooseComputeFrameworks:
     def _blocks(self) -> list[_Block]:
         keyed: list[tuple[tuple[object, ...], _Block]] = []
         for fg, features in self.nodes.items():
-            grouped = ExecutionPlan.group_features_by_compute_framework_and_options(set(features)).values()
+            grouped = ExecutionPlan.group_features_by_compute_framework_and_options(
+                set(features), declared_split_keys(fg)
+            ).values()
             for group in (part for whole in grouped for part in self._split_by_pin(whole)):
                 members = tuple(sorted(group, key=lambda f: (str(f.name), stable_text(f.options))))
                 allowed = set(members[0].compute_frameworks or ())

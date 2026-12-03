@@ -1,6 +1,7 @@
 """Hand-set context splits fixed-name sources and follows their downstream consumers."""
 
 import itertools
+import re
 from typing import Any, ClassVar
 
 import pyarrow as pa
@@ -14,15 +15,34 @@ from mloda.provider import (
     FeatureSet,
     PropertySpec,
 )
-from mloda.user import Feature, FeatureName, Options, ParallelizationMode, PluginCollector, mloda
+from mloda.user import (
+    ColumnCollisionError,
+    Feature,
+    FeatureName,
+    Options,
+    ParallelizationMode,
+    PluginCollector,
+    mloda,
+)
 from mloda_plugins.compute_framework.base_implementations.pyarrow.table import PyArrowTable
 from mloda_plugins.compute_framework.base_implementations.python_dict.python_dict_framework import PythonDictFramework
+from tests.test_core.test_abstract_plugins.name_bound_fixtures import make_name_bound_fg, make_root_fg
 
 ROOT = "explicit_candidates"
 ALTERNATE = "explicit_candidates_alternate"
 CONSUMERS = ("explicit_small", "explicit_large")
 OUTER = {"explicit_outer_small": (CONSUMERS[0], 1), "explicit_outer_large": (CONSUMERS[1], 2)}
 FRAMEWORKS = [PythonDictFramework, PyArrowTable]
+ROOT_REMEDY = re.escape(
+    "Give every request the same values, mark the keys with split_context_keys, "
+    "have the feature group declare them with PropertySpec(split_key=True), or make them group options."
+)
+REPLACES_ROWS_REMEDY = re.escape(
+    "Give every request the same values, mark the keys with split_context_keys, "
+    "have the feature group declare them with PropertySpec(split_key=True), "
+    "push context keys with cascade_context_keys so the inputs split too, "
+    "or make them group options forwarded to the inputs."
+)
 
 
 def _values(data: Any, name: str) -> list[int]:
@@ -131,6 +151,12 @@ def _run(
     )
 
 
+def _declare_split_key(monkeypatch: pytest.MonkeyPatch, group: type[FeatureGroup], key: str, **spec: Any) -> None:
+    mapping = group.PROPERTY_MAPPING
+    assert mapping is not None
+    monkeypatch.setitem(mapping, key, PropertySpec("A declared split key.", split_key=True, **spec))
+
+
 def _assert_explicit_source_marker(observed: list[Options], top_k: int, marked: bool = True) -> None:
     matching = [options for options in observed if options.get("top_k") == top_k]
     assert matching
@@ -177,11 +203,14 @@ def test_renamed_input_context_shares_equal_values_and_splits_different_values(
 
 
 @pytest.mark.parametrize("framework", FRAMEWORKS)
+@pytest.mark.parametrize("declared", [False, True], ids=["undeclared", "declared"])
 @pytest.mark.parametrize("marked, naming", NAMINGS, ids=NAMING_IDS)
-def test_direct_requests_differing_in_a_declared_key_are_rejected_unless_marked(
-    framework: type[ComputeFramework], marked: bool, naming: str, monkeypatch: pytest.MonkeyPatch
+def test_direct_requests_differing_in_a_context_key_are_rejected_unless_marked_or_declared_split(
+    framework: type[ComputeFramework], declared: bool, marked: bool, naming: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _apply_naming(naming, monkeypatch)
+    if declared:
+        _declare_split_key(monkeypatch, ExplicitContextRoot, "top_k", context=True)
     calls: list[tuple[int, ...]] = []
     root, _, _ = _groups(calls, [])
     keys = {"top_k"} if marked else set()
@@ -189,9 +218,9 @@ def test_direct_requests_differing_in_a_declared_key_are_rejected_unless_marked(
         Feature(ROOT, Options(context={"top_k": k}), split_context_keys=keys) for k in (2, 3)
     ]
 
-    if not marked:
+    if not marked and not declared:
         with pytest.raises(
-            ValueError, match="(?s)is reached twice with differing values for context key.*split_context_keys"
+            ValueError, match=f"(?s)is reached twice with differing values for context key.*{ROOT_REMEDY}"
         ):
             _run(requests, {root}, [framework])
         return
@@ -383,19 +412,28 @@ class MarkedTwinConsumer(FeatureGroup):
 
 
 @pytest.mark.parametrize(
-    "marking",
-    [{"marked_twin_one", "marked_twin_two"}, {"marked_twin_one"}, {"marked_twin_two"}, set()],
-    ids=["both", "only_first", "only_second", "none"],
+    "marking, declared",
+    [
+        ({"marked_twin_one", "marked_twin_two"}, False),
+        ({"marked_twin_one"}, False),
+        ({"marked_twin_two"}, False),
+        (set(), False),
+        (set(), True),
+    ],
+    ids=["both", "only_first", "only_second", "none", "declared"],
 )
 def test_non_root_input_reached_with_differing_values_is_rejected_at_plan_time(
-    marking: set[str], monkeypatch: pytest.MonkeyPatch
+    marking: set[str], declared: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(f"{__name__}.MARKING_TWINS", marking)
+    if declared:
+        _declare_split_key(monkeypatch, MarkedMid, "level", context=True)
     with pytest.raises(
         ValueError, match="(?s)is reached twice with differing values for context key.*cascade_context_keys"
     ) as excinfo:
         _run(list(TWIN_CONSUMERS), {MarkedBaseRoot, MarkedMid, MarkedTwinConsumer}, [PythonDictFramework])
     assert "split_context_keys" not in str(excinfo.value)
+    assert "split_key" not in str(excinfo.value)
 
 
 RM_BASE = "rm_base"
@@ -469,7 +507,7 @@ def _rm_expected(levels: tuple[int, ...]) -> dict[str, list[list[int]]]:
     return {name: [[level * level] * level] for name, level in RM_CONSUMERS.items() if level in levels}
 
 
-@pytest.mark.parametrize("placement", ["third-consumer", "third-direct", "every-copy", "no-marker"])
+@pytest.mark.parametrize("placement", ["third-consumer", "third-direct", "every-copy", "no-marker", "declared"])
 def test_a_marker_on_one_copy_of_a_replaces_rows_input_splits_every_copy(
     placement: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -478,8 +516,11 @@ def test_a_marker_on_one_copy_of_a_replaces_rows_input_splits_every_copy(
         "third-direct": set(),
         "every-copy": set(RM_CONSUMERS),
         "no-marker": set(),
+        "declared": set(),
     }[placement]
     monkeypatch.setattr(f"{__name__}.RM_MARKED", marked)
+    if placement == "declared":
+        _declare_split_key(monkeypatch, ReplacingMid, "level", context=True)
     requests: list[Feature | str] = ["rm_one", "rm_two"]
     requests.append(
         Feature(RM_MID, Options(context={"level": 3}), split_context_keys={"level"})
@@ -490,7 +531,7 @@ def test_a_marker_on_one_copy_of_a_replaces_rows_input_splits_every_copy(
     if placement == "no-marker":
         with pytest.raises(
             ValueError,
-            match="(?s)is reached twice with differing values for context key.*split_context_keys.*cascade_context_keys",
+            match=f"(?s)is reached twice with differing values for context key.*{REPLACES_ROWS_REMEDY}",
         ):
             _run(requests, RM_GROUPS, [PythonDictFramework])
         return
@@ -512,3 +553,253 @@ def test_second_level_consumers_follow_split_replaces_rows_copies(
     columns = _columns(_run(list(RM_OUTERS), RM_GROUPS, [PythonDictFramework]))
 
     assert columns == {outer: [[level * level] * level] for outer, level in zip(RM_OUTERS, RM_CONSUMERS.values())}
+
+
+SPLIT_CASES = [
+    ("context", False),
+    ("context", True),
+    ("group", False),
+    ("default", False),
+    ("default", True),
+    ("name_bound", False),
+    ("name_bound-undeclared", False),
+]
+
+
+@pytest.mark.parametrize(
+    "form, equal", SPLIT_CASES, ids=[f"{form}-{'equal' if equal else 'different'}" for form, equal in SPLIT_CASES]
+)
+def test_names_differing_in_a_declared_split_key_compute_in_separate_calls(
+    form: str, equal: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    if form in ("name_bound", "name_bound-undeclared"):
+        declared = form == "name_bound"
+        nb_calls: list[list[str]] = []
+        provider = make_name_bound_fg(
+            "SplitKeyBound",
+            __name__,
+            "splitkb",
+            ("w",),
+            input_column="split_bound_src",
+            calls=nb_calls,
+            split_keys=("w",) if declared else (),
+        )
+        source = make_root_fg("SplitKeyBound", __name__, "split_bound_src", [1, 2])
+
+        _run(
+            [Feature("split_bound_src__splitkb_a"), Feature("split_bound_src__splitkb_b")],
+            {provider, source},
+            [PythonDictFramework],
+        )
+
+        both = ["split_bound_src__splitkb_a", "split_bound_src__splitkb_b"]
+        expected = [[both[0]], [both[1]]] if declared else [both]
+        assert sorted(sorted(call) for call in nb_calls) == expected
+        return
+
+    calls: list[tuple[int, ...]] = []
+    observed: list[Options] = []
+    root, _, _ = _groups(calls, observed)
+    first, second = (2, 2) if equal or form == "default" else (2, 3)
+    if form == "context":
+        _declare_split_key(monkeypatch, root, "top_k", context=True)
+        requests = [
+            Feature(ROOT, Options(context={"top_k": first})),
+            Feature(ALTERNATE, Options(context={"top_k": second})),
+        ]
+    elif form == "group":
+        _declare_split_key(monkeypatch, root, "top_k", context=False)
+        requests = [
+            Feature(ROOT, Options(group={"top_k": first})),
+            Feature(ALTERNATE, Options(group={"top_k": second})),
+        ]
+    else:
+        _declare_split_key(monkeypatch, root, "padding", context=True, default="filled")
+        other: dict[str, Any] = {} if equal else {"padding": "other"}
+        requests = [
+            Feature(ROOT, Options(context={"top_k": 2})),
+            Feature(ALTERNATE, Options(context={"top_k": 2, **other})),
+        ]
+
+    _run(list(requests), {root}, [PythonDictFramework])
+
+    assert sorted(calls) == ([(2, 2)] if equal else [(first,), (second,)])
+    if form == "group":
+        assert all("top_k" in options.group and "top_k" not in options.context for options in observed)
+
+
+SPLIT_INPUTS = {"split_consumer_a": ROOT, "split_consumer_b": ALTERNATE}
+SPLIT_CONSUMER_CALLS: list[list[str]] = []
+
+
+class SplitKeyConsumer(FeatureGroup):
+    PROPERTY_MAPPING = {"top_k": PropertySpec("The consumer split key.", context=True)}
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return set(SPLIT_INPUTS)
+
+    def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature]:
+        return {Feature(SPLIT_INPUTS[str(feature_name)], Options(context={"top_k": options.get("top_k")}))}
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        SPLIT_CONSUMER_CALLS.append(sorted(str(feature.name) for feature in features.features))
+        return {str(feature.name): _values(data, SPLIT_INPUTS[str(feature.name)]) for feature in features.features}
+
+
+def test_a_split_key_a_consumer_declares_does_not_split_its_input_group(monkeypatch: pytest.MonkeyPatch) -> None:
+    consumer_calls: list[list[str]] = []
+    monkeypatch.setattr(f"{__name__}.SPLIT_CONSUMER_CALLS", consumer_calls)
+    _declare_split_key(monkeypatch, SplitKeyConsumer, "top_k", context=True)
+    calls: list[tuple[int, ...]] = []
+    root, _, _ = _groups(calls, [])
+    requests: list[Feature | str] = [
+        Feature("split_consumer_a", Options(context={"top_k": 2})),
+        Feature("split_consumer_b", Options(context={"top_k": 3})),
+    ]
+
+    results = _run(requests, {root, SplitKeyConsumer}, [PythonDictFramework])
+
+    assert _columns(results) == {"split_consumer_a": [[20]], "split_consumer_b": [[30]]}
+    assert calls == [(2, 3)]
+    assert sorted(consumer_calls) == [["split_consumer_a"], ["split_consumer_b"]]
+
+
+NB_SOURCE = "split_nb_src"
+NB_NAME = f"{NB_SOURCE}__splitkc_5"
+
+
+@pytest.mark.parametrize(
+    "declared, replaces_rows",
+    [(False, False), (True, False), (True, True)],
+    ids=["undeclared", "declared_appending", "declared_replaces_rows"],
+)
+def test_requests_differing_only_in_the_written_form_of_a_name_bound_value(declared: bool, replaces_rows: bool) -> None:
+    calls: list[list[str]] = []
+    provider = make_name_bound_fg(
+        "SplitKeyWritten",
+        __name__,
+        "splitkc",
+        ("w",),
+        converters={"w": int},
+        capture="[0-9]",
+        input_column=NB_SOURCE,
+        calls=calls,
+        replaces_rows=replaces_rows,
+        split_keys=("w",) if declared else (),
+    )
+    source = make_root_fg("SplitKeyWritten", __name__, NB_SOURCE, [1, 2, 3])
+    requests: list[Feature | str] = [Feature(NB_NAME), Feature(NB_NAME, Options(context={"w": "5"}))]
+
+    if declared and not replaces_rows:
+        with pytest.raises(ColumnCollisionError) as excinfo:
+            _run(requests, {provider, source}, [PythonDictFramework])
+        assert excinfo.value.option_keys == ("w",)
+        return
+
+    _run(requests, {provider, source}, [PythonDictFramework])
+
+    assert calls == ([[NB_NAME], [NB_NAME]] if declared else [[NB_NAME, NB_NAME]])
+
+
+GAP_SOURCES = ("gap_src_a", "gap_src_b")
+GAP_MID = "gap_mid"
+GAP_CONSUMERS = {"gap_consumer_a": (1, GAP_SOURCES[0]), "gap_consumer_b": (2, GAP_SOURCES[1])}
+
+
+class GapSourceRoot(DataCreatorFeatureGroup):
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return set(GAP_SOURCES)
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        return {name: [10] for name in GAP_SOURCES}
+
+
+class GapMid(FeatureGroup):
+    PROPERTY_MAPPING = {
+        "level": PropertySpec("The level.", context=True),
+        "src": PropertySpec("The input name.", context=True),
+    }
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {GAP_MID}
+
+    def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature]:
+        return {Feature(options.get("src"))}
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        options = next(iter(features.features)).options
+        return {GAP_MID: [value + int(options.get("level")) for value in _values(data, options.get("src"))]}
+
+
+class GapConsumer(FeatureGroup):
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return set(GAP_CONSUMERS)
+
+    def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature]:
+        level, src = GAP_CONSUMERS[str(feature_name)]
+        return {Feature(GAP_MID, Options(context={"level": level, "src": src}))}
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        return {str(feature.name): _values(data, GAP_MID) for feature in features.features}
+
+
+@pytest.mark.parametrize("request_form", ["direct", "consumer"])
+def test_copies_differing_in_a_declared_split_key_and_reading_different_inputs_in_one_frame_are_refused(
+    request_form: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _declare_split_key(monkeypatch, GapMid, "level", context=True)
+    requests: list[Feature | str] = (
+        [Feature(GAP_MID, Options(context={"level": level, "src": src})) for level, src in GAP_CONSUMERS.values()]
+        if request_form == "direct"
+        else list(GAP_CONSUMERS)
+    )
+
+    with pytest.raises(ColumnCollisionError) as excinfo:
+        _run(requests, {GapSourceRoot, GapMid, GapConsumer}, [PythonDictFramework])
+
+    assert excinfo.value.reason == "context"
+    assert "level" in excinfo.value.option_keys
+    assert "is reached twice with differing values for context key" in str(excinfo.value)
+    assert "into one frame" in str(excinfo.value)
+
+
+RM_BOTH = "rm_both"
+RM_BOTH_PIN: str | None = None
+
+
+class ReplacingBothConsumer(FeatureGroup):
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {RM_BOTH}
+
+    def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature]:
+        return {Feature(RM_MID, Options(context={"level": level}), compute_framework=RM_BOTH_PIN) for level in (1, 2)}
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        return {RM_BOTH: [1]}
+
+
+@pytest.mark.parametrize("across_frameworks", [False, True], ids=["one-framework", "two-frameworks"])
+def test_one_consumer_reading_both_split_copies_of_a_replaces_rows_input_is_refused(
+    across_frameworks: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _declare_split_key(monkeypatch, ReplacingMid, "level", context=True)
+    groups: set[type[FeatureGroup]] = {ReplacingBaseRoot, ReplacingMid, ReplacingBothConsumer}
+    request = Feature(RM_BOTH)
+    frameworks: list[type[ComputeFramework]] = [PythonDictFramework]
+    if across_frameworks:
+        monkeypatch.setattr(f"{__name__}.RM_BOTH_PIN", PythonDictFramework.get_class_name())
+        request = Feature(RM_BOTH, compute_framework=PyArrowTable.get_class_name())
+        frameworks = [PythonDictFramework, PyArrowTable]
+
+    with pytest.raises(ValueError, match="which are on different frames"):
+        _run([request], groups, frameworks)

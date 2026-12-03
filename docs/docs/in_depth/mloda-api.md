@@ -141,7 +141,7 @@ for step in results.plan:
     print(step.step_kind, step.feature_names)
 ```
 
-`RunResult.frames()` pairs each result frame with the compute `PlanStep` that produced it, by `step_uuid`; the list itself is in plan order, one element per step that produced requested output.
+`RunResult.frames()` pairs each result frame with the compute `PlanStep` that produced it, by `step_uuid`; the list itself is in plan order, one element per step that produced requested output, except that [twins](#twins) fill their slots in request order.
 
 `RunResult.frame_for(feature)` returns the frame that holds a requested feature, matched by name, or by a `Feature` whose group options (and pinned compute framework) are a subset of the step's; the closest step wins. It raises `ValueError` if none or several match (the error notes a feature that was computed but not requested).
 
@@ -234,7 +234,7 @@ The requested/injected split above is derived from a per-feature flag, not from 
 - `mlodaAPI._process_features` sets it to `True` on every feature of the incoming request, before resolution. Features created during resolution (input features of a FeatureGroup, link index features, global-filter features) keep the `False` default, unless a FeatureGroup opts one in explicitly: `input_features` may construct a `Feature` with `initial_requested_data=True` to surface it in the results, and then it counts as requested in the split too.
 - `FeatureSet.get_initial_requested_features()` returns the sorted, deduplicated names of the flagged features in that set.
 - `PlanStep.requested_feature_names` is that accessor's output for a compute step's FeatureSet; `injected_feature_names` is the rest of `feature_names`. Both are sorted, so they do not follow the order of `feature_names`, and both are empty on join and transform steps, which carry no FeatureSet.
-- Result frames are pruned to the requested columns, one frame per compute step. The frames are not row-aligned: filters, aggregations and reordering change rows, and pyarrow and polars have no row index. `Feature(..., keep_index=True)` keeps the key next to the feature in its frame: `Feature.index` if set, else the columns of the feature group's `index_columns()`. The key is loaded from the root input features. keep_index with no key raises at planning, and a missing key column in the frame raises a `ValueError`. The key is added to the step's frame, so other requested features computed in the same step come back with it too. It does not change `PlanStep.requested_feature_names` or `RunResult.frame_for`.
+- Result frames are pruned to the requested columns, one frame per compute step. The frames are not row-aligned (except some [twins](#twins)): filters, aggregations and reordering change rows, and pyarrow and polars have no row index. `Feature(..., keep_index=True)` keeps the key next to the feature in its frame: `Feature.index` if set, else the columns of the feature group's `index_columns()`. The key is loaded from the root input features. keep_index with no key raises at planning, and a missing key column in the frame raises a `ValueError`. The key is added to the step's frame, so other requested features computed in the same step come back with it too. It does not change `PlanStep.requested_feature_names` or `RunResult.frame_for`.
 
 ```python
 from mloda.user import mloda
@@ -242,6 +242,16 @@ from mloda.user import mloda
 for step in mloda.explain(["sales__mean_aggr"], compute_frameworks=["PandasDataFrame"], api_data=sales_data):
     print(step.requested_feature_names, step.injected_feature_names)
 ```
+
+##### Twins
+
+Twins are compute steps of one feature group that write the same feature name, for example one name requested under two option sets (see [Plan Lock](plan-lock.md#what-the-file-holds)). A result frame is one element of the result; a working frame is the compute framework instance a step writes into, and one working frame can give several result frames.
+
+- **One result frame per twin.** Twins that differ in a group option each get their own result frame. In a `RunResult` they fill their slots in request order while other results keep plan order; a stream yields in completion order. `frame_for(Feature(name, Options(group=...)))` returns each twin's frame. For twins that differ only in context options, read `frames()` (see [Context propagation](property-mapping.md#context-propagation)).
+- **Fork.** When the differing option forwards to the inputs (the default), the inputs differ too and nothing is shared. When it does not (`forward_group=False`, `forward_group_exclude`, `PropertySpec(forward_to_inputs=False)`), the source is read once and both twins would write one column into the working frame holding their inputs (a collision). Each twin then forks: it gets its own working frame, seeded from that frame, and its consumers follow it there.
+- **Pairing rows.** Two twin result frames can be paired row by row only when the twins forked from one working frame on Python dict, pandas, PyArrow or eager polars, their group does not set `replaces_rows()`, and no filter applies to them or to a step before them: the seed keeps the frame's rows and their order. Otherwise, and on every other framework, request `keep_index=True` (it needs a key) and join on the key.
+- **Cost.** In process the seed shares data with its frame, except pandas without copy on write, which copies it, and Iceberg, which hands over a native Iceberg table itself. Under MULTIPROCESSING (Python dict, pandas, polars and PyArrow) each fork runs in its own process and reads its seed as a Flight copy of the shared frame.
+- **Refusals.** Every built-in compute framework forks. A collision that cannot be forked raises `ColumnCollisionError` (from `mloda.user`) at plan time, so `prepare`, `explain` and `diagnose` raise it too: a twin on a framework without its own `seed_frame` (most third-party ones), a step that reads both twins, a reader of a column outside the twins' frame, twins on a join frame or feeding a join, a join over a twin's consumer whose `Link` does not name the twin group, twins of two data types, twins that would save one artifact, and twins that differ only in context options and share one frame.
 
 ##### diagnose and resolution_report
 

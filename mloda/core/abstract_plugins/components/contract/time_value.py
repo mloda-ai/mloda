@@ -37,6 +37,7 @@ __all__ = [
     "TimeUnit",
     "TimeValueError",
     "check_time_column",
+    "datetime_bounds",
     "date_from_epoch_days",
     "duration_from_micros",
     "duration_micros",
@@ -90,6 +91,11 @@ def time_kind(value: object) -> TimeKind | None:
     if _is_foreign(value, "numpy", "datetime64"):
         return TimeKind.WALL_TIME
     return None
+
+
+def datetime_bounds(values: Iterable[Any]) -> list[Any]:
+    """The values that are instants or wall times; NaT is skipped as it never equals itself."""
+    return [b for b in values if time_kind(b) in (TimeKind.INSTANT, TimeKind.WALL_TIME) and b == b]
 
 
 _MIN_WALL_MICROS = (datetime.min - EPOCH_WALL) // _MICRO

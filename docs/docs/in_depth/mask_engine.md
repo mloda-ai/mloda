@@ -45,6 +45,8 @@ native API directly when that distinction matters. `data` is the frame or relati
 never `None`; the Polars lazy and DuckDB engines raise `TypeError` on `None` in the calls that
 read its column types. When `data` is given, SQL mask engines raise `ValueError` if `column` is not an exact entry of `data.columns` (the check is skipped for `None`).
 
+A native `datetime` bound whose timezone awareness differs from a timestamp column's (or an ISO-8601 text column's in SQLite) raises `TimeValueError` naming the column; date columns and `date` bounds are not checked.
+
 ### Convenience methods
 
 Built from the primitives above. No per-engine implementation needed.

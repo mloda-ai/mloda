@@ -1,5 +1,13 @@
 from abc import ABC, abstractmethod
-from typing import Any
+from typing import Any, ClassVar, cast
+
+from mloda.core.abstract_plugins.components.contract.comparison_contract import (
+    ColumnClassifier,
+    ColumnKind,
+    ColumnSemantics,
+    ComparisonContract,
+)
+from mloda.core.abstract_plugins.components.contract.time_value import TimeKind, datetime_bounds, time_kind
 
 
 class BaseMaskEngine(ABC):
@@ -12,6 +20,8 @@ class BaseMaskEngine(ABC):
     yield NULL, which WHERE and CASE WHEN treat as no match.
     ``data`` is the frame or relation being masked, never None.
     """
+
+    column_classifier: ClassVar[ColumnClassifier | None] = None
 
     @classmethod
     @abstractmethod
@@ -74,6 +84,20 @@ class BaseMaskEngine(ABC):
         if data is None:
             type_name = cls.supported_data_type().__name__
             raise TypeError(f"{cls.__name__}.{method} needs the {type_name} being masked as data, got None")
+
+    @classmethod
+    def _require_bound_awareness(cls, data: Any, column: str, *bounds: Any) -> None:
+        """Raise TimeValueError when a datetime bound's timezone awareness differs from the column's."""
+        selected = datetime_bounds(bounds)
+        if not selected or data is None or cls.column_classifier is None:
+            return
+        col_sem = cls.column_classifier(data, column)
+        if col_sem is None or col_sem.kind not in (ColumnKind.INSTANT, ColumnKind.WALL_TIME):
+            return
+        contract = ComparisonContract(required=frozenset())
+        for bound in selected:
+            bound_sem = ColumnSemantics(ColumnKind.from_time_kind(cast(TimeKind, time_kind(bound))))
+            contract.require_compatible(col_sem, bound_sem, column, "mask bound")
 
     # -- Convenience methods (concrete, built from primitives above) ----------
 

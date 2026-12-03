@@ -5,6 +5,7 @@ from mloda.core.abstract_plugins.components.contract.time_value import instant_f
 from mloda.core.abstract_plugins.components.mask.base_mask_engine import BaseMaskEngine
 from mloda.core.abstract_plugins.components.mask.null_or_nan import is_null_or_nan, split_null_or_nan
 from mloda.core.abstract_plugins.components.utils import require_value_collection
+from mloda_plugins.compute_framework.base_implementations.spark import spark_type_semantics
 from mloda_plugins.compute_framework.base_implementations.python_dict.python_dict_utils import instant_key, is_nat
 
 try:
@@ -22,8 +23,11 @@ def _is_aware(value: Any) -> bool:
 
 
 class SparkMaskEngine(BaseMaskEngine):
+    column_classifier = spark_type_semantics.column_semantics
+
     @classmethod
     def _values(cls, data: Any, column: str, *bounds: Any) -> list[Any]:
+        cls._require_bound_awareness(data, column, *bounds)
         if any(_is_aware(b) for b in bounds) and isinstance(data.schema[column].dataType, TimestampType):
             # The instant is read in Spark, so neither the driver zone nor datetime fold matter.
             rows = data.select(F.unix_micros(F.col(column))).collect()

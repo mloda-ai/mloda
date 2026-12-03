@@ -11,7 +11,7 @@ from mloda.core.abstract_plugins.components.contract.comparison_contract import 
     _REMOVED_HOOKS,
     classify,
 )
-from mloda.core.abstract_plugins.components.contract.time_value import TimeKind, time_kind
+from mloda.core.abstract_plugins.components.contract.time_value import TimeKind, datetime_bounds, time_kind
 from mloda.core.filter.single_filter import SingleFilter
 
 TEMPORAL_GUARD_FILTER_TYPES = frozenset({"range", "min", "max", "equal", "categorical_inclusion"})
@@ -201,8 +201,7 @@ class BaseFilterEngine(ABC):
     def _datetime_bounds(filter_feature: SingleFilter) -> list[Any]:
         param = filter_feature.parameter
         candidates = [param.value, param.min_value, param.max_value, *(param.values or [])]
-        # NaT never equals itself; skip it.
-        return [b for b in candidates if time_kind(b) in (TimeKind.INSTANT, TimeKind.WALL_TIME) and b == b]
+        return datetime_bounds(candidates)
 
     @classmethod
     def _validate_temporal_filter_bounds(cls, data: Any, filter_feature: SingleFilter) -> None:

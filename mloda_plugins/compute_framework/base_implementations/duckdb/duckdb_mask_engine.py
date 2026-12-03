@@ -8,6 +8,8 @@ from mloda_plugins.compute_framework.base_implementations.sql.sql_base_mask_engi
 
 
 class DuckDBMaskEngine(SqlBaseMaskEngine):
+    column_classifier = duckdb_type_semantics.column_semantics
+
     @classmethod
     def supported_data_type(cls) -> type[Any]:
         return DuckdbRelation

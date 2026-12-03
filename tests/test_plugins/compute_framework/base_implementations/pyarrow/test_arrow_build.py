@@ -276,12 +276,20 @@ class TestArrowBuild:
         with pytest.raises(error):
             _builders().arrow_array(values, target)
 
+    def test_unnamed_time_and_non_time_cells_raise_the_unprefixed_rule(self) -> None:
+        with pytest.raises(TimeValueError, match="Time cells cannot be mixed"):
+            _builders().arrow_array([datetime(2024, 1, 1), 3])
+
     @pytest.mark.parametrize("values", [[NOON_NY], [NOON_NY, pd.NaT]], ids=["no_gap", "nat_gap"])
     def test_explicit_type_wins(self, values: list[Any]) -> None:
         target = pa.timestamp("us", tz="Asia/Tokyo")
         arr = _builders().arrow_array(values, type=target)
         assert arr.type == target
         assert _utc(arr.to_pylist()) == _utc(values)
+
+    def test_explicit_type_keeps_a_time_and_non_time_mix_building(self) -> None:
+        arr = _builders().arrow_array([datetime(2024, 1, 1), 3], type=pa.timestamp("us"))
+        assert arr.type == pa.timestamp("us")
 
     @pytest.mark.parametrize(
         "values, target, expected",
@@ -1306,7 +1314,11 @@ _DATETIME64_ENTRY_POINTS: list[Callable[[dict[str, list[Any]]], Any]] = [
     _arrow_array_columns,
 ]
 
-_NON_POLARS_DATETIME64_ENTRY_POINTS = [b for b in _DATETIME64_ENTRY_POINTS if b not in _POLARS_ENTRY_POINTS]
+_GAP_MIX_ENTRY_POINTS = [
+    b
+    for b in _DATETIME64_ENTRY_POINTS
+    if b not in (_append_columns, _polars_append_columns, _polars_lazy_append_columns)
+]
 
 # SQLite has no list or struct cells.
 _NESTED_ENTRY_POINTS = [build for build in _ENTRY_POINTS if build is not _sqlite_from_dict]
@@ -1703,42 +1715,77 @@ class TestBuildsDatetime64Cells:
         for text in texts:
             assert text in str(error.value)
 
-    @pytest.mark.parametrize("build", _NON_POLARS_DATETIME64_ENTRY_POINTS, ids=lambda f: f.__name__.lstrip("_"))
-    @pytest.mark.parametrize("first", _TIME_FIRSTS[:3], ids=_TIME_FIRST_IDS[:3])
-    def test_time_cell_then_int_builds_or_raises_value_error(
-        self, build: Callable[[dict[str, list[Any]]], Any], first: Any
+    @pytest.mark.parametrize("build", _DATETIME64_ENTRY_POINTS, ids=lambda f: f.__name__.lstrip("_"))
+    @pytest.mark.parametrize("order", ["time_first", "time_later"])
+    @pytest.mark.parametrize("other", [3, 1.5, "x"], ids=["int", "float", "string"])
+    @pytest.mark.parametrize("time", _TIME_FIRSTS, ids=_TIME_FIRST_IDS)
+    def test_time_column_with_a_non_time_cell_raises_naming_the_column(
+        self, build: Callable[[dict[str, list[Any]]], Any], time: Any, other: Any, order: str
     ) -> None:
-        with contextlib.suppress(ValueError):
-            build({"t": [first, 3]})
-
-    @pytest.mark.parametrize("build", _NON_POLARS_DATETIME64_ENTRY_POINTS, ids=lambda f: f.__name__.lstrip("_"))
-    @pytest.mark.parametrize("first", _TIME_FIRSTS, ids=_TIME_FIRST_IDS)
-    def test_time_cell_then_string_raises_value_error_naming_the_column(
-        self, build: Callable[[dict[str, list[Any]]], Any], first: Any
-    ) -> None:
+        cells = [time, other] if order == "time_first" else [other, time]
         with pytest.raises(ValueError) as error:
-            build({"t": [first, "x"]})
-        assert "Column 't'" in str(error.value)
-
-    @pytest.mark.parametrize("build", _POLARS_ENTRY_POINTS, ids=lambda f: f.__name__.lstrip("_"))
-    @pytest.mark.parametrize("second", ["x", 3], ids=["string", "int"])
-    @pytest.mark.parametrize("first", _TIME_FIRSTS, ids=_TIME_FIRST_IDS)
-    def test_polars_time_cell_then_non_time_cell_raises_cannot_be_mixed(
-        self, build: Callable[[dict[str, list[Any]]], Any], first: Any, second: Any
-    ) -> None:
-        with pytest.raises(ValueError) as error:
-            build({"t": [first, second]})
+            build({"t": cells})
         assert "Column 't'" in str(error.value)
         assert "cannot be mixed" in str(error.value)
 
-    @pytest.mark.parametrize("build", [_polars_framework, _polars_lazy_framework], ids=lambda f: f.__name__.lstrip("_"))
-    def test_polars_gap_first_time_cell_then_string_raises_cannot_be_mixed(
-        self, build: Callable[[dict[str, list[Any]]], Any]
+    @pytest.mark.parametrize("build", _GAP_MIX_ENTRY_POINTS, ids=lambda f: f.__name__.lstrip("_"))
+    @pytest.mark.parametrize("gap", [None, float("nan")], ids=["none", "nan"])
+    def test_gap_first_time_cell_then_string_raises_cannot_be_mixed(
+        self, build: Callable[[dict[str, list[Any]]], Any], gap: Any
     ) -> None:
         with pytest.raises(ValueError) as error:
-            build({"t": [None, pd.Timestamp("2024-01-01 00:00:00.000000001"), "x"]})
+            build({"t": [gap, pd.Timestamp("2024-01-01 00:00:00.000000001"), "x"]})
         assert "Column 't'" in str(error.value)
         assert "cannot be mixed" in str(error.value)
+
+    @pytest.mark.parametrize("build", _DATETIME64_ENTRY_POINTS, ids=lambda f: f.__name__.lstrip("_"))
+    @pytest.mark.parametrize(
+        "cells",
+        [
+            [[pd.Timestamp("2024-01-01")], ["x"]],
+            [["x"], [pd.Timestamp("2024-01-01")]],
+            [[datetime(2024, 1, 1)], [3]],
+            [[3], [datetime(2024, 1, 1)]],
+            [[datetime(2024, 1, 1), 3], None],
+            [(datetime(2024, 1, 1), 3), None],
+        ],
+        ids=["ts_then_string", "string_then_ts", "dt_then_int", "int_then_dt", "one_list_cell", "one_tuple_cell"],
+    )
+    def test_nested_time_column_with_a_non_time_leaf_raises_naming_the_column(
+        self, build: Callable[[dict[str, list[Any]]], Any], cells: list[Any]
+    ) -> None:
+        with pytest.raises(ValueError) as error:
+            build({"t": cells})
+        assert "Column 't'" in str(error.value)
+        assert "cannot be mixed" in str(error.value)
+
+    @pytest.mark.parametrize("build", _DATETIME64_ENTRY_POINTS, ids=lambda f: f.__name__.lstrip("_"))
+    @pytest.mark.parametrize(
+        "cells",
+        [
+            [{"a": pd.Timestamp("2024-01-01")}, {"a": "x"}],
+            [{"a": 3}, {"a": datetime(2024, 1, 1)}],
+        ],
+        ids=["ts_then_string", "int_then_dt"],
+    )
+    def test_struct_field_with_a_non_time_leaf_raises_naming_the_field(
+        self, build: Callable[[dict[str, list[Any]]], Any], cells: list[Any]
+    ) -> None:
+        with pytest.raises(ValueError) as error:
+            build({"t": cells})
+        assert "Column 't' field 'a'" in str(error.value)
+        assert "cannot be mixed" in str(error.value)
+
+    @pytest.mark.parametrize("build", _DATETIME64_ENTRY_POINTS, ids=lambda f: f.__name__.lstrip("_"))
+    @pytest.mark.parametrize(
+        "cells",
+        [[3, pd.NaT], ["x", pd.NaT], [3, np.datetime64("NaT")]],
+        ids=["int_nat", "string_nat", "int_np_nat"],
+    )
+    def test_non_time_column_with_a_nat_gap_still_builds(
+        self, build: Callable[[dict[str, list[Any]]], Any], cells: list[Any]
+    ) -> None:
+        build({"t": cells})
 
     @pytest.mark.parametrize("build", _POLARS_ENTRY_POINTS, ids=lambda f: f.__name__.lstrip("_"))
     def test_polars_all_date_column_with_gap_still_builds(self, build: Callable[[dict[str, list[Any]]], Any]) -> None:
@@ -1747,11 +1794,17 @@ class TestBuildsDatetime64Cells:
         assert table.schema.field("d").type == pa.date32()
         assert table.column("d").to_pylist() == [date(2024, 1, 1), None]
 
-    @pytest.mark.parametrize("build", _POLARS_ENTRY_POINTS, ids=lambda f: f.__name__.lstrip("_"))
-    def test_polars_object_series_time_cell_then_string_raises_cannot_be_mixed(
-        self, build: Callable[[dict[str, list[Any]]], Any]
+    @pytest.mark.parametrize("build", _DATETIME64_ENTRY_POINTS, ids=lambda f: f.__name__.lstrip("_"))
+    @pytest.mark.parametrize("container", [lambda v: pd.Series(v, dtype=object), np.array], ids=["series", "ndarray"])
+    @pytest.mark.parametrize("order", ["time_first", "time_later"])
+    def test_object_container_time_cell_and_non_time_cell_raises_cannot_be_mixed(
+        self, build: Callable[[dict[str, list[Any]]], Any], container: Callable[[list[Any]], Any], order: str
     ) -> None:
-        values: Any = pd.Series([pd.Timestamp("2024-01-01 00:00:00.000000001"), "x"], dtype=object)
+        time = pd.Timestamp("2024-01-01 00:00:00.000000001")
+        cells = [time, "x"] if order == "time_first" else [3, time]
+        values: Any = container(cells)
+        if isinstance(values, np.ndarray):
+            values = values.astype(object)
         with pytest.raises(ValueError) as error:
             build({"t": values})
         assert "Column 't'" in str(error.value)

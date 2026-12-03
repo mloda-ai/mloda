@@ -191,7 +191,8 @@ a sub-hour one such as `+05:30`, naming the column, the field (for struct fields
 
 Every framework's dict entry and appended columns raise a `TimeValueError` naming the column for a naive/aware, a
 two-zone or a date/datetime mix, whatever the container (list, tuple, NumPy array, pandas Series; typed containers are
-trusted). Sub-microsecond digits are kept where the frame holds nanoseconds (pandas, python_dict, pyarrow, polars,
+trusted). The Arrow-based builders and Polars also raise a `TimeValueError` naming the column (and field) for a time and
+non-time cell mix, flat or nested, in any order; explicit Arrow types are trusted. Sub-microsecond digits are kept where the frame holds nanoseconds (pandas, python_dict, pyarrow, polars,
 duckdb, iceberg's Arrow frame), also in nested leaves, and raise on SQLite and Spark. DuckDB 1.x keeps them for naive
 columns only and raises for aware ones. Day, week, month and year `np.datetime64` cells, also nested ones, become
 naive datetimes (the first of the month or year for M and Y), and raise if the conversion would drop digits; typed

@@ -11,6 +11,7 @@ import time
 import zoneinfo
 from collections.abc import Callable, Iterator
 from datetime import UTC, date, datetime, timedelta, timezone, tzinfo
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -276,9 +277,17 @@ class TestArrowBuild:
         with pytest.raises(error):
             _builders().arrow_array(values, target)
 
-    def test_unnamed_time_and_non_time_cells_raise_the_unprefixed_rule(self) -> None:
-        with pytest.raises(TimeValueError, match="Time cells cannot be mixed"):
-            _builders().arrow_array([datetime(2024, 1, 1), 3])
+    @pytest.mark.parametrize(
+        "values, message",
+        [
+            ([datetime(2024, 1, 1), 3], "Time cells cannot be mixed"),
+            ([{"a": datetime(2024, 1, 1)}, {"a": 3}], "Field 'a': time cells cannot be mixed"),
+        ],
+        ids=["flat", "struct_field"],
+    )
+    def test_unnamed_time_and_non_time_cells_raise_the_unprefixed_rule(self, values: list[Any], message: str) -> None:
+        with pytest.raises(TimeValueError, match=message):
+            _builders().arrow_array(values)
 
     @pytest.mark.parametrize("values", [[NOON_NY], [NOON_NY, pd.NaT]], ids=["no_gap", "nat_gap"])
     def test_explicit_type_wins(self, values: list[Any]) -> None:
@@ -1717,7 +1726,7 @@ class TestBuildsDatetime64Cells:
 
     @pytest.mark.parametrize("build", _DATETIME64_ENTRY_POINTS, ids=lambda f: f.__name__.lstrip("_"))
     @pytest.mark.parametrize("order", ["time_first", "time_later"])
-    @pytest.mark.parametrize("other", [3, 1.5, "x"], ids=["int", "float", "string"])
+    @pytest.mark.parametrize("other", [3, 1.5, "x", Decimal("1")], ids=["int", "float", "string", "decimal"])
     @pytest.mark.parametrize("time", _TIME_FIRSTS, ids=_TIME_FIRST_IDS)
     def test_time_column_with_a_non_time_cell_raises_naming_the_column(
         self, build: Callable[[dict[str, list[Any]]], Any], time: Any, other: Any, order: str
@@ -1729,7 +1738,7 @@ class TestBuildsDatetime64Cells:
         assert "cannot be mixed" in str(error.value)
 
     @pytest.mark.parametrize("build", _GAP_MIX_ENTRY_POINTS, ids=lambda f: f.__name__.lstrip("_"))
-    @pytest.mark.parametrize("gap", [None, float("nan")], ids=["none", "nan"])
+    @pytest.mark.parametrize("gap", [None, float("nan"), pd.NA], ids=["none", "nan", "pd_na"])
     def test_gap_first_time_cell_then_string_raises_cannot_be_mixed(
         self, build: Callable[[dict[str, list[Any]]], Any], gap: Any
     ) -> None:
@@ -1765,8 +1774,10 @@ class TestBuildsDatetime64Cells:
         [
             [{"a": pd.Timestamp("2024-01-01")}, {"a": "x"}],
             [{"a": 3}, {"a": datetime(2024, 1, 1)}],
+            [[{"a": pd.Timestamp("2024-01-01")}], [{"a": "x"}]],
+            [{"a": [datetime(2024, 1, 1)]}, {"a": [3]}],
         ],
-        ids=["ts_then_string", "int_then_dt"],
+        ids=["ts_then_string", "int_then_dt", "struct_in_list", "list_in_struct"],
     )
     def test_struct_field_with_a_non_time_leaf_raises_naming_the_field(
         self, build: Callable[[dict[str, list[Any]]], Any], cells: list[Any]
@@ -1779,12 +1790,16 @@ class TestBuildsDatetime64Cells:
     @pytest.mark.parametrize("build", _DATETIME64_ENTRY_POINTS, ids=lambda f: f.__name__.lstrip("_"))
     @pytest.mark.parametrize(
         "cells",
-        [[3, pd.NaT], ["x", pd.NaT], [3, np.datetime64("NaT")]],
-        ids=["int_nat", "string_nat", "int_np_nat"],
+        [
+            [3, pd.NaT],
+            ["x", pd.NaT],
+            [3, np.datetime64("NaT")],
+            [1.5, float("nan")],
+            [[1.5, 2.5], [3.0]],
+        ],
+        ids=["int_nat", "string_nat", "int_np_nat", "float_nan", "float_lists"],
     )
-    def test_non_time_column_with_a_nat_gap_still_builds(
-        self, build: Callable[[dict[str, list[Any]]], Any], cells: list[Any]
-    ) -> None:
+    def test_non_time_column_still_builds(self, build: Callable[[dict[str, list[Any]]], Any], cells: list[Any]) -> None:
         build({"t": cells})
 
     @pytest.mark.parametrize("build", _POLARS_ENTRY_POINTS, ids=lambda f: f.__name__.lstrip("_"))

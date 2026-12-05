@@ -2579,6 +2579,7 @@ class TestCredentialRuns:
 
         assert [row["sq_amount"] for row in _preview_rows(result)] == [3, 4, 5]
         assert explained["steps"][0]["feature_group"] == "SqliteFG"
+        assert explained["lineage"] == {"sq_amount": ["database.sq_amount"]}
         _assert_value_absent(
             str(db), json.dumps(explained), _plan_text(explained["plan_id"]), json.dumps(result), caplog.text
         )

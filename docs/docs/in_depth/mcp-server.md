@@ -91,7 +91,7 @@ working, including a group that reads only its declared, readable handles. The l
 unreadable and again when it is back. A column that a file and a credential source both serve may resolve to the file
 meanwhile, also for a request that reads declared credentials. The short-value warning appears at startup, when a value
 changes, and when a handle is readable again. `restrict_sources` does not narrow credentials. A database source binds
-the only registered credential; with several, set `data_access_handle` in `[mcp.options]`.
+the only registered credential; with several, set `data_access_handle` in `[mcp.options]`. An explain result's `lineage` names the origin of a database column as `database.<column>`, a fixed label that never carries the handle or connection detail.
 
 ## Tools
 

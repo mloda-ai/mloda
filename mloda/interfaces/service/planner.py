@@ -144,6 +144,11 @@ def _inline_alias(step: PlanStep, inline: Mapping[str, Mapping[str, Any]]) -> st
     return step.api_data_set if step.api_data_set in inline else None
 
 
+def _database_alias(step: PlanStep) -> str | None:
+    """A fixed generic origin for a credential-bound database step; the handle never appears in it."""
+    return "database" if step.bound_credential_handle is not None else None
+
+
 def _is_plugin_root(step: PlanStep, alias: str | None) -> bool:
     """A compute step that reads data itself: no declared inputs and no configured source."""
     has_inputs = bool(step.input_feature_names) or any(step.input_feature_edges.values())
@@ -371,7 +376,10 @@ class Planner:
         unmatched = self._unmatched_filters(parsed, plan_filter, filters)
         if unmatched is not None:
             return unmatched
-        aliases = tuple(_alias_of(step, sources) or _inline_alias(step, parsed.inline_data) for step in steps)
+        aliases = tuple(
+            _alias_of(step, sources) or _inline_alias(step, parsed.inline_data) or _database_alias(step)
+            for step in steps
+        )
         producers = _producers(steps, aliases)
         withheld = None if self._settings.trusted_caller else self._withheld_filters(filters, producers)
         if withheld is not None:

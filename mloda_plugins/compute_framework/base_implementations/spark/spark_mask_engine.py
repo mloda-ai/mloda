@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Any
 
-from mloda.core.abstract_plugins.components.contract.time_value import instant_from_micros
+from mloda.core.abstract_plugins.components.contract.time_value import TimeValueError, instant_from_micros
 from mloda.core.abstract_plugins.components.mask.base_mask_engine import BaseMaskEngine
 from mloda.core.abstract_plugins.components.mask.null_or_nan import is_null_or_nan, split_null_or_nan
 from mloda.core.abstract_plugins.components.utils import require_value_collection
@@ -16,9 +16,35 @@ except ImportError:
     F = None
     TimestampType = None
 
+try:
+    from pyspark.sql.types import TimestampNTZType
+except ImportError:
+    TimestampNTZType = None
+
 
 def _is_aware(value: Any) -> bool:
     return isinstance(value, datetime) and not is_nat(value) and value.utcoffset() is not None
+
+
+def _check_awareness(data: Any, column: str, *bounds: Any) -> None:
+    """Raise TimeValueError when a datetime bound's awareness does not match the column's type."""
+    datetimes = [b for b in bounds if isinstance(b, datetime) and not is_nat(b)]
+    if not datetimes:
+        return
+    data_type = data.schema[column].dataType
+    if TimestampType is not None and isinstance(data_type, TimestampType):
+        column_aware = True
+    elif TimestampNTZType is not None and isinstance(data_type, TimestampNTZType):
+        column_aware = False
+    else:
+        return
+    for bound in datetimes:
+        if _is_aware(bound) != column_aware:
+            raise TimeValueError(
+                f"Timezone awareness mismatch on column '{column}': bound is "
+                f"{'aware' if _is_aware(bound) else 'naive'} but the column is "
+                f"{'aware' if column_aware else 'naive'}."
+            )
 
 
 class SparkMaskEngine(BaseMaskEngine):
@@ -44,6 +70,7 @@ class SparkMaskEngine(BaseMaskEngine):
 
     @classmethod
     def equal(cls, data: Any, column: str, value: Any) -> list[Any]:
+        _check_awareness(data, column, value)
         values = cls._values(data, column, value)
         value = instant_key(value)
         if is_null_or_nan(value):
@@ -52,24 +79,28 @@ class SparkMaskEngine(BaseMaskEngine):
 
     @classmethod
     def greater_equal(cls, data: Any, column: str, value: Any) -> list[Any]:
+        _check_awareness(data, column, value)
         values = cls._values(data, column, value)
         value = instant_key(value)
         return [v is not None and v >= value for v in values]
 
     @classmethod
     def less_equal(cls, data: Any, column: str, value: Any) -> list[Any]:
+        _check_awareness(data, column, value)
         values = cls._values(data, column, value)
         value = instant_key(value)
         return [v is not None and v <= value for v in values]
 
     @classmethod
     def less_than(cls, data: Any, column: str, value: Any) -> list[Any]:
+        _check_awareness(data, column, value)
         values = cls._values(data, column, value)
         value = instant_key(value)
         return [v is not None and v < value for v in values]
 
     @classmethod
     def greater_than(cls, data: Any, column: str, value: Any) -> list[Any]:
+        _check_awareness(data, column, value)
         values = cls._values(data, column, value)
         value = instant_key(value)
         return [v is not None and v > value for v in values]
@@ -79,6 +110,7 @@ class SparkMaskEngine(BaseMaskEngine):
         require_value_collection(values, "is_in values")
         allowed = set(values)
         present, has_null_or_nan = split_null_or_nan(allowed)
+        _check_awareness(data, column, *present)
         present_set = {instant_key(p) for p in present}
         col_values = cls._values(data, column, *present_set)
         if has_null_or_nan:

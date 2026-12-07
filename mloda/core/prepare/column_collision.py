@@ -49,9 +49,16 @@ def _does_not_forward(keys: list[str], inputs: list[str]) -> str:
 
 
 def _error(
-    twins: Sequence[FeatureGroupStep], name: str, column: str, graph: Graph, fmap: FrameMap, reason: str, detail: str
+    twins: Sequence[FeatureGroupStep],
+    name: str,
+    column: str,
+    graph: Graph,
+    fmap: FrameMap,
+    reason: str,
+    detail: str,
+    copies: Sequence[Feature] | None = None,
 ) -> ColumnCollisionError:
-    features = _twin_features(twins, name)
+    features = list(copies) if copies is not None else _twin_features(twins, name)
     group, context = _differing_keys(features)
     group_class = twins[0].feature_group.get_class_name()
     framework = twins[0].compute_framework.get_class_name()
@@ -76,6 +83,32 @@ def _error(
         planned_names=tuple(sorted({str(f.name) for t in twins for f in t.features.features})),
         reason=reason,
     )
+
+
+def _context_detail(context: list[str], column: str, framework: str) -> str:
+    return (
+        f"is reached twice with differing values for context key(s) {context}, and both copies would write the "
+        f"column '{column}' into one frame on {framework}. Give every request the same values, make the keys "
+        "group options, or request them in separate runs."
+    )
+
+
+def _raise_on_twins_in_one_step(steps: Sequence[FeatureGroupStep], graph: Graph, fmap: FrameMap) -> None:
+    """Refuse same-name copies in one step that read different inputs."""
+    for step in steps:
+        seen: dict[str, Feature] = {}
+        for feature in step.features.get_sorted_features():
+            name = str(feature.name)
+            first = seen.setdefault(name, feature)
+            if first is feature or set(fmap.direct_parents(first.uuid)) == set(fmap.direct_parents(feature.uuid)):
+                continue
+            copies = [first, feature]
+            context = _differing_keys(copies)[1]
+            if not context:
+                continue
+            framework = step.compute_framework.get_class_name()
+            detail = _context_detail(context, name, framework)
+            raise _error([step], name, name, graph, fmap, "context", detail, copies)
 
 
 def _raise_on_artifact_twins(steps: Sequence[FeatureGroupStep], graph: Graph, fmap: FrameMap) -> None:
@@ -180,6 +213,7 @@ def resolve_column_collisions(steps: Sequence[Any], graph: Graph) -> None:
     fmap = build_frame_map(steps, graph)
     fg_steps = [s for s in steps if isinstance(s, FeatureGroupStep)]
     _raise_on_artifact_twins(fg_steps, graph, fmap)
+    _raise_on_twins_in_one_step(fg_steps, graph, fmap)
     for collision in fmap.collisions():
         by_group: dict[Any, list[FeatureGroupStep]] = defaultdict(list)
         for twin in collision.steps:
@@ -197,15 +231,13 @@ def _resolve_twins(
         raise typed
     group_keys, context_keys = _differing_keys(_twin_features(twins, collision.feature))
     if not group_keys:
-        declared = declared_split_keys(twins[0].feature_group)
-        if declared.intersection(context_keys):
-            detail = (
-                f"is reached twice with differing values for context key(s) {context_keys}, and both steps would "
-                f"write the column '{collision.name}' into one frame on {twins[0].compute_framework.get_class_name()}. "
-                "Give every request the same values, or request them in separate runs."
-            )
-            raise _error(twins, collision.feature, collision.name, graph, fmap, "context", detail)
-        return  # other context-only twins are the engine's concern (_reject_twins_sharing_a_frame)
+        features = _twin_features(twins, collision.feature)
+        split = declared_split_keys(twins[0].feature_group).union(*(f.options.split_context_keys for f in features))
+        if not split.intersection(context_keys) or len({t.compute_framework for t in twins}) > 1:
+            return  # plain or cross-framework context-only twins are the engine's concern (_reject_twins_sharing_a_frame)
+        framework = twins[0].compute_framework.get_class_name()
+        detail = _context_detail(context_keys, collision.name, framework)
+        raise _error(twins, collision.feature, collision.name, graph, fmap, "context", detail)
     shape = _shape(twins, steps, graph, fmap)
     if shape not in _FORKABLE_SHAPES:
         detail = shape

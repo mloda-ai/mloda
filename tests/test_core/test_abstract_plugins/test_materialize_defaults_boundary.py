@@ -624,7 +624,8 @@ class TestRuntimeDefaultMaterializationEndToEnd:
                 plugin_collector=plugins,
             )
 
-    def test_two_direct_copies_with_differing_context_on_different_frameworks_succeed(self) -> None:
+    @pytest.mark.parametrize("marked", [False, True], ids=["plain", "marked"])
+    def test_two_direct_copies_with_differing_context_on_different_frameworks_succeed(self, marked: bool) -> None:
         calls: list[list[str]] = []
         results = _run_direct_and_chained(
             calls,
@@ -632,7 +633,14 @@ class TestRuntimeDefaultMaterializationEndToEnd:
             append_columns=False,
             include_chained=False,
             direct_compute_framework="PyArrowTable",
-            extra_requests=[Feature(MDB_DIRECT, Options(context={"y": 1}), compute_framework="PythonDictFramework")],
+            extra_requests=[
+                Feature(
+                    MDB_DIRECT,
+                    Options(context={"y": 1}),
+                    compute_framework="PythonDictFramework",
+                    split_context_keys={"y"} if marked else set(),
+                )
+            ],
         )
         assert len(calls) == 2
         assert all(c.count(MDB_DIRECT) == 1 for c in calls)

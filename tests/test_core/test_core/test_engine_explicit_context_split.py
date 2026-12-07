@@ -829,6 +829,7 @@ def test_a_typed_direct_request_merges_with_an_untyped_written_form_input(direct
 GAP_SOURCES = ("gap_src_a", "gap_src_b")
 GAP_MID = "gap_mid"
 GAP_CONSUMERS = {"gap_consumer_a": (1, GAP_SOURCES[0]), "gap_consumer_b": (2, GAP_SOURCES[1])}
+GAP_MARKED: set[str] = set()
 
 
 class GapSourceRoot(DataCreatorFeatureGroup):
@@ -867,31 +868,66 @@ class GapConsumer(FeatureGroup):
 
     def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature]:
         level, src = GAP_CONSUMERS[str(feature_name)]
-        return {Feature(GAP_MID, Options(context={"level": level, "src": src}))}
+        marked: set[str] = {"level"} if str(feature_name) in GAP_MARKED else set()
+        return {Feature(GAP_MID, Options(context={"level": level, "src": src}), split_context_keys=marked)}
 
     @classmethod
     def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
         return {str(feature.name): _values(data, GAP_MID) for feature in features.features}
 
 
-@pytest.mark.parametrize("request_form", ["direct", "consumer"])
-def test_copies_differing_in_a_declared_split_key_and_reading_different_inputs_in_one_frame_are_refused(
-    request_form: str, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    "key_form, request_form",
+    [
+        ("declared", "direct"),
+        ("declared", "consumer"),
+        ("marked", "direct"),
+        ("marked", "consumer"),
+        ("marked_one", "direct"),
+        ("marked_one", "consumer"),
+        ("plain", "direct"),
+        ("plain", "consumer"),
+        ("pushed", "consumer"),
+    ],
+)
+def test_context_copies_reading_different_inputs_in_one_frame_are_refused(
+    key_form: str, request_form: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _declare_split_key(monkeypatch, GapMid, "level", context=True)
-    requests: list[Feature | str] = (
-        [Feature(GAP_MID, Options(context={"level": level, "src": src})) for level, src in GAP_CONSUMERS.values()]
-        if request_form == "direct"
-        else list(GAP_CONSUMERS)
-    )
+    names: list[Feature | str] = list(GAP_CONSUMERS)
+    marked = {"marked": set(names), "marked_one": set(names[:1])}.get(key_form, set())
+    if key_form == "declared":
+        _declare_split_key(monkeypatch, GapMid, "level", context=True)
+    monkeypatch.setattr(f"{__name__}.GAP_MARKED", marked if request_form == "consumer" else set())
+    requests: list[Feature | str] = names
+    if request_form == "direct":
+        requests = [
+            Feature(
+                GAP_MID,
+                Options(context={"level": level, "src": src}),
+                split_context_keys={"level"} if name in marked else set(),
+            )
+            for name, (level, src) in GAP_CONSUMERS.items()
+        ]
+    elif key_form == "pushed":
+        requests = [
+            Feature(
+                name,
+                Options(context={"level": level}, propagate_context_keys=frozenset({"level"})),
+            )
+            for name, (level, _) in GAP_CONSUMERS.items()
+        ]
 
     with pytest.raises(ColumnCollisionError) as excinfo:
         _run(requests, {GapSourceRoot, GapMid, GapConsumer}, [PythonDictFramework])
 
     assert excinfo.value.reason == "context"
     assert "level" in excinfo.value.option_keys
-    assert "is reached twice with differing values for context key" in str(excinfo.value)
-    assert "into one frame" in str(excinfo.value)
+    assert tuple(excinfo.value.inputs) == GAP_SOURCES
+    assert len(excinfo.value.resolving_paths) == 2
+    message = str(excinfo.value)
+    assert "is reached twice with differing values for context key" in message
+    assert "into one frame" in message
+    assert "group options" in message
 
 
 RM_BOTH = "rm_both"

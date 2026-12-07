@@ -3,13 +3,14 @@ from typing import Any
 from mloda.user import JoinType
 import pytest
 from mloda_plugins.compute_framework.base_implementations.polars.lazy_dataframe import PolarsLazyDataFrame
-from mloda.user import FeatureName
+from mloda.user import DataType, FeatureName
 from mloda.user import ParallelizationMode
 from mloda.user import Index
 from mloda._testing.compute_framework.dtype_suite import DataTypeValidatorSuite, DtypeExtractionSuite
 from mloda._testing.compute_framework.frame_suite import AppendColumnsSuite, EmptyResultSuite, SeedSuite
 from mloda._testing.compute_framework.merge_suite import make_merge_link
 from mloda.provider import Cause
+from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnKind, ColumnSemantics, TimeUnit
 from mloda._testing.framework_adapter import FrameworkAdapter, PolarsLazyAdapter
 from tests.helpers.availability_test_helper import (
     assert_unavailable_when_import_blocked,
@@ -220,6 +221,11 @@ class TestPolarsLazyDtypeExtractionSuite(DtypeExtractionSuite):
         "sem_date64": (Cause.BACKEND, "Polars reads date64 as a Datetime"),
         "sem_time32": (Cause.BACKEND, "Polars Time is nanosecond resolution"),
     }
+    stored_as = {
+        "sem_ts_s": ColumnSemantics(ColumnKind.WALL_TIME, unit=TimeUnit.MILLISECOND),
+        "sem_date64": ColumnSemantics(ColumnKind.WALL_TIME, unit=TimeUnit.MILLISECOND),
+        "sem_time32": ColumnSemantics(ColumnKind.TIME_OF_DAY, unit=TimeUnit.NANOSECOND),
+    }
     switched_off = {
         "test_extract_duplicate_column_dtype_returns_first_occurrence": Cause.BACKEND,
         "test_extract_duplicate_column_data_type_returns_first_occurrence": Cause.BACKEND,
@@ -292,6 +298,9 @@ class TestPolarsLazyDataTypeValidatorSuite(DataTypeValidatorSuite):
             "Polars has no second-precision datetime; it widens to ms (TIMESTAMP_MILLIS)",
         ),
         "timestamp_us_sub_hour_col": (Cause.BACKEND, "Polars has no sub-hour fixed offset"),
+    }
+    stored_as = {
+        "timestamp_s_col": DataType.TIMESTAMP_MILLIS,
     }
 
 

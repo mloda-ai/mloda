@@ -31,6 +31,7 @@ from mloda._testing.compute_framework.dtype_suite import DataTypeValidatorSuite,
 from mloda._testing.compute_framework.frame_suite import AppendColumnsSuite, EmptyResultSuite, SeedSuite
 from mloda._testing.compute_framework.output_schema_suite import OutputSchemaSuite
 from mloda.provider import Cause
+from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnKind, ColumnSemantics, TimeUnit
 from mloda._testing.framework_adapter import FrameworkAdapter, SparkAdapter
 from mloda.user import JoinType
 import numpy as np
@@ -582,9 +583,23 @@ class TestSparkDtypeExtractionSuite(DtypeExtractionSuite):
         "sem_ts_utc_ns": (Cause.BACKEND, "Spark holds timestamps as microseconds, not ns"),
         "sem_date64": (Cause.BACKEND, "Spark cannot take Arrow date64"),
         "sem_time32": (Cause.BACKEND, "Spark has no time-of-day type"),
-        "sem_time64": (Cause.BACKEND, "Spark has no time-of-day type"),
-        "sem_duration": (Cause.BACKEND, "Spark cannot take Arrow duration"),
+        "sem_time64": (Cause.BACKEND, "Spark's TIME type is not classified yet"),
     }
+    stored_as = {
+        "sem_ts_s": ColumnSemantics(ColumnKind.WALL_TIME, unit=TimeUnit.MICROSECOND),
+        "sem_ts_ms": ColumnSemantics(ColumnKind.WALL_TIME, unit=TimeUnit.MICROSECOND),
+        "sem_ts_ns": ColumnSemantics(ColumnKind.WALL_TIME, unit=TimeUnit.MICROSECOND),
+        "sem_ts_utc_ns": ColumnSemantics(ColumnKind.INSTANT, unit=TimeUnit.MICROSECOND, zone="UTC"),
+        "sem_time64": ColumnSemantics(ColumnKind.OTHER),
+    }
+
+    unsupported_error_names_column = False
+
+    @classmethod
+    def unsupported_error_types(cls) -> tuple[type[BaseException], ...]:
+        from pyspark.errors import PySparkException
+
+        return (*super().unsupported_error_types(), PySparkException)
 
     @pytest.fixture
     def adapter(self, spark_session: Any) -> Iterator[FrameworkAdapter]:

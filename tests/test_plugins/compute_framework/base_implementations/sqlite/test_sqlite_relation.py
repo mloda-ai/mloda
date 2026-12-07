@@ -1185,18 +1185,27 @@ class TestSqliteDatetimeAdapter:
         assert "'e'" in str(error.value)
         assert "durations" in str(error.value)
 
-    def test_from_arrow_duration_column_raises_naming_column_and_leaves_no_table(
-        self, connection: sqlite3.Connection
+    @pytest.mark.parametrize(
+        ("arrow_type", "value", "fragment"),
+        [
+            (pa.duration("us"), datetime.timedelta(seconds=1), "durations"),
+            (pa.time32("ms"), datetime.time(1, 2, 3), ""),
+            (pa.time64("ns"), datetime.time(1, 2, 3), ""),
+        ],
+        ids=["duration", "time32", "time64"],
+    )
+    def test_from_arrow_duration_or_time_of_day_column_raises_naming_column_and_leaves_no_table(
+        self, connection: sqlite3.Connection, arrow_type: pa.DataType, value: object, fragment: str
     ) -> None:
-        table = pa.table({"d": pa.array([datetime.timedelta(seconds=1), None], pa.duration("us"))})
+        table = pa.table({"c": pa.array([value, None], arrow_type)})
         with pytest.raises(TimeValueError) as error:
             SqliteRelation.from_arrow(connection, table)
-        assert "'d'" in str(error.value)
-        assert "durations" in str(error.value)
+        assert "'c'" in str(error.value)
+        assert fragment in str(error.value)
         assert connection.execute("SELECT name FROM sqlite_temp_master WHERE type = 'table'").fetchall() == []
 
-        rel = SqliteRelation.from_arrow(connection, pa.table({"d": pa.array([None, None], pa.duration("us"))}))
-        assert rel.to_arrow_table().column("d").to_pylist() == [None, None]
+        rel = SqliteRelation.from_arrow(connection, pa.table({"c": pa.array([None, None], arrow_type)}))
+        assert rel.to_arrow_table().column("c").to_pylist() == [None, None]
 
     @pytest.mark.parametrize(
         ("cells", "fragment"),
@@ -1215,6 +1224,8 @@ class TestSqliteDatetimeAdapter:
             ([np.timedelta64("NaT"), None, np.timedelta64(1, "D")], "durations"),
             ([datetime.timedelta(seconds=1, microseconds=5), None], "durations"),
             ([pd.Timedelta(hours=2), pd.NaT], "durations"),
+            ([datetime.time(1, 2, 3), None], ""),
+            ([None, datetime.time(1, 2, 3, 5)], ""),
         ],
         ids=[
             "datetime64_then_aware",
@@ -1225,12 +1236,14 @@ class TestSqliteDatetimeAdapter:
             "timedelta64_after_gaps",
             "datetime_timedelta",
             "pd_timedelta",
+            "time_of_day",
+            "time_of_day_after_gap",
         ],
     )
     def test_from_dict_invalid_temporal_cells_raises_naming_column_and_leaves_no_table(
         self, connection: sqlite3.Connection, cells: list[Any], fragment: str
     ) -> None:
-        with pytest.raises(ValueError) as error:
+        with pytest.raises(TimeValueError) as error:
             SqliteRelation.from_dict(connection, {"ts": cells})
         assert "'ts'" in str(error.value)
         assert fragment in str(error.value)

@@ -11,6 +11,7 @@ from mloda.core.abstract_plugins.components.link import AsOfJoinConfig
 from mloda_plugins.compute_framework.base_implementations.duckdb.duckdb_merge_engine import DuckDBMergeEngine
 from mloda_plugins.compute_framework.base_implementations.duckdb.duckdb_relation import DuckdbRelation
 
+import importlib.util
 import logging
 
 logger = logging.getLogger(__name__)
@@ -23,12 +24,10 @@ except ImportError:
     duckdb = None  # type: ignore[assignment]
     pa = None  # type: ignore[assignment, unused-ignore]
 
-DUCKDB_1X_ZONED_NS_MERGE = (
-    {
-        "join_us_ns_aware": (Cause.BACKEND, "DuckDB 1.x holds a zoned ns timestamp at microseconds"),
-        "join_multi_key": (Cause.BACKEND, "DuckDB 1.x needs pytz to read zoned timestamps in this path"),
-    }
-    if duckdb is not None and duckdb.__version__.startswith("1.")
+NEEDS_PYTZ = duckdb is not None and duckdb.__version__.startswith("1.") and importlib.util.find_spec("pytz") is None
+DUCKDB_1X_NO_PYTZ_MERGE = (
+    {"join_multi_key": (Cause.BACKEND, "DuckDB 1.x needs pytz to read zoned timestamps in this path")}
+    if NEEDS_PYTZ
     else {}
 )
 
@@ -534,7 +533,14 @@ class TestDuckDBMergeEngineMultiIndex(MergeEngineSuite):
 
         return (duckdb.ConversionException,)
 
+    @classmethod
+    def unsupported_error_types(cls) -> tuple[type[BaseException], ...]:
+        import duckdb
+
+        base = super().unsupported_error_types()
+        return (*base, duckdb.InvalidInputException) if NEEDS_PYTZ else base
+
     unsupported_cases = {
-        **DUCKDB_1X_ZONED_NS_MERGE,
+        **DUCKDB_1X_NO_PYTZ_MERGE,
         "join_overflow": (Cause.BACKEND, "DuckDB raises when a key overflows nanoseconds"),
     }

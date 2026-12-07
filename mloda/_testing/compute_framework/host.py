@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, ClassVar
 
@@ -32,6 +33,9 @@ class ComputeFrameworkSuite(ConformanceSuite, suite_base=True):
     required_hooks: ClassVar[tuple[str, ...]] = ()
     case_ids: ClassVar[frozenset[str]] = frozenset()
     unsupported_cases: ClassVar[Mapping[str, tuple[Cause, str]]] = MappingProxyType({})
+    stored_as: ClassVar[Mapping[str, Any]] = MappingProxyType({})
+    stored_as_case_ids: ClassVar[frozenset[str]] = frozenset()
+    unsupported_error_names_column: ClassVar[bool] = True
 
     def __init_subclass__(cls, suite_base: bool = False, **kwargs: Any) -> None:
         if not suite_base:
@@ -95,11 +99,19 @@ class ComputeFrameworkSuite(ConformanceSuite, suite_base=True):
 
     @classmethod
     def unsupported_error_types(cls) -> tuple[type[BaseException], ...]:
-        """The errors a declared strict temporal case must raise; override when the host raises another type."""
+        """The errors a declared temporal case must raise; override when the host raises another type."""
         return (TimeValueError,)
 
+    @contextmanager
+    def declared_error(self, case_id: str, column: str | None = None) -> Iterator[pytest.ExceptionInfo[BaseException]]:
+        """Assert the block raises the host's unsupported error, naming column when the host's errors do."""
+        with pytest.raises(self.unsupported_error_types()) as info:
+            yield info
+        if column is not None and self.unsupported_error_names_column:
+            assert column in str(info.value), f"{case_id}: the error does not name {column!r}: {info.value}"
+
     def skip_unsupported_case(self, case_id: str) -> None:
-        """Skip a declared non-strict case with the host's reason; a strict temporal case asserts the error instead."""
+        """Skip a declared non-temporal case with the host's reason; temporal cases assert stored_as or the error."""
         entry = self.unsupported_cases.get(case_id)
         if entry is not None:
             pytest.skip(f"{entry[0].name}: {entry[1]}")
@@ -130,6 +142,15 @@ def _invalid_unsupported_cases(cls: type[ComputeFrameworkSuite]) -> list[str]:
             and entry[1]
         ):
             problems.append(f"unsupported_cases['{case_id}'] must be (Cause, reason), got {entry!r}")
+    stored = cls.stored_as
+    if not isinstance(stored, Mapping):
+        problems.append(f"stored_as must be a mapping of case id to the stored value, got {stored!r}")
+    else:
+        for case_id in stored:
+            if case_id not in cases:
+                problems.append(f"stored_as key '{case_id}' is not declared in unsupported_cases")
+            elif case_id not in cls.stored_as_case_ids:
+                problems.append(f"stored_as key '{case_id}' is not a case this suite reads stored_as for")
     return problems
 
 

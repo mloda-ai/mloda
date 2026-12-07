@@ -12,6 +12,7 @@ from mloda._testing.compute_framework.dtype_suite import DataTypeValidatorSuite,
 from mloda._testing.compute_framework.frame_suite import AppendColumnsSuite, EmptyResultSuite, SeedSuite
 from mloda._testing.framework_adapter import PandasAdapter
 from mloda.provider import Cause
+from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnKind, ColumnSemantics, TimeUnit
 from mloda.user import DataType, FeatureName, ParallelizationMode
 import mloda_plugins.compute_framework.base_implementations.pandas.dataframe as pandas_dataframe_module
 from mloda_plugins.compute_framework.base_implementations.pandas.dataframe import PandasDataFrame
@@ -116,6 +117,10 @@ class TestPandasDtypeExtractionSuite(DtypeExtractionSuite):
     unsupported_cases = {
         "sem_time32": (Cause.BACKEND, "time columns are Python time objects, whose unit is us"),
         "sem_time64": (Cause.BACKEND, "time columns are Python time objects, whose unit is us"),
+    }
+    stored_as = {
+        "sem_time32": ColumnSemantics(ColumnKind.TIME_OF_DAY, unit=TimeUnit.MICROSECOND),
+        "sem_time64": ColumnSemantics(ColumnKind.TIME_OF_DAY, unit=TimeUnit.MICROSECOND),
     }
 
 

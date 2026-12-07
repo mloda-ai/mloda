@@ -83,14 +83,19 @@ class TimeWindowRuleSuite(ComputeFrameworkSuite, suite_base=True):
     @pytest.mark.parametrize("function", WINDOW_FUNCTIONS)
     @pytest.mark.parametrize("case", [pytest.param(c, id=c.id) for c in WINDOW_CASES])
     def test_window_follows_the_time_rule(self, adapter: FrameworkAdapter, case: WindowCase, function: str) -> None:
-        self.skip_unsupported_case(case.id)
-        frame = self.frame(adapter, case.id, self._data(case))
         name = f"value__{function}_{case.size}_{case.unit}_window"
         rule_option = case.rule.as_option()
         options = Options(group={TimeRule.OPTION_KEY: rule_option}) if rule_option else Options()
         features = FeatureSet()
         features.add(Feature(name, options))
         implementation = self.implementation
+        if self.is_unsupported(case.id):
+            with self.declared_error(case.id):
+                frame = self.frame(adapter, case.id, self._data(case))
+                result = implementation.calculate(implementation.feature_group, frame, features, None)
+                self.column_values(adapter, result, name)
+            return
+        frame = self.frame(adapter, case.id, self._data(case))
         if case.members is None:
             with pytest.raises(TimeValueError):
                 implementation.calculate(implementation.feature_group, frame, features, None)

@@ -6,6 +6,7 @@ from mloda.user import FeatureName
 from mloda_plugins.compute_framework.base_implementations.python_dict.python_dict_framework import PythonDictFramework
 from mloda._testing.compute_framework.dtype_suite import DataTypeValidatorSuite, DtypeExtractionSuite
 from mloda.provider import Cause
+from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnKind, ColumnSemantics, TimeUnit
 from mloda._testing.framework_adapter import FrameworkAdapter, PythonDictAdapter, to_arrow_table
 from mloda._testing.typed_data import TypedTestData
 
@@ -182,6 +183,15 @@ class TestPythonDictDtypeExtractionSuite(DtypeExtractionSuite):
         "sem_time32": (Cause.BACKEND, "no DataType carries Python time objects"),
         "sem_time64": (Cause.BACKEND, "no DataType carries Python time objects"),
         "sem_duration": (Cause.BACKEND, "no DataType carries Python timedelta objects"),
+    }
+    stored_as = {
+        "sem_ts_s": ColumnSemantics(ColumnKind.WALL_TIME, unit=TimeUnit.MICROSECOND),
+        "sem_ts_ms": ColumnSemantics(ColumnKind.WALL_TIME, unit=TimeUnit.MICROSECOND),
+        "sem_ts_ns": ColumnSemantics(ColumnKind.WALL_TIME, unit=TimeUnit.MICROSECOND),
+        "sem_ts_utc_ns": ColumnSemantics(ColumnKind.INSTANT, unit=TimeUnit.MICROSECOND, zone="UTC"),
+        "sem_time32": ColumnSemantics(ColumnKind.NUMBER, is_integer=True),
+        "sem_time64": ColumnSemantics(ColumnKind.NUMBER, is_integer=True),
+        "sem_duration": ColumnSemantics(ColumnKind.NUMBER, is_integer=True),
     }
     switched_off = {
         "test_extract_duplicate_column_dtype_returns_first_occurrence": Cause.BACKEND,

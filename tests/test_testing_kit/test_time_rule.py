@@ -143,6 +143,7 @@ def test_assert_time_rule_fails_a_broken_shift() -> None:
 
 INNER = """
 from mloda._testing.framework_adapter import PandasAdapter
+from mloda.core.abstract_plugins.components.contract.comparison_contract import TimeValueError
 from mloda.core.abstract_plugins.components.divergence import Cause
 from mloda._testing.compute_framework.time_window_suite import TimeWindowRuleSuite
 from mloda_plugins.feature_group.experimental.time_window.pandas import PandasTimeWindow
@@ -169,10 +170,27 @@ class TestBroken(TimeWindowRuleSuite):
     implementation = TimerulefmtOffByOne
 
 
-class TestSkipping(TimeWindowRuleSuite):
+class TimerulefmtRaisesOnShortDay:
+    feature_group = PandasTimeWindow.feature_group
+
+    @classmethod
+    def calculate(cls, feature_group, data, features, options):
+        raise TimeValueError("short day not held")
+
+
+class TestDeclared(TimeWindowRuleSuite):
     adapter_class = PandasAdapter
     implementation = PandasTimeWindow
     unsupported_cases = {"dst_short_day_calendar": (Cause.BACKEND, "declared unsupported")}
+
+
+class TestDeclaredRaises(TimeWindowRuleSuite):
+    adapter_class = PandasAdapter
+    implementation = TimerulefmtRaisesOnShortDay
+    unsupported_cases = {
+        case: (Cause.BACKEND, "declared unsupported")
+        for case in ("dst_short_day_calendar", "dst_short_day_elapsed", "fixed_length_short_day")
+    }
 """
 
 # Kept small: a signal-method outer timeout firing inside the in-process run is reported as an inner failure.
@@ -193,18 +211,18 @@ def test_a_broken_time_window_implementation_fails_the_suite_and_a_faithful_one_
     pytester.makepyfile(test_inner=INNER)
 
     result = pytester.runpytest_inprocess(
-        "-p", "no:cacheprovider", "-p", "no:randomly", "--tb=short", "-rfs", "-k", SELECTED
+        "-p", "no:cacheprovider", "-p", "no:randomly", "--tb=short", "-rA", "-k", SELECTED
     )
 
     outcomes = result.parseoutcomes()
     assert outcomes.get("passed", 0) > 0
     assert outcomes.get("failed", 0) > 0
-    assert outcomes.get("skipped", 0) > 0
     lines = result.stdout.str().splitlines()
     failed = [line for line in lines if line.startswith("FAILED ")]
     assert failed
-    assert all("TestBroken" in line for line in failed), failed
-    assert any("dst_short_day_calendar" in line for line in failed)
-    assert any("fixed_length_short_day" in line for line in failed)
-    skipped = [line for line in lines if line.startswith("SKIPPED ")]
-    assert any("declared unsupported" in line for line in skipped), skipped
+    assert all("TestBroken" in line or "TestDeclared::" in line for line in failed), failed
+    assert not any("TestDeclaredRaises" in line for line in failed), failed
+    assert any("TestDeclared::" in line and "dst_short_day_calendar" in line for line in failed), failed
+    assert any("TestBroken" in line and "fixed_length_short_day" in line for line in failed)
+    passed = [line for line in lines if line.startswith("PASSED ")]
+    assert any("TestDeclaredRaises" in line and "dst_short_day_calendar" in line for line in passed), passed

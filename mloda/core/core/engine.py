@@ -1279,7 +1279,6 @@ class Engine:
     def _apply_fold(
         self, group_class: type[FeatureGroup], collection: set[Feature], host: Feature, survivor: Feature
     ) -> None:
-        """Drops host from the collection and merges it into survivor."""
         self.feature_group_collection[group_class] = {f for f in collection if f.uuid != host.uuid}
         self._merge_host_into(survivor, host)
         survivor.framework_pinned = survivor.framework_pinned or host.framework_pinned

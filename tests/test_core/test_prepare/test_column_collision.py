@@ -8,15 +8,19 @@ from typing import Any
 
 import pytest
 
-from mloda.core.abstract_plugins.components.domain import Domain
-from mloda.provider import ComputeFramework, DataCreatorFeatureGroup, FeatureGroup, FeatureSet
+from mloda.provider import ComputeFramework, FeatureGroup
 from mloda.core.filter.global_filter import GlobalFilter
 from mloda.user import ColumnCollisionError, DataType, Feature, Index, JoinSpec, Link, Options, PluginCollector, mloda
 from mloda_plugins.compute_framework.base_implementations.pandas.dataframe import PandasDataFrame
 from mloda_plugins.compute_framework.base_implementations.pyarrow.table import PyArrowTable
 from tests.helpers import column_twin_groups as groups
-from tests.helpers.column_twin_groups import _TwinBase
 from tests.helpers.column_twin_groups import (
+    DomainPConsumer,
+    DomainPSource,
+    DomainSSource,
+    SalesOnlyConsumer,
+    SalesOnlySource,
+    SalesSource,
     TwinAppend,
     TwinArrowSource,
     TwinConsumer,
@@ -42,79 +46,6 @@ from tests.helpers.column_twin_groups import (
 from tests.helpers.shared_compute_frameworks import NoSeedPandasDataFrame, NoSeedPyArrowTable
 
 _INDEX = Index(("idx",))
-
-
-class SalesSource(DataCreatorFeatureGroup):
-    """Root source of 'twin_sales' in the Sales domain."""
-
-    @classmethod
-    def get_domain(cls) -> Domain:
-        return Domain("Sales")
-
-    @classmethod
-    def feature_names_supported(cls) -> set[str]:
-        return {"twin_sales"}
-
-    @classmethod
-    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
-        groups.CALLS.append("twin_sales")
-        return {"twin_sales": list(groups.SOURCE_VALUES)}
-
-
-class SalesOnlySource(SalesSource):
-    """Root source of 'twin_dsrc' in the Sales domain only."""
-
-    @classmethod
-    def feature_names_supported(cls) -> set[str]:
-        return {"twin_dsrc"}
-
-    @classmethod
-    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
-        groups.CALLS.append("twin_dsrc")
-        return {"twin_dsrc": list(groups.SOURCE_VALUES)}
-
-
-class SalesOnlyConsumer(_TwinBase):
-    """Default-domain appending consumer of the Sales-only 'twin_dsrc'."""
-
-    SOURCE = "twin_dsrc"
-    INPUTS = ("twin_dsrc",)
-
-    @classmethod
-    def feature_names_supported(cls) -> set[str]:
-        return {"twin_dx"}
-
-
-class DomainPSource(DataCreatorFeatureGroup):
-    """Default-domain source of 'twin_pin'."""
-
-    @classmethod
-    def feature_names_supported(cls) -> set[str]:
-        return {"twin_pin"}
-
-    @classmethod
-    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
-        groups.CALLS.append("twin_pin")
-        return {"twin_pin": list(groups.SOURCE_VALUES)}
-
-
-class DomainSSource(DomainPSource):
-    """Sales-domain subclass of DomainPSource serving the same input name."""
-
-    @classmethod
-    def get_domain(cls) -> Domain:
-        return Domain("Sales")
-
-
-class DomainPConsumer(_TwinBase):
-    """Default-domain appending consumer of 'twin_pin'."""
-
-    SOURCE = "twin_pin"
-    INPUTS = ("twin_pin",)
-
-    @classmethod
-    def feature_names_supported(cls) -> set[str]:
-        return {"twin_pc"}
 
 
 _ALL = {
@@ -444,10 +375,7 @@ DOMAIN_PAIRS: dict[
         [PyArrowTable],
         TwinAppend,
         "twin_x",
-        groups.read_column(
-            mloda.run_all(**{**_request([twin("twin_x", "a")], [PyArrowTable]), "global_filter": _filter()})[0],
-            "twin_x",
-        ),
+        ["a2", "a3"],
         {"global_filter": _filter()},
     ),
 }
@@ -475,26 +403,21 @@ def test_a_domain_pair_is_one_feature(shape: str, explicit_first: bool) -> None:
     assert len(groups.CALLS) == 1
 
 
+@pytest.mark.parametrize(
+    ("name", "fragment"),
+    [
+        ("twin_dx", r"No feature groups found for feature name: 'twin_dsrc'.*Requested domain: 'default_domain'"),
+        ("twin_pc", r"unlinked sources \(missing Links\): 'DomainPSource.*' and 'DomainSSource"),
+    ],
+    ids=["input_only_in_another_domain", "inputs_in_different_groups"],
+)
 @pytest.mark.parametrize("explicit_first", [True, False], ids=["explicit_first", "plain_first"])
-def test_a_domain_twin_whose_input_exists_only_in_another_domain_is_refused(explicit_first: bool) -> None:
-    explicit = _domain_twin("twin_dx", "a", "default_domain")
-    plain = twin("twin_dx", "a")
+def test_an_unresolvable_domain_twin_is_refused(name: str, fragment: str, explicit_first: bool) -> None:
+    explicit = _domain_twin(name, "a", "default_domain")
+    plain = twin(name, "a")
     request = _request([explicit, plain] if explicit_first else [plain, explicit], [PyArrowTable])
 
-    with pytest.raises(ValueError) as raised:
-        mloda.prepare(**request)
-
-    assert "twin_dsrc" in str(raised.value) or "twin_dx" in str(raised.value)
-    assert groups.CALLS == []
-
-
-@pytest.mark.parametrize("explicit_first", [True, False], ids=["explicit_first", "plain_first"])
-def test_domain_twins_resolving_inputs_to_different_groups_are_refused(explicit_first: bool) -> None:
-    explicit = _domain_twin("twin_pc", "a", "default_domain")
-    plain = twin("twin_pc", "a")
-    request = _request([explicit, plain] if explicit_first else [plain, explicit], [PyArrowTable])
-
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match=fragment):
         mloda.prepare(**request)
 
     assert groups.CALLS == []

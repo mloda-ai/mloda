@@ -203,6 +203,10 @@ class JoinStep(Step):
             required_uuids & self.source_framework_uuids
         )
 
+    def serves(self, framework: type[ComputeFramework], uuid: UUID, required_uuids: set[UUID]) -> bool:
+        """Whether this join delivers uuid pre-merged to a step on framework reading required_uuids."""
+        return self.matched(framework, uuid, required_uuids) is not None and self.reads_join_frame(required_uuids)
+
     def matched(
         self, other_framework: type[ComputeFramework], uuid: UUID, required_uuids: set[UUID] | None = None
     ) -> UUID | None:

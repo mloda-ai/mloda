@@ -168,6 +168,39 @@ HdCTwoPandas = _sum_group("HdCTwoPandas", ("hd_q", "hd_p", "hd_p2"), "hd_c", Pan
 HdCPandas = _sum_group("HdCPandas", ("hd_q", "hd_p"), "hd_c", PandasDataFrame)
 
 
+class XpRootA(DataCreatorFeatureGroup):
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"xp_a"}
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        return pd.DataFrame({"xp_rid": [1, 2, 3], "xp_a": [10, 20, 30]})
+
+    @classmethod
+    def compute_framework_rule(cls) -> set[type[ComputeFramework]]:
+        return {PandasDataFrame}
+
+
+class XpRootB(DataCreatorFeatureGroup):
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"xp_b"}
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        return pa.table({"xp_rid": [1, 2, 3], "xp_b": [1, 2, 3]})
+
+    @classmethod
+    def compute_framework_rule(cls) -> set[type[ComputeFramework]]:
+        return {PyArrowTable}
+
+
+XpP = _sum_group("XpP", ("xp_a",), "xp_p", PandasDataFrame)
+XpX = _sum_group("XpX", ("xp_a", "xp_b", "xp_p"), "xp_x", PyArrowTable)
+XP_LINK: Link = Link.inner(JoinSpec(XpRootA, "xp_rid"), JoinSpec(XpRootB, "xp_rid"))
+
+
 class RtRoot(DataCreatorFeatureGroup):
     @classmethod
     def feature_names_supported(cls) -> set[str]:

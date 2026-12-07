@@ -1,7 +1,7 @@
 """Which working frame each FeatureGroupStep writes into, and which steps write one column name into one frame.
 
 A frame is ("step", uuid) for a root or own-frame step, ("join", joins) for a step served by joins, or
-("hop", frame, framework) for a framework change.
+("hop", frame, framework) for a framework change; a join reader fed by its own hop sits on that hop's frame.
 """
 
 from collections import defaultdict
@@ -126,19 +126,20 @@ class FrameMap:
             if serving:
                 frames.add(("join", serving))
                 if all(j.destination_framework is step.compute_framework for j in self._joins if j.uuid in serving):
-                    # The run puts a reader fed by its own hop on that hop's frame.
+                    # The run puts a reader fed by its own hop on that hop's frame, unless it reads a join side
+                    # through its direct inputs: that join consumer stays on the join frame.
+                    if self._parents_of is None:
+                        self._parents_of = edge_parents(self._graph)
+                    inputs = {p for u in step.get_uuids() for p in self._parents_of.get(u, ())}
                     hop_fed = {
                         p
                         for p in parents
                         if p in self._owner
                         and self._owner[p].compute_framework != step.compute_framework
-                        and not any(
-                            j.matched(step.compute_framework, p, step.required_uuids) is not None
-                            and j.reads_join_frame(step.required_uuids)
-                            for j in self._joins
-                        )
+                        and not any(j.serves(step.compute_framework, p, step.required_uuids) for j in self._joins)
                     }
-                    if hop_fed:
+                    joins_serving = [j for j in self._joins if j.uuid in serving]
+                    if hop_fed and not any(j.reads_join_frame(inputs) for j in joins_serving):
                         frames = self._parent_frames(step, hop_fed)
             else:
                 frames |= self._parent_frames(step, parents)
@@ -156,10 +157,27 @@ class FrameMap:
                 frames |= {("hop", f, step.compute_framework) for f in inner}
         return frames
 
+    def _join_bases(self, frame: Frame) -> set[Frame]:
+        """Frames a join frame is merged into: the run merges into each destination owner, a later hop copies it."""
+        bases: set[Frame] = set()
+        for member in _closure(frame):
+            if member[0] != "join":
+                continue
+            for join in self._joins:
+                if join.uuid not in member[1]:
+                    continue
+                for uuid in join.destination_framework_uuids:
+                    owner = self._owner.get(uuid)
+                    if owner is not None:
+                        bases |= {("step", owner.uuid)} if owner.own_frame else self.frames_of(owner)
+        return bases
+
     def _meet(self, a: FeatureGroupStep, b: FeatureGroupStep) -> bool:
         for fa in self.frames_of(a):
             for fb in self.frames_of(b):
                 if fa in _closure(fb) or fb in _closure(fa):
+                    return True
+                if self._join_bases(fa) & _closure(fb) or self._join_bases(fb) & _closure(fa):
                     return True
         return False
 

@@ -1538,9 +1538,7 @@ Available join types:
     @staticmethod
     def _reads_merged_frame(ep: FeatureGroupStep, js: JoinStep, parent_uuid: UUID) -> bool:
         """Whether the parent is served by a matching join whose merged frame ep reads."""
-        return js.matched(ep.compute_framework, parent_uuid, ep.required_uuids) is not None and js.reads_join_frame(
-            ep.required_uuids
-        )
+        return js.serves(ep.compute_framework, parent_uuid, ep.required_uuids)
 
     def add_tfs(
         self, execution_plan: list[JoinStep | FeatureGroupStep], graph: Graph

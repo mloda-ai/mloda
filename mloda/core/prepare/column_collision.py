@@ -194,6 +194,8 @@ def _shape(twins: Sequence[FeatureGroupStep], steps: Sequence[Any], graph: Graph
         if not join.destination_framework_uuids & own and any(join.reads_join_frame(visible[r.uuid]) for r in readers):
             if not join.destination_framework_uuids & lineage:
                 return cannot
+            if any(join.reads_join_frame(fmap.visible_uuids(t)) for t in twins):
+                return cannot
             group = twins[0].feature_group.get_class_name()
             return f"The join over the twins' consumer needs the Link to name {group} so the join runs on each twin's frame."
     joined = any(j.destination_framework_uuids & own for j in joins)

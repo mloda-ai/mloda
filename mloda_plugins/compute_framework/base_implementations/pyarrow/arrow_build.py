@@ -292,28 +292,47 @@ def _is_time_cell_type(t: type) -> bool:
     return date in t.__mro__ or t.__name__ == "datetime64"
 
 
-def _scan_time_kinds(
-    seq: Any, path: tuple[str, ...], kinds: dict[tuple[str, ...], set[bool]], column: str | None
-) -> None:
+def _is_seq_type(t: type) -> bool:
+    return (
+        list in t.__mro__ or tuple in t.__mro__ or (t.__module__.split(".")[0] == "numpy" and t.__name__ == "ndarray")
+    )
+
+
+def _is_seq(v: Any) -> bool:
+    return _is_seq_type(type(v))
+
+
+def _scan_time_kinds(seq: Any, path: tuple[str, ...], kinds: dict[tuple[str, ...], set[bool]]) -> None:
     types = {t for t in set(map(type, seq)) if t is not type(None) and t.__name__ not in _GAP_TYPE_NAMES}
     seen = kinds.setdefault(path, set())
     if types <= _PLAIN_CELL_TYPES:
         if types:
             seen.add(False)
         return
-    deep = any(bool(_CONTAINER_TYPES.intersection(t.__mro__)) or _is_time_cell_type(t) for t in types)
+    if all(_is_time_cell_type(t) for t in types):
+        seen.add(True)
+        return
+    deep = any(
+        bool(_CONTAINER_TYPES.intersection(t.__mro__)) or _is_time_cell_type(t) or _is_seq_type(t) for t in types
+    )
     if not deep:
         if False not in seen and any(not _is_gap(v) for v in seq):
             seen.add(False)
         return
+    nested: list[Any] = []
+    keyed: dict[str, list[Any]] = {}
     for v in seq:
-        if isinstance(v, (list, tuple)):
-            _scan_time_kinds(v, path, kinds, column)
+        if _is_seq(v):
+            nested.extend(v)
         elif isinstance(v, dict):
             for key, item in v.items():
-                _scan_time_kinds([item], (*path, str(key)), kinds, column)
+                keyed.setdefault(str(key), []).append(item)
         elif not _is_gap(v):
             seen.add(isinstance(v, date) or _is_datetime64(v))
+    if nested:
+        _scan_time_kinds(nested, path, kinds)
+    for key, items in keyed.items():
+        _scan_time_kinds(items, (*path, key), kinds)
 
 
 _MIX_ERROR = "Time cells cannot be mixed with other cell types."
@@ -322,7 +341,7 @@ _MIX_ERROR = "Time cells cannot be mixed with other cell types."
 def reject_time_cell_mix(values: Any, column: str | None = None) -> None:
     """Raise TimeValueError when a leaf path holds both time and non-time cells."""
     kinds: dict[tuple[str, ...], set[bool]] = {}
-    _scan_time_kinds(values, (), kinds, column)
+    _scan_time_kinds(values, (), kinds)
     for at, found in kinds.items():
         if len(found) == 2:
             where = _wall_where(column, at)

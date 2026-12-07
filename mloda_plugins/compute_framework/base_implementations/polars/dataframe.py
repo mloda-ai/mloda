@@ -168,12 +168,9 @@ class PolarsDataFrame(ComputeFramework):
         series = {}
         for name, values in columns.items():
             values = nested_cells(values)
-            unit = (
-                check_time_column(values, name)
-                if is_object_container(values) or isinstance(values, (list, tuple))
-                else None
-            )
-            if is_object_container(values) or isinstance(values, (list, tuple)):
+            scannable = is_object_container(values) or isinstance(values, (list, tuple))
+            unit = check_time_column(values, name) if scannable else None
+            if scannable:
                 reject_time_cell_mix(values, name)
             if unit is not None:
                 values = [None if type(v) is not datetime and _is_gap(v) else v for v in values]

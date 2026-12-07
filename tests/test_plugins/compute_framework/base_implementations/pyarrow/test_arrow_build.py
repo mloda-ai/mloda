@@ -1323,6 +1323,7 @@ _DATETIME64_ENTRY_POINTS: list[Callable[[dict[str, list[Any]]], Any]] = [
     _arrow_array_columns,
 ]
 
+# The positional-append builders append to a two-row base, and this test needs three cells.
 _GAP_MIX_ENTRY_POINTS = [
     b
     for b in _DATETIME64_ENTRY_POINTS
@@ -1757,8 +1758,17 @@ class TestBuildsDatetime64Cells:
             [[3], [datetime(2024, 1, 1)]],
             [[datetime(2024, 1, 1), 3], None],
             [(datetime(2024, 1, 1), 3), None],
+            [np.array([datetime(2024, 1, 1), 3], dtype=object), None],
         ],
-        ids=["ts_then_string", "string_then_ts", "dt_then_int", "int_then_dt", "one_list_cell", "one_tuple_cell"],
+        ids=[
+            "ts_then_string",
+            "string_then_ts",
+            "dt_then_int",
+            "int_then_dt",
+            "one_list_cell",
+            "one_tuple_cell",
+            "object_ndarray_cell",
+        ],
     )
     def test_nested_time_column_with_a_non_time_leaf_raises_naming_the_column(
         self, build: Callable[[dict[str, list[Any]]], Any], cells: list[Any]
@@ -1810,16 +1820,23 @@ class TestBuildsDatetime64Cells:
         assert table.column("d").to_pylist() == [date(2024, 1, 1), None]
 
     @pytest.mark.parametrize("build", _DATETIME64_ENTRY_POINTS, ids=lambda f: f.__name__.lstrip("_"))
-    @pytest.mark.parametrize("container", [lambda v: pd.Series(v, dtype=object), np.array], ids=["series", "ndarray"])
+    @pytest.mark.parametrize(
+        "container",
+        [lambda v: pd.Series(v, dtype=object), lambda v: np.array(v, dtype=object)],
+        ids=["series", "ndarray"],
+    )
+    @pytest.mark.parametrize("other", ["x", 3], ids=["string", "int"])
     @pytest.mark.parametrize("order", ["time_first", "time_later"])
     def test_object_container_time_cell_and_non_time_cell_raises_cannot_be_mixed(
-        self, build: Callable[[dict[str, list[Any]]], Any], container: Callable[[list[Any]], Any], order: str
+        self,
+        build: Callable[[dict[str, list[Any]]], Any],
+        container: Callable[[list[Any]], Any],
+        other: Any,
+        order: str,
     ) -> None:
         time = pd.Timestamp("2024-01-01 00:00:00.000000001")
-        cells = [time, "x"] if order == "time_first" else [3, time]
+        cells = [time, other] if order == "time_first" else [other, time]
         values: Any = container(cells)
-        if isinstance(values, np.ndarray):
-            values = values.astype(object)
         with pytest.raises(ValueError) as error:
             build({"t": values})
         assert "Column 't'" in str(error.value)

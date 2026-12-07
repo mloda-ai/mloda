@@ -758,7 +758,10 @@ def test_a_written_form_request_that_also_differs_in_an_unbound_key_does_not_mer
     assert excinfo.value.option_keys == ("u",)
 
 
-def test_a_value_contradicting_the_name_does_not_merge(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("declared, replaces_rows", WRITTEN_SHAPES, ids=WRITTEN_SHAPE_IDS)
+def test_a_value_contradicting_the_name_does_not_merge(
+    declared: bool, replaces_rows: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setenv("MLODA_ALLOW_FORWARDED_NAME_MISMATCH", "1")
     calls: list[list[str]] = []
     provider = make_name_bound_fg(
@@ -770,13 +773,57 @@ def test_a_value_contradicting_the_name_does_not_merge(monkeypatch: pytest.Monke
         capture="[0-9]",
         input_column=NB_SOURCE,
         calls=calls,
+        replaces_rows=replaces_rows,
+        split_keys=("w",) if declared else (),
     )
     source = make_root_fg("SplitKeyWrittenMismatch", __name__, NB_SOURCE, [1, 2, 3])
     requests: list[Feature | str] = [Feature(NB_NAME), Feature(NB_NAME, Options(context={"w": "6"}))]
 
+    if declared and not replaces_rows:
+        with pytest.raises(ColumnCollisionError) as excinfo:
+            _run(requests, {provider, source}, [PythonDictFramework])
+        assert excinfo.value.option_keys == ("w",)
+        return
+
     _run(requests, {provider, source}, [PythonDictFramework])
 
-    assert calls == [[NB_NAME, NB_NAME]]
+    assert calls == ([[NB_NAME], [NB_NAME]] if declared else [[NB_NAME, NB_NAME]])
+
+
+class WrittenFormConsumer(FeatureGroup):
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"written_form_consumer"}
+
+    def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature]:
+        return {Feature(NB_NAME, Options(context={"w": "5"}))}
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        return {"written_form_consumer": _values(data, NB_NAME)}
+
+
+@pytest.mark.parametrize("direct_first", [True, False], ids=["direct_first", "consumer_first"])
+def test_a_typed_direct_request_merges_with_an_untyped_written_form_input(direct_first: bool) -> None:
+    calls: list[list[str]] = []
+    provider = make_name_bound_fg(
+        "SplitKeyWrittenTyped",
+        __name__,
+        "splitkc",
+        ("w",),
+        converters={"w": int},
+        capture="[0-9]",
+        input_column=NB_SOURCE,
+        calls=calls,
+    )
+    source = make_root_fg("SplitKeyWrittenTyped", __name__, NB_SOURCE, [1, 2, 3])
+    requests: list[Feature | str] = [Feature.int64_of(NB_NAME), Feature("written_form_consumer")]
+    if not direct_first:
+        requests.reverse()
+
+    _run(requests, {provider, source, WrittenFormConsumer}, [PythonDictFramework])
+
+    assert calls == [[NB_NAME]]
 
 
 GAP_SOURCES = ("gap_src_a", "gap_src_b")

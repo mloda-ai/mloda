@@ -1034,7 +1034,7 @@ class Engine:
             return host
         collection.discard(host)
         host.compute_frameworks = set(pin)
-        existing = self._find_existing_feature(host, collection, group_class=feature_group_class)
+        existing = self._find_existing_feature(host, collection)
         if existing is None:
             host.framework_pinned = True
             collection.add(host)
@@ -1665,16 +1665,25 @@ class Engine:
                 if compatible is None or _typed_reuse_key(f) < _typed_reuse_key(compatible):
                     compatible = f
         if compatible is None and group_class is not None:
-            return self._find_written_form_twin(feature, feature_collection, group_class)
+            return self._find_written_form_twin(feature, feature_collection, group_class, allow_untyped_input)
         return compatible
 
-    @staticmethod
     def _find_written_form_twin(
-        feature: Feature, feature_collection: Iterable[Feature], group_class: type[FeatureGroup]
+        self,
+        feature: Feature,
+        feature_collection: Iterable[Feature],
+        group_class: type[FeatureGroup],
+        allow_untyped_input: bool,
     ) -> Feature | None:
-        """A same-named member equal to the feature once agreeing written forms of name-bound values are aligned."""
-        bindings = group_class.name_bindings(feature.name)
-        if not bindings:
+        """A same-named member that matches once agreeing written forms of name-bound values are aligned."""
+        members = [
+            m
+            for m in feature_collection
+            if m is not feature
+            and m.name == feature.name
+            and m.options.cascade_context_keys == feature.options.cascade_context_keys
+        ]
+        if not members:
             return None
         resolution = safe_field(
             lambda: FeatureChainParser.resolve_name(
@@ -1682,14 +1691,10 @@ class Engine:
             ),
             None,
         )
-        raws = {key: resolution.value_for(key) if resolution is not None else None for key in bindings}
-        for member in feature_collection:
-            if (
-                member is feature
-                or member.name != feature.name
-                or member.options.cascade_context_keys != feature.options.cascade_context_keys
-            ):
-                continue
+        if resolution is None or not resolution.bindings:
+            return None
+        bindings = resolution.bindings
+        for member in members:
             aligned: dict[str, Any] = {}
             for key, bound in bindings.items():
                 if key not in feature.options.context or key not in member.options.context:
@@ -1699,7 +1704,7 @@ class Engine:
                     continue
                 if not all(
                     FeatureChainParserMixin._agrees_with_binding(
-                        FeatureChainParser._unpack_property_value(value), bound, raws[key]
+                        FeatureChainParser._unpack_property_value(value), bound, resolution.value_for(key)
                     )
                     for value in (mine, theirs)
                 ):
@@ -1711,7 +1716,7 @@ class Engine:
             probe = copy(feature)
             probe.options = feature.options._fork()
             probe.options.context.update(aligned)
-            if probe == member:
+            if self._find_existing_feature(probe, [member], allow_untyped_input=allow_untyped_input) is member:
                 return member
         return None
 

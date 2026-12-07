@@ -232,8 +232,8 @@ def _resolve_twins(
     if not group_keys:
         features = _twin_features(twins, collision.feature)
         split = declared_split_keys(twins[0].feature_group).union(*(f.options.split_context_keys for f in features))
-        if not split.intersection(context_keys):
-            return  # plain context-only twins are the engine's concern (_reject_twins_sharing_a_frame)
+        if not split.intersection(context_keys) or len({t.compute_framework for t in twins}) > 1:
+            return  # plain or cross-framework context-only twins are the engine's concern (_reject_twins_sharing_a_frame)
         framework = twins[0].compute_framework.get_class_name()
         detail = _context_detail(context_keys, collision.name, framework)
         raise _error(twins, collision.feature, collision.name, graph, fmap, "context", detail)

@@ -876,8 +876,20 @@ class GapConsumer(FeatureGroup):
         return {str(feature.name): _values(data, GAP_MID) for feature in features.features}
 
 
-@pytest.mark.parametrize("request_form", ["direct", "consumer"])
-@pytest.mark.parametrize("key_form", ["declared", "marked", "marked_one", "plain"])
+@pytest.mark.parametrize(
+    "key_form, request_form",
+    [
+        ("declared", "direct"),
+        ("declared", "consumer"),
+        ("marked", "direct"),
+        ("marked", "consumer"),
+        ("marked_one", "direct"),
+        ("marked_one", "consumer"),
+        ("plain", "direct"),
+        ("plain", "consumer"),
+        ("pushed", "consumer"),
+    ],
+)
 def test_context_copies_reading_different_inputs_in_one_frame_are_refused(
     key_form: str, request_form: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -886,8 +898,9 @@ def test_context_copies_reading_different_inputs_in_one_frame_are_refused(
     if key_form == "declared":
         _declare_split_key(monkeypatch, GapMid, "level", context=True)
     monkeypatch.setattr(f"{__name__}.GAP_MARKED", marked if request_form == "consumer" else set())
-    requests: list[Feature | str] = (
-        [
+    requests: list[Feature | str] = names
+    if request_form == "direct":
+        requests = [
             Feature(
                 GAP_MID,
                 Options(context={"level": level, "src": src}),
@@ -895,9 +908,14 @@ def test_context_copies_reading_different_inputs_in_one_frame_are_refused(
             )
             for name, (level, src) in GAP_CONSUMERS.items()
         ]
-        if request_form == "direct"
-        else names
-    )
+    elif key_form == "pushed":
+        requests = [
+            Feature(
+                name,
+                Options(context={"level": level}, propagate_context_keys=frozenset({"level"})),
+            )
+            for name, (level, _) in GAP_CONSUMERS.items()
+        ]
 
     with pytest.raises(ColumnCollisionError) as excinfo:
         _run(requests, {GapSourceRoot, GapMid, GapConsumer}, [PythonDictFramework])
@@ -905,6 +923,7 @@ def test_context_copies_reading_different_inputs_in_one_frame_are_refused(
     assert excinfo.value.reason == "context"
     assert "level" in excinfo.value.option_keys
     assert tuple(excinfo.value.inputs) == GAP_SOURCES
+    assert len(excinfo.value.resolving_paths) == 2
     message = str(excinfo.value)
     assert "is reached twice with differing values for context key" in message
     assert "into one frame" in message

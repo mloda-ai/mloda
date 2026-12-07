@@ -619,3 +619,27 @@ class TwinStacked(_TwinBase):
             Feature("twin_lsrc", forward_group=False, index=Index(("idx",))),
             Feature("twin_rstack", forward_group=False, index=Index(("ridx",))),
         }
+
+
+class TwinSharedRight(DataCreatorFeatureGroup):
+    """Second right join source: 'twin_rshared' with the key 'idx'."""
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"twin_rshared"}
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        CALLS.append("twin_rshared")
+        return {"idx": [0, 0, 0], "twin_rshared": [7, 8, 9]}
+
+
+class TwinSharedJoined(_TwinBase):
+    """Appending group reading 'twin_lsrc' and 'twin_rshared', so TwinLeft is a shared join destination."""
+
+    SOURCE = "twin_lsrc"
+    INPUTS = ("twin_lsrc", "twin_rshared")
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"twin_sx"}

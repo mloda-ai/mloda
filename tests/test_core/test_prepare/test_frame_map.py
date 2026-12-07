@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from uuid import UUID, uuid4
 from contextlib import suppress
 from typing import Any
+from uuid import UUID, uuid4
 
 import pytest
 

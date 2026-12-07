@@ -114,7 +114,7 @@ def _names(step: FeatureGroupStep) -> str:
 
 def _shape(twins: Sequence[FeatureGroupStep], steps: Sequence[Any], graph: Graph, fmap: FrameMap) -> str:
     """A label from _FORKABLE_SHAPES, or the refusal detail."""
-    # Read from the map built before any fork: collisions() caches every colliding step's frames before own_frame is set.
+    # frames_of is cached before any fork; visible_uuids reads own_frame live, as add_tfs does.
     cannot = f"The plan cannot fork this consumer shape yet. {_REMEDY}"
     frames = _twin_frames(twins, fmap)
     if any(f[0] == "join" for f in frames):
@@ -143,8 +143,9 @@ def _shape(twins: Sequence[FeatureGroupStep], steps: Sequence[Any], graph: Graph
     lineage = set().union(*(ancestors.get(u, set()) for u in own))
     owner_of = {u: st.compute_framework for st in steps if isinstance(st, FeatureGroupStep) for u in st.get_uuids()}
     reader_uuids = {u for r in readers for u in r.get_uuids()}
+    visible = {r.uuid: fmap.visible_uuids(r) for r in readers}
     for reader in readers:
-        joined_in = any(j.reads_join_frame(fmap.visible_uuids(reader)) for j in joins)
+        joined_in = any(j.reads_join_frame(visible[reader.uuid]) for j in joins)
         foreign = {
             p for u in reader.get_uuids() for p in fmap.direct_parents(u) if p not in own and p not in reader_uuids
         }
@@ -153,9 +154,7 @@ def _shape(twins: Sequence[FeatureGroupStep], steps: Sequence[Any], graph: Graph
     for join in joins:
         if (join.source_framework_uuids | join.carriers) & own:
             return cannot
-        if not join.destination_framework_uuids & own and any(
-            join.reads_join_frame(fmap.visible_uuids(r)) for r in readers
-        ):
+        if not join.destination_framework_uuids & own and any(join.reads_join_frame(visible[r.uuid]) for r in readers):
             if not join.destination_framework_uuids & lineage:
                 return cannot
             group = twins[0].feature_group.get_class_name()

@@ -2683,6 +2683,37 @@ class TestPlannedFrameStamp:
         }[shape]
         assert {name: sorted(values) for name, values in columns.items()} == expected
 
+    @pytest.mark.parametrize("modes", ["a", "ab"], ids=["single_shared_destination", "twins_shared_destination"])
+    def test_readers_behind_an_own_frame_parent_stay_off_a_shared_destination_hop(self, modes: str) -> None:
+        from mloda.user import Index, JoinSpec, Link
+        from mloda_plugins.compute_framework.base_implementations.pyarrow.table import PyArrowTable
+        from tests.helpers import column_twin_groups as g
+
+        index = Index(("idx",))
+        links = {
+            Link.inner(JoinSpec(g.TwinLeft, index), JoinSpec(g.TwinRight, index)),
+            Link.inner(JoinSpec(g.TwinLeft, index), JoinSpec(g.TwinSharedRight, index)),
+        }
+        groups = self._join_replace_groups() | {g.TwinSharedRight, g.TwinSharedJoined}
+        features = [*(g.twin("twin_jrx", mode) for mode in modes), g.twin("twin_sx", "a")]
+        session = _twin_session(features, [PyArrowTable], links, groups)
+        steps = self._feature_group_steps(session)
+
+        (parent,) = [s for s in steps if s.feature_group is g.TwinJoinReplace]
+        readers = [s for s in steps if s.feature_group is g.TwinJoinReplaceReader]
+        hops = {j.destination_hop_uuid for j in session.engine.execution_planner if isinstance(j, JoinStep)} - {None}
+        assert hops
+        assert len(readers) == len(modes)
+        for reader in readers:
+            assert reader.planned_frame == parent.uuid
+            assert not hops & set(reader.tfs_ids)
+        columns: list[Any] = []
+        for result in session.run():
+            if "twin_jrx" in result.column_names:
+                columns.extend(result["twin_jrx"].to_pylist())
+        rows = sorted(g.SOURCE_VALUES * 3)
+        assert sorted(columns) == sorted(f"{mode}{v}" for mode in modes for v in rows)
+
     def test_a_join_reader_with_an_own_frame_ancestor_that_is_a_join_side_is_stamped_with_the_destination(self) -> None:
         from mloda.user import Index, JoinSpec, Link
         from mloda_plugins.compute_framework.base_implementations.pyarrow.table import PyArrowTable

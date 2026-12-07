@@ -74,7 +74,7 @@ These raise `TimeValueError`, a `ValueError` subclass exported from `mloda.provi
 | As-of joins | time columns must be as-of keys (opt-in `coerce_time_columns` coerces `text`); the two time columns must be of one kind and timezone-compatible |
 | Equi-joins (inner/left/right/outer) | when **both** join keys are temporal, they must be timezone-compatible and a date key never meets a timestamp key; string / numeric / id keys are never affected |
 | Range / min / max / equal / categorical-inclusion filters | when a bound (or any categorical value) is a native `datetime`, its timezone-awareness must match the filtered column; a `datetime` bound on a date column and a `date` bound on a timestamp column raise (with a `column_classifier`); a day-unit `numpy.datetime64` bound fits both |
-| Masks (`equal`, comparisons, `is_in`) | a native `datetime` bound's timezone-awareness must match the column; date columns are untouched |
+| Masks (`equal`, comparisons, `is_in`) | a native `datetime` bound's timezone-awareness must match the column, and a `numpy.datetime64` bound counts as naive; date columns are untouched |
 | Time-window / forecasting | the reference time column must be a point in time (instant, wall time or date); forecasting additionally rejects a date |
 
 The timezone check only fires when both sides are genuinely temporal, so ordinary non-temporal
@@ -84,7 +84,7 @@ joins and filters are never rejected.
 
 What each backend can determine from its native schema or, where noted, from its values.
 The timezone guard is enabled by a `column_classifier` on the engine. An engine without one (for
-example a time-agnostic custom ComputeFramework) skips the equi-join guard, and a mask engine without one skips the bound check. Without a classifier an
+example a time-agnostic custom ComputeFramework) skips the equi-join guard. A mask engine without one skips the bound check. Without a classifier an
 as-of join raises `TimeValueError`, and so does a filter with a native `datetime` bound. All built-in
 backends below have one.
 

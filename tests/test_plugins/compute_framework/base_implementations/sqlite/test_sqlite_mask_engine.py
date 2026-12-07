@@ -53,6 +53,7 @@ _BERLIN = (
     [_utc(1, 15, 23, 30), _utc(6, 1, 8), _utc(6, 1, 9, 30), _utc(6, 1, 9), None],
 )
 _PLUS2 = (pa.timestamp("us", tz="+02:00"), [_utc(6, 1, 8), _utc(6, 1, 9), None])
+_NAIVE = (pa.timestamp("us"), [datetime.datetime(2025, 6, 1, 8), datetime.datetime(2025, 6, 1, 9), None])
 _DATES = (
     pa.date32(),
     [datetime.date(2025, 5, 31), datetime.date(2025, 6, 1), datetime.date(2025, 6, 2), datetime.date(2025, 6, 3)],
@@ -140,7 +141,7 @@ class TestSqliteTemporalMasks:
         assert "'t'" in str(error.value)
 
     @pytest.mark.parametrize("op", ["greater_equal", "is_in"])
-    @pytest.mark.parametrize("kind", [_BERLIN, _DATES], ids=["berlin", "date"])
+    @pytest.mark.parametrize("kind", [_BERLIN, _NAIVE, _DATES], ids=["berlin", "naive", "date"])
     @pytest.mark.parametrize("bound_kind", ["np_datetime64", "pd_timestamp_sub_microsecond"])
     def test_numpy_and_sub_microsecond_pandas_bounds_raise(
         self, connection: sqlite3.Connection, op: str, kind: tuple[pa.DataType, list[Any]], bound_kind: str

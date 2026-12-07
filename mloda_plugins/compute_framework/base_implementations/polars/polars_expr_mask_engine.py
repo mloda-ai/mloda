@@ -52,39 +52,44 @@ class PolarsExprMaskEngine(BaseMaskEngine):
         dtype = data.collect_schema().get(column)
         if is_null_or_nan(value):
             return null_or_nan(_require_polars().col(column), dtype)
-        cls._require_bound_awareness(data, column, value)
+        if dtype is not None:
+            cls._require_bound_awareness(data, column, value)
         col, value = instant_operands(_require_polars().col(column), dtype, value)
         return col.eq_missing(value)
 
     @classmethod
     def greater_equal(cls, data: Any, column: str, value: Any) -> Any:
         cls._require_data(data, "greater_equal")
-        cls._require_bound_awareness(data, column, value)
         dtype = data.collect_schema().get(column)
+        if dtype is not None:
+            cls._require_bound_awareness(data, column, value)
         col, value = instant_operands(_require_polars().col(column), dtype, value)
         return (nan_as_null(col, dtype) >= value).fill_null(False)
 
     @classmethod
     def less_equal(cls, data: Any, column: str, value: Any) -> Any:
         cls._require_data(data, "less_equal")
-        cls._require_bound_awareness(data, column, value)
         dtype = data.collect_schema().get(column)
+        if dtype is not None:
+            cls._require_bound_awareness(data, column, value)
         col, value = instant_operands(_require_polars().col(column), dtype, value)
         return (col <= value).fill_null(False)
 
     @classmethod
     def less_than(cls, data: Any, column: str, value: Any) -> Any:
         cls._require_data(data, "less_than")
-        cls._require_bound_awareness(data, column, value)
         dtype = data.collect_schema().get(column)
+        if dtype is not None:
+            cls._require_bound_awareness(data, column, value)
         col, value = instant_operands(_require_polars().col(column), dtype, value)
         return (col < value).fill_null(False)
 
     @classmethod
     def greater_than(cls, data: Any, column: str, value: Any) -> Any:
         cls._require_data(data, "greater_than")
-        cls._require_bound_awareness(data, column, value)
         dtype = data.collect_schema().get(column)
+        if dtype is not None:
+            cls._require_bound_awareness(data, column, value)
         col, value = instant_operands(_require_polars().col(column), dtype, value)
         return (nan_as_null(col, dtype) > value).fill_null(False)
 
@@ -94,7 +99,8 @@ class PolarsExprMaskEngine(BaseMaskEngine):
         cls._require_data(data, "is_in")
         dtype = data.collect_schema().get(column)
         present, has_null_or_nan = split_null_or_nan(values)
-        cls._require_bound_awareness(data, column, *present)
+        if dtype is not None:
+            cls._require_bound_awareness(data, column, *present)
         mask = _require_polars().col(column).is_in(is_in_values(present, dtype)).fill_null(False)
         if has_null_or_nan:
             mask = mask | null_or_nan(_require_polars().col(column), dtype)

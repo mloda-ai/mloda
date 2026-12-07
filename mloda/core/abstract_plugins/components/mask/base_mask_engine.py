@@ -1,13 +1,12 @@
 from abc import ABC, abstractmethod
-from typing import Any, ClassVar, cast
+from typing import Any, ClassVar
 
 from mloda.core.abstract_plugins.components.contract.comparison_contract import (
     ColumnClassifier,
     ColumnKind,
-    ColumnSemantics,
     ComparisonContract,
 )
-from mloda.core.abstract_plugins.components.contract.time_value import TimeKind, datetime_bounds, time_kind
+from mloda.core.abstract_plugins.components.contract.time_value import bound_semantics, datetime_bounds
 
 
 class BaseMaskEngine(ABC):
@@ -96,8 +95,7 @@ class BaseMaskEngine(ABC):
             return
         contract = ComparisonContract(required=frozenset())
         for bound in selected:
-            bound_sem = ColumnSemantics(ColumnKind.from_time_kind(cast(TimeKind, time_kind(bound))))
-            contract.require_compatible(col_sem, bound_sem, column, "mask bound")
+            contract.require_compatible(col_sem, bound_semantics(bound), column, "mask bound")
 
     # -- Convenience methods (concrete, built from primitives above) ----------
 

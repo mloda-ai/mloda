@@ -42,33 +42,38 @@ class PolarsMaskEngine(BaseMaskEngine):
     def equal(cls, data: Any, column: str, value: Any) -> Any:
         if is_null_or_nan(value):
             return null_or_nan(data[column], data[column].dtype)
+        dtype = data[column].dtype
         cls._require_bound_awareness(data, column, value)
-        col, value = instant_operands(data[column], data[column].dtype, value)
+        col, value = instant_operands(data[column], dtype, value)
         return col.eq_missing(value)
 
     @classmethod
     def greater_equal(cls, data: Any, column: str, value: Any) -> Any:
+        dtype = data[column].dtype
         cls._require_bound_awareness(data, column, value)
-        col, value = instant_operands(data[column], data[column].dtype, value)
-        return (nan_as_null(col, data[column].dtype) >= value).fill_null(False)
+        col, value = instant_operands(data[column], dtype, value)
+        return (nan_as_null(col, dtype) >= value).fill_null(False)
 
     @classmethod
     def less_equal(cls, data: Any, column: str, value: Any) -> Any:
+        dtype = data[column].dtype
         cls._require_bound_awareness(data, column, value)
-        col, value = instant_operands(data[column], data[column].dtype, value)
+        col, value = instant_operands(data[column], dtype, value)
         return (col <= value).fill_null(False)
 
     @classmethod
     def less_than(cls, data: Any, column: str, value: Any) -> Any:
+        dtype = data[column].dtype
         cls._require_bound_awareness(data, column, value)
-        col, value = instant_operands(data[column], data[column].dtype, value)
+        col, value = instant_operands(data[column], dtype, value)
         return (col < value).fill_null(False)
 
     @classmethod
     def greater_than(cls, data: Any, column: str, value: Any) -> Any:
+        dtype = data[column].dtype
         cls._require_bound_awareness(data, column, value)
-        col, value = instant_operands(data[column], data[column].dtype, value)
-        return (nan_as_null(col, data[column].dtype) > value).fill_null(False)
+        col, value = instant_operands(data[column], dtype, value)
+        return (nan_as_null(col, dtype) > value).fill_null(False)
 
     @classmethod
     def is_in(cls, data: Any, column: str, values: Any) -> Any:

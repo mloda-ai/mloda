@@ -231,12 +231,6 @@ class BaseFilterEngine(ABC):
                 col_sem, ColumnSemantics(ColumnKind.from_time_kind(kind)), column, "filter bound"
             )
 
-    @staticmethod
-    def _bound_semantics(bound: Any) -> ColumnSemantics:
-        kind = time_kind(bound)
-        assert kind is not None
-        return ColumnSemantics(ColumnKind.from_time_kind(kind))
-
     @classmethod
     def get_min_max_operator(cls, filter_feature: SingleFilter) -> Any:
         """Convenience method to get min, max, and max operator from filter parameters"""

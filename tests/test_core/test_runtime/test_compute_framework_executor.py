@@ -2537,6 +2537,21 @@ def _twin_shape(name: str) -> tuple[list[Any], list[Any], Any, set[Any] | None]:
     return [g.twin("twin_rc", "a")], arrow, None, {g.TwinSource, g.TwinReplace, g.TwinReplaceConsumer}
 
 
+def _capture_stamp_inputs(monkeypatch: pytest.MonkeyPatch) -> list[tuple[Any, ...]]:
+    """Record (pre_tfs, final, graph) of each stamp_planned_frames call, then stamp as usual."""
+    from mloda.core.prepare import execution_plan
+    from mloda.core.prepare.column_collision import stamp_planned_frames
+
+    captured: list[tuple[Any, ...]] = []
+
+    def capture(pre_tfs: Any, final: Any, graph: Any) -> None:
+        captured.append((list(pre_tfs), list(final), graph))
+        stamp_planned_frames(pre_tfs, final, graph)
+
+    monkeypatch.setattr(execution_plan, "stamp_planned_frames", capture)
+    return captured
+
+
 class TestPlannedFrameStamp:
     """The planner stamps FeatureGroupStep.planned_frame; a run checks it against the frame it resolves to."""
 
@@ -2692,7 +2707,6 @@ class TestPlannedFrameStamp:
 
     @pytest.mark.parametrize("case", ["append", "union", "other_framework", "hop_reads_join_result", "no_single_hop"])
     def test_a_guarded_shape_stays_unstamped(self, monkeypatch: pytest.MonkeyPatch, case: str) -> None:
-        from mloda.core.prepare import execution_plan
         from mloda.core.prepare.column_collision import stamp_planned_frames
         from mloda.core.prepare.frame_map import build_frame_map
         from mloda.user import Index, JoinSpec, Link
@@ -2700,13 +2714,7 @@ class TestPlannedFrameStamp:
         from mloda_plugins.compute_framework.base_implementations.pyarrow.table import PyArrowTable
         from tests.helpers import column_twin_groups as g
 
-        captured: list[tuple[Any, ...]] = []
-
-        def capture(pre_tfs: Any, final: Any, graph: Any) -> None:
-            captured.append((list(pre_tfs), list(final), graph))
-            stamp_planned_frames(pre_tfs, final, graph)
-
-        monkeypatch.setattr(execution_plan, "stamp_planned_frames", capture)
+        captured = _capture_stamp_inputs(monkeypatch)
         groups: set[Any] | None = None
         links: Any = None
         if case in ("append", "union"):
@@ -2820,21 +2828,13 @@ class TestPlannedFrameStamp:
         assert len(session.run()) == len(features)
 
     def test_a_join_reader_fed_by_a_hop_stays_unstamped_and_runs(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        from mloda.core.prepare import execution_plan
-        from mloda.core.prepare.column_collision import stamp_planned_frames
         from mloda.core.prepare.frame_map import build_frame_map
         from mloda.user import Feature, PluginCollector, mloda
         from mloda_plugins.compute_framework.base_implementations.pandas.dataframe import PandasDataFrame
         from mloda_plugins.compute_framework.base_implementations.pyarrow.table import PyArrowTable
         from tests.test_core.test_prepare import link_side_paths_probe as probe
 
-        captured: list[tuple[Any, ...]] = []
-
-        def capture(pre_tfs: Any, final: Any, graph: Any) -> None:
-            captured.append((list(pre_tfs), graph))
-            stamp_planned_frames(pre_tfs, final, graph)
-
-        monkeypatch.setattr(execution_plan, "stamp_planned_frames", capture)
+        captured = _capture_stamp_inputs(monkeypatch)
         session = mloda.prepare(
             [Feature("hd_c")],
             compute_frameworks=[PandasDataFrame, PyArrowTable],
@@ -2844,7 +2844,7 @@ class TestPlannedFrameStamp:
         )
         steps = self._feature_group_steps(session)
         (reader,) = [s for s in steps if s.feature_group is probe.HdC]
-        pre_tfs, graph = captured[-1]
+        pre_tfs, _, graph = captured[-1]
 
         (frame,) = build_frame_map(pre_tfs, graph).frames_of(reader)
         assert frame[0] == "join"

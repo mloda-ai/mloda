@@ -11,7 +11,7 @@ import pytest
 
 from mloda.core.core.step.feature_group_step import FeatureGroupStep
 from mloda.core.prepare.execution_plan import ExecutionPlan
-from mloda.core.prepare.frame_map import FrameMap, build_frame_map
+from mloda.core.prepare.frame_map import FrameMap, build_frame_map, own_frame_blind
 from mloda.provider import ComputeFramework, FeatureGroup
 from mloda.user import ColumnCollisionError, Feature, Index, JoinSpec, Link, Options, PluginCollector, mloda
 from mloda_plugins.compute_framework.base_implementations.pandas.dataframe import PandasDataFrame
@@ -257,8 +257,6 @@ class TestNoCollision:
 
 class TestOwnFrameBlind:
     def test_a_node_reached_only_behind_an_own_frame_parent_is_blind(self) -> None:
-        from mloda.core.prepare.frame_map import own_frame_blind
-
         step, parent, direct, behind = (uuid4() for _ in range(4))
         parents_of: dict[UUID, set[UUID]] = {step: {parent, direct}, parent: {direct, behind}}
 
@@ -267,8 +265,6 @@ class TestOwnFrameBlind:
         assert blind == {behind}
 
     def test_nothing_is_blind_without_an_own_frame_parent(self) -> None:
-        from mloda.core.prepare.frame_map import own_frame_blind
-
         step, parent, grandparent = (uuid4() for _ in range(3))
         parents_of: dict[UUID, set[UUID]] = {step: {parent}, parent: {grandparent}}
 

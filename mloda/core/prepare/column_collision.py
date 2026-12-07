@@ -149,10 +149,10 @@ def _names(step: FeatureGroupStep) -> str:
     return ", ".join(sorted({str(f.name) for f in step.features.features}))
 
 
-def _shape(twins: Sequence[FeatureGroupStep], steps: Sequence[Any], graph: Graph, fmap: FrameMap) -> str:
+def _shape(twins: Sequence[FeatureGroupStep], steps: Sequence[Any], graph: Graph, fmap: FrameMap, remedy: str) -> str:
     """A label from _FORKABLE_SHAPES, or the refusal detail."""
     # frames_of is cached before any fork; visible_uuids reads own_frame live, as add_tfs does.
-    cannot = f"The plan cannot fork this consumer shape yet. {_REMEDY}"
+    cannot = f"The plan cannot fork this consumer shape yet. {remedy}"
     frames = _twin_frames(twins, fmap)
     if any(f[0] == "join" for f in frames):
         return cannot
@@ -175,7 +175,7 @@ def _shape(twins: Sequence[FeatureGroupStep], steps: Sequence[Any], graph: Graph
             if any({*t.get_uuids()} & ancestors.get(u, set()) for u in reader.get_uuids())
         }
         if len(read) > 1:
-            return f"The feature '{_names(reader)}' reads both twins, but one step reads one frame. {_REMEDY}"
+            return f"The feature '{_names(reader)}' reads both twins, but one step reads one frame. {remedy}"
     joins = [j for j in steps if isinstance(j, JoinStep)]
     lineage = set().union(*(ancestors.get(u, set()) for u in own))
     owner_of = {u: st.compute_framework for st in steps if isinstance(st, FeatureGroupStep) for u in st.get_uuids()}
@@ -187,7 +187,7 @@ def _shape(twins: Sequence[FeatureGroupStep], steps: Sequence[Any], graph: Graph
             p for u in reader.get_uuids() for p in fmap.direct_parents(u) if p not in own and p not in reader_uuids
         }
         if foreign and not joined_in and any(owner_of.get(p) is reader.compute_framework for p in foreign):
-            return f"The feature '{_names(reader)}' reads a column from outside the twins' frame. {_REMEDY}"
+            return f"The feature '{_names(reader)}' reads a column from outside the twins' frame. {remedy}"
     for join in joins:
         if (join.source_framework_uuids | join.carriers) & own:
             return cannot
@@ -240,10 +240,10 @@ def _resolve_twins(
             *(t.features.grouping_split_keys for t in twins), *(f.options.split_context_keys for f in features)
         )
         if not split.intersection(context_keys):
-            return  # plain context-only twins are the engine's concern (_reject_twins_sharing_a_frame)
-    shape = _shape(twins, steps, graph, fmap)
+            return  # the engine refuses same-framework plain context twins only (_reject_twins_sharing_a_frame)
+    shape = _shape(twins, steps, graph, fmap, _REMEDY if group_keys else _CONTEXT_REMEDY)
     if shape not in _FORKABLE_SHAPES:
-        detail = shape.replace(_REMEDY, _CONTEXT_REMEDY) if not group_keys else shape
+        detail = shape
     elif not all(_has_seed(t.compute_framework) for t in twins):
         detail = "Implement ComputeFramework.seed_frame to let the framework fork the frame."
     else:

@@ -37,7 +37,7 @@ ROOT_REMEDY = re.escape(
     "Give every request the same values, mark the keys with split_context_keys, "
     "have the feature group declare them with PropertySpec(split_key=True), or make them group options."
 )
-REPLACES_ROWS_REMEDY = re.escape(
+NON_ROOT_REMEDY = re.escape(
     "Give every request the same values, mark the keys with split_context_keys, "
     "have the feature group declare them with PropertySpec(split_key=True), "
     "push context keys with cascade_context_keys so the inputs split too, "
@@ -235,6 +235,25 @@ def test_direct_requests_differing_in_a_context_key_are_rejected_unless_marked_o
 
 
 @pytest.mark.parametrize("framework", FRAMEWORKS)
+@pytest.mark.parametrize("default_first", [True, False], ids=["default-first", "default-last"])
+def test_split_key_twins_with_and_without_the_defaulted_key_keep_request_order(
+    framework: type[ComputeFramework], default_first: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _declare_split_key(monkeypatch, ExplicitContextRoot, "padding", context=True, default="filled")
+    root, _, _ = _groups([], [])
+    relying = Feature(ROOT, Options(context={"top_k": 2}))
+    explicit = Feature(ROOT, Options(context={"top_k": 2, "padding": "other"}))
+    requests: list[Feature | str] = [relying, explicit] if default_first else [explicit, relying]
+
+    results = _run(requests, {root}, [framework])
+
+    assert len(results) == 2
+    for position, request in enumerate(requests):
+        assert isinstance(request, Feature)
+        assert results.frame_for(request) is results[position]
+
+
+@pytest.mark.parametrize("framework", FRAMEWORKS)
 @pytest.mark.parametrize("merge", ["intake", "narrower-fold"])
 @pytest.mark.parametrize("order", list(itertools.permutations(range(3))))
 def test_equal_marked_and_plain_requests_keep_the_marker_when_they_merge(
@@ -417,7 +436,7 @@ class MarkedTwinConsumer(FeatureGroup):
 def test_non_root_input_reached_with_differing_values_is_rejected_at_plan_time(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(f"{__name__}.MARKING_TWINS", set())
     with pytest.raises(
-        ValueError, match=f"(?s)is reached twice with differing values for context key.*{REPLACES_ROWS_REMEDY}"
+        ValueError, match=f"(?s)is reached twice with differing values for context key.*{NON_ROOT_REMEDY}"
     ) as excinfo:
         _run(list(TWIN_CONSUMERS), {MarkedBaseRoot, MarkedMid, MarkedTwinConsumer}, [PythonDictFramework])
     assert "split_context_keys" in str(excinfo.value)
@@ -554,7 +573,7 @@ def test_a_marker_on_one_copy_of_a_replaces_rows_input_splits_every_copy(
     if placement == "no-marker":
         with pytest.raises(
             ValueError,
-            match=f"(?s)is reached twice with differing values for context key.*{REPLACES_ROWS_REMEDY}",
+            match=f"(?s)is reached twice with differing values for context key.*{NON_ROOT_REMEDY}",
         ):
             _run(requests, RM_GROUPS, [PythonDictFramework])
         return

@@ -415,17 +415,18 @@ class TestForkedTwins:
         assert len(steps) == 2
         assert all(step.own_frame for step in steps)
 
+    @_KINDS
     @pytest.mark.parametrize(
         "framework", [PyArrowTable, PandasDataFrame, PolarsDataFrame, PythonDictFramework], ids=lambda f: f.__name__
     )
     def test_forced_failing_order_keeps_the_values_under_multiprocessing(
-        self, framework: type[ComputeFramework], flight_server: Any, monkeypatch: pytest.MonkeyPatch
+        self, framework: type[ComputeFramework], kind: str, flight_server: Any, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         modes = {ParallelizationMode.MULTIPROCESSING}
 
         with force_step_order(monkeypatch, _mode_step("b"), _mode_step("a")):
             count, (frame_a, frame_b) = _run_twins(
-                framework, [twin("twin_x", "a"), twin("twin_x", "b")], modes, flight_server
+                framework, [_twin_of(kind, "twin_x", "a"), _twin_of(kind, "twin_x", "b")], modes, flight_server
             )
 
         assert count == 2
@@ -626,6 +627,18 @@ class TestForkedConsumers:
             name, mode = str(feature.name), str(feature.options.get("mode"))
             assert frame[name] == _wanted(name, mode)
         assert len(twins.CALLS) == 1
+        if shape == "c4t":
+            with _access(framework) as dac:
+                plan = mloda.run_all(
+                    requests,
+                    compute_frameworks=[framework],
+                    plugin_collector=PluginCollector.enabled_feature_groups(_TWIN_GROUPS),
+                    data_access_collection=dac,
+                    parallelization_modes={_SYNC},
+                ).plan
+            keys = [s.twin_key for s in plan if s.step_kind == "compute" and "twin_c" in s.requested_feature_names]
+            assert len(keys) == 2
+            assert keys[0] != keys[1]
 
     def test_a_consumer_name_sorting_after_the_twin_forks_right(self) -> None:
         features = [twin("twin_zc", "a"), twin("twin_zc", "b")]

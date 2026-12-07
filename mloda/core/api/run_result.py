@@ -16,7 +16,8 @@ from mloda.core.abstract_plugins.components.credential_handle import (
     credential_handle_keys,
     handle_option_keys,
 )
-from mloda.core.api.plan_info import PlanStep, _key_id, match_digests, snapshot_group
+from mloda.core.abstract_plugins.components.property_spec import PropertySpec, declared_split_keys, is_no_default
+from mloda.core.api.plan_info import PlanStep, _key_id, match_digests, snapshot_group, split_digest
 
 if TYPE_CHECKING:
     from mloda.core.abstract_plugins.components.feature import Feature
@@ -105,7 +106,7 @@ class RunResult(_RunOutcomeFields, list[Any]):
         return [(steps[step_uuid], frame) for step_uuid, frame in self._result_items]
 
     def frame_for(self, feature: "Feature | str") -> Any:
-        """Return the frame whose step requested ``feature`` (a Feature also matches group options); else ValueError."""
+        """Return the frame whose step requested ``feature`` (a Feature also matches options); else ValueError."""
         name = feature if isinstance(feature, str) else str(feature.name)
         group: dict[Any, Any] | None = None
         if not isinstance(feature, str):
@@ -143,8 +144,25 @@ class RunResult(_RunOutcomeFields, list[Any]):
         )
 
 
+_ABSENT = object()
+
+
+def _asked_value(feature: "Feature", step: PlanStep, key: str) -> Any:
+    """The request's raw context value for key, else the step group's declared default, else _ABSENT."""
+    if key in feature.options.context:
+        return feature.options.context[key]
+    spec = (getattr(step.feature_group, "PROPERTY_MAPPING", None) or {}).get(key)
+    if (
+        isinstance(spec, PropertySpec)
+        and key in declared_split_keys(step.feature_group)
+        and not is_no_default(spec.default)
+    ):
+        return spec.default
+    return _ABSENT
+
+
 def steps_for_feature(feature: "Feature", steps: list[PlanStep], connection_handles: dict[int, str]) -> list[PlanStep]:
-    """The steps among ``steps`` (already named by the feature) that match its group options and connection."""
+    """The steps among ``steps`` (named by the feature) matching its group options, split context and connection."""
 
     def wanted(step: PlanStep) -> dict[Any, Any]:
         keys = frozenset() if step.feature_group is None else frozenset(credential_handle_keys(step.feature_group))
@@ -168,15 +186,15 @@ def steps_for_feature(feature: "Feature", steps: list[PlanStep], connection_hand
         elif all(step._match_key_id == _key_id() for step in matched):
             matched = []
     if len(matched) > 1:
-        context = feature.options.context
-        agreeing = [
-            step
-            for step in matched
+        union = {k for step in matched for k in step._split_context}
+        agreeing = []
+        for step in matched:
+            asked = {k: split_digest(v) for k in union if (v := _asked_value(feature, step, k)) is not _ABSENT}
             if all(
-                k in context and _deep_equal(snapshot_group({k: context[k]})[k], step._split_context[k])
-                for k in step._split_context
-            )
-        ]
+                (k in step._split_context) == (k in asked) and (k not in asked or step._split_context[k] == asked[k])
+                for k in union
+            ):
+                agreeing.append(step)
         matched = agreeing or matched
     fewest = min((len(_group_of(step)) for step in matched), default=0)
     return [step for step in matched if len(_group_of(step)) == fewest]

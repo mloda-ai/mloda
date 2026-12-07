@@ -2537,6 +2537,21 @@ def _twin_shape(name: str) -> tuple[list[Any], list[Any], Any, set[Any] | None]:
     return [g.twin("twin_rc", "a")], arrow, None, {g.TwinSource, g.TwinReplace, g.TwinReplaceConsumer}
 
 
+def _capture_stamp_inputs(monkeypatch: pytest.MonkeyPatch) -> list[tuple[Any, ...]]:
+    """Record (pre_tfs, final, graph) of each stamp_planned_frames call, then stamp as usual."""
+    from mloda.core.prepare import execution_plan
+    from mloda.core.prepare.column_collision import stamp_planned_frames
+
+    captured: list[tuple[Any, ...]] = []
+
+    def capture(pre_tfs: Any, final: Any, graph: Any) -> None:
+        captured.append((list(pre_tfs), list(final), graph))
+        stamp_planned_frames(pre_tfs, final, graph)
+
+    monkeypatch.setattr(execution_plan, "stamp_planned_frames", capture)
+    return captured
+
+
 class TestPlannedFrameStamp:
     """The planner stamps FeatureGroupStep.planned_frame; a run checks it against the frame it resolves to."""
 
@@ -2602,23 +2617,170 @@ class TestPlannedFrameStamp:
     def _planned_steps(cls, features: list[Any], frameworks: list[Any], links: Any = None) -> list[FeatureGroupStep]:
         return cls._feature_group_steps(_twin_session(features, frameworks, links))
 
-    @classmethod
-    def _planned_frames(cls, features: list[Any], frameworks: list[Any], links: Any = None) -> list[Any]:
-        return [s.planned_frame for s in cls._planned_steps(features, frameworks, links)]
+    @pytest.mark.parametrize("shape", ["join", "hop"])
+    def test_an_unforked_join_or_hop_plan_stamps_its_reader_with_the_frame_step(self, shape: str) -> None:
+        from tests.helpers.column_twin_groups import TwinHop, TwinJoinedInput
 
-    def test_no_step_of_an_unforked_plan_with_a_join_is_stamped(self) -> None:
-        features, frameworks, links, _ = _twin_shape("join")
+        features, frameworks, links, _ = _twin_shape(shape)
+        session = _twin_session(features, frameworks, links)
+        steps = self._feature_group_steps(session)
+        planner = session.engine.execution_planner
 
-        frames = self._planned_frames(features, frameworks, links)
+        if shape == "join":
+            (join,) = [s for s in planner if isinstance(s, JoinStep)]
+            (reader,) = [s for s in steps if s.feature_group is TwinJoinedInput]
+            expected = join.destination_hop_uuid or next(
+                s.uuid for s in steps if set(s.get_uuids()) & set(join.destination_framework_uuids)
+            )
+        else:
+            (hop,) = [
+                s for s in planner if isinstance(s, TransformFrameworkStep) and not s.link_id and not s.private_copy
+            ]
+            (reader,) = [s for s in steps if s.feature_group is TwinHop]
+            expected = hop.uuid
+        assert reader.planned_frame == expected
+        assert len(session.run()) == 1
 
-        assert all(frame is None for frame in frames)
+    @staticmethod
+    def _join_replace_groups() -> set[Any]:
+        from tests.helpers import column_twin_groups as g
 
-    def test_no_step_of_an_unforked_plan_with_a_transform_hop_is_stamped(self) -> None:
-        features, frameworks, _, _ = _twin_shape("hop")
+        return {g.TwinLeft, g.TwinRight, g.TwinJoinReplace, g.TwinJoinReplaceReader, g.TwinJoinReplaceConsumer}
 
-        frames = self._planned_frames(features, frameworks)
+    @pytest.mark.parametrize("shape", ["single", "twins", "twins_with_consumer"])
+    def test_readers_of_a_join_behind_an_own_frame_parent_are_stamped_with_the_parent(self, shape: str) -> None:
+        from mloda_plugins.compute_framework.base_implementations.pyarrow.table import PyArrowTable
+        from tests.helpers import column_twin_groups as g
 
-        assert all(frame is None for frame in frames)
+        _, _, links, _ = _twin_shape("join")
+        modes = "a" if shape == "single" else "ab"
+        features = [g.twin("twin_jrx", mode) for mode in modes]
+        if shape == "twins_with_consumer":
+            features = [g.twin("twin_jrc", "a"), g.twin("twin_jrx", "b")]
+        session = _twin_session(features, [PyArrowTable], links, self._join_replace_groups())
+        steps = self._feature_group_steps(session)
+
+        (parent,) = [s for s in steps if s.feature_group is g.TwinJoinReplace]
+        readers = [s for s in steps if s.feature_group is g.TwinJoinReplaceReader]
+        assert len(readers) == len(modes)
+        assert all(r.planned_frame == parent.uuid for r in readers)
+        if shape == "twins_with_consumer":
+            (twin_a,) = [r for r in readers if any(f.options.get("mode") == "a" for f in r.features.features)]
+            (consumer,) = [s for s in steps if s.feature_group is g.TwinJoinReplaceConsumer]
+            assert consumer.planned_frame == twin_a.uuid
+        results = session.run()
+        assert len(results) == len(features)
+        columns: dict[str, list[Any]] = {}
+        for result in results:
+            for name in ("twin_jrx", "twin_jrc"):
+                if name in result.column_names:
+                    columns.setdefault(name, []).extend(result[name].to_pylist())
+        rows = sorted(g.SOURCE_VALUES * 3)
+        expected = {
+            "single": {"twin_jrx": [f"a{v}" for v in rows]},
+            "twins": {"twin_jrx": sorted([f"a{v}" for v in rows] + [f"b{v}" for v in rows])},
+            "twins_with_consumer": {"twin_jrx": [f"b{v}" for v in rows], "twin_jrc": [f"aa{v}" for v in rows]},
+        }[shape]
+        assert {name: sorted(values) for name, values in columns.items()} == expected
+
+    @pytest.mark.parametrize("modes", ["a", "ab"], ids=["single_shared_destination", "twins_shared_destination"])
+    def test_readers_behind_an_own_frame_parent_stay_off_a_shared_destination_hop(self, modes: str) -> None:
+        from mloda.user import Index, JoinSpec, Link
+        from mloda_plugins.compute_framework.base_implementations.pyarrow.table import PyArrowTable
+        from tests.helpers import column_twin_groups as g
+
+        index = Index(("idx",))
+        links = {
+            Link.inner(JoinSpec(g.TwinLeft, index), JoinSpec(g.TwinRight, index)),
+            Link.inner(JoinSpec(g.TwinLeft, index), JoinSpec(g.TwinSharedRight, index)),
+        }
+        groups = self._join_replace_groups() | {g.TwinSharedRight, g.TwinSharedJoined}
+        features = [*(g.twin("twin_jrx", mode) for mode in modes), g.twin("twin_sx", "a")]
+        session = _twin_session(features, [PyArrowTable], links, groups)
+        steps = self._feature_group_steps(session)
+
+        (parent,) = [s for s in steps if s.feature_group is g.TwinJoinReplace]
+        readers = [s for s in steps if s.feature_group is g.TwinJoinReplaceReader]
+        hops = {j.destination_hop_uuid for j in session.engine.execution_planner if isinstance(j, JoinStep)} - {None}
+        assert hops
+        assert len(readers) == len(modes)
+        for reader in readers:
+            assert reader.planned_frame == parent.uuid
+            assert not hops & set(reader.tfs_ids)
+        columns: list[Any] = []
+        for result in session.run():
+            if "twin_jrx" in result.column_names:
+                columns.extend(result["twin_jrx"].to_pylist())
+        rows = sorted(g.SOURCE_VALUES * 3)
+        assert sorted(columns) == sorted(f"{mode}{v}" for mode in modes for v in rows)
+
+    def test_a_join_reader_with_an_own_frame_ancestor_that_is_a_join_side_is_stamped_with_the_destination(self) -> None:
+        from mloda.user import Index, JoinSpec, Link
+        from mloda_plugins.compute_framework.base_implementations.pyarrow.table import PyArrowTable
+        from tests.helpers import column_twin_groups as g
+
+        index = Index(("idx",))
+        links = {Link.inner(JoinSpec(g.TwinLeft, index), JoinSpec(g.TwinReduce, index))}
+        groups = {g.TwinLeft, g.TwinReduce, g.TwinReducedBack}
+        session = _twin_session([g.twin("twin_back", "a")], [PyArrowTable], links, groups)
+        steps = self._feature_group_steps(session)
+
+        (join,) = [s for s in session.engine.execution_planner if isinstance(s, JoinStep)]
+        (reader,) = [s for s in steps if s.feature_group is g.TwinReducedBack]
+        (parent,) = [s for s in steps if s.feature_group is g.TwinReduce]
+        assert parent.own_frame
+        assert not set(parent.get_uuids()) & set(join.destination_framework_uuids)
+        destination = join.destination_hop_uuid or next(
+            s.uuid for s in steps if set(s.get_uuids()) & set(join.destination_framework_uuids)
+        )
+        assert reader.planned_frame == destination
+        assert len(session.run()) == 1
+
+    @pytest.mark.parametrize("case", ["append", "union", "other_framework", "hop_reads_join_result", "no_single_hop"])
+    def test_a_guarded_shape_stays_unstamped(self, monkeypatch: pytest.MonkeyPatch, case: str) -> None:
+        from mloda.core.prepare.column_collision import stamp_planned_frames
+        from mloda.core.prepare.frame_map import build_frame_map
+        from mloda.user import Index, JoinSpec, Link
+        from mloda_plugins.compute_framework.base_implementations.pandas.dataframe import PandasDataFrame
+        from mloda_plugins.compute_framework.base_implementations.pyarrow.table import PyArrowTable
+        from tests.helpers import column_twin_groups as g
+
+        captured = _capture_stamp_inputs(monkeypatch)
+        groups: set[Any] | None = None
+        links: Any = None
+        if case in ("append", "union"):
+            sides = (JoinSpec(g.TwinLeft, Index(("idx",))), JoinSpec(g.TwinStackRight, Index(("ridx",))))
+            links = {Link.append(*sides) if case == "append" else Link.union(*sides)}
+            features, frameworks = [g.twin("twin_st", "a")], [PyArrowTable]
+            groups = {g.TwinLeft, g.TwinStackRight, g.TwinStacked}
+            reader_group: type[Any] = g.TwinStacked
+        elif case == "other_framework":
+            features, frameworks, links, groups = _twin_shape("join")
+            reader_group = g.TwinJoinedInput
+        else:
+            features, frameworks, links, groups = _twin_shape("hop")
+            reader_group = g.TwinHop
+        session = _twin_session(features, frameworks, links, groups)
+        steps = self._feature_group_steps(session)
+        pre_tfs, final, graph = captured[-1]
+        (reader,) = [s for s in steps if s.feature_group is reader_group]
+
+        if case in ("other_framework", "hop_reads_join_result", "no_single_hop"):
+            assert reader.planned_frame is not None
+            object.__setattr__(reader, "planned_frame", None)
+            if case == "other_framework":
+                (join,) = [s for s in final if isinstance(s, JoinStep)]
+                object.__setattr__(join, "destination_framework", PandasDataFrame)
+            elif case == "hop_reads_join_result":
+                object.__setattr__(reader, "reads_join_result", True)
+            else:
+                for hop in [s for s in final if isinstance(s, TransformFrameworkStep)]:
+                    object.__setattr__(hop, "private_copy", True)
+            stamp_planned_frames(pre_tfs, final, graph)
+
+        (frame,) = build_frame_map(pre_tfs, graph).frames_of(reader)
+        assert frame[0] == ("hop" if case in ("hop_reads_join_result", "no_single_hop") else "join")
+        assert reader.planned_frame is None
 
     def test_a_forked_twin_step_is_stamped_with_its_source_frame(self) -> None:
         from tests.helpers.column_twin_groups import TwinAppend, TwinSource
@@ -2695,6 +2857,31 @@ class TestPlannedFrameStamp:
             (consumer,) = [s for s in steps if s.feature_group is TwinHopConsumer]
             assert consumer.planned_frame == twin_a.uuid
         assert len(session.run()) == len(features)
+
+    def test_a_join_reader_fed_by_a_hop_stays_unstamped_and_runs(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        from mloda.core.prepare.frame_map import build_frame_map
+        from mloda.user import Feature, PluginCollector, mloda
+        from mloda_plugins.compute_framework.base_implementations.pandas.dataframe import PandasDataFrame
+        from mloda_plugins.compute_framework.base_implementations.pyarrow.table import PyArrowTable
+        from tests.test_core.test_prepare import link_side_paths_probe as probe
+
+        captured = _capture_stamp_inputs(monkeypatch)
+        session = mloda.prepare(
+            [Feature("hd_c")],
+            compute_frameworks=[PandasDataFrame, PyArrowTable],
+            links={probe.HD_LINK},
+            plugin_collector=PluginCollector.enabled_feature_groups(probe.HD_DIAMOND_LINK_GROUPS),
+            parallelization_modes={ParallelizationMode.SYNC},
+        )
+        steps = self._feature_group_steps(session)
+        (reader,) = [s for s in steps if s.feature_group is probe.HdC]
+        pre_tfs, _, graph = captured[-1]
+
+        (frame,) = build_frame_map(pre_tfs, graph).frames_of(reader)
+        assert frame[0] == "join"
+        assert reader.planned_frame is None
+        values = [probe._column_list(r, "hd_c") for r in session.run()]
+        assert [v for v in values if v is not None] == [[21, 42, 63]]
 
 
 def _record_frames(monkeypatch: pytest.MonkeyPatch) -> dict[UUID, set[UUID]]:

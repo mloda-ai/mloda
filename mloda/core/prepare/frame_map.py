@@ -1,6 +1,7 @@
 """Which working frame each FeatureGroupStep writes into, and which steps write one column name into one frame.
 
-A frame is ("step", uuid) for a root or own-frame step, or ("hop", frame, framework) for a framework change.
+A frame is ("step", uuid) for a root or own-frame step, ("join", joins) for a step served by joins, or
+("hop", frame, framework) for a framework change.
 """
 
 from collections import defaultdict
@@ -42,6 +43,34 @@ def direct_ancestors(uuid: UUID, ancestors_of: dict[UUID, set[UUID]]) -> set[UUI
     return direct
 
 
+def edge_parents(graph: Graph) -> dict[UUID, set[UUID]]:
+    """The graph's direct edges reversed: each node to its direct parents."""
+    parents: dict[UUID, set[UUID]] = defaultdict(set)
+    for parent, children in graph.adjacency_list.items():
+        for child in children:
+            parents[child].add(parent)
+    return parents
+
+
+def own_frame_blind(
+    uuids: Iterable[UUID], parents_of: dict[UUID, set[UUID]], behind_own_frame: Callable[[UUID], bool]
+) -> set[UUID]:
+    """Nodes reached from uuids only through an own-frame parent, whose frame hides them."""
+    direct: set[UUID] = set()
+    hidden: set[UUID] = set()
+    seen: set[tuple[UUID, bool]] = set()
+    todo = [(p, False) for m in uuids for p in parents_of.get(m, ())]
+    while todo:
+        node, behind = todo.pop()
+        if (node, behind) in seen:
+            continue
+        seen.add((node, behind))
+        (hidden if behind else direct).add(node)
+        through = behind or behind_own_frame(node)
+        todo.extend((p, through) for p in parents_of.get(node, ()))
+    return hidden - direct
+
+
 @dataclass(frozen=True)
 class Collision:
     name: str
@@ -65,6 +94,18 @@ class FrameMap:
         self._ancestors = graph.parent_to_children_mapping
         self._owner = {uuid: step for step in self._steps for uuid in step.get_uuids()}
         self._frames: dict[UUID, frozenset[Frame]] = {}
+        self._graph = graph
+        self._parents_of: dict[UUID, set[UUID]] | None = None
+
+    def visible_uuids(self, step: FeatureGroupStep) -> set[UUID]:
+        """The step's required uuids minus those reached only through an own-frame parent."""
+        if not any(s.own_frame for s in self._steps):
+            return step.required_uuids
+        if self._parents_of is None:
+            self._parents_of = edge_parents(self._graph)
+        owner = self._owner
+        blind = own_frame_blind(step.get_uuids(), self._parents_of, lambda n: n in owner and owner[n].own_frame)
+        return step.required_uuids - blind
 
     def direct_parents(self, uuid: UUID) -> set[UUID]:
         return direct_ancestors(uuid, self._ancestors)
@@ -79,7 +120,8 @@ class FrameMap:
         frames: set[Frame] = set()
         # A forked appending step keeps its planned frame; its children sit on its own frame (("step", uuid)).
         if not (step.own_frame and step.feature_group.replaces_rows() or self._is_root(step)):
-            serving = frozenset(j.uuid for j in self._joins if j.reads_join_frame(step.required_uuids))
+            visible = self.visible_uuids(step)
+            serving = frozenset(j.uuid for j in self._joins if j.reads_join_frame(visible))
             if serving:
                 frames.add(("join", serving))
             parents = {p for uuid in step.get_uuids() for p in self.direct_parents(uuid)}

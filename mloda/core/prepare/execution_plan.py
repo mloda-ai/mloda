@@ -35,7 +35,12 @@ from mloda.core.prepare.declared_sides import (
 from mloda.core.prepare.join_decision import AppendOrUnionSides, DeclinedJoin, JoinDecision
 from mloda.core.prepare.joinstep_collection import JoinStepCollection
 from mloda.core.prepare.column_collision import resolve_column_collisions, stamp_planned_frames
-from mloda.core.prepare.frame_map import direct_ancestors as _direct_ancestors, root_frames_of
+from mloda.core.prepare.frame_map import (
+    direct_ancestors as _direct_ancestors,
+    edge_parents,
+    own_frame_blind as _shared_own_frame_blind,
+    root_frames_of,
+)
 from mloda.core.prepare.graph.graph import Graph
 from mloda.core.prepare.graph.properties import NodeProperties
 from mloda.core.prepare.stable_text import stable_text
@@ -134,11 +139,7 @@ class _LineageMemo:
 
     def edge_parents(self, graph: Graph) -> dict[UUID, set[UUID]]:
         if self._edge_parents is None:
-            parents: dict[UUID, set[UUID]] = defaultdict(set)
-            for parent, children in graph.adjacency_list.items():
-                for child in children:
-                    parents[child].add(parent)
-            self._edge_parents = parents
+            self._edge_parents = edge_parents(graph)
         return self._edge_parents
 
 
@@ -1445,6 +1446,7 @@ Available join types:
         execution_plan: Sequence[JoinStep | FeatureGroupStep],
         only_consumers: frozenset[UUID] | None = None,
         required_by: Mapping[UUID, Sequence[int]] | None = None,
+        visible: Callable[[FeatureGroupStep], set[UUID]] = lambda step: step.required_uuids,
     ) -> frozenset[UUID]:
         """Point the join's consumers on its destination framework at the hop's frame; returns the readers."""
         readers: set[UUID] = set()
@@ -1455,7 +1457,7 @@ Available join types:
             if (
                 isinstance(inner_ep, FeatureGroupStep)
                 and inner_ep.compute_framework == ep.destination_framework
-                and ep.reads_join_frame(inner_ep.required_uuids)
+                and ep.reads_join_frame(visible(inner_ep))
                 and (only_consumers is None or inner_ep.get_uuids() & only_consumers)
             ):
                 inner_ep.tfs_ids = {hop.uuid}
@@ -1581,27 +1583,18 @@ Available join types:
             return blind_cache[ep.uuid]
 
         def _own_frame_blind(ep: FeatureGroupStep) -> set[UUID]:
-            parents_of = memo.edge_parents(graph)
-            direct: set[UUID] = set()
-            hidden: set[UUID] = set()
-            seen: set[tuple[UUID, bool]] = set()
-            todo = [(p, False) for m in ep.get_uuids() for p in parents_of.get(m, ())]
-            while todo:
-                node, behind = todo.pop()
-                if (node, behind) in seen:
-                    continue
-                seen.add((node, behind))
-                (hidden if behind else direct).add(node)
-                if behind:
-                    todo.extend((p, True) for p in parents_of.get(node, ()))
-                else:
-                    through = owning_step_of.get(node, node) in own_frame_steps
-                    todo.extend((p, through) for p in parents_of.get(node, ()))
-            return hidden - direct
+            return _shared_own_frame_blind(
+                ep.get_uuids(),
+                memo.edge_parents(graph),
+                lambda n: owning_step_of.get(n, n) in own_frame_steps,
+            )
+
+        def visible_uuids(ep: FeatureGroupStep) -> set[UUID]:
+            return ep.required_uuids - own_frame_blind(ep) if own_frame_steps else ep.required_uuids
 
         def serving_joins(ep: FeatureGroupStep) -> list[JoinStep]:
             """Joins whose both sides ep reaches without crossing an own-frame parent."""
-            visible = ep.required_uuids - own_frame_blind(ep) if own_frame_steps else ep.required_uuids
+            visible = visible_uuids(ep)
             # This group-wide list also feeds lineage ownership, independent of a parent/framework binding.
             return [js for js in left_join_frameworks if js.reads_join_frame(visible)]
 
@@ -1815,7 +1808,9 @@ Available join types:
                 ep.shared_source = source_frame in group_touched[group]
                 if same_framework:
                     group_hops[source_frame] = hop
-            readers = self._redirect_consumers_to_hop(ep, hop, execution_plan, own_consumers(ep), required_by)
+            readers = self._redirect_consumers_to_hop(
+                ep, hop, execution_plan, own_consumers(ep), required_by, visible_uuids
+            )
             for other in {id(h): h for h in (*group_hops.values(), source_hop) if h is not None}.values():
                 if other is not hop:
                     other.copy_readers -= readers
@@ -1840,7 +1835,7 @@ Available join types:
                         ep.destination_hop_uuid = destination_hop.uuid
                         need_to_upload_collector.update(ep.carriers or ep.destination_framework_uuids)
                         self._redirect_consumers_to_hop(
-                            ep, destination_hop, execution_plan, own_consumers(ep), required_by
+                            ep, destination_hop, execution_plan, own_consumers(ep), required_by, visible_uuids
                         )
                     elif ep.uuid in chain_of:
                         chain_join(ep)
@@ -1887,7 +1882,7 @@ Available join types:
                             destination_hop.order_after_uuids |= mids
                             need_to_upload_collector.update(mids | ep.destination_framework_uuids)
                         self._redirect_consumers_to_hop(
-                            ep, destination_hop, execution_plan, own_consumers(ep), required_by
+                            ep, destination_hop, execution_plan, own_consumers(ep), required_by, visible_uuids
                         )
                     elif ep.uuid in chain_of:
                         chain_join(ep)

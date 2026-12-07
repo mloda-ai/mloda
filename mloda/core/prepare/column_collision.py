@@ -114,7 +114,7 @@ def _names(step: FeatureGroupStep) -> str:
 
 def _shape(twins: Sequence[FeatureGroupStep], steps: Sequence[Any], graph: Graph, fmap: FrameMap) -> str:
     """A label from _FORKABLE_SHAPES, or the refusal detail."""
-    # Read from the map built before any fork: collisions() caches every colliding step's frames before own_frame is set.
+    # frames_of is cached before any fork; visible_uuids reads own_frame live, as add_tfs does.
     cannot = f"The plan cannot fork this consumer shape yet. {_REMEDY}"
     frames = _twin_frames(twins, fmap)
     if any(f[0] == "join" for f in frames):
@@ -143,8 +143,9 @@ def _shape(twins: Sequence[FeatureGroupStep], steps: Sequence[Any], graph: Graph
     lineage = set().union(*(ancestors.get(u, set()) for u in own))
     owner_of = {u: st.compute_framework for st in steps if isinstance(st, FeatureGroupStep) for u in st.get_uuids()}
     reader_uuids = {u for r in readers for u in r.get_uuids()}
+    visible = {r.uuid: fmap.visible_uuids(r) for r in readers}
     for reader in readers:
-        joined_in = any(j.reads_join_frame(reader.required_uuids) for j in joins)
+        joined_in = any(j.reads_join_frame(visible[reader.uuid]) for j in joins)
         foreign = {
             p for u in reader.get_uuids() for p in fmap.direct_parents(u) if p not in own and p not in reader_uuids
         }
@@ -153,7 +154,7 @@ def _shape(twins: Sequence[FeatureGroupStep], steps: Sequence[Any], graph: Graph
     for join in joins:
         if (join.source_framework_uuids | join.carriers) & own:
             return cannot
-        if not join.destination_framework_uuids & own and any(join.reads_join_frame(r.required_uuids) for r in readers):
+        if not join.destination_framework_uuids & own and any(join.reads_join_frame(visible[r.uuid]) for r in readers):
             if not join.destination_framework_uuids & lineage:
                 return cannot
             group = twins[0].feature_group.get_class_name()
@@ -222,20 +223,11 @@ class _Stamper:
 
     def __init__(self, pre_tfs: Sequence[Any], final: Sequence[Any], graph: Graph) -> None:
         self.fmap = build_frame_map(pre_tfs, graph)
-        self.ancestors = graph.parent_to_children_mapping
         self.steps = [s for s in final if isinstance(s, FeatureGroupStep)]
         self.hops = [s for s in final if isinstance(s, TransformFrameworkStep)]
         self.joins = [s for s in final if isinstance(s, JoinStep)]
         self.owner = {u: s for s in self.steps for u in s.get_uuids()}
         self.steps_by_uuid: dict[UUID | None, FeatureGroupStep] = {s.uuid: s for s in self.steps}
-        self.has_joins_or_hops = bool(self.hops or self.joins)
-
-    def _ancestor_owners(self, step: FeatureGroupStep) -> list[FeatureGroupStep]:
-        uuids = set().union(*(self.ancestors.get(u, set()) for u in step.get_uuids()))
-        return [o for o in {self.owner[u] for u in uuids if u in self.owner} if o is not step]
-
-    def _fork_scoped(self, step: FeatureGroupStep) -> bool:
-        return step.own_frame or any(o.own_frame for o in self._ancestor_owners(step))
 
     def _frames(self, step: FeatureGroupStep) -> frozenset[Frame]:
         return frozenset({("step", step.uuid)}) if step.own_frame else self.fmap.frames_of(step)
@@ -277,10 +269,9 @@ class _Stamper:
             for j in joins
         ):
             return None
-        destinations = {u for j in joins for u in j.destination_framework_uuids}
-        for ancestor in self._ancestor_owners(step):
-            if ancestor.own_frame and not set(ancestor.get_uuids()) & destinations:
-                return None
+        own_hops = {t.uuid for t in self.hops if t.uuid in step.tfs_ids} - {j.destination_hop_uuid for j in joins}
+        if own_hops:  # the run puts a reader fed by its own hop on the hop's frame
+            return None
         found = {self._destination_uuid(j) for j in joins}
         return next(iter(found)) if len(found) == 1 else None
 
@@ -291,23 +282,17 @@ class _Stamper:
         (frame,) = frames
         if frame[0] == "step":
             return cast(UUID, frame[1])
-        if not self.has_joins_or_hops:
-            return None
         if frame[0] == "hop":
             return self._hop_uuid(step, frame[1])
         return self._join_uuid(step, frame[1])
 
     def stamp(self) -> None:
-        if self.has_joins_or_hops and not any(s.own_frame for s in self.steps):
-            return
         for step in self.steps:
-            if self.has_joins_or_hops and not self._fork_scoped(step):
-                continue
             planned = self._single_uuid(step)
             if planned is not None and planned != step.uuid:
                 step.planned_frame = planned
 
 
 def stamp_planned_frames(pre_tfs: Sequence[Any], final: Sequence[Any], graph: Graph) -> None:
-    """Plans with a join or a hop stamp only forked steps and the steps that read them."""
+    """Stamp every step whose frame the planner can predict."""
     _Stamper(pre_tfs, final, graph).stamp()

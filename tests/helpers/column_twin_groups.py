@@ -9,7 +9,7 @@ import pyarrow as pa
 
 from mloda.core.core.step.feature_group_step import FeatureGroupStep
 from mloda.provider import ComputeFramework, DataCreatorFeatureGroup, FeatureGroup, FeatureSet, property_spec
-from mloda.user import Feature, FeatureName, Options, mloda
+from mloda.user import Feature, FeatureName, Index, Options, mloda
 from mloda_plugins.compute_framework.base_implementations.pandas.dataframe import PandasDataFrame
 from mloda_plugins.compute_framework.base_implementations.pyarrow.table import PyArrowTable
 from tests.helpers.shared_compute_frameworks import NoSeedPandasDataFrame
@@ -516,3 +516,106 @@ class TwinSparkConsumer(TwinSparkAppend):
             mode = feature.options.get("mode")
             data = data.withColumn(str(feature.name), F.concat(F.lit(mode), F.col("twin_spark")))
         return data
+
+
+class TwinJoinReplace(_TwinBase):
+    """replaces_rows group over both join sides: returns a dict of its own column 'twin_jr'."""
+
+    SOURCE = "twin_lsrc"
+    INPUTS = ("twin_lsrc", "twin_rother")
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"twin_jr"}
+
+    @classmethod
+    def replaces_rows(cls) -> bool:
+        return True
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        return {"twin_jr": list(read_column(data, cls.SOURCE))}
+
+
+class TwinJoinReplaceReader(_TwinBase):
+    """Appending reader of 'twin_jr' (forward_group=False)."""
+
+    SOURCE = "twin_jr"
+    INPUTS = ("twin_jr",)
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"twin_jrx"}
+
+
+class TwinJoinReplaceConsumer(_TwinBase):
+    """Copies 'twin_jrx' read under the consumer's own options (default forwarding)."""
+
+    SOURCE = "twin_jrx"
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"twin_jrc"}
+
+    def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
+        return {Feature("twin_jrx")}
+
+
+class TwinReduce(_TwinBase):
+    """replaces_rows group over the left source: one row with the key 'idx' and the sum 'twin_red'."""
+
+    SOURCE = "twin_lsrc"
+    INPUTS = ("twin_lsrc",)
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"twin_red"}
+
+    @classmethod
+    def replaces_rows(cls) -> bool:
+        return True
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        return {"idx": [0], "twin_red": [sum(read_column(data, cls.SOURCE))]}
+
+
+class TwinReducedBack(_TwinBase):
+    """Appending reader of the raw 'twin_lsrc' and the reduced 'twin_red'; needs a Link between the two."""
+
+    SOURCE = "twin_lsrc"
+    INPUTS = ("twin_lsrc", "twin_red")
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"twin_back"}
+
+
+class TwinStackRight(DataCreatorFeatureGroup):
+    """Right side of an append or union link: 'twin_rstack' with the key 'ridx'."""
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"twin_rstack"}
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        CALLS.append("twin_rstack")
+        return {"ridx": [0, 0, 0], "twin_rstack": [10, 20, 30]}
+
+
+class TwinStacked(_TwinBase):
+    """Appending group reading both sides of an append or union link."""
+
+    SOURCE = "twin_lsrc"
+    INPUTS = ("twin_lsrc", "twin_rstack")
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"twin_st"}
+
+    def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
+        return {
+            Feature("twin_lsrc", forward_group=False, index=Index(("idx",))),
+            Feature("twin_rstack", forward_group=False, index=Index(("ridx",))),
+        }

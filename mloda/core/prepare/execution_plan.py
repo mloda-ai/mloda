@@ -35,7 +35,12 @@ from mloda.core.prepare.declared_sides import (
 from mloda.core.prepare.join_decision import AppendOrUnionSides, DeclinedJoin, JoinDecision
 from mloda.core.prepare.joinstep_collection import JoinStepCollection
 from mloda.core.prepare.column_collision import resolve_column_collisions, stamp_planned_frames
-from mloda.core.prepare.frame_map import direct_ancestors as _direct_ancestors, root_frames_of
+from mloda.core.prepare.frame_map import (
+    direct_ancestors as _direct_ancestors,
+    edge_parents,
+    own_frame_blind as _shared_own_frame_blind,
+    root_frames_of,
+)
 from mloda.core.prepare.graph.graph import Graph
 from mloda.core.prepare.graph.properties import NodeProperties
 from mloda.core.prepare.stable_text import stable_text
@@ -134,11 +139,7 @@ class _LineageMemo:
 
     def edge_parents(self, graph: Graph) -> dict[UUID, set[UUID]]:
         if self._edge_parents is None:
-            parents: dict[UUID, set[UUID]] = defaultdict(set)
-            for parent, children in graph.adjacency_list.items():
-                for child in children:
-                    parents[child].add(parent)
-            self._edge_parents = parents
+            self._edge_parents = edge_parents(graph)
         return self._edge_parents
 
 
@@ -1581,23 +1582,11 @@ Available join types:
             return blind_cache[ep.uuid]
 
         def _own_frame_blind(ep: FeatureGroupStep) -> set[UUID]:
-            parents_of = memo.edge_parents(graph)
-            direct: set[UUID] = set()
-            hidden: set[UUID] = set()
-            seen: set[tuple[UUID, bool]] = set()
-            todo = [(p, False) for m in ep.get_uuids() for p in parents_of.get(m, ())]
-            while todo:
-                node, behind = todo.pop()
-                if (node, behind) in seen:
-                    continue
-                seen.add((node, behind))
-                (hidden if behind else direct).add(node)
-                if behind:
-                    todo.extend((p, True) for p in parents_of.get(node, ()))
-                else:
-                    through = owning_step_of.get(node, node) in own_frame_steps
-                    todo.extend((p, through) for p in parents_of.get(node, ()))
-            return hidden - direct
+            return _shared_own_frame_blind(
+                ep.get_uuids(),
+                memo.edge_parents(graph),
+                lambda n: owning_step_of.get(n, n) in own_frame_steps,
+            )
 
         def serving_joins(ep: FeatureGroupStep) -> list[JoinStep]:
             """Joins whose both sides ep reaches without crossing an own-frame parent."""

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from uuid import UUID, uuid4
 from contextlib import suppress
 from typing import Any
 
@@ -23,6 +24,8 @@ from tests.helpers.column_twin_groups import (
     TwinHop,
     TwinHopConsumer,
     TwinJoinedInput,
+    TwinJoinReplace,
+    TwinJoinReplaceReader,
     TwinLeft,
     TwinPartsGroup,
     TwinReadA,
@@ -48,6 +51,8 @@ _ALL = {
     TwinLeft,
     TwinRight,
     TwinJoinedInput,
+    TwinJoinReplace,
+    TwinJoinReplaceReader,
 }
 
 Planned = Callable[..., tuple[list[Any], FrameMap]]
@@ -144,6 +149,15 @@ class TestFrames:
         (frame,) = frame_map.frames_of(joined)
         assert frame[0] == "join"
 
+    def test_a_reader_of_a_join_behind_an_own_frame_parent_is_on_the_parent_frame(self, planned: Planned) -> None:
+        steps, frame_map = planned([twin("twin_jrx", "a")], links=_join_links())
+
+        parent = _one(steps, TwinJoinReplace)
+        reader = _one(steps, TwinJoinReplaceReader)
+
+        assert parent.own_frame
+        assert frame_map.frames_of(reader) == frozenset({("step", parent.uuid)})
+
     def test_a_consumer_of_a_forked_twin_is_on_the_twin_frame_and_the_twin_keeps_its_planned_frame(
         self, planned: Planned
     ) -> None:
@@ -239,3 +253,23 @@ class TestNoCollision:
         assert len(twins) == 2
         assert all(frame_map.frames_of(s) == frozenset({("step", s.uuid)}) for s in twins)
         assert frame_map.collisions() == []
+
+
+class TestOwnFrameBlind:
+    def test_a_node_reached_only_behind_an_own_frame_parent_is_blind(self) -> None:
+        from mloda.core.prepare.frame_map import own_frame_blind
+
+        step, parent, direct, behind = (uuid4() for _ in range(4))
+        parents_of: dict[UUID, set[UUID]] = {step: {parent, direct}, parent: {direct, behind}}
+
+        blind = own_frame_blind({step}, parents_of, lambda n: n == parent)
+
+        assert blind == {behind}
+
+    def test_nothing_is_blind_without_an_own_frame_parent(self) -> None:
+        from mloda.core.prepare.frame_map import own_frame_blind
+
+        step, parent, grandparent = (uuid4() for _ in range(3))
+        parents_of: dict[UUID, set[UUID]] = {step: {parent}, parent: {grandparent}}
+
+        assert own_frame_blind({step}, parents_of, lambda n: False) == set()

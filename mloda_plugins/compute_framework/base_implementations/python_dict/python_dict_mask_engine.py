@@ -1,8 +1,10 @@
-from typing import Any, Callable
+from typing import Any, Callable, ClassVar
 
+from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnClassifier
 from mloda.core.abstract_plugins.components.mask.base_mask_engine import BaseMaskEngine
 from mloda.core.abstract_plugins.components.mask.null_or_nan import is_null_or_nan, split_null_or_nan
 from mloda.core.abstract_plugins.components.utils import require_value_collection
+from mloda_plugins.compute_framework.base_implementations.python_dict import python_dict_type_semantics
 from mloda_plugins.compute_framework.base_implementations.python_dict.python_dict_utils import instant_key, row_count
 
 
@@ -12,6 +14,8 @@ class PythonDictMaskEngine(BaseMaskEngine):
     A mask over a column absent from the data is all-False at row-count length: a missing
     column never matches, regardless of the compared value.
     """
+
+    column_classifier: ClassVar[ColumnClassifier | None] = python_dict_type_semantics.column_semantics
 
     @classmethod
     def supported_data_type(cls) -> type[Any]:
@@ -38,26 +42,31 @@ class PythonDictMaskEngine(BaseMaskEngine):
     def equal(cls, data: Any, column: str, value: Any) -> list[Any]:
         if is_null_or_nan(value):
             return cls._mask(data, column, is_null_or_nan)
+        cls._require_bound_awareness(data, column, value)
         value = instant_key(value)
         return cls._mask(data, column, lambda v: instant_key(v) == value)
 
     @classmethod
     def greater_equal(cls, data: Any, column: str, value: Any) -> list[Any]:
+        cls._require_bound_awareness(data, column, value)
         value = instant_key(value)
         return cls._mask(data, column, lambda v: v is not None and instant_key(v) >= value)
 
     @classmethod
     def less_equal(cls, data: Any, column: str, value: Any) -> list[Any]:
+        cls._require_bound_awareness(data, column, value)
         value = instant_key(value)
         return cls._mask(data, column, lambda v: v is not None and instant_key(v) <= value)
 
     @classmethod
     def less_than(cls, data: Any, column: str, value: Any) -> list[Any]:
+        cls._require_bound_awareness(data, column, value)
         value = instant_key(value)
         return cls._mask(data, column, lambda v: v is not None and instant_key(v) < value)
 
     @classmethod
     def greater_than(cls, data: Any, column: str, value: Any) -> list[Any]:
+        cls._require_bound_awareness(data, column, value)
         value = instant_key(value)
         return cls._mask(data, column, lambda v: v is not None and instant_key(v) > value)
 
@@ -66,6 +75,7 @@ class PythonDictMaskEngine(BaseMaskEngine):
         require_value_collection(values, "is_in values")
         allowed = set(values)
         present, has_null_or_nan = split_null_or_nan(allowed)
+        cls._require_bound_awareness(data, column, *present)
         present_set = {instant_key(p) for p in present}
         if has_null_or_nan:
             return cls._mask(data, column, lambda v: instant_key(v) in present_set or is_null_or_nan(v))

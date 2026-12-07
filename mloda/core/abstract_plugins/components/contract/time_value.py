@@ -14,6 +14,8 @@ from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo
 
 from .comparison_contract import (
+    ColumnKind,
+    ColumnSemantics,
     TimeKind,
     TimeUnit,
     TimeValueError,
@@ -36,8 +38,10 @@ __all__ = [
     "TimeKind",
     "TimeUnit",
     "TimeValueError",
+    "bound_semantics",
     "check_time_column",
     "date_from_epoch_days",
+    "datetime_bounds",
     "duration_from_micros",
     "duration_micros",
     "elapsed",
@@ -90,6 +94,18 @@ def time_kind(value: object) -> TimeKind | None:
     if _is_foreign(value, "numpy", "datetime64"):
         return TimeKind.WALL_TIME
     return None
+
+
+def datetime_bounds(values: Iterable[Any]) -> list[Any]:
+    """The values that are instants or wall times; NaT is skipped as it never equals itself."""
+    return [b for b in values if time_kind(b) in (TimeKind.INSTANT, TimeKind.WALL_TIME) and b == b]
+
+
+def bound_semantics(bound: Any) -> ColumnSemantics:
+    """The column semantics of a datetime bound (instant or wall time)."""
+    kind = time_kind(bound)
+    assert kind is not None
+    return ColumnSemantics(ColumnKind.from_time_kind(kind))
 
 
 _MIN_WALL_MICROS = (datetime.min - EPOCH_WALL) // _MICRO

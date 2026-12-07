@@ -203,6 +203,9 @@ class DtypeExtractionSuite(ComputeFrameworkSuite, suite_base=True):
         classifier = framework.column_classifier
         assert classifier is not None
         assert framework.filter_engine().column_classifier is classifier
+        mask_engine = framework.mask_engine()
+        if mask_engine is not None:
+            assert mask_engine.column_classifier is classifier
         try:
             merge_engine = framework.merge_engine()
         except NotImplementedError:

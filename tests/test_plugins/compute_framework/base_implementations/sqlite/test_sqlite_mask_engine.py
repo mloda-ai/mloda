@@ -53,11 +53,11 @@ _BERLIN = (
     [_utc(1, 15, 23, 30), _utc(6, 1, 8), _utc(6, 1, 9, 30), _utc(6, 1, 9), None],
 )
 _PLUS2 = (pa.timestamp("us", tz="+02:00"), [_utc(6, 1, 8), _utc(6, 1, 9), None])
+_NAIVE = (pa.timestamp("us"), [datetime.datetime(2025, 6, 1, 8), datetime.datetime(2025, 6, 1, 9), None])
 _DATES = (
     pa.date32(),
     [datetime.date(2025, 5, 31), datetime.date(2025, 6, 1), datetime.date(2025, 6, 2), datetime.date(2025, 6, 3)],
 )
-_NAIVE_8 = datetime.datetime(2025, 6, 1, 8)
 _NAIVE_9 = datetime.datetime(2025, 6, 1, 9)
 _DAY2 = datetime.datetime(2025, 6, 2)
 
@@ -78,8 +78,6 @@ class TestSqliteTemporalMasks:
             (_BERLIN, "less_than", _utc(6, 1, 9), [1, 2]),
             (_BERLIN, "equal", _utc(6, 1, 9), [4]),
             (_PLUS2, "greater_equal", _utc(6, 1, 9), [2]),
-            (_PLUS2, "equal", _NAIVE_8, [1]),
-            (_PLUS2, "greater_equal", _NAIVE_9, [2]),
             (_DATES, "equal", _DAY2, [3]),
             (_DATES, "greater_equal", _DAY2, [3, 4]),
         ],
@@ -90,8 +88,6 @@ class TestSqliteTemporalMasks:
             "berlin_lt",
             "berlin_eq",
             "plus2_ge_utc",
-            "plus2_eq_naive",
-            "plus2_ge_naive",
             "date_eq_datetime",
             "date_ge_datetime",
         ],
@@ -107,6 +103,22 @@ class TestSqliteTemporalMasks:
         rel = _temporal(connection, kind)
         mask = getattr(SqliteMaskEngine, op)(rel, "t", bound)
         assert sorted(rel.filter(mask).to_arrow_table().column("id").to_pylist()) == expected
+
+    @pytest.mark.parametrize("op", ["greater_equal", "is_in"])
+    @pytest.mark.parametrize(
+        ("text", "bound"),
+        [
+            (["2025-06-01T08:00:00+00:00", "2025-06-01T09:00:00+00:00", None], _NAIVE_9),
+            (["2025-06-01T08:00:00", "2025-06-01T09:00:00", None], _utc(6, 1, 9)),
+        ],
+        ids=["aware_text_naive_bound", "naive_text_aware_bound"],
+    )
+    def test_mismatched_bound_awareness_raises(
+        self, connection: sqlite3.Connection, op: str, text: list[str | None], bound: datetime.datetime
+    ) -> None:
+        rel = SqliteRelation.from_arrow(connection, pa.table({"id": [1, 2, 3], "t": pa.array(text, pa.string())}))
+        with pytest.raises(TimeValueError, match="'t'"):
+            getattr(SqliteMaskEngine, op)(rel, "t", [bound] if op == "is_in" else bound)
 
     @pytest.mark.parametrize(
         ("values", "expected"),
@@ -129,7 +141,7 @@ class TestSqliteTemporalMasks:
         assert "'t'" in str(error.value)
 
     @pytest.mark.parametrize("op", ["greater_equal", "is_in"])
-    @pytest.mark.parametrize("kind", [_BERLIN, _DATES], ids=["berlin", "date"])
+    @pytest.mark.parametrize("kind", [_BERLIN, _NAIVE, _DATES], ids=["berlin", "naive", "date"])
     @pytest.mark.parametrize("bound_kind", ["np_datetime64", "pd_timestamp_sub_microsecond"])
     def test_numpy_and_sub_microsecond_pandas_bounds_raise(
         self, connection: sqlite3.Connection, op: str, kind: tuple[pa.DataType, list[Any]], bound_kind: str

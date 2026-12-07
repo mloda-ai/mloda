@@ -4,10 +4,12 @@ Per-framework mask engine tests live in the framework-specific test directories 
 use the shared suites in mloda._testing.compute_framework.mask_suite.
 """
 
+from datetime import UTC, datetime
 from typing import Any
 
 import pyarrow as pa
 import pyarrow.compute as pc
+import pandas as pd
 import pytest
 
 from mloda.provider import ComputeFramework, FeatureSet, DataCreatorFeatureGroup
@@ -99,6 +101,23 @@ class TestMaskEngineSetupWiring:
         assert features.mask_engine is None
         cfw.set_mask_engine(features)
         assert features.mask_engine is PyArrowMaskEngine
+
+
+class TestBoundAwarenessGuard:
+    def test_engine_without_classifier_skips_the_guard(self) -> None:
+        class NoClassifierEngine(PythonDictMaskEngine):
+            column_classifier = None
+
+        data = {"ts": [datetime(2023, 1, 2, 12, tzinfo=UTC)]}
+        NoClassifierEngine._require_bound_awareness(data, "ts", datetime(2023, 1, 2, 12))
+
+    @pytest.mark.parametrize("data", [{"x": ["a"]}, {"x": [1]}], ids=["string", "int"])
+    def test_non_temporal_column_is_untouched(self, data: dict[str, list[Any]]) -> None:
+        PythonDictMaskEngine._require_bound_awareness(data, "x", datetime(2023, 1, 2, 12, tzinfo=UTC))
+
+    def test_nat_bound_is_ignored(self) -> None:
+        data = {"ts": [datetime(2023, 1, 2, 12, tzinfo=UTC)]}
+        PythonDictMaskEngine._require_bound_awareness(data, "ts", pd.NaT)
 
 
 # ---------------------------------------------------------------------------

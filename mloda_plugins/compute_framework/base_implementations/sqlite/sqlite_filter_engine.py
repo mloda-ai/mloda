@@ -1,11 +1,5 @@
 from typing import Any
 
-from mloda.core.abstract_plugins.components.contract.comparison_contract import (
-    ColumnKind,
-    ColumnSemantics,
-    ComparisonContract,
-)
-from mloda.core.abstract_plugins.components.contract.value_inspection import iso8601_text_awareness
 from mloda.core.filter.single_filter import SingleFilter
 from mloda_plugins.compute_framework.base_implementations.sql import sql_type_semantics
 from mloda_plugins.compute_framework.base_implementations.sql.sql_base_filter_engine import SqlBaseFilterEngine
@@ -16,7 +10,9 @@ from mloda_plugins.compute_framework.base_implementations.sqlite.sqlite_instant 
     register_instant_function,
     require_instant_bounds,
 )
-from mloda_plugins.compute_framework.base_implementations.sqlite.sqlite_value_sample import sample_string_values
+from mloda_plugins.compute_framework.base_implementations.sqlite.sqlite_text_awareness import (
+    require_text_bound_awareness,
+)
 
 
 class SqliteFilterEngine(SqlBaseFilterEngine):
@@ -26,17 +22,7 @@ class SqliteFilterEngine(SqlBaseFilterEngine):
     def _validate_temporal_filter_bounds(cls, data: Any, filter_feature: SingleFilter) -> None:
         """Also check a datetime bound against the awareness of an ISO-8601 text column."""
         super()._validate_temporal_filter_bounds(data, filter_feature)
-        bounds = cls._datetime_bounds(filter_feature)
-        column = filter_feature.name
-        if not bounds or not sql_type_semantics.is_string_like_arrow_type(data.types[data.columns.index(column)]):
-            return
-        aware = iso8601_text_awareness(sample_string_values(data, column))
-        if aware is None:
-            return
-        column_sem = ColumnSemantics(ColumnKind.INSTANT if aware else ColumnKind.WALL_TIME)
-        contract = ComparisonContract(required=frozenset())
-        for bound in bounds:
-            contract.require_compatible(column_sem, cls._bound_semantics(bound), column, "filter bound")
+        require_text_bound_awareness(data, filter_feature.name, cls._datetime_bounds(filter_feature), "filter bound")
 
     @classmethod
     def _comparison_operands(cls, data: Any, column: str, *bounds: Any) -> tuple[str, str]:

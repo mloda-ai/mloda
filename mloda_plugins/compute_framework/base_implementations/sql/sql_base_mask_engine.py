@@ -66,12 +66,14 @@ class SqlBaseMaskEngine(BaseMaskEngine):
         if is_null_or_nan(value):
             cls._check_nan_data(data, "equal")
             return cls._null_or_nan_condition(data, column)
+        cls._require_bound_awareness(data, column, value)
         col, tmpl = cls._comparison_sql(data, column, value)
         return f"{col} = {tmpl.format(quote_value(value))}"
 
     @classmethod
     def greater_equal(cls, data: Any, column: str, value: Any) -> str:
         cls._require_column(data, column)
+        cls._require_bound_awareness(data, column, value)
         col, tmpl = cls._comparison_sql(data, column, value)
         cond = f"{col} >= {tmpl.format(quote_value(value))}"
         cls._check_nan_data(data, "greater_equal")
@@ -83,18 +85,21 @@ class SqlBaseMaskEngine(BaseMaskEngine):
     @classmethod
     def less_equal(cls, data: Any, column: str, value: Any) -> str:
         cls._require_column(data, column)
+        cls._require_bound_awareness(data, column, value)
         col, tmpl = cls._comparison_sql(data, column, value)
         return f"{col} <= {tmpl.format(quote_value(value))}"
 
     @classmethod
     def less_than(cls, data: Any, column: str, value: Any) -> str:
         cls._require_column(data, column)
+        cls._require_bound_awareness(data, column, value)
         col, tmpl = cls._comparison_sql(data, column, value)
         return f"{col} < {tmpl.format(quote_value(value))}"
 
     @classmethod
     def greater_than(cls, data: Any, column: str, value: Any) -> str:
         cls._require_column(data, column)
+        cls._require_bound_awareness(data, column, value)
         col, tmpl = cls._comparison_sql(data, column, value)
         cond = f"{col} > {tmpl.format(quote_value(value))}"
         cls._check_nan_data(data, "greater_than")
@@ -112,6 +117,7 @@ class SqlBaseMaskEngine(BaseMaskEngine):
         else:
             value_list = list(values)
         present, has_null_or_nan = split_null_or_nan(value_list)
+        cls._require_bound_awareness(data, column, *present)
         if not present and not has_null_or_nan:
             return "1 = 0"
         parts = []

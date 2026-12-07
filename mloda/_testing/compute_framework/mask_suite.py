@@ -14,6 +14,7 @@ from mloda._testing.compute_framework.filter_suite import NON_COLLECTION_VALUES
 from mloda._testing.compute_framework.host import ComputeFrameworkSuite
 from mloda._testing.framework_adapter import FrameworkAdapter
 from mloda._testing.typed_data import TypedTestData
+from mloda.core.abstract_plugins.components.contract.comparison_contract import TimeValueError
 from mloda.core.abstract_plugins.components.data_types import DataType
 from mloda.core.abstract_plugins.compute_framework import ComputeFramework
 from mloda.core.optional_dependency import require
@@ -386,6 +387,55 @@ class MaskEngineSuite(ComputeFrameworkSuite, suite_base=True):
         bound = datetime(2023, 1, 2, 12, tzinfo=UTC)
         values = [bound - timedelta(hours=1), bound, bound + timedelta(hours=1), None]
         frame = adapter.from_arrow(pa.table({"ts": pa.array(values, pa.timestamp("us", tz="Europe/Berlin"))}))
+
+        mask = getattr(engine, op)(frame, "ts", [bound] if op == "is_in" else bound)
+
+        assert self.is_boolean_mask(adapter, mask, frame)
+        assert self.evaluate_mask(adapter, mask, frame) == expected
+
+    @pytest.mark.parametrize("column_tz", ["UTC", None], ids=["aware_column", "naive_column"])
+    @pytest.mark.parametrize(
+        "op", ["equal", "greater_equal", "greater_than", "less_equal", "less_than", "is_in", "is_in_mixed"]
+    )
+    def test_mismatched_bound_awareness_raises(
+        self, engine: Any, adapter: FrameworkAdapter, op: str, column_tz: str | None
+    ) -> None:
+        """A bound whose timezone awareness differs from the column's raises TimeValueError naming it."""
+        pa = require("pyarrow", "building zoned mask columns")
+        naive = datetime(2023, 1, 2, 12)
+        aware = datetime(2023, 1, 2, 12, tzinfo=UTC)
+        values = [naive if column_tz is None else aware, None]
+        frame = adapter.from_arrow(pa.table({"ts": pa.array(values, pa.timestamp("us", tz=column_tz))}))
+        bound: Any
+        if op == "is_in_mixed":
+            bound = [naive, aware]
+        elif op == "is_in":
+            bound = [aware if column_tz is None else naive]
+        else:
+            bound = aware if column_tz is None else naive
+
+        with pytest.raises(TimeValueError, match="'ts'"):
+            getattr(engine, "is_in" if op == "is_in_mixed" else op)(frame, "ts", bound)
+
+    @pytest.mark.parametrize(
+        ("op", "expected"),
+        [
+            pytest.param("equal", [False, True, False, False], id="equal"),
+            pytest.param("greater_equal", [False, True, True, False], id="greater_equal"),
+            pytest.param("greater_than", [False, False, True, False], id="greater_than"),
+            pytest.param("less_equal", [True, True, False, False], id="less_equal"),
+            pytest.param("less_than", [True, False, False, False], id="less_than"),
+            pytest.param("is_in", [False, True, False, False], id="is_in"),
+        ],
+    )
+    def test_naive_bound_on_naive_column_compares(
+        self, engine: Any, adapter: FrameworkAdapter, op: str, expected: list[bool]
+    ) -> None:
+        """A naive bound compares against a naive column; the null row is False."""
+        pa = require("pyarrow", "building naive mask columns")
+        bound = datetime(2023, 1, 2, 12)
+        values = [bound - timedelta(hours=1), bound, bound + timedelta(hours=1), None]
+        frame = adapter.from_arrow(pa.table({"ts": pa.array(values, pa.timestamp("us"))}))
 
         mask = getattr(engine, op)(frame, "ts", [bound] if op == "is_in" else bound)
 

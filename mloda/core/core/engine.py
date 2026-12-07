@@ -1,5 +1,5 @@
 from collections import defaultdict
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from copy import copy
 from dataclasses import replace
 import heapq
@@ -323,6 +323,7 @@ class Engine:
         self._snapshots = {}
         with reader_probe_scope(probe_scope):
             self.setup_features_recursion(features)
+        self._merge_domain_twins()
         self._fold_into_narrower_twins()
         with reader_probe_scope(probe_scope):
             self._load_result_index_columns()
@@ -1270,15 +1271,64 @@ class Engine:
                 promoted.data_type = host.data_type
                 collection = {promoted if f is survivor else f for f in collection}
                 live[promoted.uuid] = survivor = promoted
-            self.feature_group_collection[group_class] = {f for f in collection if f.uuid != host.uuid}
-            self._merge_host_into(survivor, host)
-            survivor.framework_pinned = survivor.framework_pinned or host.framework_pinned
-            if self.global_filter is not None:
-                self.global_filter.probes.pop((group_class, host.name, host.uuid), None)
+            self._apply_fold(group_class, collection, host, survivor)
             del live[host.uuid]
             applied[host.uuid] = survivor.uuid
+        self._remap_filter_ties(final)
+
+    def _apply_fold(
+        self, group_class: type[FeatureGroup], collection: set[Feature], host: Feature, survivor: Feature
+    ) -> None:
+        """Drops host from the collection and merges it into survivor."""
+        self.feature_group_collection[group_class] = {f for f in collection if f.uuid != host.uuid}
+        self._merge_host_into(survivor, host)
+        survivor.framework_pinned = survivor.framework_pinned or host.framework_pinned
+        if self.global_filter is not None:
+            self.global_filter.probes.pop((group_class, host.name, host.uuid), None)
+
+    def _remap_filter_ties(self, final: Callable[[UUID], UUID]) -> None:
         ties = [(final(a), final(b)) for a, b in self.filter_ties]
         self.filter_ties = list(dict.fromkeys(ties))
+
+    def _merge_domain_twins(self) -> None:
+        """Stamps the domain of a resolved twin onto its domain-less twin; equal twins fold into one."""
+        applied: dict[UUID, UUID] = {}
+        changed = True
+        while changed:
+            changed = False
+            for group_class in list(self.feature_group_collection):
+                pair = self._find_domain_twins(group_class)
+                if pair is None:
+                    continue
+                host, target = pair
+                changed = True
+                stamped = copy(host)
+                stamped.domain = target.domain
+                collection = self.feature_group_collection[group_class]
+                if stamped == target:
+                    self._apply_fold(group_class, collection, stamped, target)
+                    applied[host.uuid] = target.uuid
+                else:
+                    self.feature_group_collection[group_class] = {stamped if f is host else f for f in collection}
+        if applied:
+            self._remap_filter_ties(lambda uid: applied.get(uid, uid))
+
+    def _find_domain_twins(self, group_class: type[FeatureGroup]) -> tuple[Feature, Feature] | None:
+        """Returns a (domain-less host, domained target) pair that read the same inputs."""
+        members = sorted(self.feature_group_collection[group_class], key=lambda f: (str(f.name), str(f.uuid)))
+        for host in members:
+            if host.domain is not None:
+                continue
+            for target in members:
+                if (
+                    target.domain is not None
+                    and host._equals(target, False, include_domain=False)
+                    and self._same_merge_scope(host, target, parts=False)
+                    and self._same_matched_filters(host, target, group_class)
+                    and self.feature_link_parents.get(host.uuid) == self.feature_link_parents.get(target.uuid)
+                ):
+                    return host, target
+        return None
 
     def _fold_consumers_fit(
         self, group_class: type[FeatureGroup], host: Feature, survivor: Feature, live: Mapping[UUID, Feature]

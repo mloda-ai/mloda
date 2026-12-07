@@ -945,8 +945,8 @@ class SqliteRelation(SqlBaseRelation):
         if not cols:
             raise ValueError("Cannot create relation from empty dictionary")
         ensure_distinct_identifiers(cols, "from_dict")
-        _assert_dict_time_columns(data)
         _assert_dict_storable_temporal(data)
+        _assert_dict_time_columns(data)
         data = {c: _numpy_cells_as_python(c, data[c]) for c in cols}
 
         types = [_infer_arrow_type_from_values(data[column], column) for column in cols]

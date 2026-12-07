@@ -1227,6 +1227,8 @@ class TestSqliteDatetimeAdapter:
             ([datetime.time(1, 2, 3), None], ""),
             ([None, datetime.time(1, 2, 3, 5)], ""),
             ([datetime.datetime(2024, 1, 1), 3], "cannot be mixed"),
+            ([datetime.datetime(2024, 1, 1), datetime.timedelta(days=1)], "durations"),
+            ([datetime.datetime(2024, 1, 1), datetime.time(1, 2, 3)], "times of day"),
         ],
         ids=[
             "datetime64_then_aware",
@@ -1240,6 +1242,8 @@ class TestSqliteDatetimeAdapter:
             "time_of_day",
             "time_of_day_after_gap",
             "datetime_then_int",
+            "datetime_then_duration",
+            "datetime_then_time_of_day",
         ],
     )
     def test_from_dict_invalid_temporal_cells_raises_naming_column_and_leaves_no_table(

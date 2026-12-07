@@ -2602,10 +2602,6 @@ class TestPlannedFrameStamp:
     def _planned_steps(cls, features: list[Any], frameworks: list[Any], links: Any = None) -> list[FeatureGroupStep]:
         return cls._feature_group_steps(_twin_session(features, frameworks, links))
 
-    @classmethod
-    def _planned_frames(cls, features: list[Any], frameworks: list[Any], links: Any = None) -> list[Any]:
-        return [s.planned_frame for s in cls._planned_steps(features, frameworks, links)]
-
     @pytest.mark.parametrize("shape", ["join", "hop"])
     def test_an_unforked_join_or_hop_plan_stamps_its_reader_with_the_frame_step(self, shape: str) -> None:
         from tests.helpers.column_twin_groups import TwinHop, TwinJoinedInput

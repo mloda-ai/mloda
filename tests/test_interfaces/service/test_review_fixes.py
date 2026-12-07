@@ -427,6 +427,13 @@ class TestPluginReadsInEstimate:
         assert table["row_count"] == MADE_ROWS
 
 
+class TestPluginRootLineage:
+    def test_plugin_root_lineage_is_empty(self, tmp_path: Path) -> None:
+        result = _success(_explain(tmp_path, {"features": [MADE, MADE + DOUBLE_SUFFIX, "segment"]}))
+
+        assert result["lineage"] == {MADE: [], MADE + DOUBLE_SUFFIX: [], "segment": ["sales.segment"]}
+
+
 class TestPluginReadsUnderMaxRows:
     def test_plugin_read_with_max_rows_is_limit_exceeded(self, tmp_path: Path) -> None:
         result = _explain(tmp_path, {"features": [MADE]}, max_rows=1000)

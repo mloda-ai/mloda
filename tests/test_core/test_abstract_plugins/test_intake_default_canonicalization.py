@@ -573,6 +573,18 @@ def test_name_only_and_typed_context_request_merge_to_the_int_in_both_orders(nam
     assert type(seen[f"{IDC_CONV_COLUMN}__idcvt_5"][0]) is int
 
 
+@pytest.mark.parametrize("name_only_first", [True, False])
+def test_name_only_and_written_form_request_merge_to_the_first_listed_value_with_a_warning(
+    name_only_first: bool, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.WARNING, logger=IDC_ENGINE_LOGGER)
+    requests: list[Options | None] = [None, Options(context={IDC_CONV_KEY: "5"})]
+    seen = _run_converted(int, requests if name_only_first else requests[::-1])
+    assert seen[f"{IDC_CONV_COLUMN}__idcvt_5"] == ((5,) if name_only_first else ("5",))
+    matching = [m for m in _default_equivalent_warnings(caplog) if f"{IDC_CONV_COLUMN}__idcvt_5" in m]
+    assert len(matching) == 1
+
+
 def test_name_converter_returning_an_unhashable_value_works_through_intake() -> None:
     seen = _run_converted(lambda text: [int(text)], [None])
     assert seen[f"{IDC_CONV_COLUMN}__idcvt_5"] == ([5],)

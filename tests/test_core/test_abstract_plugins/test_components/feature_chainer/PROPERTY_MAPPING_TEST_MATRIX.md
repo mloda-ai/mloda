@@ -56,6 +56,7 @@ rename, and the mixin `_build_effective_options` pass-through.
 | --- | --- |
 | `PropertySpec` construction: defaults, immutability, `allowed_values` normalization, flag and callable rules, strict needs a value space | `tests/.../feature_chainer/test_property_spec_type.py` |
 | `name_converter` applies to named captures, runs before validation, and a raising one is a rejected value | `tests/.../feature_chainer/test_parsed_name_bindings.py` |
+| A name-bound value written in another form (`5` and `"5"`) merges into one feature that keeps the first-listed value and warns once | `tests/.../test_core/test_engine_explicit_context_split.py`, `tests/.../test_abstract_plugins/test_intake_default_canonicalization.py` |
 | Unknown or mistyped field caught by mypy at author time | `tests/.../feature_chainer/test_property_spec_author_time.py` |
 | `PROPERTY_MAPPING` accepts nothing but `PropertySpec` | `tests/.../feature_chainer/test_property_spec_hard_break.py` |
 | The constructor IS the schema (no key set left to curate) | `tests/.../feature_chainer/test_property_mapping_spec_schema.py` |

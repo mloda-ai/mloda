@@ -583,14 +583,14 @@ class TestSparkDtypeExtractionSuite(DtypeExtractionSuite):
         "sem_ts_utc_ns": (Cause.BACKEND, "Spark holds timestamps as microseconds, not ns"),
         "sem_date64": (Cause.BACKEND, "Spark cannot take Arrow date64"),
         "sem_time32": (Cause.BACKEND, "Spark has no time-of-day type"),
-        "sem_time64": (Cause.BACKEND, "Spark has no time-of-day type"),
-        "sem_duration": (Cause.BACKEND, "Spark cannot take Arrow duration"),
+        "sem_time64": (Cause.BACKEND, "Spark's TIME type is not classified yet"),
     }
     stored_as = {
         "sem_ts_s": ColumnSemantics(ColumnKind.WALL_TIME, unit=TimeUnit.MICROSECOND),
         "sem_ts_ms": ColumnSemantics(ColumnKind.WALL_TIME, unit=TimeUnit.MICROSECOND),
         "sem_ts_ns": ColumnSemantics(ColumnKind.WALL_TIME, unit=TimeUnit.MICROSECOND),
         "sem_ts_utc_ns": ColumnSemantics(ColumnKind.INSTANT, unit=TimeUnit.MICROSECOND, zone="UTC"),
+        "sem_time64": ColumnSemantics(ColumnKind.OTHER),
     }
 
     unsupported_error_names_column = False

@@ -27,6 +27,19 @@ def twin(name: str, mode: str) -> Feature:
     return Feature(name, options=Options(group={"mode": mode}))
 
 
+def context_twin(name: str, mode: str, marked: bool = True) -> Feature:
+    """A twin differing in the context key 'mode'; marked with split_context_keys unless marked is False."""
+    return Feature(name, options=Options(context={"mode": mode}), split_context_keys={"mode"} if marked else set())
+
+
+def pushed_twin(name: str, mode: str, directive: str) -> Feature:
+    """A request carrying 'mode' in its context and pushing it to its inputs with 'cascade' or 'propagate'."""
+    keys = frozenset({"mode"})
+    if directive == "cascade":
+        return Feature(name, options=Options(context={"mode": mode}, cascade_context_keys=keys))
+    return Feature(name, options=Options(context={"mode": mode}, propagate_context_keys=keys))
+
+
 def twin_steps(features: list[Feature], group: type[FeatureGroup], **arguments: Any) -> list[FeatureGroupStep]:
     """Prepare and explain the request with the mloda arguments, return the planned steps of group (or a subclass)."""
     session = mloda.prepare(features, **arguments)
@@ -341,6 +354,19 @@ class TwinConsumerBoth(_TwinBase):
             Feature("twin_x", Options(group={"mode": "a"})),
             Feature("twin_x", Options(group={"mode": "b"})),
         }
+
+
+class TwinConsumerBothContext(_TwinBase):
+    """One consumer declaring both split-context twins of 'twin_x' as inputs."""
+
+    SOURCE = "twin_x"
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"twin_both_ctx"}
+
+    def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
+        return {context_twin("twin_x", "a"), context_twin("twin_x", "b")}
 
 
 class TwinReadA(_TwinBase):

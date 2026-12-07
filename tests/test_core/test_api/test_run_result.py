@@ -42,7 +42,7 @@ import pytest
 # with the ``mloda`` mlodaAPI alias imported below.
 import mloda.user as mloda_user
 from mloda.core.api.request import Engine
-from mloda.core.api.run_result import request_indices
+from mloda.core.api.run_result import request_indices, steps_for_feature
 from mloda.core.abstract_plugins.function_extender import Extender, ExtenderHook
 from mloda.core.abstract_plugins.hook_context import HookContext
 from mloda.provider import ComputeFramework, FeatureSet, DataCreatorFeatureGroup, PropertySpec
@@ -838,6 +838,28 @@ def _run_secret_probe() -> Any:
     )
 
 
+def _split_twin(tag: str) -> Feature:
+    return Feature("run_result_defaults_value", Options(context={"tag": tag}), split_context_keys={"tag"})
+
+
+def _run_split_twins() -> Any:
+    return _run_defaults_probe_with([_split_twin("a"), _split_twin("b")])
+
+
+def _split_step(split_context: dict[str, Any]) -> PlanStep:
+    return PlanStep(
+        "compute",
+        ("x",),
+        None,
+        None,
+        None,
+        None,
+        requested_feature_names=("x",),
+        step_uuid=uuid4(),
+        _split_context=split_context,
+    )
+
+
 class TestRunResultFrameFor:
     """frame_for finds the frame whose compute step requested the feature."""
 
@@ -937,6 +959,44 @@ class TestRunResultFrameFor:
         assert isinstance(key_id, str) and key_id
         assert all(key_id not in repr(s) for s in steps)
         assert dataclasses.replace(steps[0], _match_key_id="other") == steps[0]
+
+    def test_split_context_is_set_on_steps_stays_out_of_repr_and_equality_and_frame_for_finds_each_twin(self) -> None:
+        results = _run_split_twins()
+        steps = [s for s in results.plan if s.step_kind == "compute"]
+
+        assert sorted(s._split_context["tag"] for s in steps) == ["a", "b"]
+        assert dataclasses.replace(steps[0], _split_context={"tag": "other"}) == steps[0]
+        assert all("_split_context" not in repr(s) for s in steps)
+
+        by_tag = {step._split_context["tag"]: frame for step, frame in results.frames()}
+        assert len(by_tag) == 2
+        assert results.frame_for(_split_twin("a")) is by_tag["a"]
+        assert results.frame_for(_split_twin("b")) is by_tag["b"]
+
+    def test_a_str_request_stays_ambiguous_for_split_context_twins_and_says_options(self) -> None:
+        with pytest.raises(ValueError, match="ambiguous") as excinfo:
+            _run_split_twins().frame_for("run_result_defaults_value")
+
+        assert "Pass a Feature with the options of the one you want." in str(excinfo.value)
+
+    @pytest.mark.parametrize(
+        ("step_contexts", "context", "expected"),
+        [
+            ([{"tag": "a"}, {"tag": "b"}], {"tag": "c"}, [0, 1]),
+            ([{"tag": "a"}, {"tag": "b"}], {}, [0, 1]),
+            ([{"tag": "a"}, {"tag": "b"}], {"tag": "b"}, [1]),
+            ([{"tag": "a"}, {}], {}, [1]),
+        ],
+        ids=["value_matching_none", "key_on_one_side_only", "same_values", "key_absent_on_both_sides"],
+    )
+    def test_split_context_narrowing_of_the_matched_steps(
+        self, step_contexts: list[dict[str, Any]], context: dict[str, Any], expected: list[int]
+    ) -> None:
+        steps = [_split_step(c) for c in step_contexts]
+
+        matched = steps_for_feature(Feature("x", Options(context=context)), steps, {})
+
+        assert [s.step_uuid for s in matched] == [steps[i].step_uuid for i in expected]
 
     def test_each_name_in_two_groups_returns_its_own_frame(self) -> None:
         results = _run_all(_TWO_GROUP_FEATURES)

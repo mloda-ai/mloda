@@ -48,8 +48,8 @@ class RunResult(_RunOutcomeFields, list[Any]):
     """The results list of a ``run_all`` or ``run()`` call, plus the resolved plan of the run that produced it.
 
     Slicing and concatenation return a plain ``list`` without ``plan`` (standard list-subclass behavior).
-    The list is in plan order (twins that differ in a group option in request order), one element per step
-    that produced requested output; ``frames()``
+    The list is in plan order (twins that differ in a group option or split context value in request order),
+    one element per step that produced requested output; ``frames()``
     pairs each frame with its ``PlanStep`` by step identity, regardless of order.
     """
 
@@ -139,7 +139,7 @@ class RunResult(_RunOutcomeFields, list[Any]):
         ]
         raise ValueError(
             f"Feature name '{name}' is ambiguous, {len(pairs)} frames match: {'; '.join(matches)}. "
-            "Pass a Feature with the group options of the one you want."
+            "Pass a Feature with the options of the one you want."
         )
 
 
@@ -167,6 +167,17 @@ def steps_for_feature(feature: "Feature", steps: list[PlanStep], connection_hand
             matched = narrowed
         elif all(step._match_key_id == _key_id() for step in matched):
             matched = []
+    if len(matched) > 1:
+        context = feature.options.context
+        agreeing = [
+            step
+            for step in matched
+            if all(
+                k in context and _deep_equal(snapshot_group({k: context[k]})[k], step._split_context[k])
+                for k in step._split_context
+            )
+        ]
+        matched = agreeing or matched
     fewest = min((len(_group_of(step)) for step in matched), default=0)
     return [step for step in matched if len(_group_of(step)) == fewest]
 

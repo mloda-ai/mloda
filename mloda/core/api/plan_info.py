@@ -200,6 +200,7 @@ class PlanStep:
     _match_digests: Mapping[Any, str] = field(default_factory=dict, compare=False, hash=False, repr=False)
     _match_key_id: str = field(default="", compare=False, hash=False, repr=False)
     _context_digest: str | None = field(default=None, compare=False, hash=False, repr=False)
+    _split_context: Mapping[str, Any] = field(default_factory=dict, compare=False, hash=False, repr=False)
 
     @property
     def content_options(self) -> Options | None:
@@ -583,9 +584,7 @@ def build_plan_steps(
             hash_options = snapshot
             if snapshot is not None and snapshot.group.get(CONNECTION_HANDLE_OPTION) in auto_handles:
                 hash_options = Options(group={**snapshot.group, CONNECTION_HANDLE_OPTION: "<unnamed>"})
-            twin_text = _twin_key_text(
-                feature_names,
-                None if hash_options is None else _masked_group(hash_options.group, step.feature_group),
+            split_context = (
                 None
                 if options is None
                 else snapshot_group(
@@ -594,7 +593,12 @@ def build_plan_steps(
                         for k in sorted(options.split_context_keys | step.features.grouping_split_keys)
                         if k in options.context
                     }
-                ),
+                )
+            )
+            twin_text = _twin_key_text(
+                feature_names,
+                None if hash_options is None else _masked_group(hash_options.group, step.feature_group),
+                split_context,
                 None if match is None else (_class_path(match[0]), identity),
             )
             twin_texts[len(plan)] = twin_text
@@ -627,6 +631,20 @@ def build_plan_steps(
                     _match_digests=match_digests(options.group) if options else {},
                     _match_key_id=_key_id(),
                     _context_digest=_step_context_digest(step, auto_handles),
+                    _split_context={}
+                    if options is None
+                    else snapshot_group(
+                        {
+                            k: options.context[k]
+                            for k in sorted(
+                                options.split_context_keys
+                                | step.features.grouping_split_keys
+                                | options.propagate_context_keys
+                                | options.cascade_context_keys
+                            )
+                            if k in options.context
+                        }
+                    ),
                     input_feature_edges={
                         name: tuple(sorted(inputs))
                         for name, inputs in (step.features.declared_input_feature_edges or {}).items()

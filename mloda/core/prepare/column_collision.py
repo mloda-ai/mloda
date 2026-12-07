@@ -20,6 +20,10 @@ from mloda.core.prepare.graph.graph import Graph
 _FORKABLE_SHAPES = frozenset({"direct", "consumer", "hop", "join"})
 _REMEDY = "Let the key forward to the input, or request the two option sets in separate runs."
 
+_CONTEXT_REMEDY = (
+    "Push the key to the input with cascade_context_keys, or request the two option sets in separate runs."
+)
+
 
 def _twin_features(twins: Sequence[FeatureGroupStep], name: str) -> list[Feature]:
     return [next(f for f in t.features.get_sorted_features() if str(f.name) == name) for t in twins]
@@ -232,15 +236,14 @@ def _resolve_twins(
     group_keys, context_keys = _differing_keys(_twin_features(twins, collision.feature))
     if not group_keys:
         features = _twin_features(twins, collision.feature)
-        split = declared_split_keys(twins[0].feature_group).union(*(f.options.split_context_keys for f in features))
-        if not split.intersection(context_keys) or len({t.compute_framework for t in twins}) > 1:
-            return  # plain or cross-framework context-only twins are the engine's concern (_reject_twins_sharing_a_frame)
-        framework = twins[0].compute_framework.get_class_name()
-        detail = _context_detail(context_keys, collision.name, framework)
-        raise _error(twins, collision.feature, collision.name, graph, fmap, "context", detail)
+        split = declared_split_keys(twins[0].feature_group).union(
+            *(t.features.grouping_split_keys for t in twins), *(f.options.split_context_keys for f in features)
+        )
+        if not split.intersection(context_keys):
+            return  # plain context-only twins are the engine's concern (_reject_twins_sharing_a_frame)
     shape = _shape(twins, steps, graph, fmap)
     if shape not in _FORKABLE_SHAPES:
-        detail = shape
+        detail = shape.replace(_REMEDY, _CONTEXT_REMEDY) if not group_keys else shape
     elif not all(_has_seed(t.compute_framework) for t in twins):
         detail = "Implement ComputeFramework.seed_frame to let the framework fork the frame."
     else:

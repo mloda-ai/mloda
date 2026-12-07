@@ -511,7 +511,7 @@ class TestRuntimeDefaultMaterializationEndToEnd:
     )
     @pytest.mark.parametrize("pinned", ["one_framework", "direct_pinned_of_two"])
     @pytest.mark.parametrize("direct_data_type", [None, DataType.INT64], ids=["untyped", "typed"])
-    def test_direct_and_propagating_consumer_with_differing_context_raises(
+    def test_direct_and_propagating_consumer_with_differing_context_forks(
         self,
         framework: type[Any],
         append_columns: bool,
@@ -520,19 +520,26 @@ class TestRuntimeDefaultMaterializationEndToEnd:
         direct_data_type: DataType | None,
     ) -> None:
         calls: list[list[str]] = []
+        root_calls: list[list[str]] = []
         propagate = Options(context={"x": 1}, propagate_context_keys=frozenset({"x"}))
         two = pinned == "direct_pinned_of_two"
-        with pytest.raises(ValueError, match=rf"{re.escape(MDB_DIRECT)}.*\bx\b"):
-            _run_direct_and_chained(
-                calls,
-                framework=[PyArrowTable, PythonDictFramework] if two else framework,
-                append_columns=append_columns,
-                direct_first=direct_first,
-                chained_options=propagate,
-                direct_data_type=direct_data_type,
-                direct_compute_framework=framework.__name__ if two else None,
-            )
-        assert calls == []
+        results = _run_direct_and_chained(
+            calls,
+            framework=[PyArrowTable, PythonDictFramework] if two else framework,
+            append_columns=append_columns,
+            direct_first=direct_first,
+            chained_options=propagate,
+            direct_data_type=direct_data_type,
+            direct_compute_framework=framework.__name__ if two else None,
+            root_calls=root_calls,
+            root_append_columns=append_columns,
+        )
+        for name in (MDB_DIRECT, MDB_CHAINED):
+            (frame,) = [r for r in results if name in _frame_columns(r)]
+            assert _column_values(frame, name) == [1, 2]
+        assert len(calls) == 3, calls
+        assert sum(c.count(MDB_DIRECT) for c in calls) == 2, calls
+        assert sum(c.count(MDB_CHAINED) for c in calls) == 1, calls
 
     @pytest.mark.parametrize("shape", ["two_direct", "direct_and_chained_input", "declared_unbound_key", "root_copies"])
     @pytest.mark.parametrize(
@@ -663,16 +670,21 @@ class TestRuntimeDefaultMaterializationEndToEnd:
             assert list(frame[name] if isinstance(frame, dict) else frame[name].to_pylist()) == [1, 2]
         assert len(calls) == 3
 
-    def test_two_consumers_propagating_different_values_into_shared_input_raise(self) -> None:
+    def test_two_consumers_propagating_different_values_into_shared_input_computes_each_copy(self) -> None:
         calls: list[list[str]] = []
         propagate = Options(context={"x": 1}, propagate_context_keys=frozenset({"x"}))
         other = Feature(
             "mdb_src__mdbop_q_b__mdbop_s_d",
             Options(context={"x": 2}, propagate_context_keys=frozenset({"x"})),
         )
-        with pytest.raises(ValueError, match=rf"{re.escape(MDB_DIRECT)}.*\bx\b"):
-            _run_direct_and_chained(calls, include_direct=False, chained_options=propagate, extra_requests=[other])
-        assert calls == []
+        results = _run_direct_and_chained(
+            calls, include_direct=False, chained_options=propagate, extra_requests=[other]
+        )
+        for name in (MDB_CHAINED, str(other.name)):
+            (frame,) = [r for r in results if name in _frame_columns(r)]
+            assert _column_values(frame, name) == [1, 2]
+        assert len(calls) == 4, calls
+        assert sum(c.count(MDB_DIRECT) for c in calls) == 2, calls
 
     @pytest.mark.parametrize("direct_first", [True, False], ids=["direct_first", "chained_first"])
     @pytest.mark.parametrize(

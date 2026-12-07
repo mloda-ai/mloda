@@ -229,6 +229,9 @@ def test_direct_requests_differing_in_a_context_key_are_rejected_unless_marked_o
 
     assert sorted(calls) == [(2,), (3,)]
     assert sorted(v for column in _columns(results)[ROOT] for v in column) == [20, 30]
+    for top_k, request in zip((2, 3), requests):
+        assert isinstance(request, Feature)
+        assert _values(results.frame_for(request), ROOT) == [top_k * 10]
 
 
 @pytest.mark.parametrize("framework", FRAMEWORKS)
@@ -411,29 +414,49 @@ class MarkedTwinConsumer(FeatureGroup):
         return {str(feature.name): [1] for feature in features.features}
 
 
+def test_non_root_input_reached_with_differing_values_is_rejected_at_plan_time(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(f"{__name__}.MARKING_TWINS", set())
+    with pytest.raises(
+        ValueError, match=f"(?s)is reached twice with differing values for context key.*{REPLACES_ROWS_REMEDY}"
+    ) as excinfo:
+        _run(list(TWIN_CONSUMERS), {MarkedBaseRoot, MarkedMid, MarkedTwinConsumer}, [PythonDictFramework])
+    assert "split_context_keys" in str(excinfo.value)
+    assert "split_key" in str(excinfo.value)
+
+
 @pytest.mark.parametrize(
     "marking, declared",
     [
         ({"marked_twin_one", "marked_twin_two"}, False),
         ({"marked_twin_one"}, False),
         ({"marked_twin_two"}, False),
-        (set(), False),
         (set(), True),
     ],
-    ids=["both", "only_first", "only_second", "none", "declared"],
+    ids=["both", "only_first", "only_second", "declared"],
 )
-def test_non_root_input_reached_with_differing_values_is_rejected_at_plan_time(
+def test_non_root_input_reached_with_differing_split_values_forks_with_right_values(
     marking: set[str], declared: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(f"{__name__}.MARKING_TWINS", marking)
     if declared:
         _declare_split_key(monkeypatch, MarkedMid, "level", context=True)
-    with pytest.raises(
-        ValueError, match="(?s)is reached twice with differing values for context key.*cascade_context_keys"
-    ) as excinfo:
-        _run(list(TWIN_CONSUMERS), {MarkedBaseRoot, MarkedMid, MarkedTwinConsumer}, [PythonDictFramework])
-    assert "split_context_keys" not in str(excinfo.value)
-    assert "split_key" not in str(excinfo.value)
+    levels: list[int] = []
+
+    def mid_calculate(cls: type[FeatureGroup], data: Any, features: FeatureSet) -> Any:
+        level = int(next(iter(features.features)).options.get("level"))
+        levels.append(level)
+        return {MID: [level]}
+
+    def consumer_calculate(cls: type[FeatureGroup], data: Any, features: FeatureSet) -> Any:
+        return {str(feature.name): _values(data, MID) for feature in features.features}
+
+    monkeypatch.setattr(MarkedMid, "calculate_feature", classmethod(mid_calculate))
+    monkeypatch.setattr(MarkedTwinConsumer, "calculate_feature", classmethod(consumer_calculate))
+
+    results = _run(list(TWIN_CONSUMERS), {MarkedBaseRoot, MarkedMid, MarkedTwinConsumer}, [PythonDictFramework])
+
+    assert _columns(results) == {"marked_twin_one": [[1]], "marked_twin_two": [[2]]}
+    assert sorted(levels) == [1, 2]
 
 
 RM_BASE = "rm_base"
@@ -779,15 +802,12 @@ def test_a_value_contradicting_the_name_does_not_merge(
     source = make_root_fg("SplitKeyWrittenMismatch", __name__, NB_SOURCE, [1, 2, 3])
     requests: list[Feature | str] = [Feature(NB_NAME), Feature(NB_NAME, Options(context={"w": "6"}))]
 
-    if declared and not replaces_rows:
-        with pytest.raises(ColumnCollisionError) as excinfo:
-            _run(requests, {provider, source}, [PythonDictFramework])
-        assert excinfo.value.option_keys == ("w",)
-        return
-
-    _run(requests, {provider, source}, [PythonDictFramework])
+    results = _run(requests, {provider, source}, [PythonDictFramework])
 
     assert calls == ([[NB_NAME], [NB_NAME]] if declared else [[NB_NAME, NB_NAME]])
+    if declared and not replaces_rows:
+        assert len(results) == 2
+        assert [_values(frame, NB_NAME) for frame in results] == [[1, 2, 3], [1, 2, 3]]
 
 
 class WrittenFormConsumer(FeatureGroup):
@@ -876,31 +896,14 @@ class GapConsumer(FeatureGroup):
         return {str(feature.name): _values(data, GAP_MID) for feature in features.features}
 
 
-@pytest.mark.parametrize(
-    "key_form, request_form",
-    [
-        ("declared", "direct"),
-        ("declared", "consumer"),
-        ("marked", "direct"),
-        ("marked", "consumer"),
-        ("marked_one", "direct"),
-        ("marked_one", "consumer"),
-        ("plain", "direct"),
-        ("plain", "consumer"),
-        ("pushed", "consumer"),
-    ],
-)
-def test_context_copies_reading_different_inputs_in_one_frame_are_refused(
-    key_form: str, request_form: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def _gap_requests(key_form: str, request_form: str, monkeypatch: pytest.MonkeyPatch) -> list[Feature | str]:
     names: list[Feature | str] = list(GAP_CONSUMERS)
     marked = {"marked": set(names), "marked_one": set(names[:1])}.get(key_form, set())
     if key_form == "declared":
         _declare_split_key(monkeypatch, GapMid, "level", context=True)
     monkeypatch.setattr(f"{__name__}.GAP_MARKED", marked if request_form == "consumer" else set())
-    requests: list[Feature | str] = names
     if request_form == "direct":
-        requests = [
+        return [
             Feature(
                 GAP_MID,
                 Options(context={"level": level, "src": src}),
@@ -908,14 +911,22 @@ def test_context_copies_reading_different_inputs_in_one_frame_are_refused(
             )
             for name, (level, src) in GAP_CONSUMERS.items()
         ]
-    elif key_form == "pushed":
-        requests = [
+    if key_form == "pushed":
+        return [
             Feature(
                 name,
                 Options(context={"level": level}, propagate_context_keys=frozenset({"level"})),
             )
             for name, (level, _) in GAP_CONSUMERS.items()
         ]
+    return names
+
+
+@pytest.mark.parametrize("request_form", ["direct", "consumer"])
+def test_plain_context_copies_reading_different_inputs_in_one_frame_are_refused(
+    request_form: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    requests = _gap_requests("plain", request_form, monkeypatch)
 
     with pytest.raises(ColumnCollisionError) as excinfo:
         _run(requests, {GapSourceRoot, GapMid, GapConsumer}, [PythonDictFramework])
@@ -928,6 +939,31 @@ def test_context_copies_reading_different_inputs_in_one_frame_are_refused(
     assert "is reached twice with differing values for context key" in message
     assert "into one frame" in message
     assert "group options" in message
+
+
+@pytest.mark.parametrize(
+    "key_form, request_form",
+    [
+        ("declared", "direct"),
+        ("declared", "consumer"),
+        ("marked", "direct"),
+        ("marked", "consumer"),
+        ("marked_one", "direct"),
+        ("marked_one", "consumer"),
+        ("pushed", "consumer"),
+    ],
+)
+def test_split_context_copies_reading_different_inputs_in_one_frame_fork_with_right_values(
+    key_form: str, request_form: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    requests = _gap_requests(key_form, request_form, monkeypatch)
+
+    results = _run(requests, {GapSourceRoot, GapMid, GapConsumer}, [PythonDictFramework])
+
+    if request_form == "direct":
+        assert _columns(results) == {GAP_MID: [[11], [12]]}
+    else:
+        assert _columns(results) == {"gap_consumer_a": [[11]], "gap_consumer_b": [[12]]}
 
 
 RM_BOTH = "rm_both"

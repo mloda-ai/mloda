@@ -6,7 +6,7 @@ The framework itself will match the domains of features and feature groups. This
 
 However, we only apply them **if they are set for features**. As default, this is not the case!
 
-A request without a domain and one with the domain of the feature group it resolves to are one feature and give one result frame, as long as they resolve the same inputs.
+A request without a domain and one with the domain of the feature group it resolves to are one feature when they are otherwise equal and resolve the same inputs.
 
 **Feature parameter**
 ```python

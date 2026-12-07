@@ -39,6 +39,10 @@ class TestPyArrowValueSet:
         with pytest.raises(ValueError, match="naive and aware"):
             value_set(pa.array([1], type=pa.timestamp("us", tz="UTC")), values)
 
+    def test_time_and_non_time_values_raise(self) -> None:
+        with pytest.raises(ValueError, match="Time cells cannot be mixed"):
+            value_set(pa.array([1], type=pa.timestamp("us", tz="UTC")), [datetime(2023, 3, 11, 12, 0), 3])
+
     @pytest.mark.parametrize(
         "value, matches",
         [

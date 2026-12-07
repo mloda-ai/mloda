@@ -276,16 +276,76 @@ def only_datetimes(values: Any) -> bool:
     return all(is_gap(v) or isinstance(v, datetime) or _is_datetime64(v) for v in values)
 
 
-def only_time_cells(values: Any) -> bool:
-    """True when every non-gap cell is a date, datetime, pd.Timestamp or np.datetime64."""
-    return all(is_gap(v) or isinstance(v, date) or _is_datetime64(v) for v in values)
-
-
 def _wall_where(column: str | None, path: tuple[str, ...]) -> str:
     field = ".".join(path)
     if column is None:
         return f"Field {field!r}" if path else ""
     return f"Column {column!r} field {field!r}" if path else f"Column {column!r}"
+
+
+_GAP_TYPE_NAMES = frozenset({"NaTType", "NAType"})
+_PLAIN_CELL_TYPES = frozenset({int, str, bool, bytes})
+_CONTAINER_TYPES = frozenset({list, tuple, dict})
+
+
+def _is_time_cell_type(t: type) -> bool:
+    return date in t.__mro__ or t.__name__ == "datetime64"
+
+
+def _is_seq_type(t: type) -> bool:
+    return (
+        list in t.__mro__ or tuple in t.__mro__ or (t.__module__.split(".")[0] == "numpy" and t.__name__ == "ndarray")
+    )
+
+
+def _is_seq(v: Any) -> bool:
+    return _is_seq_type(type(v))
+
+
+def _scan_time_kinds(seq: Any, path: tuple[str, ...], kinds: dict[tuple[str, ...], set[bool]]) -> None:
+    types = {t for t in set(map(type, seq)) if t is not type(None) and t.__name__ not in _GAP_TYPE_NAMES}
+    seen = kinds.setdefault(path, set())
+    if types <= _PLAIN_CELL_TYPES:
+        if types:
+            seen.add(False)
+        return
+    if all(_is_time_cell_type(t) for t in types):
+        seen.add(True)
+        return
+    deep = any(
+        bool(_CONTAINER_TYPES.intersection(t.__mro__)) or _is_time_cell_type(t) or _is_seq_type(t) for t in types
+    )
+    if not deep:
+        if False not in seen and any(not _is_gap(v) for v in seq):
+            seen.add(False)
+        return
+    nested: list[Any] = []
+    keyed: dict[str, list[Any]] = {}
+    for v in seq:
+        if _is_seq(v):
+            nested.extend(v)
+        elif isinstance(v, dict):
+            for key, item in v.items():
+                keyed.setdefault(str(key), []).append(item)
+        elif not _is_gap(v):
+            seen.add(isinstance(v, date) or _is_datetime64(v))
+    if nested:
+        _scan_time_kinds(nested, path, kinds)
+    for key, items in keyed.items():
+        _scan_time_kinds(items, (*path, key), kinds)
+
+
+_MIX_ERROR = "Time cells cannot be mixed with other cell types."
+
+
+def reject_time_cell_mix(values: Any, column: str | None = None) -> None:
+    """Raise TimeValueError when a leaf path holds both time and non-time cells."""
+    kinds: dict[tuple[str, ...], set[bool]] = {}
+    _scan_time_kinds(values, (), kinds)
+    for at, found in kinds.items():
+        if len(found) == 2:
+            where = _wall_where(column, at)
+            raise TimeValueError(f"{where}: time cells cannot be mixed with other cell types." if where else _MIX_ERROR)
 
 
 def _wall_copy(values: Any, paths: set[tuple[str, ...]], column: str | None, path: tuple[str, ...] = ()) -> Any:
@@ -434,7 +494,10 @@ def arrow_array(values: Any, type: pa.DataType | None = None, column: str | None
     values = nested_cells(values) if type is None else values
     timed = type is None and (isinstance(values, (list, tuple)) or is_object_container(values))
     try:
-        return _build_array(values, type, column, check_time_column(values, column) if timed else None)
+        unit = check_time_column(values, column) if timed else None
+        if timed:
+            reject_time_cell_mix(values, column)
+        return _build_array(values, type, column, unit)
     except _build_errors() as error:
         if column is None:
             raise
@@ -496,6 +559,8 @@ def arrow_table(data: Mapping[str, Any]) -> pa.Table:
         try:
             col = nested_cells(col)
             unit = check_time_column(col, name) if is_object_container(col) else None
+            if is_object_container(col):
+                reject_time_cell_mix(col, name)
             if isinstance(col, (list, tuple)):
                 columns[name] = arrow_array(col, column=name)
             elif unit is not None:

@@ -2858,14 +2858,12 @@ class TestPlannedFrameStamp:
             assert consumer.planned_frame == twin_a.uuid
         assert len(session.run()) == len(features)
 
-    def test_a_join_reader_fed_by_a_hop_stays_unstamped_and_runs(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        from mloda.core.prepare.frame_map import build_frame_map
+    def test_a_join_reader_fed_by_a_hop_is_stamped_with_its_hop_and_runs(self) -> None:
         from mloda.user import Feature, PluginCollector, mloda
         from mloda_plugins.compute_framework.base_implementations.pandas.dataframe import PandasDataFrame
         from mloda_plugins.compute_framework.base_implementations.pyarrow.table import PyArrowTable
         from tests.test_core.test_prepare import link_side_paths_probe as probe
 
-        captured = _capture_stamp_inputs(monkeypatch)
         session = mloda.prepare(
             [Feature("hd_c")],
             compute_frameworks=[PandasDataFrame, PyArrowTable],
@@ -2875,11 +2873,17 @@ class TestPlannedFrameStamp:
         )
         steps = self._feature_group_steps(session)
         (reader,) = [s for s in steps if s.feature_group is probe.HdC]
-        pre_tfs, _, graph = captured[-1]
+        assert session.engine is not None
+        (hop,) = [
+            s
+            for s in session.engine.execution_planner
+            if isinstance(s, TransformFrameworkStep) and s.to_framework is PyArrowTable
+        ]
 
-        (frame,) = build_frame_map(pre_tfs, graph).frames_of(reader)
-        assert frame[0] == "join"
-        assert reader.planned_frame is None
+        assert reader.planned_frame == hop.uuid
+        assert hop.link_id is None
+        assert not hop.private_copy
+        assert hop.uuid in reader.tfs_ids
         values = [probe._column_list(r, "hd_c") for r in session.run()]
         assert [v for v in values if v is not None] == [[21, 42, 63]]
 

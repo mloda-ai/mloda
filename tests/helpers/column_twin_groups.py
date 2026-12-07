@@ -469,6 +469,21 @@ class TwinPandasHopConsumer(TwinHopConsumer):
         return {Feature("twin_ph")}
 
 
+class TwinHopFedJoinReader(_TwinBase):
+    """PyArrow reader of 'hd_q' (a join) and 'hd_p' (a hop), appending 'hd_ct'."""
+
+    SOURCE = "hd_q"
+    INPUTS = ("hd_q", "hd_p")
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"hd_ct"}
+
+    @classmethod
+    def compute_framework_rule(cls) -> set[type[ComputeFramework]] | None:
+        return {PyArrowTable}
+
+
 class TwinPartsGroup(FeatureGroup):
     """Appending group with the output part 'part': a whole writes 'twin_w' and 'twin_w~part', a part only the latter."""
 

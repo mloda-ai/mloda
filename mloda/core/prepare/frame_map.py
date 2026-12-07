@@ -122,19 +122,39 @@ class FrameMap:
         if not (step.own_frame and step.feature_group.replaces_rows() or self._is_root(step)):
             visible = self.visible_uuids(step)
             serving = frozenset(j.uuid for j in self._joins if j.reads_join_frame(visible))
+            parents = {p for uuid in step.get_uuids() for p in self.direct_parents(uuid)}
             if serving:
                 frames.add(("join", serving))
-            parents = {p for uuid in step.get_uuids() for p in self.direct_parents(uuid)}
-            if not serving:
-                for parent in {self._owner[p] for p in parents if p in self._owner} - {step}:
-                    inner = {("step", parent.uuid)} if parent.own_frame else self.frames_of(parent)
-                    if parent.compute_framework is step.compute_framework:
-                        frames |= inner
-                    else:
-                        frames |= {("hop", f, step.compute_framework) for f in inner}
+                if all(j.destination_framework is step.compute_framework for j in self._joins if j.uuid in serving):
+                    # The run puts a reader fed by its own hop on that hop's frame.
+                    hop_fed = {
+                        p
+                        for p in parents
+                        if p in self._owner
+                        and self._owner[p].compute_framework != step.compute_framework
+                        and not any(
+                            j.matched(step.compute_framework, p, step.required_uuids) is not None
+                            and j.reads_join_frame(step.required_uuids)
+                            for j in self._joins
+                        )
+                    }
+                    if hop_fed:
+                        frames = self._parent_frames(step, hop_fed)
+            else:
+                frames |= self._parent_frames(step, parents)
         result = frozenset(frames) or frozenset({("step", step.uuid)})
         self._frames[step.uuid] = result
         return result
+
+    def _parent_frames(self, step: FeatureGroupStep, parents: set[UUID]) -> set[Frame]:
+        frames: set[Frame] = set()
+        for parent in {self._owner[p] for p in parents if p in self._owner} - {step}:
+            inner = {("step", parent.uuid)} if parent.own_frame else self.frames_of(parent)
+            if parent.compute_framework is step.compute_framework:
+                frames |= inner
+            else:
+                frames |= {("hop", f, step.compute_framework) for f in inner}
+        return frames
 
     def _meet(self, a: FeatureGroupStep, b: FeatureGroupStep) -> bool:
         for fa in self.frames_of(a):

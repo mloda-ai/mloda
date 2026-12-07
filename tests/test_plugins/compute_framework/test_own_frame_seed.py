@@ -35,6 +35,7 @@ from tests.helpers.column_twin_groups import (
     TwinConsumer,
     TwinHop,
     TwinHopConsumer,
+    TwinHopFedJoinReader,
     TwinJoinConsumer,
     TwinJoinedInput,
     TwinLeft,
@@ -53,6 +54,7 @@ from tests.helpers.column_twin_groups import (
     twin_steps,
 )
 from tests.helpers.frame_records import records_from_frame
+from tests.test_core.test_prepare.link_side_paths_probe import HD_DIAMOND_LINK_GROUPS, HD_LINK, HdC
 from tests.test_core.test_runtime.forced_step_order import force_step_order
 from tests.test_core.test_tooling.mloda_test_runner import PARALLELIZATION_MODES_SYNC_THREADING, MlodaTestRunner
 
@@ -867,3 +869,44 @@ class TestForkedTwinsOverAHop:
 
         _assert_hop_values(columns)
         MlodaTestRunner.assert_flight_server_clean(modes, flight_server)
+
+
+class TestForkedTwinsOfAHopFedJoinReader:
+    """Twins of a PyArrow join reader that a pandas hop also feeds fork onto own frames."""
+
+    _GROUPS = (HD_DIAMOND_LINK_GROUPS - {HdC}) | {TwinHopFedJoinReader}
+
+    def _arguments(self, modes: set[ParallelizationMode]) -> dict[str, Any]:
+        return {
+            "compute_frameworks": [PyArrowTable, PandasDataFrame],
+            "links": {HD_LINK},
+            "plugin_collector": PluginCollector.enabled_feature_groups(self._GROUPS),
+            "parallelization_modes": modes,
+        }
+
+    def _assert_values(self, modes: set[ParallelizationMode], flight_server: Any = None) -> None:
+        features = [twin("hd_ct", "a"), twin("hd_ct", "b")]
+
+        results = mloda.run_all(features, flight_server=flight_server, **self._arguments(modes))
+
+        assert read_column(results.frame_for(features[0]), "hd_ct") == ["a11", "a22", "a33"]
+        assert read_column(results.frame_for(features[1]), "hd_ct") == ["b11", "b22", "b33"]
+
+    @pytest.mark.parametrize("mode", [_SYNC, ParallelizationMode.THREADING], ids=lambda m: m.name)
+    def test_forked_twins_keep_their_values(self, mode: ParallelizationMode) -> None:
+        self._assert_values({mode})
+
+    def test_forked_twins_keep_their_values_under_multiprocessing(self, flight_server: Any) -> None:
+        modes = {ParallelizationMode.MULTIPROCESSING}
+
+        self._assert_values(modes, flight_server)
+
+        MlodaTestRunner.assert_flight_server_clean(modes, flight_server)
+
+    def test_twins_are_own_frame_steps(self) -> None:
+        features = [twin("hd_ct", "a"), twin("hd_ct", "b")]
+
+        steps = twin_steps(features, TwinHopFedJoinReader, **self._arguments({_SYNC}))
+
+        assert len(steps) == 2
+        assert all(step.own_frame for step in steps)

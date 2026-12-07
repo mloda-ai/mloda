@@ -304,9 +304,6 @@ class _Stamper:
             for j in joins
         ):
             return None
-        own_hops = {t.uuid for t in self.hops if t.uuid in step.tfs_ids} - {j.destination_hop_uuid for j in joins}
-        if own_hops:  # the run puts a reader fed by its own hop on the hop's frame
-            return None
         found = {self._destination_uuid(j) for j in joins}
         return next(iter(found)) if len(found) == 1 else None
 

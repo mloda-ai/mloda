@@ -1254,6 +1254,10 @@ def _sqlite_from_dict(data: dict[str, list[Any]]) -> Any:
     return SqliteRelation.from_dict(sqlite3.connect(":memory:"), data)
 
 
+def _sqlite_append_columns(data: dict[str, list[Any]]) -> Any:
+    return SqliteRelation.from_dict(sqlite3.connect(":memory:"), {"id": [1, 2]}).append_columns(data)
+
+
 def _duckdb_append_columns(data: dict[str, list[Any]]) -> Any:
     duckdb = pytest.importorskip("duckdb")
 
@@ -1323,11 +1327,18 @@ _DATETIME64_ENTRY_POINTS: list[Callable[[dict[str, list[Any]]], Any]] = [
     _arrow_array_columns,
 ]
 
+# The datetime64 entry points plus SQLite, which rejects mixed time and non-time cells too.
+_MIX_ENTRY_POINTS: list[Callable[[dict[str, list[Any]]], Any]] = [
+    *_DATETIME64_ENTRY_POINTS,
+    _sqlite_from_dict,
+    _sqlite_append_columns,
+]
+
 # The positional-append builders append to a two-row base, and this test needs three cells.
 _GAP_MIX_ENTRY_POINTS = [
     b
-    for b in _DATETIME64_ENTRY_POINTS
-    if b not in (_append_columns, _polars_append_columns, _polars_lazy_append_columns)
+    for b in _MIX_ENTRY_POINTS
+    if b not in (_append_columns, _polars_append_columns, _polars_lazy_append_columns, _sqlite_append_columns)
 ]
 
 # SQLite has no list or struct cells.
@@ -1725,7 +1736,7 @@ class TestBuildsDatetime64Cells:
         for text in texts:
             assert text in str(error.value)
 
-    @pytest.mark.parametrize("build", _DATETIME64_ENTRY_POINTS, ids=lambda f: f.__name__.lstrip("_"))
+    @pytest.mark.parametrize("build", _MIX_ENTRY_POINTS, ids=lambda f: f.__name__.lstrip("_"))
     @pytest.mark.parametrize("order", ["time_first", "time_later"])
     @pytest.mark.parametrize("other", [3, 1.5, "x", Decimal("1")], ids=["int", "float", "string", "decimal"])
     @pytest.mark.parametrize("time", _TIME_FIRSTS, ids=_TIME_FIRST_IDS)
@@ -1797,7 +1808,7 @@ class TestBuildsDatetime64Cells:
         assert "Column 't' field 'a'" in str(error.value)
         assert "cannot be mixed" in str(error.value)
 
-    @pytest.mark.parametrize("build", _DATETIME64_ENTRY_POINTS, ids=lambda f: f.__name__.lstrip("_"))
+    @pytest.mark.parametrize("build", _MIX_ENTRY_POINTS, ids=lambda f: f.__name__.lstrip("_"))
     @pytest.mark.parametrize(
         "cells",
         [
@@ -1805,12 +1816,15 @@ class TestBuildsDatetime64Cells:
             ["x", pd.NaT],
             [3, np.datetime64("NaT")],
             [1.5, float("nan")],
-            [[1.5, 2.5], [3.0]],
         ],
-        ids=["int_nat", "string_nat", "int_np_nat", "float_nan", "float_lists"],
+        ids=["int_nat", "string_nat", "int_np_nat", "float_nan"],
     )
     def test_non_time_column_still_builds(self, build: Callable[[dict[str, list[Any]]], Any], cells: list[Any]) -> None:
         build({"t": cells})
+
+    @pytest.mark.parametrize("build", _DATETIME64_ENTRY_POINTS, ids=lambda f: f.__name__.lstrip("_"))
+    def test_non_time_float_lists_still_build(self, build: Callable[[dict[str, list[Any]]], Any]) -> None:
+        build({"t": [[1.5, 2.5], [3.0]]})
 
     @pytest.mark.parametrize("build", _POLARS_ENTRY_POINTS, ids=lambda f: f.__name__.lstrip("_"))
     def test_polars_all_date_column_with_gap_still_builds(self, build: Callable[[dict[str, list[Any]]], Any]) -> None:
@@ -1819,7 +1833,7 @@ class TestBuildsDatetime64Cells:
         assert table.schema.field("d").type == pa.date32()
         assert table.column("d").to_pylist() == [date(2024, 1, 1), None]
 
-    @pytest.mark.parametrize("build", _DATETIME64_ENTRY_POINTS, ids=lambda f: f.__name__.lstrip("_"))
+    @pytest.mark.parametrize("build", _MIX_ENTRY_POINTS, ids=lambda f: f.__name__.lstrip("_"))
     @pytest.mark.parametrize(
         "container",
         [lambda v: pd.Series(v, dtype=object), lambda v: np.array(v, dtype=object)],

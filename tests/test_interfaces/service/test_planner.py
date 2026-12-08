@@ -2117,13 +2117,21 @@ class TestInlineData:
         assert _has_detail(error, source="Tokens", reason="over_limit", rows=3, max_rows=2)
         assert '"007"' not in json.dumps(result)
 
-    def test_set_named_like_a_configured_source_is_validation_failed(self, tmp_path: Path) -> None:
-        request = {"features": ["token"], "data": {"sales": {"token": ["a"]}}}
+    @pytest.mark.parametrize(
+        ("name", "fragment"),
+        [("sales", "reuse a source alias"), ("@database", "reserved"), ("@database.x", "reserved")],
+    )
+    def test_set_with_a_taken_or_reserved_name_is_validation_failed(
+        self, tmp_path: Path, name: str, fragment: str
+    ) -> None:
+        request = {"features": ["token"], "data": {name: {"token": ["a"]}}}
 
         result = _explain(tmp_path, request, inline_data=True)
 
         error = _error(result, "validation_failed")
-        assert _has_detail(error, path="/data/sales")
+        assert error["message"] == "An inline set uses a source alias or a reserved name."
+        details = [d for d in error["details"] if d.get("path") == f"/data/{name}"]
+        assert any(fragment in d.get("message", "") for d in details)
 
     def test_inline_column_shadowing_a_source_column_is_refused(self, tmp_path: Path) -> None:
         # An inline column cannot shadow a source column.
@@ -2586,7 +2594,7 @@ class TestCredentialRuns:
 
         assert [row["sq_amount"] for row in _preview_rows(result)] == [3, 4, 5]
         assert explained["steps"][0]["feature_group"] == "SqliteFG"
-        assert explained["lineage"] == {"sq_amount": ["database.sq_amount"]}
+        assert explained["lineage"] == {"sq_amount": ["@database.sq_amount"]}
         assert explained["steps"][0]["source"] is None
         assert explained["estimate"]["sources"] == [
             {"alias": None, "feature_group": "SqliteFG", "rows": None, "rows_exact": False}

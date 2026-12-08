@@ -411,7 +411,7 @@ _FORWARD_FALSE_PAIRS: dict[str, Callable[[], tuple[Feature, Feature]]] = {
 
 
 @pytest.mark.parametrize("case", list(_FORWARD_FALSE_PAIRS))
-def test_twins_over_a_forward_group_false_input_name_it_and_drop_the_push_advice(case: str) -> None:
+def test_twins_over_a_forward_group_false_input_name_it_and_say_the_push_needs_a_directive_change(case: str) -> None:
     with pytest.raises(ColumnCollisionError) as raised:
         mloda.prepare(**_request(list(_FORWARD_FALSE_PAIRS[case]()), [PyArrowTable]))
 
@@ -419,7 +419,9 @@ def test_twins_over_a_forward_group_false_input_name_it_and_drop_the_push_advice
     assert raised.value.reason == "context"
     assert "twin_src" in message
     assert "forward_group=False" in message
-    assert "push context keys with cascade_context_keys" not in message
+    assert "so the inputs split too" not in message
+    assert "forward_group_exclude" in message
+    assert "cascade_context_keys" in message
     assert groups.CALLS == []
 
 

@@ -184,8 +184,12 @@ class Engine:
         self.resolved_input_feature_names: dict[UUID, frozenset[str] | None] = {}
         # Per feature uuid, the sorted columns its declared inputs bind to in the incoming data.
         self.input_feature_columns: dict[UUID, tuple[str, ...]] = {}
+        # Per consumer uuid, the names of its inputs declared with forward_group=False.
         self.forward_false_inputs: dict[UUID, frozenset[str]] = {}
+        # Per input uuid, (consumer, directive) that kept the connection handle off it.
         self.handle_kept_off: dict[UUID, tuple[str, str]] = {}
+        # Per input uuid, the reasons its REQUIRED frameworks found no connection; refused if it is a root.
+        self.handle_ambiguous: dict[UUID, str] = {}
         # Per feature uuid, the cascade_context_keys it had when its inputs were resolved.
         self._cascade_keys_at_resolution: dict[UUID, frozenset[str]] = {}
         # Per surviving feature uuid, the parents its winning group replaced, unioned over merged duplicates.
@@ -1156,10 +1160,11 @@ class Engine:
                             ):
                                 remedy = (
                                     "Give every request the same values, mark the keys with split_context_keys, "
-                                    "or have the feature group declare them with PropertySpec(split_key=True). "
-                                    f"The input(s) {unforwarded} are declared with forward_group=False, which keeps "
-                                    "both a pushed context key and a forwarded group option off them; use "
-                                    "forward_group_exclude or an allowlist on them instead."
+                                    "have the feature group declare them with PropertySpec(split_key=True), "
+                                    "or push them with cascade_context_keys and declare the input(s) "
+                                    f"{unforwarded} with forward_group_exclude or an allowlist instead of "
+                                    "forward_group=False, which keeps both pushed context keys and forwarded "
+                                    "group options off them."
                                 )
                             else:
                                 remedy = (
@@ -1863,6 +1868,15 @@ class Engine:
             input_features = None
 
         if not input_features:
+            if uuid in self.handle_ambiguous:
+                consumer, directive = self.handle_kept_off[uuid]
+                raise ValueError(
+                    f"Input feature '{feature_name}' of {consumer} has no '{CONNECTION_HANDLE_OPTION}' because "
+                    f"{directive} kept it off the input, so its connection is ambiguous "
+                    f"({self.handle_ambiguous[uuid]}). Set '{CONNECTION_HANDLE_OPTION}' on the input in "
+                    f"input_features() and keep its directive, e.g. Feature('{feature_name}', "
+                    f"Options(group={{'{CONNECTION_HANDLE_OPTION}': options.get('{CONNECTION_HANDLE_OPTION}')}}), ...)."
+                )
             return None
 
         for entry in input_features:
@@ -1892,14 +1906,15 @@ class Engine:
         self.forward_false_inputs[uuid] = frozenset(
             str(f.name) for f in features.collection if f.forward_group is False
         )
-        handle = options.get(CONNECTION_HANDLE_OPTION)
-        if handle is not None:
-            for input_feature in features.collection:
-                if input_feature.options.get(CONNECTION_HANDLE_OPTION) is None:
-                    self.handle_kept_off[input_feature.uuid] = (
-                        consumer_name,
-                        self._directive_keeping_off(input_feature),
-                    )
+        for input_feature in features.collection:
+            if input_feature.options.get(CONNECTION_HANDLE_OPTION) is not None:
+                continue
+            if CONNECTION_HANDLE_OPTION in options.group:
+                kept_by = self._directive_keeping_off(input_feature, consumer_local_keys)
+                if kept_by is not None:
+                    self.handle_kept_off[input_feature.uuid] = (consumer_name, kept_by)
+            elif uuid in self.handle_kept_off:
+                self.handle_kept_off[input_feature.uuid] = self.handle_kept_off[uuid]
         consumer_property_keys = self._property_mapping_keys(feature_group_class)
         for input_feature in features.collection:
             forwarded_declared_keys = input_feature.forwarded_group_keys & consumer_property_keys
@@ -1998,15 +2013,19 @@ class Engine:
         return handle, explicit
 
     @staticmethod
-    def _directive_keeping_off(input_feature: Feature) -> str:
-        """The directive that kept the connection handle off this input."""
-        if input_feature.forward_group is False:
+    def _directive_keeping_off(input_feature: Feature, consumer_local_keys: frozenset[str]) -> str | None:
+        """The directive that kept the connection handle off this input, or None if none did."""
+        key = CONNECTION_HANDLE_OPTION
+        forward = input_feature.forward_group
+        if forward is False:
             return "forward_group=False"
-        if isinstance(input_feature.forward_group, frozenset):
+        if isinstance(forward, frozenset) and key not in forward:
             return "a forward_group allowlist without it"
-        if CONNECTION_HANDLE_OPTION in input_feature.forward_group_exclude:
+        if key in input_feature.forward_group_exclude:
             return "forward_group_exclude"
-        return "PropertySpec(forward_to_inputs=False)"
+        if not isinstance(forward, frozenset) and key in consumer_local_keys:
+            return "PropertySpec(forward_to_inputs=False)"
+        return None
 
     def _drop_unconnected_required(
         self,
@@ -2028,14 +2047,7 @@ class Engine:
                 reasons.append(f"{cfw.get_class_name()}: {reason}")
                 self.connection_reasons.setdefault(feature.uuid, {})[cfw] = reasons[-1]
         if not kept and reasons and feature.uuid in self.handle_kept_off:
-            consumer, directive = self.handle_kept_off[feature.uuid]
-            raise ValueError(
-                f"Input feature '{feature.name}' of {consumer} has no '{CONNECTION_HANDLE_OPTION}' because "
-                f"{directive} kept it off the input, so its connection is ambiguous ({'; '.join(sorted(reasons))}). "
-                f"Set '{CONNECTION_HANDLE_OPTION}' on the input in input_features(), e.g. "
-                f"Feature('{feature.name}', Options(group={{'{CONNECTION_HANDLE_OPTION}': "
-                f"options.get('{CONNECTION_HANDLE_OPTION}')}}), forward_group=False)."
-            )
+            self.handle_ambiguous[feature.uuid] = "; ".join(sorted(reasons))
         return kept or compute_frameworks
 
     def set_data_type(self, feature: Feature, feature_group_class: type[FeatureGroup]) -> DataType | None:

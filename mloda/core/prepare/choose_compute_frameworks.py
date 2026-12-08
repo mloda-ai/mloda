@@ -11,7 +11,6 @@ from typing import Any, NamedTuple, get_origin
 from uuid import UUID
 
 from mloda.core.abstract_plugins.components.connection_requirement import ConnectionRequirement
-from mloda.core.abstract_plugins.components.divergence import DivergenceKind
 from mloda.core.abstract_plugins.components.feature import Feature
 from mloda.core.abstract_plugins.components.handle_option_names import CONNECTION_HANDLE_OPTION
 from mloda.core.abstract_plugins.components.framework_transformer.cfw_transformer import ComputeFrameworkTransformer
@@ -22,8 +21,7 @@ from mloda.core.abstract_plugins.components.utils import is_nominal_subclass
 from mloda.core.abstract_plugins.components.validators.feature_validator import FeatureValidator
 from mloda.core.abstract_plugins.compute_framework import ComputeFramework, framework_rank_key
 from mloda.core.abstract_plugins.feature_group import FeatureGroup
-from mloda.core.abstract_plugins.implementation import Implementation, serving_implementation
-from mloda.core.abstract_plugins.operation_feature_group import OperationFeatureGroup
+from mloda.core.abstract_plugins.implementation import Implementation, applying_divergences, serving_implementation
 from mloda.core.prepare.declared_sides import (
     narrow_by_right_index,
     one_framework_members_reason,
@@ -304,21 +302,13 @@ class ChooseComputeFrameworks:
 
     def _block_differs(self, block: _Block) -> dict[Framework, tuple[str, ...]]:
         """Per framework, the declared divergences of the implementations serving the block's features."""
-        if not self.implementations or not is_nominal_subclass(block.fg, OperationFeatureGroup):
-            return {}
         result: dict[Framework, tuple[str, ...]] = {}
+        if not self.implementations:
+            return result
         for framework in block.domain:
-            impl = serving_implementation(block.fg, framework, self.implementations)
-            if impl is None:
-                continue
-            records = [r for r in impl.divergence_records() if r.kind is not DivergenceKind.GAP]
-            found: set[str] = set()
-            for f in block.features:
-                subtype = impl.canonical_subtype(block.fg, str(f.name), f.options)
-                parts = f.requested_parts if f.parts_only else None
-                found.update(r.describe() for r in records if r.applies_to(subtype, parts))
+            found = applying_divergences(block.fg, framework, block.features, self.implementations)
             if found:
-                result[framework] = tuple(sorted(found))
+                result[framework] = found
         return result
 
     def _block_home(self, block: _Block) -> tuple[frozenset[Framework] | None, str | None]:

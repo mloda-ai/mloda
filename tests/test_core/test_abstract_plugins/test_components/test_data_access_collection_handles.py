@@ -4,11 +4,13 @@ See ``docs/docs/in_depth/named-data-access-handles.md`` for the user-facing guid
 """
 
 import ast
+import gc
 import json
 import logging
 import re
 import sqlite3
 import threading
+import weakref
 from pathlib import Path
 from typing import Any
 
@@ -21,6 +23,7 @@ from mloda.core.abstract_plugins.components.input_data.read_db_fg import ReadDBF
 from mloda.core.prepare.identify_feature_group import resolve_or_raise
 from mloda.user import Feature
 from mloda_plugins.compute_framework.base_implementations.pyarrow.table import PyArrowTable
+from tests.helpers.subclass_walks import collect_until_dead
 from tests.helpers.linear_scaling import assert_runs_linearly
 from tests.mixins.reader_feature_groups.lazy_source_group import load_group
 from tests.test_core.test_abstract_plugins.test_components.test_input_data.toy_source_group import TOY_TOKEN
@@ -1394,6 +1397,16 @@ _PW = "pw-value-123456"  # nosec B105
 _VAL = "declared-value-12345"
 
 
+def _define_collectable_key_group() -> type[Any]:
+    from mloda.provider import FeatureGroup, credential_handle_spec
+
+    class _CollKeyFG(FeatureGroup):
+        PUBLIC_CREDENTIAL_KEYS = ("ZZ_Coll_Key",)
+        PROPERTY_MAPPING = {"zz_coll_handle": credential_handle_spec("H.", public_fields=("ZZ_Coll_Field",))}
+
+    return _CollKeyFG
+
+
 class TestCredentialKeyPolicy:
     """Declared public and secret credential keys widen or narrow what secret_literals() masks."""
 
@@ -1426,6 +1439,8 @@ class TestCredentialKeyPolicy:
         from mloda.core.abstract_plugins.components.credential_handle import public_credential_keys
         from mloda.provider import FeatureGroup, credential_handle_spec
 
+        before = public_credential_keys()
+
         class _OneFG(FeatureGroup):
             PUBLIC_CREDENTIAL_KEYS = ("ZZ_Pub-Gamma",)
 
@@ -1434,7 +1449,81 @@ class TestCredentialKeyPolicy:
 
         keys = public_credential_keys()
 
+        assert not {"zzpubgamma", "zzpubdelta"} & before
         assert {"zzpubgamma", "zzpubdelta"} <= keys
+
+    def test_a_group_collected_after_the_keys_were_cached_drops_its_keys(self) -> None:
+        from mloda.core.abstract_plugins.components.credential_handle import public_credential_keys
+
+        group = _define_collectable_key_group()
+        assert {"zzcollkey", "zzcollfield"} <= public_credential_keys()
+        ref = weakref.ref(group)
+        del group
+
+        assert collect_until_dead(ref)
+
+        assert not {"zzcollkey", "zzcollfield"} & public_credential_keys()
+        masked = DataAccessCollection(credentials={"a": {"zz_coll_key": _VAL, "zz_coll_field": _PW}})
+        assert masked.secret_literals() == frozenset({_VAL, _PW})
+
+    def test_a_group_collected_between_the_walk_and_the_store_is_not_cached(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from mloda.core.abstract_plugins.components import credential_handle
+        from mloda.provider import FeatureGroup
+
+        class _RacedFG(FeatureGroup):
+            PUBLIC_CREDENTIAL_KEYS = ("ZZ_Raced_Key",)
+
+        held: list[type[Any]] = [_RacedFG]
+        ref = weakref.ref(_RacedFG)
+        del _RacedFG
+        real_walk = credential_handle._walk_public_credential_keys
+
+        def walk_then_drop() -> frozenset[str]:
+            keys = real_walk()
+            if held:
+                del held[:]
+                assert collect_until_dead(ref)
+            return keys
+
+        monkeypatch.setattr(credential_handle, "_walk_public_credential_keys", walk_then_drop)
+
+        credential_handle.public_credential_keys()
+
+        assert "zzracedkey" not in credential_handle.public_credential_keys()
+
+    def test_repeated_calls_walk_once_while_the_registry_is_unchanged_across_a_gc_pass(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from mloda.core.abstract_plugins.components import credential_handle
+        from mloda.provider import FeatureGroup
+
+        gc.collect()
+
+        class _GenerationBumpFG(FeatureGroup):
+            pass
+
+        walks: list[int] = []
+        real_walk = credential_handle._walk_public_credential_keys
+
+        def counting_walk() -> frozenset[str]:
+            walks.append(1)
+            return real_walk()
+
+        monkeypatch.setattr(credential_handle, "_walk_public_credential_keys", counting_walk)
+        was_enabled = gc.isenabled()
+        gc.disable()
+        try:
+            credential_handle.public_credential_keys()
+            gc.collect()
+            credential_handle.public_credential_keys()
+            credential_handle.public_credential_keys()
+        finally:
+            if was_enabled:
+                gc.enable()
+
+        assert len(walks) == 1
 
     def test_secret_credential_keys_mask_a_base_safe_key(self) -> None:
         dac = DataAccessCollection(

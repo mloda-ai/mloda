@@ -1,6 +1,7 @@
 """credential_handle_spec: plan-time handle validation, plan records and display."""
 
 import dataclasses
+import gc
 import inspect
 import re
 import types
@@ -1217,6 +1218,30 @@ class TestFreshRunRecord:
         assert run.run_inputs.credentials == ("vault-a", "vault-b")
         for value in (_FRESH["key"], "chs-fresh-b-4321"):
             assert value not in repr(run)
+
+    def test_a_warm_run_walks_the_registry_for_public_keys_zero_times(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        from mloda.core.abstract_plugins.components import credential_handle
+
+        session = _vault_session()
+        session.run(credentials={"vault-a": _FRESH})
+        gc.collect()
+        walks: list[int] = []
+        real_walk = credential_handle._walk_public_credential_keys
+
+        def counting_walk() -> frozenset[str]:
+            walks.append(1)
+            return real_walk()
+
+        monkeypatch.setattr(credential_handle, "_walk_public_credential_keys", counting_walk)
+        was_enabled = gc.isenabled()
+        gc.disable()
+        try:
+            session.run(credentials={"vault-a": _FRESH})
+        finally:
+            if was_enabled:
+                gc.enable()
+
+        assert walks == []
 
     def test_a_run_without_credentials_records_no_names(self) -> None:
         recorder = _RunRecorder()

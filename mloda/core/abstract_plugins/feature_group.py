@@ -1014,6 +1014,11 @@ def feature_group_subclasses() -> set[type[FeatureGroup]]:
     return _registry.members()
 
 
+def feature_group_generation() -> tuple[int, int]:
+    """Changes whenever a FeatureGroup subclass is loaded or collected."""
+    return _registry.generation()
+
+
 def format_feature_group_class(fg_class: type[FeatureGroup]) -> str:
     """Format a single FeatureGroup class for error messages."""
     return f"{fg_class.__name__} ({fg_class.__module__})"

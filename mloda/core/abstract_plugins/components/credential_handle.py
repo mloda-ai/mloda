@@ -119,8 +119,25 @@ def credential_handle_keys(feature_group: type[FeatureGroup]) -> dict[str, Crede
     return {key: spec for key, spec in mapping.items() if isinstance(spec, CredentialHandleSpec)}
 
 
+_public_keys_cache: tuple[tuple[int, int], frozenset[str]] | None = None
+
+
 def public_credential_keys() -> frozenset[str]:
-    """Normalized keys every loaded feature group declares as public, by PUBLIC_CREDENTIAL_KEYS or public_fields."""
+    """Normalized keys every loaded feature group declares as public, cached per feature group generation."""
+    global _public_keys_cache
+    # Function-local: avoids an import cycle through the feature group module.
+    from mloda.core.abstract_plugins.feature_group import feature_group_generation
+
+    generation = feature_group_generation()
+    cached = _public_keys_cache
+    if cached is not None and cached[0] == generation:
+        return cached[1]
+    keys = _walk_public_credential_keys()
+    _public_keys_cache = (generation, keys)
+    return keys
+
+
+def _walk_public_credential_keys() -> frozenset[str]:
     # Function-local: avoids an import cycle through the feature group module.
     from mloda.core.abstract_plugins.feature_group import feature_group_subclasses
 

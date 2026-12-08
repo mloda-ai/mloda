@@ -431,6 +431,33 @@ class TestFeatureGroupSubclassRegistry:
         assert registry.members() == {first, second}
         assert counter.iterations == 2
 
+    def test_generation_changes_on_add_and_on_a_member_death_not_on_members(
+        self, counting_registry: _RegistryFactory
+    ) -> None:
+        registry, _ = counting_registry(False)
+        first, second = type("A", (), {}), type("B", (), {})
+        empty = registry.generation()
+
+        registry.add(first)
+        one = registry.generation()
+        registry.add(second)
+        two = registry.generation()
+        registry.members()
+        registry.add(second)
+        readd = registry.generation()
+        registry.members()
+        unchanged = registry.generation()
+        ref = weakref.ref(second)
+        del second
+        gc.collect()
+        after_death = registry.generation()
+
+        assert ref() is None
+        assert empty == (0, 0)
+        assert len({empty, one, two, readd}) == 4
+        assert unchanged == readd
+        assert after_death != readd
+
     def test_snapshot_overlapping_a_gc_pass_is_not_stored(self, counting_registry: _RegistryFactory) -> None:
         registry, counter = counting_registry(True)
         cls = type("A", (), {})

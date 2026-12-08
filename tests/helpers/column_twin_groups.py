@@ -7,6 +7,7 @@ from typing import Any
 
 import pyarrow as pa
 
+from mloda.core.abstract_plugins.components.domain import Domain
 from mloda.core.core.step.feature_group_step import FeatureGroupStep
 from mloda.provider import ComputeFramework, DataCreatorFeatureGroup, FeatureGroup, FeatureSet, property_spec
 from mloda.user import Feature, FeatureName, Index, Options, mloda
@@ -669,3 +670,76 @@ class TwinSharedJoined(_TwinBase):
     @classmethod
     def feature_names_supported(cls) -> set[str]:
         return {"twin_sx"}
+
+
+class SalesSource(DataCreatorFeatureGroup):
+    """Root source of 'twin_sales' in the Sales domain."""
+
+    @classmethod
+    def get_domain(cls) -> Domain:
+        return Domain("Sales")
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"twin_sales"}
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        CALLS.append("twin_sales")
+        return {"twin_sales": list(SOURCE_VALUES)}
+
+
+class SalesOnlySource(SalesSource):
+    """Root source of 'twin_dsrc' in the Sales domain only."""
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"twin_dsrc"}
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        CALLS.append("twin_dsrc")
+        return {"twin_dsrc": list(SOURCE_VALUES)}
+
+
+class SalesOnlyConsumer(_TwinBase):
+    """Default-domain appending consumer of the Sales-only 'twin_dsrc'."""
+
+    SOURCE = "twin_dsrc"
+    INPUTS = ("twin_dsrc",)
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"twin_dx"}
+
+
+class DomainPSource(DataCreatorFeatureGroup):
+    """Default-domain source of 'twin_pin'."""
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"twin_pin"}
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        CALLS.append("twin_pin")
+        return {"twin_pin": list(SOURCE_VALUES)}
+
+
+class DomainSSource(DomainPSource):
+    """Sales-domain subclass of DomainPSource serving the same input name."""
+
+    @classmethod
+    def get_domain(cls) -> Domain:
+        return Domain("Sales")
+
+
+class DomainPConsumer(_TwinBase):
+    """Default-domain appending consumer of 'twin_pin'."""
+
+    SOURCE = "twin_pin"
+    INPUTS = ("twin_pin",)
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"twin_pc"}

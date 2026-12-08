@@ -8,12 +8,19 @@ from typing import Any
 
 import pytest
 
-from mloda.provider import ComputeFramework
+from mloda.provider import ComputeFramework, FeatureGroup
+from mloda.core.filter.global_filter import GlobalFilter
 from mloda.user import ColumnCollisionError, DataType, Feature, Index, JoinSpec, Link, Options, PluginCollector, mloda
 from mloda_plugins.compute_framework.base_implementations.pandas.dataframe import PandasDataFrame
 from mloda_plugins.compute_framework.base_implementations.pyarrow.table import PyArrowTable
 from tests.helpers import column_twin_groups as groups
 from tests.helpers.column_twin_groups import (
+    DomainPConsumer,
+    DomainPSource,
+    DomainSSource,
+    SalesOnlyConsumer,
+    SalesOnlySource,
+    SalesSource,
     TwinAppend,
     TwinArrowSource,
     TwinConsumer,
@@ -31,6 +38,7 @@ from tests.helpers.column_twin_groups import (
     TwinNoSeedHop,
     TwinReadA,
     TwinReadB,
+    TwinReplace,
     TwinRight,
     TwinSource,
     context_twin,
@@ -40,6 +48,9 @@ from tests.helpers.column_twin_groups import (
     twin_steps,
 )
 from tests.helpers.shared_compute_frameworks import NoSeedPandasDataFrame, NoSeedPyArrowTable
+
+_INDEX = Index(("idx",))
+
 
 _ALL = {
     TwinSource,
@@ -60,8 +71,14 @@ _ALL = {
     TwinJoinedInput,
     TwinKeyedG,
     TwinKeyedH,
+    TwinReplace,
+    SalesSource,
+    SalesOnlySource,
+    SalesOnlyConsumer,
+    DomainPSource,
+    DomainSSource,
+    DomainPConsumer,
 }
-_INDEX = Index(("idx",))
 
 
 def _inner_link() -> set[Link]:
@@ -275,12 +292,30 @@ def test_error_carries_its_fields_and_no_option_value() -> None:
     assert "mode" in str(error)
 
 
-def test_context_only_twins_on_an_appending_group_are_refused_by_the_engine() -> None:
-    first = Feature("twin_x", Options(context={"mode": "a"}))
-    second = Feature("twin_x", Options(context={"mode": "b"}))
+_CONTEXT_PAIRS: dict[str, Callable[[], tuple[Feature, Feature]]] = {
+    "no_domain": lambda: (
+        Feature("twin_x", Options(context={"mode": "a"})),
+        Feature("twin_x", Options(context={"mode": "b"})),
+    ),
+    "domain_append": lambda: (
+        Feature("twin_x", Options(context={"k": 1}), domain="default_domain"),
+        Feature("twin_x", Options(context={"k": 2})),
+    ),
+    "domain_root": lambda: (
+        Feature("twin_src", Options(context={"k": 1}), domain="default_domain"),
+        Feature("twin_src", Options(context={"k": 2})),
+    ),
+}
+
+
+@pytest.mark.parametrize("explicit_first", [True, False], ids=["explicit_first", "plain_first"])
+@pytest.mark.parametrize("case", list(_CONTEXT_PAIRS))
+def test_context_only_twins_on_an_appending_group_are_refused_by_the_engine(case: str, explicit_first: bool) -> None:
+    first, second = _CONTEXT_PAIRS[case]()
+    features = [first, second] if explicit_first else [second, first]
 
     with pytest.raises(ColumnCollisionError) as raised:
-        mloda.prepare(**_request([first, second], [PyArrowTable]))
+        mloda.prepare(**_request(features, [PyArrowTable]))
 
     assert raised.value.reason == "context"
     assert groups.CALLS == []
@@ -324,3 +359,155 @@ def test_a_collision_spanning_two_groups_still_forks_the_pair_of_one_group() -> 
     pair = [s for s in steps if not issubclass(s.feature_group, TwinKeyedH)]
     assert len(pair) == 2
     assert all(step.own_frame for step in pair)
+
+
+def _filter() -> GlobalFilter:
+    global_filter = GlobalFilter()
+    global_filter.add_filter("twin_src", "min", {"value": 2})
+    return global_filter
+
+
+def _domain_twin(name: str, mode: str, domain: str, **kwargs: Any) -> Feature:
+    return Feature(name, Options(group={"mode": mode}), domain=domain, **kwargs)
+
+
+_BOTH = [PyArrowTable, PandasDataFrame]
+# shape -> (explicit twin, plain twin, frameworks, group, column, expected values, request extras)
+DOMAIN_PAIRS: dict[
+    str,
+    Callable[[], tuple[Feature, Feature, list[type[ComputeFramework]], type[FeatureGroup], str, Any, dict[str, Any]]],
+] = {
+    "append": lambda: (
+        _domain_twin("twin_x", "a", "default_domain"),
+        twin("twin_x", "a"),
+        [PyArrowTable],
+        TwinAppend,
+        "twin_x",
+        groups.expected("a"),
+        {},
+    ),
+    "root": lambda: (
+        Feature("twin_src", domain="default_domain"),
+        Feature("twin_src"),
+        [PyArrowTable],
+        TwinSource,
+        "twin_src",
+        list(groups.SOURCE_VALUES),
+        {},
+    ),
+    "replaces_rows": lambda: (
+        _domain_twin("twin_r", "a", "default_domain"),
+        twin("twin_r", "a"),
+        [PyArrowTable],
+        TwinReplace,
+        "twin_r",
+        groups.expected("a"),
+        {},
+    ),
+    "sales_root": lambda: (
+        Feature("twin_sales", domain="Sales"),
+        Feature("twin_sales"),
+        [PyArrowTable],
+        SalesSource,
+        "twin_sales",
+        list(groups.SOURCE_VALUES),
+        {},
+    ),
+    "append_pinned_framework": lambda: (
+        _domain_twin("twin_x", "a", "default_domain", compute_framework="PyArrowTable"),
+        twin("twin_x", "a"),
+        _BOTH,
+        TwinAppend,
+        "twin_x",
+        groups.expected("a"),
+        {},
+    ),
+    "append_global_filter": lambda: (
+        _domain_twin("twin_x", "a", "default_domain"),
+        twin("twin_x", "a"),
+        [PyArrowTable],
+        TwinAppend,
+        "twin_x",
+        ["a2", "a3"],
+        {"global_filter": _filter()},
+    ),
+}
+
+
+@pytest.mark.parametrize("explicit_first", [True, False], ids=["explicit_first", "plain_first"])
+@pytest.mark.parametrize("shape", list(DOMAIN_PAIRS))
+def test_a_domain_pair_is_one_feature(shape: str, explicit_first: bool) -> None:
+    explicit, plain, frameworks, group, column, values, extras = DOMAIN_PAIRS[shape]()
+    features = [explicit, plain] if explicit_first else [plain, explicit]
+    request = {**_request(features, frameworks), **extras}
+    request.pop("links")
+    request_features = request.pop("features")
+    groups.CALLS.clear()
+
+    steps = twin_steps(request_features, group, **request)
+
+    assert [len(s.features.features) for s in steps] == [1]
+    assert groups.CALLS == []
+
+    results = mloda.run_all(request_features, **request)
+
+    assert len(results) == 1
+    assert groups.read_column(results[0], column) == values
+    assert len(groups.CALLS) == 1
+
+
+@pytest.mark.parametrize(
+    ("name", "fragment"),
+    [
+        ("twin_dx", r"No feature groups found for feature name: 'twin_dsrc'.*Requested domain: 'default_domain'"),
+        ("twin_pc", r"DomainPSource.*DomainSSource"),
+    ],
+    ids=["input_only_in_another_domain", "inputs_in_different_groups"],
+)
+@pytest.mark.parametrize("explicit_first", [True, False], ids=["explicit_first", "plain_first"])
+def test_an_unresolvable_domain_twin_is_refused(name: str, fragment: str, explicit_first: bool) -> None:
+    explicit = _domain_twin(name, "a", "default_domain")
+    plain = twin(name, "a")
+    request = _request([explicit, plain] if explicit_first else [plain, explicit], [PyArrowTable])
+
+    with pytest.raises(ValueError, match=fragment):
+        mloda.prepare(**request)
+
+    assert groups.CALLS == []
+
+
+def _column_of(results: list[Any], name: str) -> list[Any]:
+    holders = [r for r in results if name in r.column_names]
+    assert len(holders) == 1
+    return groups.read_column(holders[0], name)
+
+
+# case -> (requested features, expected result frames, expected values by requested column)
+_CHILD_OPTION_TWINS: dict[str, Callable[[], tuple[list[Feature], int, dict[str, list[str]]]]] = {
+    "direct_and_consumer": lambda: (
+        [Feature("twin_x", Options(group={"mode": "a"}), domain="default_domain"), twin("twin_c", "a")],
+        2,
+        {"twin_x": ["a1", "a2", "a3"], "twin_c": ["aa1", "aa2", "aa3"]},
+    ),
+    "two_consumers": lambda: (
+        [Feature("twin_ra", domain="default_domain"), twin("twin_c", "a")],
+        2,
+        {"twin_ra": ["Nonea1", "Nonea2", "Nonea3"], "twin_c": ["aa1", "aa2", "aa3"]},
+    ),
+}
+
+
+@pytest.mark.parametrize("explicit_first", [True, False], ids=["explicit_first", "plain_first"])
+@pytest.mark.parametrize("case", list(_CHILD_OPTION_TWINS))
+def test_domain_twins_differing_only_in_child_options_are_one_feature(case: str, explicit_first: bool) -> None:
+    features, frames, expected_values = _CHILD_OPTION_TWINS[case]()
+    request = _request(features if explicit_first else features[::-1], [PyArrowTable])
+    request.pop("links")
+    request_features = request.pop("features")
+
+    results = mloda.run_all(request_features, **request)
+
+    assert len(results) == frames
+    for column, values in expected_values.items():
+        assert _column_of(results, column) == values
+    assert groups.CALLS == ["twin_src"]

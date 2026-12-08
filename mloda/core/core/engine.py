@@ -1,5 +1,5 @@
 from collections import defaultdict
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from copy import copy
 from dataclasses import replace
 import heapq
@@ -323,6 +323,7 @@ class Engine:
         self._snapshots = {}
         with reader_probe_scope(probe_scope):
             self.setup_features_recursion(features)
+        self._merge_domain_twins()
         self._fold_into_narrower_twins()
         with reader_probe_scope(probe_scope):
             self._load_result_index_columns()
@@ -1262,15 +1263,74 @@ class Engine:
                 promoted.data_type = host.data_type
                 collection = {promoted if f is survivor else f for f in collection}
                 live[promoted.uuid] = survivor = promoted
-            self.feature_group_collection[group_class] = {f for f in collection if f.uuid != host.uuid}
-            self._merge_host_into(survivor, host)
-            survivor.framework_pinned = survivor.framework_pinned or host.framework_pinned
-            if self.global_filter is not None:
-                self.global_filter.probes.pop((group_class, host.name, host.uuid), None)
+            self._apply_fold(group_class, collection, host, survivor)
             del live[host.uuid]
             applied[host.uuid] = survivor.uuid
+        self._remap_filter_ties(final)
+
+    def _apply_fold(
+        self, group_class: type[FeatureGroup], collection: set[Feature], host: Feature, survivor: Feature
+    ) -> None:
+        self.feature_group_collection[group_class] = {f for f in collection if f.uuid != host.uuid}
+        self._merge_host_into(survivor, host)
+        survivor.framework_pinned = survivor.framework_pinned or host.framework_pinned
+        if self.global_filter is not None:
+            self.global_filter.probes.pop((group_class, host.name, host.uuid), None)
+
+    def _remap_filter_ties(self, final: Callable[[UUID], UUID]) -> None:
         ties = [(final(a), final(b)) for a, b in self.filter_ties]
         self.filter_ties = list(dict.fromkeys(ties))
+
+    def _merge_domain_twins(self) -> None:
+        """Stamps a group's domain onto its domain-less twins; twins equal but for child options fold into one."""
+        applied: dict[UUID, UUID] = {}
+        folded = True
+        while folded:
+            folded = False
+            for group_class in list(self.feature_group_collection):
+                folded = self._merge_group_domain_twins(group_class, applied) or folded
+        if applied:
+            self._remap_filter_ties(lambda uid: applied.get(uid, uid))
+
+    def _merge_group_domain_twins(self, group_class: type[FeatureGroup], applied: dict[UUID, UUID]) -> bool:
+        """One pass over a group's domain-less members; returns whether any of them folded."""
+        collection = self.feature_group_collection[group_class]
+        targets = [f for f in collection if f.domain is not None]
+        hosts = [f for f in collection if f.domain is None]
+        if not targets or not hosts:
+            return False
+        targets.sort(key=lambda f: (str(f.name), str(f.uuid)))
+        hosts.sort(key=lambda f: (str(f.name), str(f.uuid)))
+        parents = self.feature_link_parents
+        folded = False
+        for host in hosts:
+            matches = [
+                t
+                for t in targets
+                if t.name == host.name
+                and self._same_merge_scope(host, t, parts=False)
+                and parents.get(host.uuid) == parents.get(t.uuid)
+            ]
+            if not matches:
+                continue
+            stamped = copy(host)
+            stamped.domain = matches[0].domain
+            fold_target = next(
+                (
+                    t
+                    for t in matches
+                    if stamped.equals_ignoring_child_options(t) and self._same_matched_filters(stamped, t, group_class)
+                ),
+                None,
+            )
+            collection = self.feature_group_collection[group_class]
+            if fold_target is None:
+                self.feature_group_collection[group_class] = {stamped if f is host else f for f in collection}
+            else:
+                self._apply_fold(group_class, collection, stamped, fold_target)
+                applied[host.uuid] = fold_target.uuid
+                folded = True
+        return folded
 
     def _fold_consumers_fit(
         self, group_class: type[FeatureGroup], host: Feature, survivor: Feature, live: Mapping[UUID, Feature]

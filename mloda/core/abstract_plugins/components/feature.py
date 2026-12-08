@@ -547,6 +547,7 @@ class Feature:
         include_compute_frameworks: bool,
         include_child_options: bool = True,
         include_data_type: bool = True,
+        include_domain: bool = True,
     ) -> bool:
         if not isinstance(other, Feature):
             return False
@@ -555,7 +556,7 @@ class Feature:
             and self.options == other.options
             # __hash__ excludes context, so this probe meets cyclic contexts and needs the cycle-safe walk.
             and _deep_equal(self.options.context, other.options.context)
-            and self.domain == other.domain
+            and (not include_domain or self.domain == other.domain)
             and (not include_compute_frameworks or self.compute_frameworks == other.compute_frameworks)
             and (not include_data_type or self.data_type == other.data_type)
             and self.implementation_pin == other.implementation_pin

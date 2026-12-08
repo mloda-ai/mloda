@@ -66,7 +66,7 @@ class BaseFilterEngine(ABC):
         for hook in _REMOVED_HOOKS:
             if hook in vars(cls):
                 raise TypeError(f"{cls.__name__} defines '{hook}', which was removed; set column_classifier instead.")
-        if "text_rejects_temporal_bounds" in vars(cls):
+        if hasattr(cls, "text_rejects_temporal_bounds"):
             raise TypeError(
                 f"{cls.__name__} defines 'text_rejects_temporal_bounds', which was removed; "
                 "a date or datetime bound on a text column always raises TimeValueError."

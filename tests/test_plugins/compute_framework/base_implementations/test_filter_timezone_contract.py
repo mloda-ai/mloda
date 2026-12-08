@@ -219,10 +219,15 @@ def test_leftover_hook_raises_type_error_naming_column_classifier(hook: str) -> 
         type("LeftoverFilterEngine", (BaseFilterEngine,), {hook: value})
 
 
+@pytest.mark.parametrize("via_mixin", [False, True], ids=["own_body", "mixin"])
 @pytest.mark.parametrize("value", [True, False])
-def test_leftover_text_rejects_temporal_bounds_raises_type_error(value: bool) -> None:
+def test_leftover_text_rejects_temporal_bounds_raises_type_error(value: bool, via_mixin: bool) -> None:
     with pytest.raises(TypeError, match="text_rejects_temporal_bounds"):
-        type("LeftoverFilterEngine", (BaseFilterEngine,), {"text_rejects_temporal_bounds": value})
+        if via_mixin:
+            mixin = type("LeftoverMixin", (), {"text_rejects_temporal_bounds": value})
+            type("LeftoverFilterEngine", (mixin, BaseFilterEngine), {})
+        else:
+            type("LeftoverFilterEngine", (BaseFilterEngine,), {"text_rejects_temporal_bounds": value})
 
 
 @pytest.mark.parametrize(

@@ -60,13 +60,17 @@ def _parse_text(value: Any, column: str) -> Any:
 
 class BaseFilterEngine(ABC):
     column_classifier: ClassVar[ColumnClassifier | None] = None
-    text_rejects_temporal_bounds: ClassVar[bool] = True
 
     def __init_subclass__(cls, **kwargs: Any) -> None:
         super().__init_subclass__(**kwargs)
         for hook in _REMOVED_HOOKS:
             if hook in vars(cls):
                 raise TypeError(f"{cls.__name__} defines '{hook}', which was removed; set column_classifier instead.")
+        if "text_rejects_temporal_bounds" in vars(cls):
+            raise TypeError(
+                f"{cls.__name__} defines 'text_rejects_temporal_bounds', which was removed; "
+                "a date or datetime bound on a text column always raises TimeValueError."
+            )
 
     @classmethod
     def _classify(cls, data: Any, column: str) -> ColumnSemantics | None:
@@ -251,7 +255,7 @@ class BaseFilterEngine(ABC):
         col_sem = cls._classify(data, column)
         if col_sem is None:
             return
-        if col_sem.kind is ColumnKind.TEXT and cls.text_rejects_temporal_bounds:
+        if col_sem.kind is ColumnKind.TEXT:
             raise TimeValueError(
                 f"Filter column {column!r} holds text, which does not compare with a date or datetime bound. "
                 "Parse the column to a date or datetime first (for a CSV file, set the date_format option)."

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from datetime import UTC, date, datetime, timedelta, timezone, tzinfo
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any
@@ -938,21 +938,6 @@ class FilterEngineSuite(ComputeFrameworkSuite, suite_base=True):
         assert sorted(self.column_values(adapter, result, "id")) == [2, 4]
 
     @staticmethod
-    def _text_comparison_ids(kind: str, bound: Any, upper: Any = None) -> list[int]:
-        """Ids a plain text comparison of the text date column gives against the bounds' ISO text."""
-        rows = [(day, f"2023-01-0{day}") for day in range(1, 7)]
-        low = bound if isinstance(bound, str) else bound.isoformat()
-        high = low if upper is None else (upper if isinstance(upper, str) else upper.isoformat())
-        keep: Callable[[str], bool] = {
-            "range": lambda v: low <= v <= high,
-            "min": lambda v: v >= low,
-            "max": lambda v: v <= low,
-            "equal": lambda v: v == low,
-            "categorical_inclusion": lambda v: v == low,
-        }[kind]
-        return [row_id for row_id, v in rows if keep(v)]
-
-    @staticmethod
     def _text_filter(kind: str, bound: Any, upper: Any = None) -> SingleFilter:
         parameters: dict[str, tuple[FilterType, dict[str, Any]]] = {
             "range": (
@@ -972,32 +957,20 @@ class FilterEngineSuite(ComputeFrameworkSuite, suite_base=True):
     def test_do_filter_rejects_temporal_bound_on_text_column(
         self, filter_engine: Any, adapter: FrameworkAdapter, text_date_data: Any, kind: str, bound: Any
     ) -> None:
-        """Opting-in engines raise naming the column; the others compare a date bound with ISO text.
-
-        A datetime bound on this column of ISO date text raises on every engine (date against timestamp).
-        """
+        """A date or datetime bound on a text column raises TimeValueError naming the column."""
         single_filter = self._text_filter(kind, bound)
 
-        if filter_engine.text_rejects_temporal_bounds or isinstance(bound, datetime):
-            with pytest.raises(TimeValueError, match="'d'"):
-                filter_engine.do_filter(self.per_filter_frame(adapter, text_date_data), single_filter)
-            return
-        result = filter_engine.do_filter(self.per_filter_frame(adapter, text_date_data), single_filter)
-        assert sorted(self.column_values(adapter, result, "id")) == self._text_comparison_ids(kind, bound)
+        with pytest.raises(TimeValueError, match="'d'"):
+            filter_engine.do_filter(self.per_filter_frame(adapter, text_date_data), single_filter)
 
     def test_do_filter_rejects_mixed_string_and_date_bound_on_text_column(
         self, filter_engine: Any, adapter: FrameworkAdapter, text_date_data: Any
     ) -> None:
-        """A string min does not hide a date max: opting-in engines raise, the others compare as text."""
-        lower, upper = "2023-01-02", date(2023, 1, 5)
-        single_filter = self._text_filter("range", lower, upper)
+        """A string min does not hide a date max on a text column."""
+        single_filter = self._text_filter("range", "2023-01-02", date(2023, 1, 5))
 
-        if filter_engine.text_rejects_temporal_bounds:
-            with pytest.raises(TimeValueError, match="'d'"):
-                filter_engine.do_filter(self.per_filter_frame(adapter, text_date_data), single_filter)
-            return
-        result = filter_engine.do_filter(self.per_filter_frame(adapter, text_date_data), single_filter)
-        assert sorted(self.column_values(adapter, result, "id")) == self._text_comparison_ids("range", lower, upper)
+        with pytest.raises(TimeValueError, match="'d'"):
+            filter_engine.do_filter(self.per_filter_frame(adapter, text_date_data), single_filter)
 
     @pytest.mark.parametrize(
         ("filter_type", "parameter", "expected_ids"),

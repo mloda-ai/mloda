@@ -286,7 +286,7 @@ def _credential_hit(value: Any, seen: dict[int, Any]) -> str | None:
 def refuse_credential_option_values(options: Options) -> None:
     """Refuse a credential in any non-pointer option value, walking containers; names key and type only."""
     # Function-local: avoids an import cycle through the source feature group module.
-    from mloda.core.abstract_plugins.components.input_data.source_feature_group import concrete_source_groups
+    from mloda.core.abstract_plugins.components.input_data.source_feature_group import concrete_source_group_names
 
     from mloda.core.abstract_plugins.components.credential import Credential, RegisteredCredential
     from mloda.core.abstract_plugins.components.credential_access import ResolvedCredential
@@ -297,7 +297,7 @@ def refuse_credential_option_values(options: Options) -> None:
         if hit is None:
             continue
         if pointer_keys is None:
-            pointer_keys = concrete_source_groups().keys()
+            pointer_keys = concrete_source_group_names()
         if key in pointer_keys:
             continue
         direct = isinstance(value, (Credential, RegisteredCredential, ResolvedCredential))

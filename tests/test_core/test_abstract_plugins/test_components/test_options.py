@@ -1,4 +1,5 @@
 import copy
+import gc
 from collections import OrderedDict
 from collections.abc import Callable
 import pickle  # nosec B403
@@ -16,7 +17,9 @@ from mloda.core.abstract_plugins.components.plan_freeze import (
     ReadOnlyList,
     freeze_value,
 )
+from mloda.core.abstract_plugins.components.input_data.source_feature_group import concrete_source_groups
 from mloda.provider import SourceFeatureGroup
+from tests.helpers.subclass_walks import count_root_walks, gc_paused
 from mloda.user import Credential, Feature, Options
 from mloda_plugins.feature_group.input_data.db_sources.sqlite_fg import SqliteFG
 from tests.test_core.test_abstract_plugins.test_components.test_input_data.toy_source_group import (
@@ -750,6 +753,38 @@ class TestOptionsWithCredentialValues:
         url = Options(group={ToySourceFG.get_class_name(): "https://user:toy-url-secret@api.example/v1"})
         assert "toy-url-secret" not in str(url)
         assert "api.example" in str(url)
+
+    def test_str_walks_the_source_groups_once_per_registry_change(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        marker = "zzcsg_pointer_marker"
+        with gc_paused():
+            gc.collect()
+            # Warm-up: a lazy import behind either call may load groups, which would add a walk below.
+            str(Options(group={"zzcsg_warm_key": "x"}))
+            concrete_source_groups()
+            walks = count_root_walks(monkeypatch, SourceFeatureGroup)
+
+            fresh: Any = type("ZzCsgFreshSourceFG", (ToySourceBase,), {})
+
+            def read() -> tuple[str, dict[str, Any]]:
+                text = str(Options(group={"ZzCsgFreshSourceFG": {"toy_col": f"/raw/{marker}.db"}}))
+                return text, concrete_source_groups()
+
+            for _ in range(3):
+                text, groups = read()
+            first_batch = len(walks)
+            for _ in range(3):
+                read()
+            total = len(walks)
+            listed = "ZzCsgFreshSourceFG" in groups
+            del groups
+
+        del fresh
+        gc.collect()
+
+        assert marker not in text
+        assert listed
+        assert first_batch == 1
+        assert total == 1
 
     @pytest.mark.parametrize("where", ["group", "context"])
     def test_str_masks_a_credential_key_in_a_nested_mapping(self, where: str) -> None:

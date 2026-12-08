@@ -36,7 +36,7 @@ from mloda.core.abstract_plugins.components.input_data.input_data_load import (
 )
 from mloda.core.abstract_plugins.components.input_data.source_feature_group import (
     SourceFeatureGroup,
-    concrete_source_groups,
+    concrete_source_group_names,
     implementation_path,
 )
 from mloda.core.abstract_plugins.components.input_data.claim_route import SourceMatch
@@ -284,7 +284,7 @@ def _snapshot_option(
 
 def snapshot_group(group: Mapping[Any, Any], handle_keys: Collection[str] = frozenset()) -> dict[Any, Any]:
     """Snapshot a group mapping with the plan-step redaction rule; a str under a handle key stays as given."""
-    names = concrete_source_groups().keys()
+    names = concrete_source_group_names()
     return {key: _snapshot_option(key, value, names, handle_keys) for key, value in group.items()}
 
 
@@ -314,7 +314,7 @@ def _canonical(value: Any, ancestors: frozenset[int] = frozenset()) -> Any:
 
 def match_digests(group: Mapping[Any, Any]) -> dict[Any, str]:
     """Per-process keyed digests of the group values whose snapshot hides part of the raw value."""
-    names = concrete_source_groups().keys()
+    names = concrete_source_group_names()
     return {
         key: hmac.new(_PROCESS_KEY, stable_text(_canonical(value)).encode(), hashlib.sha256).hexdigest()
         for key, value in group.items()
@@ -432,7 +432,7 @@ def _content_form(value: Any, ancestors: frozenset[int] = frozenset()) -> Any:
 def _step_context_digest(step: FeatureGroupStep, auto_handles: Collection[str]) -> str | None:
     """Sha256 of the step's scrubbed non-runtime context values, None when it has none."""
     handle_keys = frozenset(credential_handle_keys(step.feature_group))
-    names = concrete_source_groups().keys()
+    names = concrete_source_group_names()
     entries = []
     for feature in step.features.features:
         context = {k: v for k, v in feature.options.context.items() if k not in step.features.runtime_parameters}

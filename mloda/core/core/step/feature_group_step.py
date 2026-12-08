@@ -11,6 +11,7 @@ from mloda.core.abstract_plugins.components.credential_handle import unset_crede
 from mloda.core.abstract_plugins.components.failed_rows import FailedRowsCollector
 from mloda.core.abstract_plugins.components.step_duration import StepDuration
 from mloda.core.abstract_plugins.compute_framework import ComputeFramework
+from mloda.core.abstract_plugins.hook_context import _HookContextTemplates, template_run_state
 from mloda.core.core.cfw_manager import CfwManager
 from mloda.core.abstract_plugins.components.error_utils import internal_invariant_error
 from mloda.core.core.step.abstract_step import Step
@@ -26,6 +27,7 @@ class FeatureGroupStep(Step):
     join_tokens: frozenset[UUID] = frozenset()
     own_frame: bool = False
     planned_frame: UUID | None = None
+    hook_context_templates: _HookContextTemplates | None = None
 
     def __init__(
         self,
@@ -52,6 +54,7 @@ class FeatureGroupStep(Step):
 
     def freeze(self) -> None:
         self.features.freeze()
+        self.hook_context_templates = _HookContextTemplates(template_run_state(self.features))
         super().freeze()
 
     def get_uuids(self) -> set[UUID]:
@@ -151,7 +154,14 @@ class FeatureGroupStep(Step):
         if self.feature_group.calculate_feature is None:
             raise ValueError("FeatureGroup calculate_feature is not implemented")
 
-        data = cfw.run_calculation(self.feature_group, features, location, data, after_calculate=after_calculate)
+        data = cfw.run_calculation(
+            self.feature_group,
+            features,
+            location,
+            data,
+            after_calculate=after_calculate,
+            templates=self.hook_context_templates,
+        )
         cfw.validate_expected_framework(location)
         return data
 

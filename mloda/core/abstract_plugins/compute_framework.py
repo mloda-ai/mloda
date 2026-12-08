@@ -58,6 +58,7 @@ from mloda.core.abstract_plugins.input_data_load_marker import InputDataLoadMark
 from mloda.core.abstract_plugins.hook_context import (
     HookContext,
     OutputSchema,
+    _HookContextTemplates,
     _no_rows,
     input_data_load_gate_scope,
     instrument,
@@ -69,6 +70,8 @@ from mloda.core.optional_dependency import loaded, require
 from mloda.core.runtime.flight.flight_server import FlightServer
 
 _PYARROW_REASON = "this operation"
+
+_DEGRADED: Any = object()
 
 _registry: SubclassRegistry[type["ComputeFramework"]] = SubclassRegistry()
 
@@ -90,9 +93,10 @@ class _StepFacts(NamedTuple):
     divergences: Any
     allowed_variants: tuple[str, ...]
     declared_inputs: tuple[frozenset[str] | None, Any] | None
+    templates: _HookContextTemplates | None = None
 
     @classmethod
-    def of(cls, features: Any) -> "_StepFacts":
+    def of(cls, features: Any, templates: _HookContextTemplates | None = None) -> "_StepFacts":
         declared_inputs = None
         if features.prepared and features.declared_input_features_resolved:
             edges = features.declared_input_feature_edges
@@ -111,7 +115,29 @@ class _StepFacts(NamedTuple):
             features.divergences,
             features.allowed_variants,
             declared_inputs,
+            templates,
         )
+
+
+def _hook_run_fields(
+    framework: Any, feature_group_cls: Any, input_check: InputCheck | None, step_uuid: UUID | None
+) -> dict[str, Any]:
+    """The per-call HookContext fields, shared by the cold build and the template hit path."""
+    return {
+        "rows_in": safe_field(lambda: framework._row_count(framework.data), None),
+        "input_check": input_check,
+        "run_id": framework.run_context.run_id,
+        "plan_id": framework.run_context.plan_id,
+        "structure_hash": framework.run_context.structure_hash,
+        "content_hash": framework.run_context.content_hash,
+        "twin_key": framework.run_context._twin_keys.get(step_uuid) if step_uuid is not None else None,
+        "carrier": framework.run_context.carrier,
+        "tenant_id": framework.run_context.tenant_id,
+        "project_id": framework.run_context.project_id,
+        "principal": framework.run_context.principal,
+        "worker_index": framework.worker_index,
+        "plugin_version": (framework.run_context.plugin_versions or {}).get(feature_group_cls.__module__),
+    }
 
 
 def _timed(method: Callable[..., Any], features: Any) -> Callable[..., Any]:
@@ -620,11 +646,12 @@ class ComputeFramework(ABC):
         location: str | None,
         data: Any | None = None,
         after_calculate: Callable[[], None] | None = None,
+        templates: _HookContextTemplates | None = None,
     ) -> Any | None:
         from mloda.core.abstract_plugins.components.feature_set import FeatureSet
 
         object.__setattr__(self, "_calculate_context", None)
-        facts = _StepFacts.of(features) if isinstance(features, FeatureSet) else None
+        facts = _StepFacts.of(features, templates) if isinstance(features, FeatureSet) else None
         # A worker passes its resident frame back to the next step. Its cached columns
         # still apply, but a different frame would require resolving its schema early.
         incoming_columns = set(self.column_names) if data is None or data is self.data else set()
@@ -1322,13 +1349,27 @@ class ComputeFramework(ABC):
 
         feature_group_class = f"{feature_group_cls.__module__}.{feature_group_cls.__qualname__}"
 
+        templates = facts.templates if facts is not None and isinstance(features, FeatureSet) else None
+        key = (hook, feature_group_cls, type(self), facts.step_uuid if facts is not None else None)
+        template = templates.get(key) if templates is not None else None
+        if templates is not None and template is not None:
+            run_fields = _hook_run_fields(self, feature_group_cls, features.input_check, template["step_uuid"])
+            if not templates.matches_baseline(features):
+                run_fields["declared_attributes"] = safe_field(
+                    lambda: read_declared_attributes(feature_group_cls, features),
+                    None,
+                    field=f"{feature_group_class}.declared_attributes",
+                    warn_once_for=feature_group_cls,
+                )
+            return HookContext._from_template(template, **run_fields)
+
         feature_names: tuple[str, ...] = ()
         input_features: frozenset[str] | None = None
         input_feature_edges: dict[str, tuple[str, ...]] | None = None
         input_check: InputCheck | None = None
         specialized_from: tuple[str, ...] = ()
         step_uuid: UUID | None = None
-        twin_key: str | None = None
+        impl_degraded = False
         credential_handles: tuple[str, ...] = ()
         bound_credential_handle: str | None = None
         implementation: str | None = None
@@ -1347,9 +1388,8 @@ class ComputeFramework(ABC):
                 implementation_version = safe_field(
                     lambda: as_str(impl.version()), None, field=f"{implementation}.version", warn_once_for=impl
                 )
+                impl_degraded = implementation_version is None
             step_uuid = facts.step_uuid
-            if step_uuid is not None:
-                twin_key = self.run_context._twin_keys.get(step_uuid)
             credential_handles = facts.credential_handles
             bound_credential_handle = facts.bound_credential_handle
             feature_names = facts.feature_names
@@ -1361,48 +1401,51 @@ class ComputeFramework(ABC):
             input_check = features.input_check
             specialized_from = facts.specialized_from
 
-        return HookContext(
+        run_fields = _hook_run_fields(self, feature_group_cls, input_check, step_uuid)
+        feature_group_version = safe_field(
+            lambda: as_str(feature_group_cls.version()),
+            _DEGRADED,
+            field=f"{feature_group_class}.version",
+            warn_once_for=feature_group_cls,
+        )
+        declared_attributes = safe_field(
+            lambda: read_declared_attributes(feature_group_cls, features),
+            _DEGRADED,
+            field=f"{feature_group_class}.declared_attributes",
+            warn_once_for=feature_group_cls,
+        )
+        version_ok = feature_group_version is not _DEGRADED
+        attributes_ok = declared_attributes is not _DEGRADED
+
+        context = HookContext(
             hook=hook,
             feature_group_class=feature_group_class,
-            feature_group_version=safe_field(
-                lambda: as_str(feature_group_cls.version()),
-                "unavailable",
-                field=f"{feature_group_class}.version",
-                warn_once_for=feature_group_cls,
-            ),
-            plugin_version=(self.run_context.plugin_versions or {}).get(feature_group_cls.__module__),
-            declared_attributes=safe_field(
-                lambda: read_declared_attributes(feature_group_cls, features),
-                None,
-                field=f"{feature_group_class}.declared_attributes",
-                warn_once_for=feature_group_cls,
-            ),
+            feature_group_version=feature_group_version if version_ok else "unavailable",
+            declared_attributes=declared_attributes if attributes_ok else None,
             feature_names=feature_names,
             specialized_from=specialized_from,
             input_features=input_features,
             input_feature_edges=input_feature_edges,
-            input_check=input_check,
             compute_framework_name=self.get_class_name(),
-            rows_in=safe_field(lambda: self._row_count(self.data), None),
-            run_id=self.run_context.run_id,
-            plan_id=self.run_context.plan_id,
-            structure_hash=self.run_context.structure_hash,
-            content_hash=self.run_context.content_hash,
             step_uuid=step_uuid,
-            twin_key=twin_key,
             credential_handles=credential_handles,
             bound_credential_handle=bound_credential_handle,
-            carrier=self.run_context.carrier,
-            tenant_id=self.run_context.tenant_id,
-            project_id=self.run_context.project_id,
-            principal=self.run_context.principal,
-            worker_index=self.worker_index,
             implementation=implementation,
             implementation_version=implementation_version,
             divergences=divergences,
             contract_version=getattr(feature_group_cls, "CONTRACT_VERSION", None),
             allowed_variants=allowed_variants,
+            **run_fields,
         )
+        if (
+            templates is not None
+            and version_ok
+            and attributes_ok
+            and not impl_degraded
+            and templates.matches_baseline(features)
+        ):
+            templates.put(key, HookContext._snapshot(context, run_fields.keys()))
+        return context
 
     @staticmethod
     @final

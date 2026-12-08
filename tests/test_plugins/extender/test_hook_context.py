@@ -11,6 +11,7 @@ import json
 import pickle  # nosec B403
 import threading
 from collections.abc import Callable
+from types import MappingProxyType
 from typing import Any
 from uuid import uuid4
 
@@ -23,7 +24,9 @@ from mloda.core.abstract_plugins.components.credential_access import (
 )
 from mloda.core.abstract_plugins.components.input_data.source_feature_group import SourceFeatureGroup
 from mloda.core.abstract_plugins.function_extender import ExtenderHook
-from mloda.core.abstract_plugins.hook_context import HookContext, instrument
+from mloda.core.abstract_plugins.components.feature_set import FeatureSet
+from mloda.core.abstract_plugins.hook_context import HookContext, _HookContextTemplates, instrument, template_run_state
+from mloda.user import Feature
 
 
 class _NoLenDouble:
@@ -1108,3 +1111,81 @@ class TestHookContextSpecializedFromField:
         context = _make_context(specialized_from=("pkg.mod.Parent",))
 
         assert context.specialized_from == ("pkg.mod.Parent",)
+
+
+_TEMPLATE_BASELINE: tuple[Any, ...] = (None, None, None, None)
+_TEMPLATE_KEY = (ExtenderHook.FEATURE_GROUP_CALCULATE_FEATURE, "group", "framework", None)
+
+
+def _filled_templates() -> Any:
+    templates = _HookContextTemplates(_TEMPLATE_BASELINE)
+    templates.put(_TEMPLATE_KEY, MappingProxyType({"feature_group_class": "x"}))
+    assert templates.get(_TEMPLATE_KEY) is not None
+    return templates
+
+
+def _frozen_feature_set() -> FeatureSet:
+    features = FeatureSet([Feature("col")])
+    features.freeze()
+    return features
+
+
+def _frozen_templates(features: FeatureSet) -> _HookContextTemplates:
+    return _HookContextTemplates(template_run_state(features))
+
+
+class TestHookContextTemplatesMatchBaseline:
+    """matches_baseline holds for a for_run view of the frozen set and fails once one run slot is rebound."""
+
+    _SLOTS = ("run_parameters", "artifact_to_load", "artifact_to_save", "artifact_value")
+
+    def test_a_for_run_view_matches_the_baseline(self) -> None:
+        features = _frozen_feature_set()
+
+        assert _frozen_templates(features).matches_baseline(features.for_run(None))
+
+    @pytest.mark.parametrize("slot", _SLOTS)
+    def test_rebinding_one_slot_breaks_the_match(self, slot: str) -> None:
+        features = _frozen_feature_set()
+        view = features.for_run(None)
+        setattr(view, slot, object())
+
+        assert not _frozen_templates(features).matches_baseline(view)
+
+
+class TestHookContextTemplatesCarryNoEntriesAcrossCopies:
+    """The template cache container comes back empty from pickle, copy and deepcopy."""
+
+    @pytest.mark.parametrize(
+        "clone",
+        [
+            lambda t: pickle.loads(pickle.dumps(t)),  # nosec B301
+            copy.copy,
+            copy.deepcopy,
+        ],
+        ids=["pickle", "copy", "deepcopy"],
+    )
+    def test_container_with_entries_comes_back_empty(self, clone: Callable[[Any], Any]) -> None:
+        cloned = clone(_filled_templates())
+
+        assert type(cloned) is type(_filled_templates())
+        assert cloned.get(_TEMPLATE_KEY) is None
+
+    @pytest.mark.parametrize(
+        "clone",
+        [
+            lambda f: pickle.loads(pickle.dumps(f)),  # nosec B301
+            copy.deepcopy,
+        ],
+        ids=["pickle", "deepcopy"],
+    )
+    def test_frozen_feature_set_container_comes_back_empty(self, clone: Callable[[Any], Any]) -> None:
+        container = _frozen_templates(_frozen_feature_set())
+        container.put(_TEMPLATE_KEY, MappingProxyType({"feature_group_class": "x"}))
+
+        cloned_container = clone(container)
+
+        assert type(cloned_container) is type(container)
+        assert cloned_container is not container
+        assert cloned_container.get(_TEMPLATE_KEY) is None
+        assert container.get(_TEMPLATE_KEY) is not None

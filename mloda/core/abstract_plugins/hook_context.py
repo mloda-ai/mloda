@@ -7,9 +7,10 @@ and instrument's timing/status bookkeeping around a wrapped call.
 import functools
 import threading
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from contextvars import ContextVar, Token
 from dataclasses import FrozenInstanceError, dataclass
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
@@ -74,6 +75,42 @@ def input_data_load_gate_scopes_active() -> int:
         return _gate_scopes
 
 
+def template_run_state(features: Any) -> tuple[Any, ...]:
+    """The FeatureSet attributes a run can rebind, which decide whether a stored declared_attributes still holds."""
+    return (features.run_parameters, features.artifact_to_load, features.artifact_to_save, features.artifact_value)
+
+
+class _HookContextTemplates:
+    """Per-step cache of plan-fixed HookContext snapshots; a pickled or copied container starts empty."""
+
+    __slots__ = ("_baseline", "_entries")
+
+    def __init__(self, baseline: tuple[Any, ...]) -> None:
+        self._baseline = baseline
+        self._entries: dict[Any, MappingProxyType[str, Any]] = {}
+
+    def get(self, key: Any) -> MappingProxyType[str, Any] | None:
+        return self._entries.get(key)
+
+    def put(self, key: Any, template: MappingProxyType[str, Any]) -> None:
+        self._entries[key] = template
+
+    def matches_baseline(self, features: Any) -> bool:
+        return all(a is b for a, b in zip(template_run_state(features), self._baseline, strict=True))
+
+    def __reduce__(self) -> tuple[type["_HookContextTemplates"], tuple[tuple[Any, ...]]]:
+        return (_HookContextTemplates, (self._baseline,))
+
+
+def _ingest_field(name: str, value: Any) -> Any:
+    """Normalize declared_attributes and carrier on ingest; shared by __post_init__ and _from_template."""
+    if value is None:
+        return None
+    if name == "declared_attributes":
+        return _frozen_dict(scalar_attributes(value, "declared_attributes", "must be a Mapping"))
+    return _frozen_dict(value)
+
+
 @dataclass(kw_only=True)
 class HookContext:
     """Ambient, per-call context describing an Extender hook invocation."""
@@ -136,16 +173,33 @@ class HookContext:
             self.result_attributes = _frozen_dict(
                 scalar_attributes(self.result_attributes, "result_attributes", "must be a Mapping")
             )
-        if self.declared_attributes is not None:
-            self.declared_attributes = _frozen_dict(
-                scalar_attributes(self.declared_attributes, "declared_attributes", "must be a Mapping")
-            )
+        self.declared_attributes = _ingest_field("declared_attributes", self.declared_attributes)
         # Copy on ingest so a hook mutating the carrier or input_feature_edges never reaches the caller's dict.
-        if self.carrier is not None:
-            self.carrier = _frozen_dict(self.carrier)
+        self.carrier = _ingest_field("carrier", self.carrier)
         if self.input_feature_edges is not None:
             self.input_feature_edges = _frozen_dict(self.input_feature_edges)
         object.__setattr__(self, "_sealed", True)
+
+    @classmethod
+    def _from_template(cls, template: Mapping[str, Any], **run_fields: Any) -> "HookContext":
+        """Build a fresh sealed context from a plan-fixed snapshot plus this call's run fields."""
+        context = object.__new__(cls)
+        context.__dict__.update(template)
+        for name in ("declared_attributes", "input_feature_edges"):
+            if template.get(name) is not None:
+                context.__dict__[name] = _frozen_dict(template[name])
+        for name in ("declared_attributes", "carrier"):
+            if name in run_fields:
+                run_fields[name] = _ingest_field(name, run_fields[name])
+        context.__dict__.update(run_fields)
+        object.__setattr__(context, "_sealed", True)
+        return context
+
+    @classmethod
+    def _snapshot(cls, context: "HookContext", run_fields: Iterable[str]) -> MappingProxyType[str, Any]:
+        """Read-only copy of a just-built context minus its run fields."""
+        skip = (*run_fields, "_sealed")
+        return MappingProxyType({k: v for k, v in context.__dict__.items() if k not in skip})
 
     def __setattr__(self, name: str, value: Any) -> None:
         if self.__dict__.get("_sealed") and name not in _WRITABLE_FIELDS:

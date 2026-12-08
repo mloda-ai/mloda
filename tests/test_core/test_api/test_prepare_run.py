@@ -22,6 +22,7 @@ import pytest
 
 from mloda.core.abstract_plugins.components.framework_transformer.cfw_transformer import ComputeFrameworkTransformer
 from mloda.core.abstract_plugins.function_extender import Extender, ExtenderHook
+from mloda.core.abstract_plugins.hook_context import HookContext
 from mloda.core.api.plan_lock import _lock_text, plan_structure_hash
 from mloda.core.core.step.join_step import JoinStep
 from mloda.core.core.step.transform_frame_work_step import TransformFrameworkStep
@@ -50,6 +51,7 @@ from mloda.provider import (
     PropertySpec,
     property_spec,
 )
+from tests.helpers.hook_capture_extenders import MultiHookCapturingExtender
 from tests.test_core.test_abstract_plugins.name_bound_fixtures import make_name_bound_fg, make_root_fg
 from mloda.steward import RunSurface
 from mloda.user import Options, FeatureName, Index
@@ -399,6 +401,22 @@ class TestSessionKeepsNoPerRunState:
         assert result._connection_handles is not session._connection_handles
 
 
+class _RunIdRecordingExtender(Extender):
+    """Records the run_id of every CALCULATE context."""
+
+    def __init__(self) -> None:
+        self.run_ids: list[str] = []
+
+    def wraps(self) -> set[ExtenderHook]:
+        return {ExtenderHook.FEATURE_GROUP_CALCULATE_FEATURE}
+
+    def __call__(self, func: Any, *args: Any, **kwargs: Any) -> Any:
+        context = HookContext.current()
+        assert context is not None and context.run_id is not None
+        self.run_ids.append(context.run_id)
+        return func(*args, **kwargs)
+
+
 class TestConcurrentRunsOnOneSession:
     """One prepared session serves concurrent runs without sharing per-run state."""
 
@@ -493,6 +511,36 @@ class TestConcurrentRunsOnOneSession:
             for (_, group, context), (_, group_before, context_before) in zip(step_after[4], step_before[4]):
                 assert group == group_before
                 assert context == context_before
+
+    @pytest.mark.parametrize(
+        "modes", [{ParallelizationMode.SYNC}, {ParallelizationMode.THREADING}], ids=["sync", "threading"]
+    )
+    def test_concurrent_runs_with_an_extender_carry_their_own_run_id(self, modes: set[ParallelizationMode]) -> None:
+        extender = _RunIdRecordingExtender()
+        session = mloda.prepare(
+            [Feature(name="PrepareRunApiFeature")],
+            compute_frameworks=[PandasDataFrame],
+            api_data=self._data(0),
+            plugin_collector=_enabled,
+            parallelization_modes=modes,
+            function_extender={extender},
+        )
+        session.run(api_data=self._data(0))
+        extender.run_ids.clear()
+        barrier = threading.Barrier(8, timeout=5)
+
+        def worker(i: int) -> str:
+            barrier.wait()
+            return str(session.run(api_data=self._data(i)).run_id)
+
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            futures = [pool.submit(worker, i) for i in range(8)]
+            run_ids = [future.result(timeout=8) for future in futures]
+
+        assert len(set(run_ids)) == 8
+        assert set(extender.run_ids) == set(run_ids)
+        per_run = {run_id: extender.run_ids.count(run_id) for run_id in run_ids}
+        assert len(set(per_run.values())) == 1
 
     @pytest.mark.parametrize("plan", ["single_framework", "transform_join", "transform_join_lazy_refresh"])
     @pytest.mark.parametrize("path", ["batch", "stream"])
@@ -1704,6 +1752,41 @@ def _rtp_session(*features: Feature | str, extender: Extender | None = None) -> 
         plugin_collector=_rtp_enabled(),
         function_extender={extender} if extender else None,
     )
+
+
+class RtpDeclaringFG(RtpLevelFG):
+    """RtpLevelFG whose declared_attributes follow the run's rtp_level."""
+
+    @classmethod
+    def declared_attributes(cls, features: FeatureSet | None) -> dict[str, str | int | float | bool]:
+        if features is None:
+            return {}
+        return {"level": str(features.runtime_parameter("rtp_level"))}
+
+
+class TestDeclaredAttributesFollowRuntimeParameters:
+    """A declared_attributes derived from a runtime parameter follows each run, never a stored copy."""
+
+    def test_each_run_sees_its_own_level_and_a_plain_run_sees_the_baseline(self) -> None:
+        extender = MultiHookCapturingExtender()
+        session = mloda.prepare(
+            ["rtp_level_col"],
+            compute_frameworks=["PythonDictFramework"],
+            plugin_collector=PluginCollector.enabled_feature_groups({RtpDeclaringFG}),
+            function_extender={extender},
+        )
+
+        for parameters, expected in (
+            ({"rtp_level": "high"}, "high"),
+            (None, "low"),
+            ({"rtp_level": "mid"}, "mid"),
+            (None, "low"),
+        ):
+            extender.captured.clear()
+            session.run(parameters=parameters)
+            assert set(extender.captured) == set(extender.wraps())
+            for context in extender.captured.values():
+                assert context.declared_attributes == {"level": expected}, context.hook
 
 
 class GroupOnlyKeyFG(DataCreatorFeatureGroup):

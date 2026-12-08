@@ -386,6 +386,8 @@ def _conn_input(directive: str, options: Options) -> Feature:
         return Feature("conn_root", forward_group_exclude={"connection_handle"})
     if directive == "forward_to_inputs_false":
         return Feature("conn_root")
+    if directive == "forward_group_allowlist":
+        return Feature("conn_root", forward_group=frozenset({"other"}))
     return Feature(
         "conn_root", Options(group={"connection_handle": options.get("connection_handle")}), forward_group=False
     )
@@ -442,6 +444,7 @@ _CONN_GROUPS: dict[tuple[str, bool, str], tuple[type[FeatureGroup], type[Feature
         "forward_group_false",
         "forward_group_exclude",
         "forward_to_inputs_false",
+        "forward_group_allowlist",
         "explicit_handle",
     )
 }
@@ -449,6 +452,7 @@ _DIRECTIVE_TEXT = {
     "forward_group_false": "forward_group=False",
     "forward_group_exclude": "forward_group_exclude",
     "forward_to_inputs_false": "forward_to_inputs=False",
+    "forward_group_allowlist": "a forward_group allowlist without it",
 }
 _CONN_KINDS = pytest.mark.parametrize("replaces", [False, True], ids=["append", "replace"])
 _CONN_FW = pytest.mark.parametrize("framework", list(_CONN_FRAMEWORKS))

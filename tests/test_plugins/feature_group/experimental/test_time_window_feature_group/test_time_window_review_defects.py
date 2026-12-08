@@ -22,6 +22,7 @@ from zoneinfo import ZoneInfo
 
 import pandas as pd
 import pyarrow as pa
+import pyarrow.compute as pc
 import pytest
 
 from mloda.core.abstract_plugins.components.contract.time_rule import DEFAULT_TIME_RULE, TimeRule
@@ -224,8 +225,13 @@ def test_null_reference_time_raises_value_error(cls: Any, data_factory: Callable
     """
     feature_set = FeatureSet()
     feature_set.add(Feature(feature_name))
-    with pytest.raises(ValueError):
+    message = (
+        f"Reference time column '{REFERENCE_TIME}' contains null values; "
+        "time-based operations require non-null reference times."
+    )
+    with pytest.raises(ValueError) as caught:
         cls.calculate(TimeWindowFeatureGroup, data_factory(), feature_set, None)
+    assert str(caught.value) == message
 
 
 def test_pyarrow_date_reference_column_uses_calendar_months() -> None:
@@ -236,6 +242,38 @@ def test_pyarrow_date_reference_column_uses_calendar_months() -> None:
         table, "sum", TimeWindowFeatureGroup._window_span(1, "month"), ["value"], REFERENCE_TIME
     )
     assert _as_floats(result) == [1.0, 11.0, 110.0, 1100.0]
+
+
+_REFERENCE_TYPES = [
+    pa.date32(),
+    pa.date64(),
+    pa.timestamp("s"),
+    pa.timestamp("ms"),
+    pa.timestamp("us"),
+    pa.timestamp("ns"),
+    pa.timestamp("us", tz="America/New_York"),
+]
+
+
+@pytest.mark.parametrize("unit", ["month", "hour"])
+@pytest.mark.parametrize("column_type", _REFERENCE_TYPES, ids=str)
+def test_pyarrow_reference_column_types_match_the_microsecond_baseline(column_type: pa.DataType, unit: str) -> None:
+    days = [datetime.date(2023, 1, 31), datetime.date(2023, 2, 28), datetime.date(2023, 3, 1)]
+    days.append(datetime.date(2023, 3, 31))
+    span = TimeWindowFeatureGroup._window_span(1, unit)
+    values = [1, 10, 100, 1000]
+    baseline_times = pa.array([datetime.datetime(d.year, d.month, d.day) for d in days], type=pa.timestamp("us"))
+    baseline = PyArrowTimeWindow._perform_window_operation(
+        pa.table({"value": values, REFERENCE_TIME: baseline_times}), "sum", span, ["value"], REFERENCE_TIME
+    )
+    if pa.types.is_timestamp(column_type) and column_type.tz is not None:
+        column = pc.assume_timezone(baseline_times, column_type.tz)  # same wall times, in the named zone
+    else:
+        column = baseline_times.cast(column_type)
+    result = PyArrowTimeWindow._perform_window_operation(
+        pa.table({"value": values, REFERENCE_TIME: column}), "sum", span, ["value"], REFERENCE_TIME
+    )
+    assert _as_floats(result) == _as_floats(baseline)
 
 
 def test_pandas_object_date_reference_column_uses_calendar_months() -> None:

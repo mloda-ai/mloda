@@ -94,6 +94,7 @@ MODULE_EXTRA: dict[str, str] = {
     f"{_EXPERIMENTAL}.forecasting.pandas": "pandas",
     f"{_EXPERIMENTAL}.geo_distance.pandas": "pandas",
     f"{_EXPERIMENTAL}.nan_safe_reduction": "numpy",
+    f"{_EXPERIMENTAL}.pandas_time_column": "pandas",
     f"{_EXPERIMENTAL}.node_centrality.pandas": "pandas",
     f"{_EXPERIMENTAL}.sklearn.encoding.base": "sklearn",
     f"{_EXPERIMENTAL}.sklearn.encoding.pandas": "sklearn",

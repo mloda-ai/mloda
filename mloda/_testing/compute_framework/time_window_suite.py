@@ -12,7 +12,7 @@ import pytest
 
 from mloda._testing.compute_framework.host import ComputeFrameworkSuite
 from mloda._testing.framework_adapter import FrameworkAdapter
-from mloda._testing.time_rule import WINDOW_CASES, WINDOW_FUNCTIONS, WindowCase
+from mloda._testing.time_rule import EDGE_WINDOW_CASES, WINDOW_CASES, WINDOW_FUNCTIONS, WindowCase
 from mloda._testing.typed_data import TypedTestData
 from mloda.core.abstract_plugins.compute_framework import ComputeFramework
 from mloda.core.abstract_plugins.components.contract.comparison_contract import TimeValueError
@@ -23,7 +23,8 @@ from mloda.user import DataType, Feature, Options
 __all__ = ["TimeWindowRuleSuite"]
 
 
-_CASES_BY_ID = {case.id: case for case in WINDOW_CASES}
+_ALL_CASES = WINDOW_CASES + EDGE_WINDOW_CASES
+_CASES_BY_ID = {case.id: case for case in _ALL_CASES}
 _REFERENCE_TIME = str(DefaultOptionKeys.reference_time)
 
 
@@ -70,6 +71,10 @@ class TimeWindowRuleSuite(ComputeFrameworkSuite, suite_base=True):
 
     @staticmethod
     def _data(case: WindowCase) -> TypedTestData:
+        if case.date:
+            days = [parse_iso(i) for i in case.instants]
+            values = [10**i for i in range(len(days))]
+            return TypedTestData({"value": (DataType.INT64, values), _REFERENCE_TIME: (DataType.DATE, days)})
         if case.zone is None:
             times = [_wall(i) for i in case.instants]
             time_type = DataType.TIMESTAMP_MICROS
@@ -81,7 +86,7 @@ class TimeWindowRuleSuite(ComputeFrameworkSuite, suite_base=True):
         return TypedTestData({"value": (DataType.INT64, values), _REFERENCE_TIME: (time_type, times)})
 
     @pytest.mark.parametrize("function", WINDOW_FUNCTIONS)
-    @pytest.mark.parametrize("case", [pytest.param(c, id=c.id) for c in WINDOW_CASES])
+    @pytest.mark.parametrize("case", [pytest.param(c, id=c.id) for c in _ALL_CASES])
     def test_window_follows_the_time_rule(self, adapter: FrameworkAdapter, case: WindowCase, function: str) -> None:
         name = f"value__{function}_{case.size}_{case.unit}_window"
         rule_option = case.rule.as_option()

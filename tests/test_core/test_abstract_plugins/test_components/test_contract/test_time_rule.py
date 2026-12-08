@@ -2,7 +2,7 @@
 
 import re
 from collections.abc import Callable
-from datetime import UTC, datetime, timedelta, timezone, tzinfo
+from datetime import UTC, date, datetime, timedelta, timezone, tzinfo
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -12,12 +12,14 @@ import pytest
 from mloda._testing.time_rule import SHIFT_CASES, WINDOW_CASES, ShiftCase, WindowCase, assert_time_rule
 from mloda.core.abstract_plugins.components.contract.time_rule import DEFAULT_TIME_RULE, TimeRule
 from mloda.core.abstract_plugins.components.contract.comparison_contract import TimeValueError
+from mloda.core.abstract_plugins.components.contract.time_value import TimeUnit
 from tests.helpers.time_zones import NoOffsetZone
 
 NY = ZoneInfo("America/New_York")
 IST = timezone(timedelta(hours=5, minutes=30))
 DAY_NS = 86_400_000_000_000
 FIXED = TimeRule(calendar_units="fixed_length")
+RESOLUTIONS = list(TimeUnit)
 
 
 @pytest.mark.parametrize("case", SHIFT_CASES, ids=[c.id for c in SHIFT_CASES])
@@ -165,6 +167,7 @@ def test_from_option_inverts_as_option(rule: TimeRule) -> None:
     assert TimeRule.from_option(rule.as_option()) == rule
 
 
+@pytest.mark.parametrize("resolution", RESOLUTIONS)
 @pytest.mark.parametrize(
     ("rule", "size", "unit", "zone", "expected"),
     [
@@ -184,8 +187,11 @@ def test_from_option_inverts_as_option(rule: TimeRule) -> None:
         (FIXED, 1, "year", NY, 31_536_000_000_000_000),
     ],
 )
-def test_fixed_ns(rule: TimeRule, size: int, unit: str, zone: tzinfo | None, expected: int | None) -> None:
-    assert rule.fixed_ns(size, unit, zone) == expected
+def test_fixed_count(
+    rule: TimeRule, size: int, unit: str, zone: tzinfo | None, expected: int | None, resolution: TimeUnit
+) -> None:
+    scaled = None if expected is None else expected * resolution.per_second // TimeUnit.NANOSECOND.per_second
+    assert rule.fixed_count(size, unit, zone, resolution) == scaled
 
 
 @pytest.mark.parametrize(
@@ -203,26 +209,201 @@ def test_a_day_is_constant_only_without_daylight_saving_time(zone: tzinfo | None
     assert (DEFAULT_TIME_RULE.fixed_ns(1, "day", zone) is not None) is expected
 
 
-def _ns(text: str) -> int:
-    seconds = int(datetime.fromisoformat(text).replace(tzinfo=UTC).timestamp())
-    return seconds * 1_000_000_000
+def test_the_ns_shorthands_equal_the_count_methods_at_nanosecond() -> None:
+    ns = TimeUnit.NANOSECOND
+    start = _count("2023-03-11T17:00:00", ns) + 1
+    for rule, value, amount, unit, zone in [
+        (DEFAULT_TIME_RULE, start, 1, "day", NY),
+        (DEFAULT_TIME_RULE, _count("2023-01-31T12:00:00", ns) + 999, 1, "month", None),
+        (DEFAULT_TIME_RULE, -1, -1, "day", None),
+        (FIXED, start, 1, "day", NY),
+    ]:
+        assert rule.shift_ns(value, amount, unit, zone) == rule.shift_count(value, amount, unit, zone, ns)
+    for rule, size, unit, zone in [
+        (DEFAULT_TIME_RULE, 2, "hour", NY),
+        (DEFAULT_TIME_RULE, 1, "day", NY),
+        (FIXED, 1, "month", NY),
+    ]:
+        assert rule.fixed_ns(size, unit, zone) == rule.fixed_count(size, unit, zone, ns)
 
 
-def test_shift_ns_aware_column_uses_its_zone() -> None:
-    assert DEFAULT_TIME_RULE.shift_ns(_ns("2023-03-11T17:00:00") + 1, 1, "day", NY) == _ns("2023-03-12T16:00:00") + 1
+def _count(text: str, resolution: TimeUnit) -> int:
+    """Counts of resolution since the epoch of a naive ISO text read as UTC."""
+    return int(datetime.fromisoformat(text).replace(tzinfo=UTC).timestamp()) * resolution.per_second
 
 
-def test_shift_ns_naive_column_keeps_the_sub_microsecond_remainder() -> None:
-    expected = _ns("2023-02-28T12:00:00") + 999
-    assert DEFAULT_TIME_RULE.shift_ns(_ns("2023-01-31T12:00:00") + 999, 1, "month", None) == expected
+@pytest.mark.parametrize("resolution", RESOLUTIONS)
+def test_shift_count_aware_column_uses_its_zone(resolution: TimeUnit) -> None:
+    start = _count("2023-03-11T17:00:00", resolution) + 1
+    assert (
+        DEFAULT_TIME_RULE.shift_count(start, 1, "day", NY, resolution) == _count("2023-03-12T16:00:00", resolution) + 1
+    )
 
 
-def test_shift_ns_before_1970() -> None:
-    assert DEFAULT_TIME_RULE.shift_ns(-1, -1, "day", None) == -1 - DAY_NS
+@pytest.mark.parametrize("resolution", RESOLUTIONS)
+def test_shift_count_naive_column_keeps_the_sub_unit_remainder(resolution: TimeUnit) -> None:
+    start = _count("2023-01-31T12:00:00", resolution) + 1
+    assert (
+        DEFAULT_TIME_RULE.shift_count(start, 1, "month", None, resolution)
+        == _count("2023-02-28T12:00:00", resolution) + 1
+    )
 
 
-def test_shift_ns_follows_the_rule() -> None:
-    assert FIXED.shift_ns(_ns("2023-03-11T17:00:00"), 1, "day", NY) == _ns("2023-03-12T17:00:00")
+@pytest.mark.parametrize("resolution", RESOLUTIONS)
+def test_shift_count_before_1970(resolution: TimeUnit) -> None:
+    assert DEFAULT_TIME_RULE.shift_count(-1, -1, "day", None, resolution) == -1 - 86_400 * resolution.per_second
+
+
+@pytest.mark.parametrize("resolution", RESOLUTIONS)
+def test_shift_count_follows_the_rule(resolution: TimeUnit) -> None:
+    start = _count("2023-03-11T17:00:00", resolution)
+    assert FIXED.shift_count(start, 1, "day", NY, resolution) == _count("2023-03-12T17:00:00", resolution)
+
+
+@pytest.mark.parametrize("resolution", RESOLUTIONS)
+@pytest.mark.parametrize("unit", ["second", "hour"])
+@pytest.mark.parametrize("start_text", [None, "9999-12-31T23:00:00"], ids=["near_epoch", "past_9999"])
+def test_shift_count_elapsed_is_a_pure_integer_add(resolution: TimeUnit, unit: str, start_text: str | None) -> None:
+    per = {"second": 1, "hour": 3600}[unit] * resolution.per_second
+    start = 5 if start_text is None else _count(start_text, resolution)
+    assert DEFAULT_TIME_RULE.shift_count(start, -3, unit, None, resolution) == start - 3 * per
+    assert DEFAULT_TIME_RULE.shift_count(start, 48, unit, NY, resolution) == start + 48 * per
+
+
+# Days since 1970-01-01 of proleptic dates before year 1 (0001-01-01 is -719162), worked out by hand.
+_YEAR_1_DAY = -719_162
+
+
+@pytest.mark.parametrize("resolution", RESOLUTIONS)
+@pytest.mark.parametrize(
+    ("zone", "offset_seconds"), [(None, 0), (UTC, 0), (IST, 19_800)], ids=["naive", "utc", "fixed_offset"]
+)
+@pytest.mark.parametrize(
+    ("start_days", "amount", "unit", "expected_days"),
+    [
+        (_YEAR_1_DAY, -1, "day", _YEAR_1_DAY - 1),
+        (_YEAR_1_DAY + 7, -1, "week", _YEAR_1_DAY),
+        (_YEAR_1_DAY + 14, -1, "month", _YEAR_1_DAY - 17),  # 0001-01-15 -> 0000-12-15
+        (_YEAR_1_DAY + 31 + 14, -1, "year", _YEAR_1_DAY - 366 + 31 + 14),  # 0001-02-15 -> 0000-02-15 (0000 is leap)
+        (_YEAR_1_DAY + 31 + 28 + 30, -1, "year", _YEAR_1_DAY - 366 + 31 + 29 + 30),  # 0001-03-31 -> 0000-03-31
+        (_YEAR_1_DAY + 31 + 28 + 30, -13, "month", _YEAR_1_DAY - 366 + 31 + 28),  # 0001-03-31 -> 0000-02-29 (clamp)
+    ],
+)
+def test_shift_count_before_year_1_is_the_exact_proleptic_count(
+    zone: tzinfo | None,
+    offset_seconds: int,
+    resolution: TimeUnit,
+    start_days: int,
+    amount: int,
+    unit: str,
+    expected_days: int,
+) -> None:
+    per_day = 86_400 * resolution.per_second
+    shift = (5 - offset_seconds) * resolution.per_second  # a wall time of 00:00:05, as an instant for the zone
+    got = DEFAULT_TIME_RULE.shift_count(start_days * per_day + shift, amount, unit, zone, resolution)
+    assert got == expected_days * per_day + shift
+
+
+@pytest.mark.parametrize("resolution", RESOLUTIONS)
+@pytest.mark.parametrize(
+    ("text", "amount", "unit"),
+    [
+        ("0001-06-15T12:00:00", -1, "year"),
+        ("0001-06-15T12:00:00", -6, "month"),
+        ("9998-06-15T12:00:00", 2, "year"),
+        ("9999-11-15T12:00:00", 2, "month"),
+        ("9999-12-15T12:00:00", 30, "day"),
+        ("0001-01-01T12:00:00", 1, "day"),
+    ],
+)
+def test_shift_count_named_zone_outside_the_range_raises(
+    resolution: TimeUnit, text: str, amount: int, unit: str
+) -> None:
+    with pytest.raises(TimeValueError):
+        DEFAULT_TIME_RULE.shift_count(_count(text, resolution), amount, unit, NY, resolution)
+
+
+@pytest.mark.parametrize("resolution", RESOLUTIONS)
+def test_shift_count_localize_probe_overflow_raises_a_time_value_error(resolution: TimeUnit) -> None:
+    with pytest.raises(TimeValueError):
+        DEFAULT_TIME_RULE.shift_count(_count("0001-01-03T08:00:00", resolution), -1, "day", NY, resolution)
+
+
+@pytest.mark.parametrize(
+    ("value", "amount", "unit"),
+    [
+        (datetime(9999, 12, 31), 1, "day"),
+        (datetime(1, 1, 1), -1, "day"),
+        (datetime(9999, 12, 25), 1, "week"),
+        (datetime(1, 1, 3), -1, "week"),
+        (datetime(9999, 12, 31), 1, "month"),
+        (datetime(1, 1, 1), -1, "month"),
+        (datetime(9999, 6, 1), 1, "year"),
+        (datetime(1, 6, 1), -1, "year"),
+        (datetime(9999, 12, 31, tzinfo=UTC), 1, "day"),
+        (datetime(1, 1, 1, tzinfo=IST), -1, "month"),
+        (datetime(9999, 12, 31, 12, tzinfo=NY), 1, "day"),
+        (datetime(9999, 12, 31, 12, tzinfo=NY), 1, "month"),
+        (datetime(1, 1, 1, 12, tzinfo=NY), -1, "day"),
+        (datetime(1, 1, 1, 12, tzinfo=NY), -1, "year"),
+        (datetime(9999, 12, 31, 23, tzinfo=UTC), 1, "hour"),
+        (datetime(9999, 12, 31, 23), 1, "hour"),
+        (datetime(1, 1, 1, 2, tzinfo=timezone(timedelta(hours=-5))), -3, "hour"),
+        (datetime(9999, 12, 31, 23, tzinfo=timezone(timedelta(hours=5))), 1, "hour"),
+        (datetime(1, 1, 1, 2, tzinfo=timezone(timedelta(hours=5))), -1, "hour"),
+        (datetime(9999, 12, 31, 14, 30, tzinfo=timezone(timedelta(hours=9))), 10, "hour"),
+        (datetime(9999, 12, 29, 22, tzinfo=ZoneInfo("Asia/Tokyo")), 1, "day"),
+    ],
+)
+def test_shift_outside_0001_to_9999_raises_a_time_value_error(value: datetime, amount: int, unit: str) -> None:
+    with pytest.raises(TimeValueError):
+        DEFAULT_TIME_RULE.shift(value, amount, unit)
+
+
+@pytest.mark.parametrize(
+    ("rule", "start", "amount", "unit", "expected"),
+    [
+        (DEFAULT_TIME_RULE, date(2024, 1, 31), 1, "day", date(2024, 2, 1)),
+        (DEFAULT_TIME_RULE, date(2024, 1, 31), -1, "week", date(2024, 1, 24)),
+        (DEFAULT_TIME_RULE, date(2024, 1, 31), 1, "month", date(2024, 2, 29)),
+        (DEFAULT_TIME_RULE, date(2024, 2, 29), 1, "year", date(2025, 2, 28)),
+        (FIXED, date(2024, 1, 1), 1, "day", date(2024, 1, 2)),
+        (FIXED, date(2024, 1, 1), 1, "week", date(2024, 1, 8)),
+        (FIXED, date(2024, 1, 1), 1, "month", date(2024, 1, 31)),
+        (FIXED, date(2023, 1, 1), 1, "year", date(2024, 1, 1)),
+    ],
+)
+def test_shift_on_a_date_returns_a_date(rule: TimeRule, start: date, amount: int, unit: str, expected: date) -> None:
+    result = rule.shift(start, amount, unit)
+    assert type(result) is date
+    assert result == expected
+
+
+def test_shift_on_a_date_follows_month_end_raise() -> None:
+    with pytest.raises(TimeValueError, match="month_end"):
+        TimeRule(month_end="raise").shift(date(2024, 1, 31), 1, "month")
+
+
+@pytest.mark.parametrize("rule", [DEFAULT_TIME_RULE, FIXED], ids=["wall_clock", "fixed_length"])
+@pytest.mark.parametrize("unit", ["hour", "minute", "second"])
+def test_shift_on_a_date_with_an_elapsed_unit_raises(rule: TimeRule, unit: str) -> None:
+    with pytest.raises(TimeValueError):
+        rule.shift(date(2024, 1, 1), 1, unit)
+
+
+@pytest.mark.parametrize(
+    ("start", "amount", "unit"),
+    [
+        (date(9999, 12, 31), 1, "day"),
+        (date(1, 1, 1), -1, "day"),
+        (date(9999, 12, 31), 1, "month"),
+        (date(9999, 1, 1), 1, "year"),
+        (date(1, 1, 1), -1, "year"),
+    ],
+)
+def test_shift_on_a_date_outside_0001_to_9999_raises(start: date, amount: int, unit: str) -> None:
+    with pytest.raises(TimeValueError):
+        DEFAULT_TIME_RULE.shift(start, amount, unit)
 
 
 DOCS = Path(__file__).resolve().parents[5] / "docs" / "docs" / "in_depth" / "timezone-computation.md"

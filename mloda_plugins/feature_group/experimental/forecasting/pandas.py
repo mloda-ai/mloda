@@ -4,14 +4,16 @@ Pandas implementation for forecasting feature groups.
 
 from __future__ import annotations
 
-from typing import Any, cast
+from typing import Any, cast, overload
 
-from datetime import datetime
+from datetime import date, datetime
 
 
 from mloda.provider import DEFAULT_TIME_RULE, ComputeFramework, FeatureSet, Implementation, TimeRule
 from mloda.user.pandas import PandasDataFrame
 from mloda_plugins.feature_group.experimental.forecasting.base import ForecastingFeatureGroup
+from mloda_plugins.feature_group.experimental.pandas_time_column import datetime_series, to_datetime_series
+from mloda_plugins.feature_group.experimental.time_reference_mixin import raise_null_reference_time
 
 # Check if required packages are available
 SKLEARN_AVAILABLE = True
@@ -110,11 +112,13 @@ class PandasForecasting(Implementation[ForecastingFeatureGroup]):
         if len(df) == 0:
             return pd.Series([], dtype=float), None
 
+        if df[time_filter_feature].isna().any():
+            raise_null_reference_time(time_filter_feature)
+
         # Sort data by time
         df = df.sort_values(by=time_filter_feature).copy()
 
-        # Get the last timestamp in the data
-        last_timestamp = df[time_filter_feature].max()
+        last_timestamp = cls._last_reference_value(df[time_filter_feature])
 
         # Generate future timestamps for forecasting
         future_timestamps = cls._generate_future_timestamps(last_timestamp, horizon, time_unit, rule)
@@ -182,9 +186,29 @@ class PandasForecasting(Implementation[ForecastingFeatureGroup]):
         return result, artifact
 
     @classmethod
+    def _last_reference_value(cls, column: pd.Series) -> datetime | date:
+        """The latest reference value as a Python value in the column's own zone; a date stays a date."""
+        last = column.max()
+        if isinstance(last, pd.Timestamp):
+            return cast(datetime, last.to_pydatetime(warn=False))
+        return cast("datetime | date", last)
+
+    @overload
+    @classmethod
     def _generate_future_timestamps(
         cls, last_timestamp: datetime, horizon: int, time_unit: str, rule: TimeRule = DEFAULT_TIME_RULE
-    ) -> list[datetime]:
+    ) -> list[datetime]: ...
+
+    @overload
+    @classmethod
+    def _generate_future_timestamps(
+        cls, last_timestamp: date, horizon: int, time_unit: str, rule: TimeRule = DEFAULT_TIME_RULE
+    ) -> list[date]: ...
+
+    @classmethod
+    def _generate_future_timestamps(
+        cls, last_timestamp: Any, horizon: int, time_unit: str, rule: TimeRule = DEFAULT_TIME_RULE
+    ) -> list[Any]:
         """
         Generate future timestamps for forecasting.
 
@@ -288,6 +312,16 @@ class PandasForecasting(Implementation[ForecastingFeatureGroup]):
         return X, y
 
     @classmethod
+    def _wall_clock(cls, times: pd.Series) -> pd.Series:
+        """Naive wall clock of a column; a named zone reads Python zoneinfo, as pandas is wrong beyond 1678-2100."""
+        zone = getattr(times.dt, "tz", None)
+        if zone is None or zone.utcoffset(None) is not None:
+            return times
+        instants = times.dt.tz_convert("UTC")
+        walls = [t.to_pydatetime(warn=False).astimezone(zone).replace(tzinfo=None) for t in instants]
+        return datetime_series(walls, times.index)
+
+    @classmethod
     def _create_time_features(cls, df: pd.DataFrame, time_filter_feature: str) -> pd.DataFrame:
         """
         Create time-based features from the datetime column.
@@ -301,15 +335,15 @@ class PandasForecasting(Implementation[ForecastingFeatureGroup]):
         """
         df = df.copy()
 
-        # Extract datetime components
-        df["hour"] = df[time_filter_feature].dt.hour
-        df["dayofweek"] = df[time_filter_feature].dt.dayofweek
-        df["quarter"] = df[time_filter_feature].dt.quarter
-        df["month"] = df[time_filter_feature].dt.month
-        df["year"] = df[time_filter_feature].dt.year
-        df["dayofyear"] = df[time_filter_feature].dt.dayofyear
-        df["dayofmonth"] = df[time_filter_feature].dt.day
-        df["weekofyear"] = df[time_filter_feature].dt.isocalendar().week
+        times = cls._wall_clock(to_datetime_series(df[time_filter_feature]))
+        df["hour"] = times.dt.hour
+        df["dayofweek"] = times.dt.dayofweek
+        df["quarter"] = times.dt.quarter
+        df["month"] = times.dt.month
+        df["year"] = times.dt.year
+        df["dayofyear"] = times.dt.dayofyear
+        df["dayofmonth"] = times.dt.day
+        df["weekofyear"] = times.dt.isocalendar().week
 
         # Create cyclical features for time components
         # This helps the model understand the cyclical nature of time
@@ -349,7 +383,7 @@ class PandasForecasting(Implementation[ForecastingFeatureGroup]):
     def _create_future_features(
         cls,
         df: pd.DataFrame,
-        future_timestamps: list[datetime],
+        future_timestamps: list[Any],
         in_features: str,
         time_filter_feature: str,
         lag_features: list[int],
@@ -368,7 +402,7 @@ class PandasForecasting(Implementation[ForecastingFeatureGroup]):
             A DataFrame with features for future timestamps
         """
         # Create a DataFrame with future timestamps
-        future_df = pd.DataFrame({time_filter_feature: future_timestamps})
+        future_df = pd.DataFrame({time_filter_feature: datetime_series(future_timestamps)})
 
         # Create time-based features
         future_df = cls._create_time_features(future_df, time_filter_feature)
@@ -482,11 +516,13 @@ class PandasForecasting(Implementation[ForecastingFeatureGroup]):
         if len(df) == 0:
             return pd.Series([], dtype=float), pd.Series([], dtype=float), pd.Series([], dtype=float), None
 
+        if df[time_filter_feature].isna().any():
+            raise_null_reference_time(time_filter_feature)
+
         # Sort data by time
         df = df.sort_values(by=time_filter_feature).copy()
 
-        # Get the last timestamp in the data
-        last_timestamp = df[time_filter_feature].max()
+        last_timestamp = cls._last_reference_value(df[time_filter_feature])
 
         # Generate future timestamps for forecasting
         future_timestamps = cls._generate_future_timestamps(last_timestamp, horizon, time_unit, rule)

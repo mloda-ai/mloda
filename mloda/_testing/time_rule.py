@@ -13,6 +13,7 @@ from mloda.core.abstract_plugins.components.contract.comparison_contract import 
 from mloda.core.abstract_plugins.components.contract.time_rule import DEFAULT_TIME_RULE, TimeRule
 
 __all__ = [
+    "EDGE_WINDOW_CASES",
     "SHIFT_CASES",
     "Shift",
     "ShiftCase",
@@ -224,6 +225,7 @@ class WindowCase:
     unit: str
     members: tuple[tuple[int, ...], ...] | None  # per row, the row values inside its window; None: TimeValueError
     rule: TimeRule = DEFAULT_TIME_RULE
+    date: bool = False  # the instants are ISO dates and the reference column is a date column
 
 
 WINDOW_FUNCTIONS: tuple[str, ...] = (
@@ -358,5 +360,88 @@ WINDOW_CASES: tuple[WindowCase, ...] = (
         "month",
         None,
         TimeRule(month_end="raise"),
+    ),
+)
+
+_EDGE_DATES = ("0001-01-01", "0001-01-02", "0001-01-03", "9999-12-30", "9999-12-31")
+
+# Same row convention as WINDOW_CASES; kept apart so frame-aggregate suites built on WINDOW_CASES are unchanged.
+EDGE_WINDOW_CASES: tuple[WindowCase, ...] = (
+    WindowCase(
+        "naive_day_at_the_edges",
+        None,
+        ("0001-01-01 00:00", "0001-01-01 12:00", "9999-12-31 00:00", "9999-12-31 12:00"),
+        1,
+        "day",
+        ((1,), (1, 10), (100,), (100, 1000)),
+    ),
+    # row 2 (0001-02-15 12:00): one month back is 0001-01-15 12:00, left-open, so row 0 is out; row 0's bound is year 0
+    WindowCase(
+        "naive_month_bound_before_year_one",
+        None,
+        ("0001-01-15 12:00", "0001-02-10 12:00", "0001-02-15 12:00"),
+        1,
+        "month",
+        ((1,), (1, 10), (10, 100)),
+    ),
+    WindowCase(
+        "utc_year_in_year_one_and_9999",
+        "UTC",
+        ("0001-06-01 00:00", "0001-12-31 12:00", "9998-06-01 00:00", "9999-03-01 00:00"),
+        1,
+        "year",
+        ((1,), (1, 10), (100,), (100, 1000)),
+    ),
+    WindowCase(
+        "named_zone_just_inside_the_range",
+        _NY_ZONE,
+        (
+            "0001-03-10 12:00",
+            "0001-03-11 06:00",
+            "0001-03-11 12:00",
+            "9998-12-10 12:00",
+            "9998-12-11 06:00",
+            "9998-12-11 12:00",
+        ),
+        1,
+        "day",
+        ((1,), (1, 10), (10, 100), (1000,), (1000, 10000), (10000, 100000)),
+    ),
+    WindowCase(
+        "named_zone_lookback_leaves_the_range",
+        _NY_ZONE,
+        ("0001-01-01 12:00", "0001-01-02 12:00"),
+        1,
+        "day",
+        None,
+    ),
+    WindowCase("named_zone_source_at_the_last_day", _NY_ZONE, ("9999-12-31 12:00",), 1, "day", None),
+    WindowCase(
+        "date_month_calendar_clamp",
+        None,
+        ("2023-01-31", "2023-02-28", "2023-03-01", "2023-03-31"),
+        1,
+        "month",
+        ((1,), (1, 10), (10, 100), (100, 1000)),
+        date=True,
+    ),
+    WindowCase(
+        "date_day_at_the_edges",
+        None,
+        _EDGE_DATES,
+        1,
+        "day",
+        ((1,), (10,), (100,), (1000,), (10000,)),
+        date=True,
+    ),
+    # a date is midnight of its day, so 48 hours reach two dates back (left-open)
+    WindowCase(
+        "date_48_hours_at_the_edges",
+        None,
+        _EDGE_DATES,
+        48,
+        "hour",
+        ((1,), (1, 10), (10, 100), (1000,), (1000, 10000)),
+        date=True,
     ),
 )

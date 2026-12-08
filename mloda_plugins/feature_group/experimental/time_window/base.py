@@ -17,7 +17,7 @@ from mloda.user import FeatureName
 from mloda.provider import FeatureSet
 from mloda.user import Options
 from mloda.provider import DefaultOptionKeys
-from mloda.provider import DEFAULT_TIME_RULE, PropertySpec, TimeRule, is_positive_int
+from mloda.provider import DEFAULT_TIME_RULE, PropertySpec, TimeRule, TimeUnit, is_positive_int
 from mloda_plugins.feature_group.experimental.key_features import with_key_features
 from mloda_plugins.feature_group.experimental.time_reference_mixin import TimeReferenceMixin
 
@@ -30,13 +30,13 @@ class WindowSpan:
     unit: str
     rule: TimeRule = DEFAULT_TIME_RULE
 
-    def fixed_ns(self, zone: tzinfo | None) -> int | None:
-        """The width as constant nanoseconds, or None when it depends on the calendar."""
-        return self.rule.fixed_ns(self.size, self.unit, zone)
+    def fixed_count(self, zone: tzinfo | None, resolution: TimeUnit) -> int | None:
+        """The width as a constant count of resolution, or None when it depends on the calendar."""
+        return self.rule.fixed_count(self.size, self.unit, zone, resolution)
 
-    def lower_ns(self, instant_ns: int, zone: tzinfo | None) -> int:
-        """The window's lower bound for an instant."""
-        return self.rule.shift_ns(instant_ns, -self.size, self.unit, zone)
+    def lower(self, count: int, zone: tzinfo | None, resolution: TimeUnit) -> int:
+        """The window's lower bound for a count of resolution since the epoch."""
+        return self.rule.shift_count(count, -self.size, self.unit, zone, resolution)
 
 
 class TimeWindowFeatureGroup(TimeReferenceMixin, FeatureChainParserMixin, OperationFeatureGroup):
@@ -86,7 +86,7 @@ class TimeWindowFeatureGroup(TimeReferenceMixin, FeatureChainParserMixin, Operat
     - the `time_rule` group option (a mapping of `TimeRule` knobs) changes the rule for the feature carrying it
 
     ## Requirements
-    - The input data must have a datetime column that can be used for time-based operations
+    - The reference column must be an instant, a wall time or a date (years 0001 to 9999)
     - By default, the feature group will use DefaultOptionKeys.reference_time (default: "reference_time")
     - You can specify a custom time column by setting the reference_time option in the feature group options
 
@@ -245,11 +245,3 @@ class TimeWindowFeatureGroup(TimeReferenceMixin, FeatureChainParserMixin, Operat
             data = add_column(data, feature.name, result)
 
         return data
-
-
-def raise_null_reference_time(reference_time_column: str) -> None:
-    """Raise a uniform ValueError when the reference time column contains null/NaT values."""
-    raise ValueError(
-        f"Reference time column '{reference_time_column}' contains null values. "
-        f"Time window operations require non-null reference times."
-    )

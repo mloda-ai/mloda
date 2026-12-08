@@ -118,8 +118,8 @@ class TestPandasForecastingReferenceTimeContract:
         with pytest.raises(ValueError, match="time_filter"):
             PandasForecasting.calculate(ForecastingFeatureGroup, df, feature_set, None)
 
-    def test_date_reference_time_raises_naming_column(self) -> None:
-        """An object-date reference-time column raises ValueError naming the column."""
+    def test_date_reference_time_is_accepted(self) -> None:
+        """An object-date reference-time column is accepted and forecasts."""
         options = Options({DefaultOptionKeys.reference_time: "time_filter"})
         df = pd.DataFrame(
             {
@@ -130,8 +130,9 @@ class TestPandasForecastingReferenceTimeContract:
         feature_set = FeatureSet()
         feature_set.add(Feature("sales__linear_forecast_7day", options))
 
-        with pytest.raises(ValueError, match=r"time_filter.*timestamp"):
-            PandasForecasting.calculate(ForecastingFeatureGroup, df, feature_set, None)
+        result = PandasForecasting.calculate(ForecastingFeatureGroup, df, feature_set, None)
+
+        assert "sales__linear_forecast_7day" in result.columns
 
     def test_tz_aware_reference_time_accepted_guard(self) -> None:
         """GUARD: the datetime check accepts a tz-aware reference-time column."""

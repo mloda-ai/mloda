@@ -3,7 +3,7 @@ Tests for the PandasTimeWindow implementation.
 """
 
 from collections.abc import Callable
-from datetime import UTC, timedelta, timezone, tzinfo
+from datetime import UTC, datetime, timedelta, timezone, tzinfo
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -13,6 +13,7 @@ import pandas as pd
 import pyarrow as pa
 import pytest
 
+from mloda.core.abstract_plugins.components.contract.comparison_contract import TimeUnit, TimeValueError
 from mloda.core.abstract_plugins.components.contract.time_rule import TimeRule
 from mloda_plugins.feature_group.experimental.time_window.base import WindowSpan
 
@@ -219,34 +220,50 @@ _GRID_STARTS: tuple[tuple[str, int], ...] = (
 )
 
 
-def _grid(start: str, remainder: int) -> np.ndarray:
+_NS = TimeUnit.NANOSECOND
+_RESOLUTIONS = (TimeUnit.SECOND, TimeUnit.MICROSECOND, TimeUnit.NANOSECOND)
+_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+
+
+def _grid(start: str, remainder: int, resolution: TimeUnit = _NS) -> np.ndarray:
     first = int(pd.Timestamp(start).value) + remainder
-    grid: np.ndarray = first + np.arange(110, dtype=np.int64) * (37 * 60 * 10**9)
-    return grid
+    grid = first + np.arange(110, dtype=np.int64) * (37 * 60 * 10**9)
+    result: np.ndarray = grid // (10**9 // resolution.per_second)
+    return result
 
 
-def _reference(ns: np.ndarray, span: WindowSpan, zone: tzinfo | None) -> np.ndarray:
+def _count_at(instant: str, resolution: TimeUnit) -> int:
+    """Count of resolution since the epoch of a UTC instant, exact for any year."""
+    moment = datetime.fromisoformat(instant).replace(tzinfo=UTC)
+    return (moment - _EPOCH) // timedelta(microseconds=1) * resolution.per_second // 10**6
+
+
+def _reference(counts: np.ndarray, span: WindowSpan, zone: tzinfo | None, resolution: TimeUnit = _NS) -> np.ndarray:
     """Reference bounds: constant width when the span has one, else the per-row shift."""
-    width = span.fixed_ns(zone)
+    width = span.fixed_count(zone, resolution)
     if width is None:
-        return np.fromiter((max(span.lower_ns(int(v), zone), _INT64_MIN) for v in ns), dtype=np.int64, count=len(ns))
+        return np.fromiter(
+            (max(span.lower(int(v), zone, resolution), _INT64_MIN) for v in counts), dtype=np.int64, count=len(counts)
+        )
     if width > _INT64_MAX:
-        return np.full(len(ns), _INT64_MIN, dtype=np.int64)
-    return np.where(ns < _INT64_MIN + width, _INT64_MIN, ns - width)
+        return np.full(len(counts), _INT64_MIN, dtype=np.int64)
+    return np.where(counts < _INT64_MIN + width, _INT64_MIN, counts - width)
 
 
-def _outcome(ns: np.ndarray, span: WindowSpan, zone: tzinfo | None, use_reference: bool) -> Any:
+def _outcome(
+    counts: np.ndarray, span: WindowSpan, zone: tzinfo | None, use_reference: bool, resolution: TimeUnit = _NS
+) -> Any:
     try:
         if use_reference:
-            return _reference(ns, span, zone)
-        return PandasTimeWindow._lower_bounds(ns, span, zone)
-    except (ValueError, OverflowError) as exc:
+            return _reference(counts, span, zone, resolution)
+        return PandasTimeWindow._lower_bounds(counts, span, zone, resolution)
+    except TimeValueError as exc:
         return (type(exc), str(exc))
 
 
-def _assert_same_outcome(ns: np.ndarray, span: WindowSpan, zone: tzinfo | None) -> None:
-    expected = _outcome(ns, span, zone, use_reference=True)
-    actual = _outcome(ns, span, zone, use_reference=False)
+def _assert_same_outcome(ns: np.ndarray, span: WindowSpan, zone: tzinfo | None, resolution: TimeUnit = _NS) -> None:
+    expected = _outcome(ns, span, zone, True, resolution)
+    actual = _outcome(ns, span, zone, False, resolution)
     if isinstance(expected, tuple):
         assert actual == expected, f"{span}: expected the same error"
     else:
@@ -257,15 +274,48 @@ def _assert_same_outcome(ns: np.ndarray, span: WindowSpan, zone: tzinfo | None) 
 class TestPandasCalendarBounds:
     """_lower_bounds equals the per-row shift for every knob and zone, edges included."""
 
+    @pytest.mark.parametrize("resolution", _RESOLUTIONS)
     @pytest.mark.parametrize("zone_id", list(_ZONES))
     @pytest.mark.parametrize("rule_id", list(_RULES))
-    def test_matches_per_row_reference(self, rule_id: str, zone_id: str) -> None:
+    def test_matches_per_row_reference(self, rule_id: str, zone_id: str, resolution: TimeUnit) -> None:
         zone = _ZONES[zone_id]()
         for start, remainder in _GRID_STARTS:
-            ns = _grid(start, remainder)
+            counts = _grid(start, remainder, resolution)
             for unit in _UNITS:
                 for size in (1, 2):
-                    _assert_same_outcome(ns, WindowSpan(size, unit, _RULES[rule_id]), zone)
+                    _assert_same_outcome(counts, WindowSpan(size, unit, _RULES[rule_id]), zone, resolution)
+
+    @pytest.mark.parametrize("resolution", [TimeUnit.SECOND, TimeUnit.MICROSECOND])
+    @pytest.mark.parametrize("zone_id", ["naive", "utc", "fixed_offset", "new_york", "berlin", "kolkata"])
+    @pytest.mark.parametrize(
+        "instant",
+        [
+            "0001-01-01 00:00",
+            "0001-01-01 12:00",
+            "0001-03-10 12:00",
+            "0001-12-31 23:00",
+            "0001-01-03 08:00",
+            "1677-09-20 12:00",
+            "2099-12-31 12:00",
+            "2100-03-14 12:00",
+            "2150-06-01 12:00",
+            "9998-12-10 12:00",
+            "9999-12-30 12:00",
+            "9999-12-31 00:00",
+            "9999-12-31 23:00",
+        ],
+    )
+    def test_matches_per_row_reference_beyond_the_ns_range(
+        self, instant: str, zone_id: str, resolution: TimeUnit
+    ) -> None:
+        zone = _ZONES[zone_id]()
+        base = _count_at(instant, resolution)
+        step = 3_600 * resolution.per_second
+        counts = np.array([base + i * step for i in range(-2, 3)], dtype=np.int64)
+        for rule in _RULES.values():
+            for unit in _UNITS:
+                for size in (1, 2):
+                    _assert_same_outcome(counts, WindowSpan(size, unit, rule), zone, resolution)
 
     @pytest.mark.parametrize("zone_id", ["naive", "new_york"])
     @pytest.mark.parametrize(
@@ -299,6 +349,7 @@ class TestPandasCalendarBounds:
         ns = _grid("2024-03-09 12:00", 0)[:20]
         _assert_same_outcome(ns, WindowSpan(size, unit), _ZONES[zone_id]())
 
+    @pytest.mark.parametrize("resolution", _RESOLUTIONS)
     @pytest.mark.parametrize(
         ("zone_id", "size", "unit"),
         [
@@ -310,19 +361,20 @@ class TestPandasCalendarBounds:
         ],
     )
     def test_in_range_rows_make_no_per_row_call(
-        self, monkeypatch: pytest.MonkeyPatch, zone_id: str, size: int, unit: str
+        self, monkeypatch: pytest.MonkeyPatch, zone_id: str, size: int, unit: str, resolution: TimeUnit
     ) -> None:
         def no_per_row_call(*args: Any, **kwargs: Any) -> int:
-            raise AssertionError("per-row shift_ns called")
+            raise AssertionError("per-row shift_count called")
 
         zone = _ZONES[zone_id]()
-        ns = _grid("2023-03-09 12:00", 0)
-        monkeypatch.setattr(TimeRule, "shift_ns", no_per_row_call)
-        bounds = PandasTimeWindow._lower_bounds(ns, WindowSpan(size, unit), zone)
-        assert len(bounds) == len(ns)
+        counts = _grid("2023-03-09 12:00", 0, resolution)
+        monkeypatch.setattr(TimeRule, "shift_count", no_per_row_call)
+        bounds = PandasTimeWindow._lower_bounds(counts, WindowSpan(size, unit), zone, resolution)
+        assert len(bounds) == len(counts)
         if zone_id == "kolkata":
-            width = {"day": _DAY_NS, "week": 7 * _DAY_NS}[unit]
-            np.testing.assert_array_equal(bounds, ns - size * width)
+            day = 86_400 * resolution.per_second
+            width = {"day": day, "week": 7 * day}[unit]
+            np.testing.assert_array_equal(bounds, counts - size * width)
 
     @pytest.mark.parametrize("zone_id", ["naive", "new_york"])
     def test_unsorted_zoned_microsecond_column_matches_sorted(self, zone_id: str) -> None:

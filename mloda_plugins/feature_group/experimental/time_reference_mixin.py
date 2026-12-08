@@ -62,3 +62,11 @@ class TimeReferenceMixin:
             raise TimeValueError(
                 f"Reference time column '{reference_time_column}' must be a point in time (instant, wall time or date)."
             )
+
+
+def raise_null_reference_time(reference_time_column: str) -> None:
+    """Raise a ValueError when the reference time column contains null values."""
+    raise ValueError(
+        f"Reference time column '{reference_time_column}' contains null values; "
+        "time-based operations require non-null reference times."
+    )

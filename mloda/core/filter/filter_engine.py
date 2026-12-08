@@ -38,6 +38,8 @@ def _has_numpy_day(value: Any) -> bool:
 def _day_bound(value: Any, kind: ColumnKind | None) -> Any:
     if isinstance(value, (tuple, frozenset)):
         return type(value)(_day_bound(v, kind) for v in value)
+    if kind in (ColumnKind.DATE, ColumnKind.WALL_TIME, ColumnKind.INSTANT) and is_numpy_day(value) and value != value:
+        return None
     return day_bound_for(value, kind)
 
 

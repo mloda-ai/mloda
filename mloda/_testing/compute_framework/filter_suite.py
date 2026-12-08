@@ -685,8 +685,9 @@ class FilterEngineSuite(ComputeFrameworkSuite, suite_base=True):
             (FilterType.MIN, ["2023-01-03"], [3, 4, 5, 6]),
             (FilterType.EQUAL, ["2023-01-03"], [3]),
             (FilterType.CATEGORICAL_INCLUSION, ["2023-01-02", "2023-01-04"], [2, 4]),
+            (FilterType.CATEGORICAL_INCLUSION, ["NaT", "2023-01-02"], [2]),
         ],
-        ids=["min", "equal", "categorical_inclusion"],
+        ids=["min", "equal", "categorical_inclusion", "categorical_inclusion_nat"],
     )
     def test_do_filter_day_unit_numpy_bound_on_naive_timestamp_is_midnight(
         self,
@@ -699,7 +700,7 @@ class FilterEngineSuite(ComputeFrameworkSuite, suite_base=True):
     ) -> None:
         """A day-unit numpy bound on a naive timestamp column is a wall time at midnight, not a date."""
         np = pytest.importorskip("numpy")
-        bounds = [np.datetime64(day) for day in days]
+        bounds = [np.datetime64(day, "D") for day in days]
         parameter = {"values": bounds} if filter_type == FilterType.CATEGORICAL_INCLUSION else {"value": bounds[0]}
         single_filter = SingleFilter(Feature("ts"), filter_type, parameter)
 

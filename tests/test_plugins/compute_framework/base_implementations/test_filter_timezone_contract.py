@@ -295,9 +295,17 @@ def test_prepared_day_bound_becomes_column_type(data: dict[str, list[Any]], colu
     assert bound == expected
 
 
-def test_prepared_nat_day_bound_stays_nat() -> None:
-    bound = _prepared_min({"ts": [datetime(2023, 1, 2, 12)]}, "ts", np.datetime64("NaT", "D"))
-    assert np.isnat(bound)
+@pytest.mark.parametrize(
+    ("data", "column"),
+    [
+        ({"d": [date(2023, 1, 2)]}, "d"),
+        ({"ts": [datetime(2023, 1, 2, 12)]}, "ts"),
+        ({"ts": [datetime(2023, 1, 2, 12, tzinfo=UTC)]}, "ts"),
+    ],
+    ids=["date_column", "naive_column", "aware_column"],
+)
+def test_prepared_nat_day_bound_becomes_none(data: dict[str, list[Any]], column: str) -> None:
+    assert _prepared_min(data, column, np.datetime64("NaT", "D")) is None
 
 
 @pytest.mark.parametrize(

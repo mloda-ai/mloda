@@ -1,4 +1,5 @@
 from collections.abc import Mapping, Sequence
+from mloda.core.abstract_plugins.components.divergence import TemporalLimit
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from mloda.core.abstract_plugins.components.contract.time_value import (
@@ -115,6 +116,16 @@ class PolarsDataFrame(ComputeFramework):
             return True
         except ImportError:
             return False
+
+    @classmethod
+    def temporal_limits(cls) -> Mapping[TemporalLimit, str]:
+        return {
+            TemporalLimit.timestamp_units: "a second timestamp is widened to milliseconds",
+            TemporalLimit.date_units: "a date64 column is read as Datetime",
+            TemporalLimit.time_of_day: "a time-of-day column is held at nanoseconds",
+            TemporalLimit.sub_hour_offsets: "fixed offsets such as +05:30 are not held",
+            TemporalLimit.nanosecond_range: "aligning a key to nanoseconds raises outside years 1677 to 2262",
+        }
 
     @classmethod
     def expected_data_framework(cls) -> Any:

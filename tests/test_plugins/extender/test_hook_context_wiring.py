@@ -121,6 +121,9 @@ def _build_feature_set() -> FeatureSet:
     return FeatureSet([Feature("col")])
 
 
+_PYTHON_DICT_TEMPORAL_LIMITS = ["nanosecond_timestamps", "timestamp_units", "time_of_day", "durations"]
+
+
 def _build_framework(extenders: set[Extender]) -> PythonDictFramework:
     return PythonDictFramework(mode=ParallelizationMode.SYNC, children_if_root=frozenset(), function_extender=extenders)
 
@@ -1034,7 +1037,9 @@ class TestAttachedFrameworkIsSealedDuringARealRun:
         for field in _PLAN_FIELDS:
             assert getattr(validate, field) == getattr(calculate, field), field
         assert validate.implementation is None
-        assert validate.divergences == ()
+        assert [(r.source.value if r.source else None, r.name) for r in validate.divergences] == [
+            ("compute_framework", n) for n in _PYTHON_DICT_TEMPORAL_LIMITS
+        ]
         assert validate.allowed_variants == ()
         assert validate.specialized_from == ()
         assert validate.feature_names == ("sealed_forge_col",)
@@ -1186,19 +1191,17 @@ class TestImplementationIdentityOnCalculateFeature:
         expected = group_only + (
             [
                 ("implementation", "PandasDataFrame", "skips NaN in sum"),
-                (
-                    "compute_framework",
-                    "PandasDataFrame",
-                    "holds NaN as null: a float column that holds both reads them as one",
-                ),
+                ("compute_framework", "PandasDataFrame", "nan_is_null"),
+                ("compute_framework", "PandasDataFrame", "nanosecond_range"),
+                ("compute_framework", "PandasDataFrame", "time_of_day"),
             ]
             if framework_name == "PandasDataFrame"
-            else []
+            else [("compute_framework", "PyArrowTable", "nanosecond_range")]
         )
         for captured in (extender.captured, validate_output.captured):
             assert captured.contract_version == 3
             assert sorted(
-                (r.source.value if r.source else None, r.framework, r.reason) for r in captured.divergences
+                (r.source.value if r.source else None, r.framework, r.name or r.reason) for r in captured.divergences
             ) == sorted(expected)
 
     @pytest.mark.parametrize("allow", [None, "skip_nan"], ids=["not_allowed", "allowed"])

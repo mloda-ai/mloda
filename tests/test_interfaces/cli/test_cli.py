@@ -22,8 +22,10 @@ import pytest
 
 from mloda.core.abstract_plugins.components.input_data.api_data_fg import ApiDataFG
 from mloda.core.abstract_plugins.components.options import RESERVED_READER_OPTION_KEY
+from mloda.core.abstract_plugins.compute_framework import ComputeFramework
 from mloda.core.abstract_plugins.feature_group import FeatureGroup
 from mloda_plugins.compute_framework.base_implementations.pandas.dataframe import PandasDataFrame
+from mloda_plugins.compute_framework.base_implementations.python_dict.python_dict_framework import PythonDictFramework
 from mloda.interfaces.cli import demo
 from mloda.interfaces.cli.main import NO_USER, build_services, main
 from mloda.interfaces.service.catalog import Catalog
@@ -232,6 +234,14 @@ def _assert_no_withheld_values(outcome: _Outcome) -> None:
 
 
 EXPLAIN_TEXT = "step 1  CsvFG  customer_id, income, segment  (source sales)\n"
+_PYTHON_DICT_RECORD_NAMES = ["nanosecond_timestamps", "timestamp_units", "time_of_day", "durations"]
+
+
+def _record_lines(framework: type[ComputeFramework], names: list[str], steps: str = "step 1") -> str:
+    """Text lines of one framework's records; the names are pinned, the reasons are the framework's."""
+    records = framework.divergence_records()
+    assert [r.name for r in records] == names
+    return "".join(f"{framework.__name__} {r.reason}  ({steps})\n" for r in records)
 
 
 class TestExplainParity:
@@ -249,19 +259,26 @@ class TestExplainParity:
         assert "plan_id" in outcome.json()
 
     @pytest.mark.parametrize(
-        ("text", "expected"),
+        ("text", "framework", "names"),
         [
-            (CONFIG, EXPLAIN_TEXT),
+            (CONFIG, PythonDictFramework, _PYTHON_DICT_RECORD_NAMES),
             (
                 CONFIG.replace('mode = "plan"', 'mode = "plan"\ncompute_frameworks = ["PandasDataFrame"]'),
-                EXPLAIN_TEXT + f"PandasDataFrame {PandasDataFrame.divergence_records()[0].reason}  (step 1)\n",
+                PandasDataFrame,
+                ["nan_is_null", "nanosecond_range", "time_of_day"],
             ),
         ],
         ids=["default", "pandas"],
     )
     def test_text_format_prints_the_plan_lines(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, text: str, expected: str
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        text: str,
+        framework: type[ComputeFramework],
+        names: list[str],
     ) -> None:
+        expected = EXPLAIN_TEXT + _record_lines(framework, names)
         config = _config(tmp_path, text)
         _elsewhere(tmp_path, monkeypatch)
 
@@ -1172,11 +1189,17 @@ income__sum_aggr  age__avg_aggr
 Plan
 step 1  ApiDataFG               age, customer_id, income  (source SampleData)
 step 2  AggregatedFeatureGroup  age__avg_aggr, income__sum_aggr  (from age, income)
+@@FRAMEWORK_LINES@@
 
 Next
 Edit the README example: https://github.com/mloda-ai/mloda#30-second-example
 DataFrames: pip install "mloda[pandas]"
 """
+
+
+def _demo_stdout() -> str:
+    lines = _record_lines(PythonDictFramework, _PYTHON_DICT_RECORD_NAMES, "steps 1, 2")
+    return DEMO_STDOUT.replace("@@FRAMEWORK_LINES@@\n", lines)
 
 
 class TestDemo:
@@ -1299,7 +1322,7 @@ class TestDemo:
         outcome = _cli(["demo"], env=env)
 
         assert outcome.code == 0, outcome.err
-        assert outcome.out == DEMO_STDOUT
+        assert outcome.out == _demo_stdout()
         assert outcome.err == ""
 
     def test_demo_without_a_user_is_a_stderr_error_with_exit_2(self, monkeypatch: pytest.MonkeyPatch) -> None:

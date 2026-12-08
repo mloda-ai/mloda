@@ -177,6 +177,26 @@ def make_divergence_records_raises() -> type[ComputeFramework]:
     return CfShapeRecordsRaise
 
 
+def make_temporal_limit_key_not_a_limit() -> type[ComputeFramework]:
+    class CfShapeBadLimitKey(ComputeFramework):
+        @classmethod
+        def temporal_limits(cls) -> Any:
+            return {"nanosecond_range": "r"}
+
+    return CfShapeBadLimitKey
+
+
+def make_temporal_limit_blank_reason() -> type[ComputeFramework]:
+    from mloda.provider import TemporalLimit
+
+    class CfShapeBlankLimitReason(ComputeFramework):
+        @classmethod
+        def temporal_limits(cls) -> Any:
+            return {TemporalLimit.nanosecond_range: "  "}
+
+    return CfShapeBlankLimitReason
+
+
 def test_empty_framework_passes_with_no_aspects() -> None:
     cls = make_empty()
     result = check_compute_framework_shape(cls)
@@ -318,6 +338,8 @@ def test_serves_seed_requires_an_overridden_seed_frame() -> None:
         (make_divergence_records_not_a_tuple, "divergence_records:", "CfShapeRecordsList"),
         (make_divergence_record_wrong_source, "divergence_records:", "CfShapeRecordSource"),
         (make_divergence_records_raises, "divergence_records: raised", "boom"),
+        (make_temporal_limit_key_not_a_limit, "divergence_records: raised", "CfShapeBadLimitKey"),
+        (make_temporal_limit_blank_reason, "divergence_records: raised", "reason"),
     ],
 )
 def test_broken_framework_fails_only_its_check(make: Factory, prefix: str, message: str) -> None:

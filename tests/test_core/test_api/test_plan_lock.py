@@ -1556,9 +1556,13 @@ def test_an_operation_group_step_round_trips_its_contract_version_and_divergence
     assert record["contract_version"] == 3
     reasons = [r["reason"] for r in record["divergences"]]
     assert sorted(reasons[:2]) == ["group returns floats", "skips NaN in sum"]
-    (framework_record,) = [r for r in record["divergences"] if r["source"] == "compute_framework"]
-    assert (framework_record["framework"], framework_record["name"]) == ("PandasDataFrame", "nan_is_null")
-    assert record["divergences"][-1] is framework_record
+    framework_records = [r for r in record["divergences"] if r["source"] == "compute_framework"]
+    assert [(r["framework"], r["name"]) for r in framework_records] == [
+        ("PandasDataFrame", "nan_is_null"),
+        ("PandasDataFrame", "nanosecond_range"),
+        ("PandasDataFrame", "time_of_day"),
+    ]
+    assert record["divergences"][-3:] == framework_records
     check_plan_lock(steps, lock)
 
 

@@ -1521,7 +1521,10 @@ class TestSuccess:
         assert step["source_feature_group"] is None
         assert step["join_type"] is None
         assert step["contract_version"] is None
-        assert step["divergences"] == []
+        assert [(d["source"], d["framework"], d["name"]) for d in step["divergences"]] == [
+            ("compute_framework", "PythonDictFramework", name)
+            for name in ("nanosecond_timestamps", "timestamp_units", "time_of_day", "durations")
+        ]
         assert step["potential_nan_null_loss"] is False
 
     def test_step_record_reports_the_potential_nan_null_loss_of_a_transform(self) -> None:

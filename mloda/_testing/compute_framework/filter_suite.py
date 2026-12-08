@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+from mloda.core.abstract_plugins.components.divergence import TemporalLimit
 from mloda._testing.compute_framework.host import ComputeFrameworkSuite
 from mloda._testing.framework_adapter import FrameworkAdapter
 from mloda._testing.typed_data import TypedTestData
@@ -125,6 +126,15 @@ class FilterEngineSuite(ComputeFrameworkSuite, suite_base=True):
 
     aspect = "filter"
     case_ids = frozenset(c[0] for c in _ZONED_FILTER_CASES) | {"filter_dst"}
+    temporal_case_limits = {
+        "filter_berlin_same_zone_bound": frozenset({TemporalLimit.non_utc_zones}),
+        "filter_berlin_utc_bound": frozenset({TemporalLimit.non_utc_zones}),
+        "filter_plus2_same_zone_bound": frozenset({TemporalLimit.non_utc_zones}),
+        "filter_plus2_utc_bound": frozenset({TemporalLimit.non_utc_zones}),
+        "filter_dst": frozenset({TemporalLimit.non_utc_zones}),
+        "filter_ms_utc_bound": frozenset({TemporalLimit.timestamp_units}),
+        "filter_ns_utc_bound": frozenset({TemporalLimit.nanosecond_timestamps}),
+    }
 
     @pytest.fixture
     def filter_engine(self, framework: type[ComputeFramework]) -> Any:

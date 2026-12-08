@@ -14,6 +14,7 @@ from mloda._testing.compute_framework_shape import serves_seed
 from mloda._testing.framework_adapter import FrameworkAdapter
 from mloda._testing.source import reclaim
 from mloda._testing.typed_data import TypedTestData
+from mloda.core.abstract_plugins.components.divergence import TemporalLimit
 from mloda.core.abstract_plugins.compute_framework import ComputeFramework
 from mloda.provider import DataCreatorFeatureGroup, TimeValueError
 from mloda.user import DataType
@@ -163,6 +164,22 @@ class AppendColumnsSuite(ComputeFrameworkSuite, suite_base=True):
 
     def _serves(self, adapter: FrameworkAdapter, framework: type[ComputeFramework]) -> bool:
         return True
+
+    @classmethod
+    def declared_temporal_limits(cls) -> dict[str, frozenset[TemporalLimit]]:
+        declared = super().declared_temporal_limits()
+        flags = (
+            ("holds_nanoseconds", cls.holds_nanoseconds, {TemporalLimit.nanosecond_timestamps}),
+            ("holds_aware_nanoseconds", cls.holds_aware_nanoseconds, {TemporalLimit.nanosecond_timestamps}),
+            (
+                "holds_sub_hour_offsets",
+                cls.holds_sub_hour_offsets,
+                {TemporalLimit.sub_hour_offsets, TemporalLimit.non_utc_zones},
+            ),
+            ("holds_nested_aware", cls.holds_nested_aware, {TemporalLimit.nested_aware_timestamps}),
+        )
+        declared.update({name: frozenset(limits) for name, held, limits in flags if not held})
+        return declared
 
     @pytest.fixture(autouse=True)
     # The "_a_" prefix sorts it first among autouse fixtures, so its mark is the outermost.

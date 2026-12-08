@@ -1,8 +1,9 @@
 import logging
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any
 from mloda_plugins.compute_framework.base_implementations.duckdb import duckdb_type_semantics
 from mloda.core.abstract_plugins.components.data_types import DataType
+from mloda.core.abstract_plugins.components.divergence import TemporalLimit
 from mloda.core.abstract_plugins.components.handle_option_names import CONNECTION_HANDLE_OPTION
 from mloda.core.abstract_plugins.hook_context import OutputSchema
 from mloda.provider import BaseMergeEngine
@@ -20,7 +21,7 @@ from mloda_plugins.compute_framework.base_implementations.duckdb.duckdb_relation
 from mloda_plugins.compute_framework.base_implementations.pyarrow.arrow_build import arrow_table as arrow_table_from
 
 try:
-    import duckdb
+    import duckdb as duckdb
 except ImportError:
     duckdb = None  # type: ignore[assignment]
 
@@ -98,6 +99,17 @@ class DuckDBFramework(ComputeFramework):
             return
         framework_connection_object.execute("SET TimeZone='UTC'")
         self.framework_connection_object = framework_connection_object
+
+    @classmethod
+    def temporal_limits(cls) -> Mapping[TemporalLimit, str]:
+        limits: dict[TemporalLimit, str] = {
+            TemporalLimit.time_of_day: "a time-of-day column is held at microseconds",
+            TemporalLimit.durations: "an INTERVAL column has no unit",
+            TemporalLimit.nanosecond_range: "aligning a key to nanoseconds raises outside years 1677 to 2262",
+        }
+        if duckdb is not None and duckdb.__version__.startswith("1."):
+            limits[TemporalLimit.nanosecond_timestamps] = "an aware nanosecond timestamp is held at microseconds"
+        return limits
 
     @classmethod
     def connection_requirement(cls) -> ConnectionRequirement:

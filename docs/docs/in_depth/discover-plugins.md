@@ -153,7 +153,7 @@ frameworks = get_compute_framework_docs()
 available_frameworks = get_compute_framework_docs(available_only=True)
 ```
 
-Each `ComputeFrameworkInfo` also carries `divergences`, the stamped records the framework declares about how it holds data, such as `nan_is_null` on Pandas and SQLite. See [Divergence Records](divergence-records.md#frameworks-that-hold-nan-as-null).
+Each `ComputeFrameworkInfo` also carries `divergences`, the stamped records the framework declares about how it holds data, such as `nan_is_null` on Pandas and SQLite and the temporal limits each framework declares. See [Divergence Records](divergence-records.md#frameworks-that-hold-nan-as-null) and [Temporal limits](divergence-records.md#temporal-limits).
 
 ## Inspecting Extenders
 

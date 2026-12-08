@@ -301,29 +301,127 @@ def test_result_framework_per_shipped_framework(module: str, name: str, _require
     assert framework.result_framework() is expected
 
 
+_DUCKDB_COMMON = {"time_of_day", "durations", "nanosecond_range"}
+# framework -> temporal limit names it publishes (DuckDB 2.x; 1.x adds nanosecond_timestamps)
+_EXPECTED_TEMPORAL_LIMITS: dict[str, set[str]] = {
+    "PandasDataFrame": {"time_of_day", "nanosecond_range"},
+    "PolarsDataFrame": {"timestamp_units", "date_units", "time_of_day", "sub_hour_offsets", "nanosecond_range"},
+    "PolarsLazyDataFrame": {"timestamp_units", "date_units", "time_of_day", "sub_hour_offsets", "nanosecond_range"},
+    "PyArrowTable": {"nanosecond_range"},
+    "DuckDBFramework": _DUCKDB_COMMON,
+    "SqliteFramework": {"nanosecond_timestamps", "time_of_day", "durations"},
+    "SparkFramework": {
+        "timestamp_units",
+        "nanosecond_timestamps",
+        "date_units",
+        "time_of_day",
+        "nested_aware_timestamps",
+    },
+    "IcebergFramework": {
+        "timestamp_units",
+        "nanosecond_timestamps",
+        "date_units",
+        "time_of_day",
+        "durations",
+        "non_utc_zones",
+    },
+    "PythonDictFramework": {"timestamp_units", "nanosecond_timestamps", "time_of_day", "durations"},
+}
+
+
+def _shipped_records(framework: type[ComputeFramework], name: str, monkeypatch: pytest.MonkeyPatch) -> tuple[Any, ...]:
+    if name == "DuckDBFramework":
+        from mloda_plugins.compute_framework.base_implementations.duckdb import duckdb_framework
+
+        monkeypatch.setattr(duckdb_framework.duckdb, "__version__", "2.1.0")
+    return tuple(framework.divergence_records())
+
+
 @pytest.mark.parametrize(("module", "name", "_requirement"), _REQUIREMENTS)
-def test_nan_is_null_per_shipped_framework(module: str, name: str, _requirement: str) -> None:
+def test_nan_is_null_and_temporal_limits_per_shipped_framework(
+    module: str, name: str, _requirement: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
     framework = _load_framework(module, name)
+    has_nan = name in {"PandasDataFrame", "SqliteFramework"}
 
-    assert framework.nan_is_null() is (name in {"PandasDataFrame", "SqliteFramework"})
+    assert framework.nan_is_null() is has_nan
 
-    records = framework.divergence_records()
-    if name not in {"PandasDataFrame", "SqliteFramework"}:
-        assert records == ()
-        return
-    (record,) = records
-    assert record.source is DivergenceSource.COMPUTE_FRAMEWORK
-    assert record.framework == name
-    assert record.kind is DivergenceKind.GAP
-    assert record.cause is Cause.BACKEND
-    assert record.name == "nan_is_null"
-    assert (record.subtypes, record.outputs, record.variant) == (frozenset(), frozenset(), None)
-    assert record.docs == "https://mloda-ai.github.io/mloda/in_depth/divergence-records/"
+    records = _shipped_records(framework, name, monkeypatch)
+    assert [r.name for r in records][: int(has_nan)] == ["nan_is_null"] * int(has_nan)
+    assert {r.name for r in records[int(has_nan) :]} == _EXPECTED_TEMPORAL_LIMITS[name]
+    assert len(records) == int(has_nan) + len(_EXPECTED_TEMPORAL_LIMITS[name])
+    for record in records:
+        assert record.source is DivergenceSource.COMPUTE_FRAMEWORK
+        assert record.framework == name
+        assert record.kind is DivergenceKind.GAP
+        assert record.cause is Cause.BACKEND
+        assert (record.subtypes, record.outputs, record.variant) == (frozenset(), frozenset(), None)
+        assert record.docs == "https://mloda-ai.github.io/mloda/in_depth/divergence-records/"
+
+
+@pytest.mark.parametrize(("version", "held"), [("1.4.2", False), ("2.0.0", True)])
+def test_duckdb_publishes_nanosecond_timestamps_only_on_1x(
+    version: str, held: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mloda_plugins.compute_framework.base_implementations.duckdb import duckdb_framework
+    from mloda_plugins.compute_framework.base_implementations.duckdb.duckdb_framework import DuckDBFramework
+
+    monkeypatch.setattr(duckdb_framework.duckdb, "__version__", version)
+
+    names = {r.name for r in DuckDBFramework.divergence_records()}
+
+    assert names == _DUCKDB_COMMON | (set() if held else {"nanosecond_timestamps"})
 
 
 def test_nan_is_null_is_false_on_the_base_class() -> None:
     assert ComputeFramework.nan_is_null() is False
     assert ComputeFramework.divergence_records() == ()
+    assert dict(ComputeFramework.temporal_limits()) == {}
+
+
+def test_a_toy_frameworks_temporal_limits_become_stamped_gap_records_in_limit_order() -> None:
+    from mloda.provider import TemporalLimit
+
+    class ToyTemporalFramework(ComputeFramework):
+        @staticmethod
+        def is_available() -> bool:
+            return False
+
+        @classmethod
+        def nan_is_null(cls) -> bool:
+            return True
+
+        @classmethod
+        def temporal_limits(cls) -> dict[TemporalLimit, str]:
+            return {
+                TemporalLimit.non_utc_zones: "zones",
+                TemporalLimit.nanosecond_range: "range",
+                TemporalLimit.nanosecond_timestamps: "digits",
+            }
+
+    records = ToyTemporalFramework.divergence_records()
+
+    assert [r.name for r in records] == ["nan_is_null", "nanosecond_timestamps", "nanosecond_range", "non_utc_zones"]
+    assert [r.reason for r in records[1:]] == ["digits", "range", "zones"]
+    for record in records:
+        assert record.source is DivergenceSource.COMPUTE_FRAMEWORK
+        assert record.framework == "ToyTemporalFramework"
+        assert (record.kind, record.cause) == (DivergenceKind.GAP, Cause.BACKEND)
+        assert record.docs == "https://mloda-ai.github.io/mloda/in_depth/divergence-records/"
+
+
+def test_a_temporal_limit_key_that_is_not_a_temporal_limit_raises_naming_the_framework() -> None:
+    class BadKeyFramework(ComputeFramework):
+        @staticmethod
+        def is_available() -> bool:
+            return False
+
+        @classmethod
+        def temporal_limits(cls) -> dict[Any, str]:
+            return {"nanosecond_range": "range"}
+
+    with pytest.raises(TypeError, match="BadKeyFramework"):
+        BadKeyFramework.divergence_records()
 
 
 def test_the_declared_nan_is_null_docs_link_survives_stamping(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -335,9 +433,9 @@ def test_the_declared_nan_is_null_docs_link_survives_stamping(monkeypatch: pytes
 
     monkeypatch.setattr("mloda.core.abstract_plugins.compute_framework.stamped", recording_stamped)
 
-    (record,) = PandasDataFrame.divergence_records()
+    records = PandasDataFrame.divergence_records()
 
-    assert [d.docs for d in declared] == [record.docs]
+    assert [d.docs for d in declared] == [r.docs for r in records]
 
 
 def test_a_truthy_non_bool_nan_is_null_still_yields_the_record() -> None:

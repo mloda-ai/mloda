@@ -754,14 +754,17 @@ class TestNoAsof(AsofMergeEngineSuite):
 """
 
 
+_DESELECT_TEMPORAL_CHECK = ["-k", "not test_declared_temporal_limits_are_gap_records"]
+
+
 @pytest.mark.timeout(60)
 @pytest.mark.parametrize(
     ("module", "select", "framework", "aspect"),
     [
-        (_WIRING_MODULE, [], "NoFilterFramework", "filter"),
+        (_WIRING_MODULE, _DESELECT_TEMPORAL_CHECK, "NoFilterFramework", "filter"),
         (_RELATION_WIRING_MODULE, ["-k", "test_from_dict_basic or test_len"], "PythonDictFramework", "sql_relation"),
-        (_MERGE_WIRING_MODULE, [], "NoMergeFramework", "merge"),
-        (_ASOF_WIRING_MODULE, [], "NoAsofFramework", "asof merge"),
+        (_MERGE_WIRING_MODULE, _DESELECT_TEMPORAL_CHECK, "NoMergeFramework", "merge"),
+        (_ASOF_WIRING_MODULE, _DESELECT_TEMPORAL_CHECK, "NoAsofFramework", "asof merge"),
     ],
     ids=["filter", "relation", "merge", "asof"],
 )
@@ -1244,3 +1247,267 @@ def test_merge_tests_assert_the_error_of_a_declared_temporal_case(pytester: pyte
     assert any("TestEquiDeclaredRaises" in line and "join_utc_berlin" in line for line in passed), passed
     assert any("TestEquiDeclaredRaises" in line and "join_multi_key" in line for line in passed), passed
     assert any("TestAsofDeclaredRaises" in line for line in passed), passed
+
+
+TEMPORAL_LIMIT_INNER = """
+from mloda._testing.compute_framework.dtype_suite import DataTypeValidatorSuite, DtypeExtractionSuite
+from mloda._testing.compute_framework.frame_suite import AppendColumnsSuite
+from mloda._testing.framework_adapter import PyArrowAdapter
+from mloda.core.abstract_plugins.compute_framework import ComputeFramework
+from mloda.provider import Cause, TemporalLimit
+
+L = TemporalLimit
+
+
+def _framework(*limits):
+    class _Framework(ComputeFramework):
+        @staticmethod
+        def is_available():
+            return True
+
+        @classmethod
+        def temporal_limits(cls):
+            return {limit: "declared" for limit in limits}
+
+    return _Framework
+
+
+def _adapter(*limits):
+    framework = _framework(*limits)
+
+    class _Adapter(PyArrowAdapter):
+        def compute_framework(self):
+            return framework
+
+    return _Adapter
+
+
+class _NeverBuilt(PyArrowAdapter):
+    def __init__(self):
+        raise AssertionError("the check must not build an adapter when nothing is declared")
+
+
+SECONDS = {"sem_ts_s": (Cause.BACKEND, "seconds are not held")}
+
+
+class TestNothingDeclared(DtypeExtractionSuite):
+    adapter_class = _NeverBuilt
+
+
+class TestMissingRecord(DtypeExtractionSuite):
+    adapter_class = _adapter()
+    unsupported_cases = SECONDS
+
+
+class TestMatchingRecord(DtypeExtractionSuite):
+    adapter_class = _adapter(L.timestamp_units)
+    unsupported_cases = SECONDS
+
+
+class TestUnrelatedRecord(DtypeExtractionSuite):
+    adapter_class = _adapter(L.durations)
+    unsupported_cases = SECONDS
+
+
+class TestNonTemporalIgnored(DtypeExtractionSuite):
+    adapter_class = _adapter()
+    unsupported_cases = {"sem_text": (Cause.BACKEND, "text is not held here")}
+
+
+class TestNonBackendIgnored(DtypeExtractionSuite):
+    adapter_class = _adapter()
+    unsupported_cases = {"sem_ts_s": (Cause.OTHER, "seconds are not held")}
+
+
+class TestAnyOneOfSeveralSatisfies(DataTypeValidatorSuite):
+    adapter_class = _adapter(L.non_utc_zones)
+    unsupported_cases = {"timestamp_us_sub_hour_col": (Cause.BACKEND, "offsets are not held")}
+
+
+class TestNoneOfSeveralFails(DataTypeValidatorSuite):
+    adapter_class = _adapter(L.durations)
+    unsupported_cases = {"timestamp_us_sub_hour_col": (Cause.BACKEND, "offsets are not held")}
+
+
+class TestNanosFlagWithoutRecord(AppendColumnsSuite):
+    adapter_class = _adapter()
+    holds_nanoseconds = False
+
+
+class TestNanosFlagWithRecord(AppendColumnsSuite):
+    adapter_class = _adapter(L.nanosecond_timestamps)
+    holds_nanoseconds = False
+
+
+class TestAwareNanosFlagWithoutRecord(AppendColumnsSuite):
+    adapter_class = _adapter()
+    holds_aware_nanoseconds = False
+
+
+class TestSubHourFlagWithZonesRecord(AppendColumnsSuite):
+    adapter_class = _adapter(L.non_utc_zones)
+    holds_sub_hour_offsets = False
+
+
+class TestSubHourFlagWithoutRecord(AppendColumnsSuite):
+    adapter_class = _adapter()
+    holds_sub_hour_offsets = False
+
+
+class TestNestedFlagWithRecord(AppendColumnsSuite):
+    adapter_class = _adapter(L.nested_aware_timestamps)
+    holds_nested_aware = False
+
+
+class TestNestedFlagWithoutRecord(AppendColumnsSuite):
+    adapter_class = _adapter(L.timestamp_units)
+    holds_nested_aware = False
+
+
+class TestFlagsAllHeld(AppendColumnsSuite):
+    adapter_class = _NeverBuilt
+"""
+
+
+@pytest.mark.timeout(60)
+def test_declared_temporal_limits_check_needs_a_matching_gap_record_per_backend_temporal_case_and_false_flag(
+    pytester: pytest.Pytester,
+) -> None:
+    pytester.makepyfile(test_inner=TEMPORAL_LIMIT_INNER)
+
+    result = pytester.runpytest_subprocess(
+        "-p",
+        "no:cacheprovider",
+        "-p",
+        "no:randomly",
+        "--tb=short",
+        "-rA",
+        "-k",
+        "test_declared_temporal_limits_are_gap_records",
+    )
+
+    lines = result.stdout.str().splitlines()
+    failed = {line.split("::")[1] for line in lines if line.startswith("FAILED ")}
+    passed = {line.split("::")[1] for line in lines if line.startswith("PASSED ")}
+    assert failed == {
+        "TestMissingRecord",
+        "TestUnrelatedRecord",
+        "TestNoneOfSeveralFails",
+        "TestNanosFlagWithoutRecord",
+        "TestAwareNanosFlagWithoutRecord",
+        "TestSubHourFlagWithoutRecord",
+        "TestNestedFlagWithoutRecord",
+    }, (failed, passed)
+    assert passed == {
+        "TestNothingDeclared",
+        "TestMatchingRecord",
+        "TestNonTemporalIgnored",
+        "TestNonBackendIgnored",
+        "TestAnyOneOfSeveralSatisfies",
+        "TestNanosFlagWithRecord",
+        "TestSubHourFlagWithZonesRecord",
+        "TestNestedFlagWithRecord",
+        "TestFlagsAllHeld",
+    }, (failed, passed)
+
+
+@pytest.mark.timeout(60)
+@pytest.mark.parametrize(
+    ("host", "case", "limits"),
+    [
+        ("TestMissingRecord", "sem_ts_s", ["timestamp_units"]),
+        ("TestNoneOfSeveralFails", "timestamp_us_sub_hour_col", ["sub_hour_offsets", "non_utc_zones"]),
+        ("TestNanosFlagWithoutRecord", "holds_nanoseconds", ["nanosecond_timestamps"]),
+        ("TestSubHourFlagWithoutRecord", "holds_sub_hour_offsets", ["sub_hour_offsets", "non_utc_zones"]),
+        ("TestNestedFlagWithoutRecord", "holds_nested_aware", ["nested_aware_timestamps"]),
+    ],
+)
+def test_declared_temporal_limits_failure_names_the_case_or_flag_and_the_limits_to_return(
+    pytester: pytest.Pytester, host: str, case: str, limits: list[str]
+) -> None:
+    pytester.makepyfile(test_inner=TEMPORAL_LIMIT_INNER)
+
+    result = pytester.runpytest_subprocess(
+        "-p",
+        "no:cacheprovider",
+        "-p",
+        "no:randomly",
+        "--tb=short",
+        f"test_inner.py::{host}::test_declared_temporal_limits_are_gap_records",
+    )
+
+    text = result.stdout.str()
+    assert result.parseoutcomes().get("failed", 0) == 1, text
+    assert case in text
+    assert all(limit in text for limit in limits)
+    assert "temporal_limits" in text
+
+
+def _suite_classes() -> dict[str, Any]:
+    from mloda._testing.compute_framework.dtype_suite import DataTypeValidatorSuite, DtypeExtractionSuite
+    from mloda._testing.compute_framework.filter_suite import FilterEngineSuite
+    from mloda._testing.compute_framework.merge_suite import AsofMergeEngineSuite, MergeEngineSuite
+
+    return {
+        "dtype": DtypeExtractionSuite,
+        "validator": DataTypeValidatorSuite,
+        "filter": FilterEngineSuite,
+        "merge": MergeEngineSuite,
+        "asof": AsofMergeEngineSuite,
+    }
+
+
+def _temporal_case_keys() -> dict[str, frozenset[str]]:
+    from mloda._testing.compute_framework import dtype_suite
+
+    suites = _suite_classes()
+    return {
+        "dtype": frozenset(dtype_suite._TEMPORAL_SEMANTIC_CASES),
+        "validator": frozenset(dtype_suite._TEMPORAL_CASES) | frozenset(dtype_suite._ZONED_CASES),
+        "filter": suites["filter"].case_ids,
+        "merge": suites["merge"].case_ids - {"join_multi_key", "join_null_key"},
+        "asof": suites["asof"].case_ids,
+    }
+
+
+@pytest.mark.parametrize("suite", ["dtype", "validator", "filter", "merge", "asof"])
+def test_each_suites_temporal_case_limits_keys_are_exactly_its_temporal_cases(suite: str) -> None:
+    from mloda.provider import TemporalLimit
+
+    limits = _suite_classes()[suite].temporal_case_limits
+
+    assert set(limits) == _temporal_case_keys()[suite]
+    assert all(isinstance(v, frozenset) and v and all(isinstance(x, TemporalLimit) for x in v) for v in limits.values())
+
+
+def test_temporal_case_limits_default_to_empty_and_the_time_rule_suite_stays_unmapped() -> None:
+    from mloda._testing.compute_framework.host import ComputeFrameworkSuite
+    from mloda._testing.compute_framework.time_window_suite import TimeWindowRuleSuite
+
+    assert dict(ComputeFrameworkSuite.temporal_case_limits) == {}
+    assert dict(TimeWindowRuleSuite.temporal_case_limits) == {}
+
+
+def test_temporal_case_limits_pin_the_limit_each_case_probes() -> None:
+    from mloda.provider import TemporalLimit as L
+
+    suites = _suite_classes()
+    assert suites["dtype"].temporal_case_limits["sem_ts_ns"] == frozenset({L.nanosecond_timestamps})
+    assert suites["dtype"].temporal_case_limits["sem_ts_utc_ns"] == frozenset({L.nanosecond_timestamps})
+    assert suites["dtype"].temporal_case_limits["sem_ts_s"] == frozenset({L.timestamp_units})
+    assert suites["dtype"].temporal_case_limits["sem_date64"] == frozenset({L.date_units})
+    assert suites["dtype"].temporal_case_limits["sem_time32"] == frozenset({L.time_of_day})
+    assert suites["dtype"].temporal_case_limits["sem_duration"] == frozenset({L.durations})
+    assert suites["validator"].temporal_case_limits["timestamp_s_col"] == frozenset({L.timestamp_units})
+    assert suites["validator"].temporal_case_limits["timestamp_ns_tz_col"] == frozenset({L.nanosecond_timestamps})
+    assert suites["validator"].temporal_case_limits["timestamp_us_dst_col"] == frozenset({L.non_utc_zones})
+    assert suites["validator"].temporal_case_limits["timestamp_us_sub_hour_col"] == frozenset(
+        {L.sub_hour_offsets, L.non_utc_zones}
+    )
+    assert suites["filter"].temporal_case_limits["filter_ms_utc_bound"] == frozenset({L.timestamp_units})
+    assert suites["filter"].temporal_case_limits["filter_ns_utc_bound"] == frozenset({L.nanosecond_timestamps})
+    assert suites["filter"].temporal_case_limits["filter_dst"] == frozenset({L.non_utc_zones})
+    assert suites["merge"].temporal_case_limits["join_overflow"] == frozenset(
+        {L.nanosecond_range, L.nanosecond_timestamps}
+    )
+    assert suites["merge"].temporal_case_limits["join_us_ms"] == frozenset({L.timestamp_units})

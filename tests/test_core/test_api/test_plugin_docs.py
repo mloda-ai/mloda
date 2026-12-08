@@ -861,9 +861,21 @@ class TestGetComputeFrameworkDocs:
     @pytest.mark.parametrize(
         ("name", "expected"),
         [
-            ("PandasDataFrame", [("compute_framework", "PandasDataFrame", "nan_is_null")]),
-            ("SqliteFramework", [("compute_framework", "SqliteFramework", "nan_is_null")]),
-            ("PyArrowTable", []),
+            (
+                "PandasDataFrame",
+                [
+                    ("compute_framework", "PandasDataFrame", n)
+                    for n in ("nan_is_null", "nanosecond_range", "time_of_day")
+                ],
+            ),
+            (
+                "SqliteFramework",
+                [
+                    ("compute_framework", "SqliteFramework", n)
+                    for n in ("nan_is_null", "nanosecond_timestamps", "time_of_day", "durations")
+                ],
+            ),
+            ("PyArrowTable", [("compute_framework", "PyArrowTable", "nanosecond_range")]),
         ],
     )
     def test_get_compute_framework_docs_lists_the_framework_divergence_records(

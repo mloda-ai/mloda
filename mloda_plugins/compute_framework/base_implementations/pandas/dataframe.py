@@ -1,4 +1,5 @@
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
+from mloda.core.abstract_plugins.components.divergence import TemporalLimit
 from typing import Any
 
 from mloda_plugins.compute_framework.base_implementations.pandas import pandas_type_semantics
@@ -72,6 +73,13 @@ class PandasDataFrame(ComputeFramework):
             return True
         except ImportError:
             return False
+
+    @classmethod
+    def temporal_limits(cls) -> Mapping[TemporalLimit, str]:
+        return {
+            TemporalLimit.time_of_day: "Python time objects are held at microseconds",
+            TemporalLimit.nanosecond_range: "aligning a key to nanoseconds raises outside years 1677 to 2262",
+        }
 
     @classmethod
     def expected_data_framework(cls) -> Any:

@@ -902,7 +902,9 @@ def _explain_toy_group(group: type[FeatureGroup]) -> PlanStep:
     return compute[0]
 
 
-_NAN_IS_NULL_REASON = "holds NaN as null: a float column that holds both reads them as one"
+_PANDAS_TEMPORAL_LIMITS = ["nanosecond_range", "time_of_day"]
+_PYTHON_DICT_TEMPORAL_LIMITS = ["nanosecond_timestamps", "timestamp_units", "time_of_day", "durations"]
+_PYARROW_TEMPORAL_LIMITS = ["nanosecond_range"]
 
 
 class TestPlanStepImplementation:
@@ -951,10 +953,17 @@ class TestPlanStepImplementation:
                 [
                     ("feature_group", None, "group returns floats"),
                     ("implementation", "PandasDataFrame", "skips NaN in sum"),
-                    ("compute_framework", "PandasDataFrame", _NAN_IS_NULL_REASON),
+                    ("compute_framework", "PandasDataFrame", "nan_is_null"),
+                    *[("compute_framework", "PandasDataFrame", n) for n in _PANDAS_TEMPORAL_LIMITS],
                 ],
             ),
-            ("PyArrowTable", [("feature_group", None, "group returns floats")]),
+            (
+                "PyArrowTable",
+                [
+                    ("feature_group", None, "group returns floats"),
+                    *[("compute_framework", "PyArrowTable", n) for n in _PYARROW_TEMPORAL_LIMITS],
+                ],
+            ),
         ],
     )
     def test_an_operation_step_carries_its_divergence_records_and_contract_version(
@@ -971,7 +980,9 @@ class TestPlanStepImplementation:
         step = next(s for s in steps if s.step_kind == "compute")
 
         assert step.contract_version == 3
-        found = sorted((r.source.value if r.source else None, r.framework, r.reason) for r in step.divergences)
+        found = sorted(
+            (r.source.value if r.source else None, r.framework, r.name or r.reason) for r in step.divergences
+        )
         assert found == sorted(expected)
         assert all(r.kind.value in ("type", "value", "gap") and r.cause.value == "backend" for r in step.divergences)
         assert step.allowed_variants == ()
@@ -985,7 +996,8 @@ class TestPlanStepImplementation:
         source = next(s for s in computes if s.feature_group_name == "OpToyChainSourceFG")
         assert source.compute_framework_name == "PandasDataFrame"
         assert [(r.source.value if r.source else None, r.framework, r.name) for r in source.divergences] == [
-            ("compute_framework", "PandasDataFrame", "nan_is_null")
+            ("compute_framework", "PandasDataFrame", "nan_is_null"),
+            *[("compute_framework", "PandasDataFrame", n) for n in _PANDAS_TEMPORAL_LIMITS],
         ]
 
     @staticmethod
@@ -1016,7 +1028,9 @@ class TestPlanStepImplementation:
     def test_a_plain_group_step_has_no_records_and_no_contract_version(self) -> None:
         step = _explain_toy_group(ToyWorkerFG)
 
-        assert step.divergences == ()
+        assert [(r.source.value if r.source else None, r.name) for r in step.divergences] == [
+            ("compute_framework", n) for n in _PYTHON_DICT_TEMPORAL_LIMITS
+        ]
         assert step.contract_version is None
 
     def test_divergences_and_contract_version_are_compared(self) -> None:

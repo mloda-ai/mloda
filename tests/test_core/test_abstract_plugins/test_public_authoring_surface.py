@@ -28,6 +28,7 @@ class TestAuthoringSurfaceIsExported:
             "Divergence",
             "DivergenceKind",
             "DivergenceSource",
+            "TemporalLimit",
             "Cause",
             "divergence_dicts",
             "TimeRule",

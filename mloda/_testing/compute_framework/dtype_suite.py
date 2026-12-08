@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+from mloda.core.abstract_plugins.components.divergence import TemporalLimit
 from mloda._testing.compute_framework.host import ComputeFrameworkSuite
 from mloda._testing.framework_adapter import FrameworkAdapter
 from mloda._testing.typed_data import TypedTestData
@@ -189,6 +190,19 @@ class DtypeExtractionSuite(ComputeFrameworkSuite, suite_base=True):
 
     aspect = "dtype extraction"
     case_ids = frozenset(_SEMANTIC_CASES)
+    temporal_case_limits = {
+        "sem_ts_s": frozenset({TemporalLimit.timestamp_units}),
+        "sem_ts_ms": frozenset({TemporalLimit.timestamp_units}),
+        "sem_ts_us": frozenset({TemporalLimit.timestamp_units}),
+        "sem_ts_utc_us": frozenset({TemporalLimit.timestamp_units}),
+        "sem_ts_ns": frozenset({TemporalLimit.nanosecond_timestamps}),
+        "sem_ts_utc_ns": frozenset({TemporalLimit.nanosecond_timestamps}),
+        "sem_date32": frozenset({TemporalLimit.date_units}),
+        "sem_date64": frozenset({TemporalLimit.date_units}),
+        "sem_time32": frozenset({TemporalLimit.time_of_day}),
+        "sem_time64": frozenset({TemporalLimit.time_of_day}),
+        "sem_duration": frozenset({TemporalLimit.durations}),
+    }
     stored_as_case_ids = frozenset(_SEMANTIC_CASES)
 
     def _serves(self, adapter: FrameworkAdapter, framework: type[ComputeFramework]) -> bool:
@@ -339,6 +353,15 @@ class DataTypeValidatorSuite(ComputeFrameworkSuite, suite_base=True):
 
     aspect = "datatype validator"
     case_ids = frozenset(_CASES) | frozenset(_ZONED_CASES)
+    temporal_case_limits = {
+        "timestamp_s_col": frozenset({TemporalLimit.timestamp_units}),
+        "timestamp_us_tz_col": frozenset({TemporalLimit.timestamp_units}),
+        "timestamp_ns_col": frozenset({TemporalLimit.nanosecond_timestamps}),
+        "timestamp_ns_tz_col": frozenset({TemporalLimit.nanosecond_timestamps}),
+        "timestamp_us_dst_col": frozenset({TemporalLimit.non_utc_zones}),
+        "timestamp_us_whole_hour_col": frozenset({TemporalLimit.non_utc_zones}),
+        "timestamp_us_sub_hour_col": frozenset({TemporalLimit.sub_hour_offsets, TemporalLimit.non_utc_zones}),
+    }
     stored_as_case_ids = frozenset(_CASES)
 
     def _serves(self, adapter: FrameworkAdapter, framework: type[ComputeFramework]) -> bool:

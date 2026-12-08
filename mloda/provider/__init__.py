@@ -178,6 +178,7 @@ from mloda.core.abstract_plugins.components.divergence import (
     Divergence,
     DivergenceKind,
     DivergenceSource,
+    TemporalLimit,
     divergence_dicts,
 )
 
@@ -348,6 +349,7 @@ __all__ = [
     "Divergence",
     "DivergenceKind",
     "DivergenceSource",
+    "TemporalLimit",
     "divergence_dicts",
     # Transformers
     "BaseTransformer",

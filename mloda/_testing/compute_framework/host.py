@@ -11,7 +11,7 @@ import pytest
 
 from mloda._testing.compute_framework_shape import applicable_aspects
 from mloda.core.abstract_plugins.components.contract.comparison_contract import TimeValueError
-from mloda.core.abstract_plugins.components.divergence import Cause
+from mloda.core.abstract_plugins.components.divergence import Cause, TemporalLimit
 from mloda._testing.framework_adapter import FrameworkAdapter
 from mloda._testing.suite import ConformanceSuite, HookError, SwitchedOffError
 from mloda._testing.typed_data import TypedTestData
@@ -36,6 +36,8 @@ class ComputeFrameworkSuite(ConformanceSuite, suite_base=True):
     stored_as: ClassVar[Mapping[str, Any]] = MappingProxyType({})
     stored_as_case_ids: ClassVar[frozenset[str]] = frozenset()
     unsupported_error_names_column: ClassVar[bool] = True
+    temporal_case_limits: ClassVar[Mapping[str, frozenset[TemporalLimit]]] = MappingProxyType({})
+    """Case id to the limits the case probes; a framework declaring any one of them satisfies the case."""
 
     def __init_subclass__(cls, suite_base: bool = False, **kwargs: Any) -> None:
         if not suite_base:
@@ -96,6 +98,28 @@ class ComputeFrameworkSuite(ConformanceSuite, suite_base=True):
     def is_unsupported(self, case_id: str) -> bool:
         """True when the host declares the case in unsupported_cases."""
         return case_id in self.unsupported_cases
+
+    @classmethod
+    def declared_temporal_limits(cls) -> dict[str, frozenset[TemporalLimit]]:
+        """Label to acceptable limits for each BACKEND unsupported case that probes a temporal limit."""
+        return {
+            case_id: cls.temporal_case_limits[case_id]
+            for case_id, (cause, _) in cls.unsupported_cases.items()
+            if cause is Cause.BACKEND and case_id in cls.temporal_case_limits
+        }
+
+    def test_declared_temporal_limits_are_gap_records(self) -> None:
+        """Every declared BACKEND temporal case or false holds flag needs a matching gap record on the framework."""
+        declared = self.declared_temporal_limits()
+        if not declared:
+            return
+        published = {r.name for r in self.adapter_class().compute_framework().divergence_records()}
+        missing = [
+            f"{label} needs one of {sorted(limit.value for limit in limits)}"
+            for label, limits in declared.items()
+            if not {limit.value for limit in limits} & published
+        ]
+        assert not missing, "; ".join(missing) + ": return them from the framework's temporal_limits()"
 
     @classmethod
     def unsupported_error_types(cls) -> tuple[type[BaseException], ...]:

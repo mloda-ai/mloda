@@ -69,6 +69,26 @@ Known gap: Pandas is declared as folding NaN into null because mloda's transfers
 
 The service `lineage` field is a feature graph and carries no mark; OpenLineage consumers read the `PlanStep` property.
 
+## Temporal limits
+
+`ComputeFramework.temporal_limits()` returns a mapping of `TemporalLimit` (from `mloda.provider`) to a one-line reason, empty by default. Each entry becomes a `gap` record with cause `BACKEND`, named after the limit, after the `nan_is_null` record, and steps carry it the same way. A key that is not a `TemporalLimit` raises a `TypeError` naming the framework.
+
+| Limit | Not held | Declared by |
+| --- | --- | --- |
+| `nanosecond_timestamps` | sub-microsecond digits | SQLite, Spark, Iceberg, PythonDict, DuckDB 1.x |
+| `nanosecond_range` | a key aligned to nanoseconds outside years 1677 to 2262 | Pandas, Polars, PyArrow, DuckDB |
+| `timestamp_units` | a second or millisecond timestamp at its own unit | Polars, Spark, Iceberg, PythonDict |
+| `date_units` | a date64 column at its own type | Polars, Spark, Iceberg |
+| `time_of_day` | a time-of-day column at its own unit or type | every shipped framework except PyArrow |
+| `durations` | a duration column at its own unit or type | DuckDB, SQLite, Iceberg, PythonDict |
+| `non_utc_zones` | zones other than UTC | Iceberg |
+| `sub_hour_offsets` | fixed offsets such as +05:30 | Polars |
+| `nested_aware_timestamps` | aware datetimes inside list or struct cells | Spark |
+
+DuckDB declares `nanosecond_timestamps` only on 1.x, where an aware nanosecond timestamp is held at microseconds. The testing kit checks that every `BACKEND` temporal case a host declares has a matching record.
+
+A committed plan lock on a built-in framework mismatches in `check_plan_lock` until it is rewritten with `write_plan_lock`.
+
 ## Upgrading
 
 A plugin release that marks a backend behavior as a rule variant can turn a run that worked into this error; add `allow_variants` or use a framework without the variant.

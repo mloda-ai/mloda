@@ -36,6 +36,20 @@ class DivergenceKind(Enum):
     GAP = "gap"
 
 
+class TemporalLimit(Enum):
+    """The closed set of temporal limits a compute framework can publish as gap records."""
+
+    nanosecond_timestamps = "nanosecond_timestamps"
+    nanosecond_range = "nanosecond_range"
+    timestamp_units = "timestamp_units"
+    date_units = "date_units"
+    time_of_day = "time_of_day"
+    durations = "durations"
+    non_utc_zones = "non_utc_zones"
+    sub_hour_offsets = "sub_hour_offsets"
+    nested_aware_timestamps = "nested_aware_timestamps"
+
+
 class DivergenceSource(Enum):
     FEATURE_GROUP = "feature_group"
     IMPLEMENTATION = "implementation"
@@ -252,6 +266,9 @@ def validate_divergences(
         raise ValueError("; ".join(problems))
 
 
+_FRAMEWORK_RECORD_NAMES = ["nan_is_null", *(limit.value for limit in TemporalLimit)]
+
+
 def divergence_order(r: Divergence) -> tuple[Any, ...]:
     """Total deterministic sort key for stamped records."""
     return (
@@ -261,6 +278,7 @@ def divergence_order(r: Divergence) -> tuple[Any, ...]:
         list(Cause).index(r.cause),
         sorted(r.subtypes),
         sorted(r.outputs),
+        _FRAMEWORK_RECORD_NAMES.index(r.name) if r.name in _FRAMEWORK_RECORD_NAMES else len(_FRAMEWORK_RECORD_NAMES),
         r.reason,
         r.variant or "",
         r.docs or "",

@@ -770,13 +770,15 @@ class TestStepDivergences:
     def test_a_plain_group_without_records_yields_nothing(self) -> None:
         plain = type("DivTestPlainEmpty", (FeatureGroup,), {})
         assert self._call(plain, None, _feature_set(_feature("divtest_plain", None))) == ()
-        assert self._call(plain, None, _feature_set(_feature("divtest_plain", None)), PyArrowTable) == ()
-        (record,) = self._call(plain, None, _feature_set(_feature("divtest_plain", None)), PandasDataFrame)
-        assert (record.source, record.framework, record.name) == (
-            DivergenceSource.COMPUTE_FRAMEWORK,
-            "PandasDataFrame",
-            "nan_is_null",
-        )
+        arrow = self._call(plain, None, _feature_set(_feature("divtest_plain", None)), PyArrowTable)
+        assert [(r.source, r.framework, r.name) for r in arrow] == [
+            (DivergenceSource.COMPUTE_FRAMEWORK, "PyArrowTable", "nanosecond_range")
+        ]
+        found = self._call(plain, None, _feature_set(_feature("divtest_plain", None)), PandasDataFrame)
+        assert [(r.source, r.framework, r.name) for r in found] == [
+            (DivergenceSource.COMPUTE_FRAMEWORK, "PandasDataFrame", n)
+            for n in ("nan_is_null", "nanosecond_range", "time_of_day")
+        ]
 
     def test_the_framework_record_sorts_after_group_and_implementation_records(self) -> None:
         group = _make_group(DIVERGENCES=(_record(kind=DivergenceKind.TYPE, reason="floats"),))
@@ -787,16 +789,18 @@ class TestStepDivergences:
         assert [r.source for r in found] == [
             DivergenceSource.FEATURE_GROUP,
             DivergenceSource.IMPLEMENTATION,
-            DivergenceSource.COMPUTE_FRAMEWORK,
+            *[DivergenceSource.COMPUTE_FRAMEWORK] * 3,
         ]
 
     def test_the_framework_record_is_kept_when_every_group_record_is_for_another_subtype(self) -> None:
         group = _make_group(DIVERGENCES=(_record(subtypes={"mean"}),))
         features = _feature_set(_feature("divtest_a", "sum"), _feature("divtest_b", "sum"))
 
-        (record,) = self._call(group, None, features, PandasDataFrame)
+        found = self._call(group, None, features, PandasDataFrame)
 
-        assert (record.source, record.name) == (DivergenceSource.COMPUTE_FRAMEWORK, "nan_is_null")
+        assert [(r.source, r.name) for r in found] == [
+            (DivergenceSource.COMPUTE_FRAMEWORK, n) for n in ("nan_is_null", "nanosecond_range", "time_of_day")
+        ]
 
     def test_an_invalid_framework_record_raises_naming_the_framework(self) -> None:
         class BadRecordFramework(ComputeFramework):

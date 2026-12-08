@@ -28,6 +28,7 @@ from mloda.core.abstract_plugins.components.divergence import (
     Divergence,
     DivergenceKind,
     DivergenceSource,
+    TemporalLimit,
     stamped,
 )
 from mloda.core.abstract_plugins.components.handle_option_names import CONNECTION_HANDLE_OPTION
@@ -357,18 +358,42 @@ class ComputeFramework(ABC):
         return False
 
     @classmethod
+    def temporal_limits(cls) -> Mapping[TemporalLimit, str]:
+        """The temporal limits the framework has, each with a one-line reason; none by default."""
+        return {}
+
+    @classmethod
     def divergence_records(cls) -> tuple[Divergence, ...]:
-        """The stamped records this framework declares about how it holds data; today only NaN held as null."""
-        if not bool(cls.nan_is_null()):
-            return ()
-        record = Divergence(
-            kind=DivergenceKind.GAP,
-            cause=Cause.BACKEND,
-            name="nan_is_null",
-            reason="holds NaN as null: a float column that holds both reads them as one",
-            docs="https://mloda-ai.github.io/mloda/in_depth/divergence-records/",
-        )
-        return (stamped(record, DivergenceSource.COMPUTE_FRAMEWORK, cls.get_class_name()),)
+        """The stamped records this framework declares about how it holds data: NaN as null, temporal limits."""
+        docs = "https://mloda-ai.github.io/mloda/in_depth/divergence-records/"
+        framework = cls.get_class_name()
+        records: list[Divergence] = []
+        if bool(cls.nan_is_null()):
+            records.append(
+                Divergence(
+                    kind=DivergenceKind.GAP,
+                    cause=Cause.BACKEND,
+                    name="nan_is_null",
+                    reason="holds NaN as null: a float column that holds both reads them as one",
+                    docs=docs,
+                )
+            )
+        limits = cls.temporal_limits()
+        if not isinstance(limits, Mapping):
+            raise TypeError(f"{framework}.temporal_limits() must return a Mapping, got {type(limits).__name__}")
+        for key, reason in limits.items():
+            if not isinstance(key, TemporalLimit):
+                raise TypeError(f"{framework} temporal_limits keys must be TemporalLimit, got {key!r}")
+            if not isinstance(reason, str) or not reason:
+                raise TypeError(f"{framework} temporal_limits reason for {key.name} must be a non-empty str")
+        for limit in TemporalLimit:
+            if limit in limits:
+                records.append(
+                    Divergence(
+                        kind=DivergenceKind.GAP, cause=Cause.BACKEND, name=limit.value, reason=limits[limit], docs=docs
+                    )
+                )
+        return tuple(stamped(r, DivergenceSource.COMPUTE_FRAMEWORK, framework) for r in records)
 
     @classmethod
     def filter_engine(cls) -> type[BaseFilterEngine]:

@@ -2,11 +2,12 @@ import logging
 import re
 import sqlite3
 import sys
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from mloda_plugins.compute_framework.base_implementations.sql import sql_type_semantics
 from mloda.core.abstract_plugins.components.data_types import DataType
+from mloda.core.abstract_plugins.components.divergence import TemporalLimit
 from mloda.core.abstract_plugins.components.handle_option_names import CONNECTION_HANDLE_OPTION
 from mloda.provider import BaseMergeEngine
 from mloda.provider import ComputeFramework, ConnectionRequirement
@@ -86,6 +87,14 @@ class SqliteFramework(ComputeFramework):
             return True
         except ImportError:
             return False
+
+    @classmethod
+    def temporal_limits(cls) -> Mapping[TemporalLimit, str]:
+        return {
+            TemporalLimit.NANOSECOND_TIMESTAMPS: "sub-microsecond digits are not held",
+            TemporalLimit.TIME_OF_DAY: "a time-of-day column is not held at its own unit or type",
+            TemporalLimit.DURATIONS: "a duration column is not held at its own unit or type",
+        }
 
     @classmethod
     def expected_data_framework(cls) -> Any:

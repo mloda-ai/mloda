@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any, Literal, TypedDict
 
 import pytest
 
+from mloda.core.abstract_plugins.components.divergence import TemporalLimit
 from mloda._testing.compute_framework.host import ComputeFrameworkSuite
 from mloda._testing.compute_framework_shape import serves_asof_merge
 from mloda._testing.framework_adapter import FrameworkAdapter, to_arrow_table
@@ -699,6 +700,20 @@ class MergeEngineSuite(ComputeFrameworkSuite, suite_base=True):
 
     aspect = "merge"
     case_ids = _EQUI_CASE_IDS
+    temporal_case_limits = {
+        "join_differing_key_names": frozenset({TemporalLimit.NON_UTC_ZONES, TemporalLimit.TIMESTAMP_UNITS}),
+        "join_dst_repeated_hour": frozenset({TemporalLimit.NON_UTC_ZONES}),
+        "join_dst_utc_vs_berlin": frozenset({TemporalLimit.NON_UTC_ZONES}),
+        "join_overflow": frozenset({TemporalLimit.NANOSECOND_RANGE, TemporalLimit.NANOSECOND_TIMESTAMPS}),
+        "join_same_aware": frozenset({TemporalLimit.TIMESTAMP_UNITS}),
+        "join_same_naive": frozenset({TemporalLimit.TIMESTAMP_UNITS}),
+        "join_us_ms": frozenset({TemporalLimit.TIMESTAMP_UNITS}),
+        "join_us_ns_aware": frozenset({TemporalLimit.NANOSECOND_TIMESTAMPS}),
+        "join_us_ns_naive": frozenset({TemporalLimit.NANOSECOND_TIMESTAMPS}),
+        "join_utc_berlin": frozenset({TemporalLimit.NON_UTC_ZONES}),
+        "join_utc_etc_utc": frozenset({TemporalLimit.NON_UTC_ZONES}),
+        "join_utc_plus2": frozenset({TemporalLimit.NON_UTC_ZONES}),
+    }
 
     @classmethod
     def alignment_overflow_error_types(cls) -> tuple[type[BaseException], ...]:
@@ -979,6 +994,22 @@ class AsofMergeEngineSuite(ComputeFrameworkSuite, suite_base=True):
 
     aspect = "asof merge"
     case_ids = _ASOF_CASE_IDS
+    temporal_case_limits = {
+        "asof_by_key_zones": frozenset({TemporalLimit.NON_UTC_ZONES}),
+        "asof_dst_backward": frozenset({TemporalLimit.NON_UTC_ZONES}),
+        "asof_dst_forward": frozenset({TemporalLimit.NON_UTC_ZONES}),
+        "asof_dst_tolerance_20": frozenset({TemporalLimit.NON_UTC_ZONES}),
+        "asof_dst_tolerance_30": frozenset({TemporalLimit.NON_UTC_ZONES}),
+        "asof_dst_tolerance_45": frozenset({TemporalLimit.NON_UTC_ZONES}),
+        "asof_us_ms": frozenset({TemporalLimit.TIMESTAMP_UNITS}),
+        "asof_us_ms_naive": frozenset({TemporalLimit.TIMESTAMP_UNITS}),
+        "asof_us_ns_aware": frozenset({TemporalLimit.NANOSECOND_TIMESTAMPS}),
+        "asof_us_ns_naive": frozenset({TemporalLimit.NANOSECOND_TIMESTAMPS}),
+        "asof_utc_berlin": frozenset({TemporalLimit.NON_UTC_ZONES}),
+        "asof_utc_berlin_tolerance_at": frozenset({TemporalLimit.NON_UTC_ZONES}),
+        "asof_utc_berlin_tolerance_inside": frozenset({TemporalLimit.NON_UTC_ZONES}),
+        "asof_utc_berlin_tolerance_outside": frozenset({TemporalLimit.NON_UTC_ZONES}),
+    }
 
     def _serves(self, adapter: FrameworkAdapter, framework: type[ComputeFramework]) -> bool:
         return serves_asof_merge(framework)

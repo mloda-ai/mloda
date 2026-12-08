@@ -1260,7 +1260,7 @@ class TestFrameworkSubclassImplementation:
         assert context.implementation_version == ToyWorkerPythonDict.version()
 
     def test_load_hook_carries_the_contract_version_and_divergences(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        from mloda.provider import Cause, Divergence, DivergenceKind
+        from mloda.provider import Cause, Divergence, DivergenceKind, DivergenceSource
 
         record = Divergence(kind=DivergenceKind.TYPE, cause=Cause.BACKEND, reason="load floats")
         monkeypatch.setattr(ToyWorkerFG, "CONTRACT_VERSION", 4, raising=False)
@@ -1278,7 +1278,7 @@ class TestFrameworkSubclassImplementation:
 
         (context,) = capture.contexts
         assert context.contract_version == 4
-        assert [r.reason for r in context.divergences] == ["load floats"]
+        assert [r.reason for r in context.divergences if r.source is DivergenceSource.FEATURE_GROUP] == ["load floats"]
 
 
 @pytest.mark.timeout(30)

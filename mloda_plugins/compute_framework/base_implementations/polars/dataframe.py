@@ -11,6 +11,7 @@ from mloda.core.abstract_plugins.components.contract.time_value import (
 )
 from mloda_plugins.compute_framework.base_implementations.polars import polars_type_semantics
 from mloda.core.abstract_plugins.components.data_types import DataType
+from mloda.core.abstract_plugins.components.divergence import TemporalLimit
 from mloda.core.abstract_plugins.hook_context import OutputSchema
 from mloda.provider import BaseMergeEngine
 from mloda_plugins.compute_framework.base_implementations.polars.polars_merge_engine import PolarsMergeEngine
@@ -115,6 +116,16 @@ class PolarsDataFrame(ComputeFramework):
             return True
         except ImportError:
             return False
+
+    @classmethod
+    def temporal_limits(cls) -> Mapping[TemporalLimit, str]:
+        return {
+            TemporalLimit.TIMESTAMP_UNITS: "a second timestamp is widened to milliseconds",
+            TemporalLimit.DATE_UNITS: "a date64 column is read as Datetime",
+            TemporalLimit.TIME_OF_DAY: "a time-of-day column is held at nanoseconds",
+            TemporalLimit.SUB_HOUR_OFFSETS: "fixed offsets such as +05:30 are not held",
+            TemporalLimit.NANOSECOND_RANGE: "aligning a key to nanoseconds raises outside years 1677 to 2262",
+        }
 
     @classmethod
     def expected_data_framework(cls) -> Any:

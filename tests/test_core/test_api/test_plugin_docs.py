@@ -21,6 +21,9 @@ from mloda.core.abstract_plugins.components.divergence import Cause, Divergence,
 from mloda.core.abstract_plugins.feature_group import FeatureGroup
 from mloda.core.abstract_plugins.function_extender import Extender, ExtenderHook
 from mloda.user import PluginLoader
+from mloda_plugins.compute_framework.base_implementations.pandas.dataframe import PandasDataFrame
+from mloda_plugins.compute_framework.base_implementations.pyarrow.table import PyArrowTable
+from mloda_plugins.compute_framework.base_implementations.sqlite.sqlite_framework import SqliteFramework
 from tests.helpers.docs_scope import shipped_feature_groups_collector
 from tests.helpers.plugin_stubs import make_raising_fg
 from tests.registry_isolation import (
@@ -861,9 +864,18 @@ class TestGetComputeFrameworkDocs:
     @pytest.mark.parametrize(
         ("name", "expected"),
         [
-            ("PandasDataFrame", [("compute_framework", "PandasDataFrame", "nan_is_null")]),
-            ("SqliteFramework", [("compute_framework", "SqliteFramework", "nan_is_null")]),
-            ("PyArrowTable", []),
+            (
+                "PandasDataFrame",
+                [("compute_framework", "PandasDataFrame", r.name) for r in PandasDataFrame.divergence_records()],
+            ),
+            (
+                "SqliteFramework",
+                [("compute_framework", "SqliteFramework", r.name) for r in SqliteFramework.divergence_records()],
+            ),
+            (
+                "PyArrowTable",
+                [("compute_framework", "PyArrowTable", r.name) for r in PyArrowTable.divergence_records()],
+            ),
         ],
     )
     def test_get_compute_framework_docs_lists_the_framework_divergence_records(

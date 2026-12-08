@@ -1,8 +1,9 @@
 import logging
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any
 from mloda_plugins.compute_framework.base_implementations.duckdb import duckdb_type_semantics
 from mloda.core.abstract_plugins.components.data_types import DataType
+from mloda.core.abstract_plugins.components.divergence import TemporalLimit
 from mloda.core.abstract_plugins.components.handle_option_names import CONNECTION_HANDLE_OPTION
 from mloda.core.abstract_plugins.hook_context import OutputSchema
 from mloda.provider import BaseMergeEngine
@@ -30,6 +31,12 @@ except ImportError:
     pa = None  # type: ignore[assignment, unused-ignore]
 
 logger = logging.getLogger(__name__)
+
+
+def holds_aware_nanoseconds_at_microseconds() -> bool:
+    """True when duckdb is installed and below major version 2."""
+    return duckdb is not None and int(duckdb.__version__.split(".")[0]) < 2
+
 
 _DUCKDB_MISSING_COLUMN_FRAGMENTS = ("not found in FROM clause", "does not have a column named")
 
@@ -98,6 +105,17 @@ class DuckDBFramework(ComputeFramework):
             return
         framework_connection_object.execute("SET TimeZone='UTC'")
         self.framework_connection_object = framework_connection_object
+
+    @classmethod
+    def temporal_limits(cls) -> Mapping[TemporalLimit, str]:
+        limits: dict[TemporalLimit, str] = {
+            TemporalLimit.TIME_OF_DAY: "a time-of-day column is held at microseconds",
+            TemporalLimit.DURATIONS: "an INTERVAL column has no unit",
+            TemporalLimit.NANOSECOND_RANGE: "aligning a key to nanoseconds raises outside years 1677 to 2262",
+        }
+        if holds_aware_nanoseconds_at_microseconds():
+            limits[TemporalLimit.NANOSECOND_TIMESTAMPS] = "an aware nanosecond timestamp is held at microseconds"
+        return limits
 
     @classmethod
     def connection_requirement(cls) -> ConnectionRequirement:

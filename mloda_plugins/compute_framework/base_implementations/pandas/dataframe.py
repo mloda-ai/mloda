@@ -1,9 +1,10 @@
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from mloda_plugins.compute_framework.base_implementations.pandas import pandas_type_semantics
 from mloda.core.abstract_plugins.components.contract.time_value import check_time_column
 from mloda.core.abstract_plugins.components.data_types import DataType
+from mloda.core.abstract_plugins.components.divergence import TemporalLimit
 from mloda.provider import BaseFilterEngine, BaseMaskEngine, BaseMergeEngine, ComputeFramework, OutputSchema
 from mloda.user import FeatureName
 from mloda_plugins.compute_framework.base_implementations.attribute_column_read import is_attribute_column_read
@@ -72,6 +73,13 @@ class PandasDataFrame(ComputeFramework):
             return True
         except ImportError:
             return False
+
+    @classmethod
+    def temporal_limits(cls) -> Mapping[TemporalLimit, str]:
+        return {
+            TemporalLimit.TIME_OF_DAY: "Python time objects are held at microseconds",
+            TemporalLimit.NANOSECOND_RANGE: "aligning a key to nanoseconds raises outside years 1677 to 2262",
+        }
 
     @classmethod
     def expected_data_framework(cls) -> Any:

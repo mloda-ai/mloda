@@ -1,8 +1,9 @@
 import logging
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any
 from mloda_plugins.compute_framework.base_implementations.spark import spark_type_semantics
 from mloda.core.abstract_plugins.components.data_types import DataType
+from mloda.core.abstract_plugins.components.divergence import TemporalLimit
 from mloda.provider import BaseMergeEngine
 from mloda_plugins.compute_framework.base_implementations.spark.spark_merge_engine import (
     SparkMergeEngine,
@@ -76,6 +77,16 @@ class SparkFramework(ComputeFramework):
                     .config("spark.sql.adaptive.coalescePartitions.enabled", "true")
                     .getOrCreate()
                 )
+
+    @classmethod
+    def temporal_limits(cls) -> Mapping[TemporalLimit, str]:
+        return {
+            TemporalLimit.TIMESTAMP_UNITS: "a second or millisecond timestamp is not held at its own unit",
+            TemporalLimit.NANOSECOND_TIMESTAMPS: "sub-microsecond digits are not held",
+            TemporalLimit.DATE_UNITS: "a date64 column is not held at its own type",
+            TemporalLimit.TIME_OF_DAY: "a time-of-day column is not held at its own unit or type",
+            TemporalLimit.NESTED_AWARE_TIMESTAMPS: "aware datetimes inside list or struct cells are not held",
+        }
 
     @classmethod
     def connection_requirement(cls) -> ConnectionRequirement:

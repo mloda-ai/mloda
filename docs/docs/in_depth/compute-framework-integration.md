@@ -347,7 +347,7 @@ Framework authors: `select_native_data_by_column_names` returns the selection in
 
 ### NaN as null
 
-A framework that holds NaN as null overrides the classmethod `nan_is_null()` to return `True` (default `False`). The plan then marks steps that move data onto it, and every compute step the framework serves also carries a `gap` divergence record named `nan_is_null` ([details](divergence-records.md#frameworks-that-hold-nan-as-null)).
+A framework that holds NaN as null overrides the classmethod `nan_is_null()` to return `True` (default `False`). The plan then marks steps that move data onto it, and every compute step the framework serves also carries a `gap` divergence record named `nan_is_null` ([details](divergence-records.md#frameworks-that-hold-nan-as-null)). A framework that cannot hold some temporal values overrides the classmethod `temporal_limits()` to return `TemporalLimit` members with a one-line reason each (default empty); each becomes a `gap` record named after the limit ([details](divergence-records.md#temporal-limits)).
 
 ### Reading column types
 

@@ -1,7 +1,8 @@
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any
 from mloda_plugins.compute_framework.base_implementations.iceberg import iceberg_type_semantics
 from mloda.core.abstract_plugins.components.data_types import DataType
+from mloda.core.abstract_plugins.components.divergence import TemporalLimit
 from mloda.provider import BaseMergeEngine
 from mloda.user import FeatureName, ParallelizationMode
 from mloda_plugins.compute_framework.base_implementations.pyarrow.arrow_build import arrow_table
@@ -105,6 +106,17 @@ class IcebergFramework(ComputeFramework):
                     self.framework_connection_object = framework_connection_object
                 else:
                     raise ValueError(f"Expected an Iceberg catalog or table, got {type(framework_connection_object)}")
+
+    @classmethod
+    def temporal_limits(cls) -> Mapping[TemporalLimit, str]:
+        return {
+            TemporalLimit.TIMESTAMP_UNITS: "a second or millisecond timestamp is not held at its own unit",
+            TemporalLimit.NANOSECOND_TIMESTAMPS: "sub-microsecond digits are not held",
+            TemporalLimit.DATE_UNITS: "a date64 column is not held at its own type",
+            TemporalLimit.TIME_OF_DAY: "a time-of-day column is not held at its own unit or type",
+            TemporalLimit.DURATIONS: "a duration column is not held at its own unit or type",
+            TemporalLimit.NON_UTC_ZONES: "zones other than UTC are not held",
+        }
 
     @classmethod
     def connection_requirement(cls) -> ConnectionRequirement:

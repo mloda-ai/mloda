@@ -2,11 +2,12 @@ from __future__ import annotations
 
 import datetime
 import decimal
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 from mloda_plugins.compute_framework.base_implementations.python_dict import python_dict_type_semantics
 from mloda.core.abstract_plugins.components.contract.time_value import check_time_column
 from mloda.core.abstract_plugins.components.data_types import DataType
+from mloda.core.abstract_plugins.components.divergence import TemporalLimit
 from mloda.core.abstract_plugins.components.merge.base_merge_engine import BaseMergeEngine
 from mloda_plugins.compute_framework.base_implementations.python_dict.python_dict_merge_engine import (
     PythonDictMergeEngine,
@@ -61,6 +62,15 @@ class PythonDictFramework(ComputeFramework):
     @classmethod
     def seed_frame(cls, data: Any) -> Any:
         return dict(data)
+
+    @classmethod
+    def temporal_limits(cls) -> Mapping[TemporalLimit, str]:
+        return {
+            TemporalLimit.TIMESTAMP_UNITS: "plain second and millisecond values carry no unit, read at microseconds",
+            TemporalLimit.NANOSECOND_TIMESTAMPS: "plain sub-microsecond values carry no unit, read at microseconds",
+            TemporalLimit.TIME_OF_DAY: "a time-of-day column is not held at its own unit or type",
+            TemporalLimit.DURATIONS: "a duration column is not held at its own unit or type",
+        }
 
     @classmethod
     def expected_data_framework(cls) -> Any:

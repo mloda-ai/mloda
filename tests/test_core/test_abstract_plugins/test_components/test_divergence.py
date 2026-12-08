@@ -767,16 +767,18 @@ class TestStepDivergences:
 
         assert [(r.source, r.framework, r.reason) for r in found] == [(DivergenceSource.FEATURE_GROUP, None, "plain")]
 
-    def test_a_plain_group_without_records_yields_nothing(self) -> None:
+    def test_a_plain_group_without_records_yields_only_the_frameworks_records(self) -> None:
         plain = type("DivTestPlainEmpty", (FeatureGroup,), {})
         assert self._call(plain, None, _feature_set(_feature("divtest_plain", None))) == ()
-        assert self._call(plain, None, _feature_set(_feature("divtest_plain", None)), PyArrowTable) == ()
-        (record,) = self._call(plain, None, _feature_set(_feature("divtest_plain", None)), PandasDataFrame)
-        assert (record.source, record.framework, record.name) == (
-            DivergenceSource.COMPUTE_FRAMEWORK,
-            "PandasDataFrame",
-            "nan_is_null",
-        )
+        arrow = self._call(plain, None, _feature_set(_feature("divtest_plain", None)), PyArrowTable)
+        assert [(r.source, r.framework, r.name) for r in arrow] == [
+            (DivergenceSource.COMPUTE_FRAMEWORK, "PyArrowTable", r.name) for r in PyArrowTable.divergence_records()
+        ]
+        found = self._call(plain, None, _feature_set(_feature("divtest_plain", None)), PandasDataFrame)
+        assert [(r.source, r.framework, r.name) for r in found] == [
+            (DivergenceSource.COMPUTE_FRAMEWORK, "PandasDataFrame", r.name)
+            for r in PandasDataFrame.divergence_records()
+        ]
 
     def test_the_framework_record_sorts_after_group_and_implementation_records(self) -> None:
         group = _make_group(DIVERGENCES=(_record(kind=DivergenceKind.TYPE, reason="floats"),))
@@ -787,16 +789,18 @@ class TestStepDivergences:
         assert [r.source for r in found] == [
             DivergenceSource.FEATURE_GROUP,
             DivergenceSource.IMPLEMENTATION,
-            DivergenceSource.COMPUTE_FRAMEWORK,
+            *[DivergenceSource.COMPUTE_FRAMEWORK] * 3,
         ]
 
     def test_the_framework_record_is_kept_when_every_group_record_is_for_another_subtype(self) -> None:
         group = _make_group(DIVERGENCES=(_record(subtypes={"mean"}),))
         features = _feature_set(_feature("divtest_a", "sum"), _feature("divtest_b", "sum"))
 
-        (record,) = self._call(group, None, features, PandasDataFrame)
+        found = self._call(group, None, features, PandasDataFrame)
 
-        assert (record.source, record.name) == (DivergenceSource.COMPUTE_FRAMEWORK, "nan_is_null")
+        assert [(r.source, r.name) for r in found] == [
+            (DivergenceSource.COMPUTE_FRAMEWORK, r.name) for r in PandasDataFrame.divergence_records()
+        ]
 
     def test_an_invalid_framework_record_raises_naming_the_framework(self) -> None:
         class BadRecordFramework(ComputeFramework):
@@ -860,6 +864,37 @@ class TestStepDivergences:
 
         assert [r.name for r in found] == [None, "a", "b"]
         assert list(found) == sorted(found, key=divergence_order)
+
+    def test_divergence_order_ranks_framework_record_names_by_declaration_not_reason_then_unknown_names_last(
+        self,
+    ) -> None:
+        from mloda.core.abstract_plugins.components.divergence import TemporalLimit, divergence_order
+
+        def gap(name: str, reason: str) -> Divergence:
+            record = _record(kind=DivergenceKind.GAP, name=name, reason=reason)
+            return stamped(record, DivergenceSource.COMPUTE_FRAMEWORK, "F")
+
+        durations = gap(TemporalLimit.DURATIONS.value, "a reason")
+        nan_is_null = gap("nan_is_null", "z reason")
+        unknown = gap("a_custom_name", "a reason")
+
+        ordered = sorted([unknown, durations, nan_is_null], key=divergence_order)
+
+        assert ordered == [nan_is_null, durations, unknown]
+
+    def test_divergence_order_leaves_a_feature_group_record_named_like_a_limit_ordered_by_reason(self) -> None:
+        from mloda.core.abstract_plugins.components.divergence import divergence_order
+
+        named = stamped(
+            _record(kind=DivergenceKind.GAP, name="durations", reason="z reason"), DivergenceSource.FEATURE_GROUP, None
+        )
+        other = stamped(
+            _record(kind=DivergenceKind.GAP, name="a_custom_name", reason="a reason"),
+            DivergenceSource.FEATURE_GROUP,
+            None,
+        )
+
+        assert sorted([named, other], key=divergence_order) == [other, named]
 
 
 class TestDivergenceDicts:

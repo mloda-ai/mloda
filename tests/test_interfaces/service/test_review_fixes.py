@@ -391,6 +391,25 @@ class TestRunRechecksWithheldFilters:
         assert flag_calls == ["ReviewFlagFromSegmentMcp9"]
 
 
+class TestRunIsoTextRangeOnDatetimeColumn:
+    def test_iso_text_bounds_filter_a_datetime_column(self, tmp_path: Path) -> None:
+        path = tmp_path / "events.csv"
+        path.write_text("seen\n" + "\n".join(f"2023-01-0{day}T00:00:00" for day in range(1, 7)) + "\n")
+        settings = Settings(
+            mode="execute",
+            sources={"events": SourceConfig(alias="events", files=(str(path),))},
+            classification={"seen": "public"},
+        )
+        planner = _planner(settings)
+        bounds = {"min": "2023-01-02T00:00:00", "max": "2023-01-04T00:00:00", "max_exclusive": False}
+        request = {"features": ["seen"], "filters": [{"feature": "seen", "op": "range", **bounds}]}
+
+        result = _success(Runner(planner).run(_success(planner.explain(request))["plan_id"]))
+
+        (table,) = result["tables"]
+        assert table["row_count"] == 3
+
+
 class TestPluginReadsInEstimate:
     def test_plugin_root_is_listed_as_uncountable(self, tmp_path: Path) -> None:
         estimate = _success(_explain(tmp_path, {"features": [MADE]}))["estimate"]

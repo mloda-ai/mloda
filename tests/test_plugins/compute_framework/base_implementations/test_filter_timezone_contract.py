@@ -169,7 +169,7 @@ def test_temporal_filter_guard_raises_without_classifier() -> None:
         NoClassifierFilterEngine.do_filter({"ts": list(TS_AWARE)}, _min_filter(MIN_BOUND_AWARE))
 
 
-def test_non_datetime_bound_never_classifies() -> None:
+def test_numeric_bound_never_classifies() -> None:
     sentinel = object()
     _CLASSIFIED.clear()
 
@@ -184,7 +184,8 @@ def test_non_datetime_bound_never_classifies() -> None:
     assert _CLASSIFIED == []
 
 
-def test_non_datetime_bound_without_classifier_passes() -> None:
+@pytest.mark.parametrize("bound", [2, "not a time"], ids=["int", "text"])
+def test_non_datetime_bound_without_classifier_passes(bound: Any) -> None:
     sentinel = object()
 
     class NoClassifierFilterEngine(BaseFilterEngine):
@@ -192,10 +193,11 @@ def test_non_datetime_bound_without_classifier_passes() -> None:
         def do_min_filter(cls, data: Any, filter_feature: SingleFilter) -> Any:
             return sentinel
 
-    assert NoClassifierFilterEngine.do_filter({"ts": [1, 2, 3]}, _min_filter(2)) is sentinel
+    assert NoClassifierFilterEngine.do_filter({"ts": [1, 2, 3]}, _min_filter(bound)) is sentinel
 
 
-def test_datetime_bound_with_unknown_semantics_skips_the_guard() -> None:
+@pytest.mark.parametrize("bound", [MIN_BOUND_AWARE, "2023-01-04T00:00:00+00:00"], ids=["datetime", "iso_text"])
+def test_datetime_bound_with_unknown_semantics_skips_the_guard(bound: Any) -> None:
     sentinel = object()
     _CLASSIFIED.clear()
 
@@ -206,7 +208,7 @@ def test_datetime_bound_with_unknown_semantics_skips_the_guard() -> None:
         def do_min_filter(cls, data: Any, filter_feature: SingleFilter) -> Any:
             return sentinel
 
-    assert UnknownFilterEngine.do_filter({"ts": list(TS_AWARE)}, _min_filter(MIN_BOUND_AWARE)) is sentinel
+    assert UnknownFilterEngine.do_filter({"ts": list(TS_AWARE)}, _min_filter(bound)) is sentinel
     assert _CLASSIFIED == ["ts"]
 
 
@@ -327,16 +329,15 @@ def test_text_bound_on_a_text_column_is_untouched() -> None:
     assert seen == ["2023-01-04"]
 
 
-def test_text_bound_classifies_on_a_classifier_engine() -> None:
+def test_extra_text_key_is_not_parsed_as_a_bound() -> None:
     sentinel = object()
-    _CLASSIFIED.clear()
 
-    class RecordingFilterEngine(BaseFilterEngine):
-        column_classifier = _recording_none_classifier
+    class InstantFilterEngine(BaseFilterEngine):
+        column_classifier = _instant_classifier
 
         @classmethod
         def do_min_filter(cls, data: Any, filter_feature: SingleFilter) -> Any:
             return sentinel
 
-    assert RecordingFilterEngine.do_filter({"ts": list(TS_AWARE)}, _min_filter("2023-01-04T00:00:00+00:00")) is sentinel
-    assert _CLASSIFIED == ["ts"]
+    single_filter = SingleFilter(Feature("ts"), FilterType.MIN, {"value": MIN_BOUND_AWARE, "note": "x"})
+    assert InstantFilterEngine.do_filter({"ts": list(TS_AWARE)}, single_filter) is sentinel

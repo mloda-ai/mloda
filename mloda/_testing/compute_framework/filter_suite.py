@@ -823,13 +823,14 @@ class FilterEngineSuite(ComputeFrameworkSuite, suite_base=True):
         as_text: bool,
     ) -> None:
         """A date column never compares with a datetime bound, nor a timestamp column with a date bound."""
+        bound: Any
         frame, name, bound = (
             (date_data, "d", datetime(2023, 1, 3))
             if column == "date_column_datetime_bound"
             else (naive_time_data, "ts", date(2023, 1, 3))
         )
         if as_text:
-            bound = bound.isoformat()  # type: ignore[assignment]
+            bound = bound.isoformat()
         parameters: dict[str, tuple[FilterType, dict[str, Any]]] = {
             "range": (FilterType.RANGE, {"min": bound, "max": bound, "max_exclusive": False}),
             "min": (FilterType.MIN, {"value": bound}),
@@ -844,7 +845,10 @@ class FilterEngineSuite(ComputeFrameworkSuite, suite_base=True):
                 self.per_filter_frame(adapter, frame), SingleFilter(Feature(name), filter_type, parameter)
             )
 
-    @pytest.mark.parametrize("text", ["2025/06/01", "yesterday", ""])
+    @pytest.mark.parametrize(
+        ("text", "reason"),
+        [("2025/06/01", ""), ("yesterday", ""), ("", ""), ("2025-02-30", "date out of range")],
+    )
     @pytest.mark.parametrize("column", ["timestamp", "date"])
     def test_do_filter_rejects_malformed_time_text(
         self,
@@ -854,18 +858,21 @@ class FilterEngineSuite(ComputeFrameworkSuite, suite_base=True):
         naive_time_data: Any,
         column: str,
         text: str,
+        reason: str,
     ) -> None:
-        """A bound that is not ISO-8601 time text raises TimeValueError naming the column."""
+        """A bound that is not ISO-8601 time text raises TimeValueError naming the column and parse reason."""
         frame, name = (naive_time_data, "ts") if column == "timestamp" else (date_data, "d")
 
-        with pytest.raises(TimeValueError, match=f"Column '{name}'"):
+        with pytest.raises(TimeValueError, match=f"Column '{name}'") as exc_info:
             filter_engine.do_filter(
                 self.per_filter_frame(adapter, frame), SingleFilter(Feature(name), FilterType.MIN, {"value": text})
             )
+        assert reason in str(exc_info.value)
 
     def test_do_filter_mixed_text_datetime_and_none_inclusion_filters(
         self, filter_engine: Any, adapter: FrameworkAdapter, naive_time_data: Any
     ) -> None:
+        """Text, datetime and None members of one inclusion list match together."""
         values = ["2023-01-02T00:00:00", datetime(2023, 1, 4), None]
         single_filter = SingleFilter(Feature("ts"), FilterType.CATEGORICAL_INCLUSION, {"values": values})
 

@@ -17,11 +17,12 @@ from mloda.core.abstract_plugins.components.contract.time_value import (
     bound_semantics,
     datetime_bounds,
     is_numpy_day,
-    parse_iso_or_none,
+    _read_iso,
     time_kind,
 )
 from mloda.core.filter.single_filter import SingleFilter
 
+_BOUND_KEYS = frozenset({"value", "values", "min", "max"})
 TEMPORAL_GUARD_FILTER_TYPES = frozenset({"range", "min", "max", "equal", "categorical_inclusion"})
 
 
@@ -47,12 +48,9 @@ def _has_text(value: Any) -> bool:
 
 def _parse_text(value: Any, column: str) -> Any:
     if isinstance(value, str):
-        parsed = parse_iso_or_none(value)
-        if parsed is None:
-            raise TimeValueError(
-                f"Column '{column}' bound '{value}' is not ISO-8601 time text; "
-                "use YYYY-MM-DD[THH:MM[:SS[.f]][Z|+HH:MM]]."
-            )
+        parsed = _read_iso(value)
+        if isinstance(parsed, TimeValueError):
+            raise TimeValueError(f"Column '{column}' bound: {parsed}")
         return parsed
     if isinstance(value, (tuple, frozenset)):
         return type(value)(_parse_text(v, column) for v in value)
@@ -206,12 +204,13 @@ class BaseFilterEngine(ABC):
     def _prepared_filter(cls, data: Any, filter_feature: SingleFilter) -> SingleFilter:
         """Parse ISO text bounds on a temporal column, then turn day-unit numpy bounds into midnights."""
         raw = filter_feature.parameter._raw
-        if cls.column_classifier is not None and any(_has_text(v) for _, v in raw):
+        if cls.column_classifier is not None and any(k in _BOUND_KEYS and _has_text(v) for k, v in raw):
             col_sem = cls._classify(data, filter_feature.name)
             if col_sem is not None and col_sem.kind in (ColumnKind.DATE, ColumnKind.WALL_TIME, ColumnKind.INSTANT):
                 parsed = copy(filter_feature)
                 parsed.parameter = replace(
-                    filter_feature.parameter, _raw=tuple((k, _parse_text(v, filter_feature.name)) for k, v in raw)
+                    filter_feature.parameter,
+                    _raw=tuple((k, _parse_text(v, filter_feature.name) if k in _BOUND_KEYS else v) for k, v in raw),
                 )
                 filter_feature = parsed
         return cls._day_bounds_as_midnight(data, filter_feature)

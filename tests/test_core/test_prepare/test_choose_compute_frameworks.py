@@ -2097,7 +2097,7 @@ def test_stable_text_renders_equal_time_values_alike(a: Any, b: Any) -> None:
     ids=["aware_as_utc", "naive", "date"],
 )
 def test_stable_text_pins_the_iso_text_of_a_time_value(value: Any, expected: Any) -> None:
-    assert expected in choose_compute_frameworks.stable_text(Options(group={"k": value}))
+    assert choose_compute_frameworks.stable_text(value) == expected
 
 
 @pytest.mark.parametrize(

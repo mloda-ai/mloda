@@ -135,6 +135,13 @@ class ImdMatchDeclaredPartsSource(ImdMatchDeclaredRouteSource):
     OUTPUT_PARTS = (ANY_OUTPUT_PART,)
 
 
+class ImdMatchCheckedPartsSource(_ImdSourceBase):
+    """Checked route over any output part whose columns() lists the base only."""
+
+    OUTPUT_PARTS = (ANY_OUTPUT_PART,)
+    served = frozenset({_COL_A})
+
+
 class ImdMatchGateSubSource(ImdMatchGateSource):
     pass
 
@@ -361,6 +368,26 @@ class _ImdRecordingExtender(Extender):
 
     def for_reader(self, reader: type) -> list[HookContext]:
         return [c for c in self.contexts if c.reader_class is reader]
+
+
+class _ImdPartRefusingExtender(Extender):
+    """Records the names the target is asked about and refuses every name holding `~`."""
+
+    def __init__(self, target: type) -> None:
+        self.priority = 100
+        self._target = target
+        self.names: list[tuple[str, ...]] = []
+
+    def wraps(self) -> set[ExtenderHook]:
+        return {ExtenderHook.INPUT_DATA_MATCH}
+
+    def __call__(self, func: Any, *args: Any, **kwargs: Any) -> Any:
+        context = HookContext.current()
+        if context is not None and context.reader_class is self._target:
+            self.names.append(tuple(str(n) for n in context.feature_names))
+            if any("~" in str(n) for n in context.feature_names):
+                raise PermissionError("no clearance for a part name")
+        return func(*args, **kwargs)
 
 
 class _ImdRefusingExtender(Extender):
@@ -1193,6 +1220,40 @@ class TestSourceGroupHook:
         contexts = recorder.for_reader(source)
         assert len(contexts) == 1
         assert contexts[0].feature_names == (_COL_A,)
+
+    def test_has_source_gate_refusing_the_full_part_name_still_lets_the_base_answer(self) -> None:
+        source = ImdMatchCheckedPartsSource
+        options = Options({})
+        gate = _ImdPartRefusingExtender(source)
+
+        with reader_probe_scope(ReaderProbeScope(gate, None, None, None, None)):
+            assert source.has_source(options, _global_access(), f"{_COL_A}~s") is True
+
+        assert gate.names == [(f"{_COL_A}~s",), (_COL_A,)]
+
+    def test_a_kept_part_key_is_gated_by_its_full_name_then_its_base(self) -> None:
+        source = ImdMatchCheckedPartsSource
+        key = f"{_COL_A}~s"
+        recorder = _ImdRecordingExtender()
+        feature = Feature(_COL_A, index=Index((key,)), keep_index=True)
+
+        _prepare(feature, PluginCollector.enabled_feature_groups({source}), _global_access(), recorder)
+
+        names = [c.feature_names for c in recorder.for_reader(source)]
+        assert (key,) in names
+        assert (_COL_A,) in names[names.index((key,)) + 1 :]
+
+    def test_a_kept_part_key_refused_by_the_gate_is_not_probed_by_its_base(self) -> None:
+        source = ImdMatchCheckedPartsSource
+        key = f"{_COL_A}~s"
+        gate = _ImdPartRefusingExtender(source)
+        feature = Feature(_COL_A, index=Index((key,)), keep_index=True)
+
+        with pytest.raises(ValueError, match="keeps index column"):
+            _prepare(feature, PluginCollector.enabled_feature_groups({source}), _global_access(), gate)
+
+        assert (key,) in gate.names
+        assert (_COL_A,) not in gate.names[gate.names.index((key,)) + 1 :]
 
     def test_a_contained_frozen_extender_refusal_stays_contained(self) -> None:
         @dataclass(frozen=True)

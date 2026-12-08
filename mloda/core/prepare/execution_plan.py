@@ -40,6 +40,7 @@ from mloda.core.prepare.frame_map import (
     edge_parents,
     own_frame_blind as _shared_own_frame_blind,
     root_frames_of,
+    writes_overlap,
 )
 from mloda.core.prepare.graph.graph import Graph
 from mloda.core.prepare.graph.properties import NodeProperties
@@ -4101,6 +4102,7 @@ Available join types:
         """Greedily merge groups on one chosen framework that differ only in data type or allowed frameworks.
 
         Merged groups keep the first group's key; artifact groups are skipped (artifact is keyed by the set).
+        Same-named features block a merge only when they write overlapping columns (a name, or a shared part).
         """
         if len(groups) < 2 or feature_group.artifact() is not None:
             return groups
@@ -4144,7 +4146,7 @@ Available join types:
                 if (
                     sig is not None
                     and sig == member_sig
-                    and not names & {f.name for f in members}
+                    and not any(writes_overlap(group, members, str(name)) for name in names & {f.name for f in members})
                     and (can_merge is None or can_merge(union))
                 ):
                     merged[index] = (first_key, union, member_sig)
@@ -4161,7 +4163,8 @@ Available join types:
 
         When building steps, run_feature_group then merges groups on one chosen framework that differ only in
         data type or allowed frameworks (_merge_same_framework_groups), except artifact groups, overlapping
-        names, differing filters, or a variant conflict. choose_compute_frameworks uses the groups as returned.
+        written columns (a name, or a shared part of it), differing filters, or a variant conflict.
+        choose_compute_frameworks uses the groups as returned.
 
         Features with data_type=None are "lenient" - they join existing groups
         with matching base properties (options + compute_frameworks).

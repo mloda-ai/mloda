@@ -9,7 +9,14 @@ import pyarrow as pa
 
 from mloda.core.abstract_plugins.components.domain import Domain
 from mloda.core.core.step.feature_group_step import FeatureGroupStep
-from mloda.provider import ComputeFramework, DataCreatorFeatureGroup, FeatureGroup, FeatureSet, property_spec
+from mloda.provider import (
+    ANY_OUTPUT_PART,
+    ComputeFramework,
+    DataCreatorFeatureGroup,
+    FeatureGroup,
+    FeatureSet,
+    property_spec,
+)
 from mloda.user import Feature, FeatureName, Index, Options, mloda
 from mloda_plugins.compute_framework.base_implementations.pandas.dataframe import PandasDataFrame
 from mloda_plugins.compute_framework.base_implementations.pyarrow.table import PyArrowTable
@@ -178,6 +185,16 @@ class TwinAppend(_TwinBase):
     @classmethod
     def feature_names_supported(cls) -> set[str]:
         return {"twin_x", "twin_y"}
+
+
+class TwinParts(_TwinBase):
+    """Appending group of 'twin_p' declaring any output part; plans only, it never writes part columns."""
+
+    OUTPUT_PARTS = (ANY_OUTPUT_PART,)
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"twin_p"}
 
 
 class TwinKeyedG(_TwinBase):

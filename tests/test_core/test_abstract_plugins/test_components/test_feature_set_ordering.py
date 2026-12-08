@@ -15,6 +15,7 @@ from mloda.core.abstract_plugins.components.feature import Feature
 from mloda.core.abstract_plugins.components.feature_name import FeatureName
 from mloda.core.abstract_plugins.components.feature_set import FeatureSet
 from mloda.core.abstract_plugins.components.plan_freeze import FrozenPlanError
+from mloda.user import DataType
 
 
 class TestGetAllNamesSortedTuple:
@@ -73,6 +74,49 @@ class TestGetSortedFeatures:
 
         assert isinstance(sorted_features, tuple)
         assert all(isinstance(feature, Feature) for feature in sorted_features)
+
+    SPECS = [
+        (DataType.STRING, "a"),
+        (DataType.INT64, "b"),
+        (DataType.BOOLEAN, "c"),
+        (DataType.DOUBLE, "d"),
+    ]
+    EXPECTED = [
+        (DataType.BOOLEAN, "c"),
+        (DataType.DOUBLE, "d"),
+        (DataType.INT64, "b"),
+        (DataType.STRING, "a"),
+    ]
+
+    @staticmethod
+    def _feature(data_type: DataType, part: str) -> Feature:
+        feature = Feature("x", data_type=data_type)
+        feature.record_part(part)
+        return feature
+
+    def test_same_named_features_sort_by_data_type_whatever_the_insertion_order(self) -> None:
+        for ordering in itertools.permutations(self.SPECS):
+            features = FeatureSet()
+            for data_type, part in ordering:
+                features.add(self._feature(data_type, part))
+
+            ordered = [(f.data_type, sorted(f.requested_parts)) for f in features.get_sorted_features()]
+
+            assert ordered == [(data_type, [part]) for data_type, part in self.EXPECTED]
+
+
+class TestGetResultIndexColumns:
+    def test_same_named_features_of_different_types_union_their_key_columns_in_any_order(self) -> None:
+        specs = [(DataType.INT64, ("id", "a")), (DataType.STRING, ("id", "b"))]
+
+        for ordering in itertools.permutations(specs):
+            features = FeatureSet()
+            for data_type, columns in ordering:
+                feature = Feature("x", data_type=data_type, initial_requested_data=True)
+                feature.result_index_columns = columns
+                features.add(feature)
+
+            assert features.get_result_index_columns() == {"x": ("id", "a", "b")}
 
 
 class TestNameOfOneFeatureDeterministic:

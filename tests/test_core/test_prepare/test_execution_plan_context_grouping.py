@@ -487,23 +487,48 @@ def _keeps_when_can_merge_rejects() -> MergeCase:
     )
 
 
+def _part(name: str, part: str, data_type: DataType) -> Feature:
+    feature = Feature(name, data_type=data_type)
+    feature.record_part(part)
+    return _chosen(feature)
+
+
+def _merges_disjoint_parts_of_one_name() -> MergeCase:
+    return _case(_part("x", "n", DataType.INT64), _part("x", "s", DataType.STRING))
+
+
+def _keeps_same_part_two_types() -> MergeCase:
+    return _case(_part("x", "n", DataType.INT64), _part("x", "n", DataType.STRING))
+
+
+def _keeps_typed_whole_beside_part() -> MergeCase:
+    return _case(_chosen(Feature("x", data_type=DataType.INT64)), _part("x", "s", DataType.STRING))
+
+
+def _keeps_untyped_whole_beside_two_typed_parts() -> MergeCase:
+    groups, kwargs = _case(_part("x", "n", DataType.INT64), _chosen(Feature("x")), _part("x", "s", DataType.STRING))
+    assert len(groups) == 2
+    return groups, kwargs
+
+
 @pytest.mark.parametrize(
-    "build",
+    "build, expected",
     [
-        _merges_data_types,
-        _merges_allowed_sets,
-        _merges_typed_and_untyped,
-        _merges_identical_filters,
-        _merges_when_can_merge_accepts,
+        (_merges_data_types, [["m_a", "m_b"]]),
+        (_merges_allowed_sets, [["m_a", "m_b"]]),
+        (_merges_typed_and_untyped, [["m_a", "m_b"]]),
+        (_merges_identical_filters, [["m_a", "m_b"]]),
+        (_merges_when_can_merge_accepts, [["m_a", "m_b"]]),
+        (_merges_disjoint_parts_of_one_name, [["x", "x"]]),
     ],
 )
-def test_merge_same_framework_groups_merges(build: Callable[[], MergeCase]) -> None:
+def test_merge_same_framework_groups_merges(build: Callable[[], MergeCase], expected: list[list[str]]) -> None:
     groups, kwargs = build()
     assert len(groups) == 2
 
     merged = _merge(groups, **kwargs)
 
-    assert _names_per_group(merged) == [["m_a", "m_b"]]
+    assert _names_per_group(merged) == expected
 
 
 @pytest.mark.parametrize(
@@ -516,6 +541,9 @@ def test_merge_same_framework_groups_merges(build: Callable[[], MergeCase]) -> N
         (_keeps_differing_filters, [["m_a"], ["m_b"]]),
         (_keeps_artifact_group, [["m_a"], ["m_b"]]),
         (_keeps_when_can_merge_rejects, [["m_a"], ["m_b"]]),
+        (_keeps_same_part_two_types, [["x"], ["x"]]),
+        (_keeps_typed_whole_beside_part, [["x"], ["x"]]),
+        (_keeps_untyped_whole_beside_two_typed_parts, [["x"], ["x", "x"]]),
     ],
 )
 def test_merge_same_framework_groups_keeps_separate(build: Callable[[], MergeCase], expected: list[list[str]]) -> None:

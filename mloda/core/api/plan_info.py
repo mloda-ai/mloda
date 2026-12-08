@@ -264,6 +264,9 @@ class PlanStep:
         return self._data_access_identity_is_fallback
 
 
+_MASKED_KINDS = (list, tuple, set, frozenset, Feature, Options)
+
+
 def _snapshot_option(
     key: Any, value: Any, source_group_names: Iterable[str], handle_keys: Collection[str] = frozenset()
 ) -> Any:
@@ -273,7 +276,7 @@ def _snapshot_option(
         return "***"
     if not isinstance(value, Mapping):
         copied = _safe_deepcopy(value, {})
-        return _mask_secret_keys(copied) if isinstance(copied, (list, tuple)) else copied
+        return _mask_secret_keys(copied) if isinstance(copied, _MASKED_KINDS) else copied
     if key in source_group_names:
         return redact_option_value(value)
     return _mask_secret_keys(_safe_deepcopy(value, {}))
@@ -317,7 +320,7 @@ def match_digests(group: Mapping[Any, Any]) -> dict[Any, str]:
         for key, value in group.items()
         if (isinstance(key, str) and _SECRET_KEY.fullmatch(key))
         or key in names
-        or isinstance(value, (Mapping, list, tuple))
+        or isinstance(value, (Mapping, *_MASKED_KINDS))
     }
 
 
@@ -417,7 +420,7 @@ def _content_form(value: Any, ancestors: frozenset[int] = frozenset()) -> Any:
             }
         items = [_content_form(item, inner) for item in value]
         if isinstance(value, (set, frozenset)):
-            return ("<set>", tuple(sorted(stable_text(item) for item in items)))
+            return ("<set>", tuple(sorted(stable_text(_mask_secret_keys(item)) for item in items)))
         if isinstance(value, tuple):
             if hasattr(value, "_fields"):
                 return (f"{type(value).__module__}.{type(value).__qualname__}", tuple(items))

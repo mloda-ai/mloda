@@ -5,6 +5,7 @@ import json
 import os
 import re
 from collections.abc import Iterable, Iterator, Mapping
+from copy import copy
 from contextvars import ContextVar, Token
 from typing import Any
 from urllib.parse import unquote
@@ -1533,16 +1534,31 @@ _SECRET_KEY = re.compile(r"[\w.-]*" + _SECRET_NAME, re.IGNORECASE)
 
 
 def _mask_secret_keys(value: Any, ancestors: frozenset[int] = frozenset()) -> Any:
-    """Replace the value under every credential-shaped key with ``'***'``, walking mappings, lists and tuples."""
+    """Mask the value under every credential-shaped key, walking mappings, lists, tuples, sets, Feature and Options."""
+
     from mloda.core.abstract_plugins.components.credential import RegisteredCredential  # credential imports us
     from mloda.core.abstract_plugins.components.credential_access import ResolvedCredential
+    from mloda.core.abstract_plugins.components.feature import Feature
+    from mloda.core.abstract_plugins.components.options import Options
 
     if isinstance(value, (RegisteredCredential, ResolvedCredential)):
         return value
-    if isinstance(value, (Mapping, list, tuple)):
+    if isinstance(value, (Mapping, list, tuple, set, frozenset, Feature, Options)):
         if id(value) in ancestors:
             return "<cycle>"
         inner = ancestors | {id(value)}
+    if isinstance(value, Options):
+        masked_options = value._fork()
+        masked_options.group = _mask_secret_keys(value.group, inner)
+        masked_options.context = _mask_secret_keys(value.context, inner)
+        return masked_options
+    if isinstance(value, Feature):
+        masked_feature = copy(value)
+        masked_feature.options = _mask_secret_keys(value.options, inner)
+        return masked_feature
+    if isinstance(value, (set, frozenset)):
+        masked_items = [_mask_secret_keys(item, inner) for item in value]
+        return frozenset(masked_items) if isinstance(value, frozenset) else set(masked_items)
     if isinstance(value, Mapping):
         return {
             key: "***" if isinstance(key, str) and _SECRET_KEY.fullmatch(key) else _mask_secret_keys(item, inner)

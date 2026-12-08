@@ -42,6 +42,7 @@ import pytest
 # with the ``mloda`` mlodaAPI alias imported below.
 import mloda.core.api.plan_info as plan_info
 import mloda.user as mloda_user
+from mloda.core.prepare.stable_text import stable_text
 from mloda.core.api.request import Engine
 from mloda.core.api.run_result import request_indices, steps_for_feature
 from mloda.core.abstract_plugins.function_extender import Extender, ExtenderHook
@@ -1003,6 +1004,32 @@ class TestRunResultFrameFor:
         for step in results.plan:
             for value in vars(step).values():
                 assert not any(isinstance(leaf, str) and t in leaf for leaf in _leaves(value) for t in tokens)
+
+    def test_split_context_twins_differing_only_in_a_secret_inside_a_feature_share_a_twin_key(self) -> None:
+        def twin(token: str) -> Feature:
+            inner = Feature("inner", options={"password": token})  # nosec B106
+            return Feature("run_result_defaults_value", Options(context={"cfg": inner}), split_context_keys={"cfg"})
+
+        results = _run_defaults_probe_with([twin(_SECRET_A), twin(_SECRET_B)])
+
+        steps = [s for s in results.plan if s.step_kind == "compute"]
+        assert len(steps) == 2
+        assert len({s.twin_key for s in steps}) == 1
+        assert not any(t in stable_text(s.feature_set_options) for s in steps for t in (_SECRET_A, _SECRET_B))
+
+    def test_requests_differing_only_in_a_secret_inside_an_options_value_resolve_to_their_own_frame(self) -> None:
+        def feature(password: str) -> Feature:
+            return Feature("run_result_secret_value", options={"cfg": Options(group={"password": password})})
+
+        results = mlodaAPI.run_all(
+            [feature(_SECRET_A), feature(_SECRET_B)],
+            compute_frameworks=[PandasDataFrame],
+            parallelization_modes={ParallelizationMode.SYNC},
+            plugin_collector=_SECRET_PLUGINS,
+        )
+
+        assert results.frame_for(feature(_SECRET_A))["run_result_secret_value"].tolist() == [_SECRET_A]
+        assert results.frame_for(feature(_SECRET_B))["run_result_secret_value"].tolist() == [_SECRET_B]
 
     def test_a_str_request_stays_ambiguous_for_split_context_twins_and_says_options(self) -> None:
         with pytest.raises(ValueError, match="ambiguous") as excinfo:

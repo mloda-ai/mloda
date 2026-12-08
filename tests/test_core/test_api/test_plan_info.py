@@ -1621,6 +1621,27 @@ class TestPlanStepFeatureSetOptions:
         assert "plan-seq-secret" not in str(step.feature_set_options)
         assert sources[0]["password"] == "plan-seq-secret"  # nosec B105
 
+    @pytest.mark.parametrize("in_list", [True, False], ids=["in-list", "top-level"])
+    def test_the_snapshot_masks_a_credential_key_inside_a_feature_option_value(self, in_list: bool) -> None:
+        from mloda.core.prepare.stable_text import stable_text
+
+        inner = Feature("inner", options={"password": "plan-feat-secret", "host": "h"})  # nosec B106
+        explained = mloda.explain(
+            [
+                Feature(
+                    "plan_info_nested_value",
+                    options={"plan_info_nested": {"table": "A"}, "sources": [inner] if in_list else inner},
+                )
+            ],
+            compute_frameworks=[PandasDataFrame],
+            plugin_collector=_NESTED_OPTIONS_PLUGINS,
+        )
+
+        step = next(s for s in explained if s.feature_group is PlanInfoNestedOptionsSource)
+        assert step.feature_set_options is not None
+        assert "plan-feat-secret" not in stable_text(step.feature_set_options)
+        assert inner.options.group["password"] == "plan-feat-secret"  # nosec B105
+
     @pytest.mark.parametrize(
         "weights",
         [np.array([1, 2, 3]), pd.DataFrame({"a": [1, 2]})],

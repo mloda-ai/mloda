@@ -20,6 +20,10 @@ from mloda.core.prepare.graph.graph import Graph
 _FORKABLE_SHAPES = frozenset({"direct", "consumer", "hop", "join"})
 _REMEDY = "Let the key forward to the input, or request the two option sets in separate runs."
 
+_CONTEXT_REMEDY = (
+    "Push the key to the input with cascade_context_keys, or request the two option sets in separate runs."
+)
+
 
 def _twin_features(twins: Sequence[FeatureGroupStep], name: str) -> list[Feature]:
     return [next(f for f in t.features.get_sorted_features() if str(f.name) == name) for t in twins]
@@ -145,10 +149,10 @@ def _names(step: FeatureGroupStep) -> str:
     return ", ".join(sorted({str(f.name) for f in step.features.features}))
 
 
-def _shape(twins: Sequence[FeatureGroupStep], steps: Sequence[Any], graph: Graph, fmap: FrameMap) -> str:
+def _shape(twins: Sequence[FeatureGroupStep], steps: Sequence[Any], graph: Graph, fmap: FrameMap, remedy: str) -> str:
     """A label from _FORKABLE_SHAPES, or the refusal detail."""
     # frames_of is cached before any fork; visible_uuids reads own_frame live, as add_tfs does.
-    cannot = f"The plan cannot fork this consumer shape yet. {_REMEDY}"
+    cannot = f"The plan cannot fork this consumer shape yet. {remedy}"
     frames = _twin_frames(twins, fmap)
     if any(f[0] == "join" for f in frames):
         return cannot
@@ -171,7 +175,7 @@ def _shape(twins: Sequence[FeatureGroupStep], steps: Sequence[Any], graph: Graph
             if any({*t.get_uuids()} & ancestors.get(u, set()) for u in reader.get_uuids())
         }
         if len(read) > 1:
-            return f"The feature '{_names(reader)}' reads both twins, but one step reads one frame. {_REMEDY}"
+            return f"The feature '{_names(reader)}' reads both twins, but one step reads one frame. {remedy}"
     joins = [j for j in steps if isinstance(j, JoinStep)]
     lineage = set().union(*(ancestors.get(u, set()) for u in own))
     owner_of = {u: st.compute_framework for st in steps if isinstance(st, FeatureGroupStep) for u in st.get_uuids()}
@@ -183,7 +187,7 @@ def _shape(twins: Sequence[FeatureGroupStep], steps: Sequence[Any], graph: Graph
             p for u in reader.get_uuids() for p in fmap.direct_parents(u) if p not in own and p not in reader_uuids
         }
         if foreign and not joined_in and any(owner_of.get(p) is reader.compute_framework for p in foreign):
-            return f"The feature '{_names(reader)}' reads a column from outside the twins' frame. {_REMEDY}"
+            return f"The feature '{_names(reader)}' reads a column from outside the twins' frame. {remedy}"
     for join in joins:
         if (join.source_framework_uuids | join.carriers) & own:
             return cannot
@@ -232,13 +236,12 @@ def _resolve_twins(
     group_keys, context_keys = _differing_keys(_twin_features(twins, collision.feature))
     if not group_keys:
         features = _twin_features(twins, collision.feature)
-        split = declared_split_keys(twins[0].feature_group).union(*(f.options.split_context_keys for f in features))
-        if not split.intersection(context_keys) or len({t.compute_framework for t in twins}) > 1:
-            return  # plain or cross-framework context-only twins are the engine's concern (_reject_twins_sharing_a_frame)
-        framework = twins[0].compute_framework.get_class_name()
-        detail = _context_detail(context_keys, collision.name, framework)
-        raise _error(twins, collision.feature, collision.name, graph, fmap, "context", detail)
-    shape = _shape(twins, steps, graph, fmap)
+        split = declared_split_keys(twins[0].feature_group).union(
+            *(t.features.grouping_split_keys for t in twins), *(f.options.split_context_keys for f in features)
+        )
+        if not split.intersection(context_keys):
+            return  # the engine refuses same-framework plain context twins only (_reject_twins_sharing_a_frame)
+    shape = _shape(twins, steps, graph, fmap, _REMEDY if group_keys else _CONTEXT_REMEDY)
     if shape not in _FORKABLE_SHAPES:
         detail = shape
     elif not all(_has_seed(t.compute_framework) for t in twins):

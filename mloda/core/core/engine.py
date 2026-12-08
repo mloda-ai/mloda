@@ -1072,7 +1072,7 @@ class Engine:
                     member.options.twin_split_keys = member.options.twin_split_keys | differing
 
     def _reject_twins_sharing_a_frame(self) -> None:
-        """Rejects same-named copies with differing context not derived from the name, sharing one frame."""
+        """Rejects same-named plain context copies sharing one frame; split-key differences go to the planner."""
         for group_class, collection in sorted(
             self.feature_group_collection.items(), key=lambda item: format_feature_group_class(item[0])
         ):
@@ -1107,10 +1107,7 @@ class Engine:
                             and a.parts_only == b.parts_only
                             and a.options == b.options
                             and not _deep_equal(a.options.context, b.options.context)
-                            and not (
-                                (group_class.replaces_rows() or not parents)
-                                and a._split_context_hashable(split_keys) != b._split_context_hashable(split_keys)
-                            )
+                            and a._split_context_hashable(split_keys) == b._split_context_hashable(split_keys)
                         ):
                             continue
                         name_derived = self._name_derived_keys(group_class, name)
@@ -1133,17 +1130,12 @@ class Engine:
                                     "have the feature group declare them with PropertySpec(split_key=True), "
                                     "or make them group options."
                                 )
-                            elif group_class.replaces_rows():
+                            else:
                                 remedy = (
                                     "Give every request the same values, mark the keys with split_context_keys, "
                                     "have the feature group declare them with PropertySpec(split_key=True), "
                                     "push context keys with cascade_context_keys so the inputs split too, or make "
                                     "them group options forwarded to the inputs."
-                                )
-                            else:
-                                remedy = (
-                                    "Give every request the same values, push context keys with cascade_context_keys "
-                                    "so the inputs split too, or make them group options forwarded to the inputs."
                                 )
                             raise ColumnCollisionError(
                                 f"Feature '{name}' of {format_feature_group_class(group_class)} is reached twice with "

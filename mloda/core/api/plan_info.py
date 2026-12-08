@@ -28,6 +28,7 @@ from mloda.core.abstract_plugins.components.feature import Feature
 from mloda.core.abstract_plugins.components.index.index import Index
 from mloda.core.abstract_plugins.components.divergence import Divergence
 from mloda.core.abstract_plugins.components.credential_handle import credential_handle_keys
+from mloda.core.abstract_plugins.components.hashable_dict import _deep_equal
 from mloda.core.abstract_plugins.components.error_utils import internal_invariant_error
 from mloda.core.abstract_plugins.components.handle_option_names import CONNECTION_HANDLE_OPTION
 from mloda.core.abstract_plugins.components.input_data.input_data_load import (
@@ -40,6 +41,7 @@ from mloda.core.abstract_plugins.components.input_data.source_feature_group impo
 )
 from mloda.core.abstract_plugins.components.input_data.claim_route import SourceMatch
 from mloda.core.abstract_plugins.components.input_data.api_data_scope import ApiDataRef
+from mloda.core.abstract_plugins.components.property_spec import declared_split_keys
 from mloda.core.abstract_plugins.components.options import Options, _safe_deepcopy
 from mloda.core.abstract_plugins.components.utils import as_str, is_nominal_subclass, safe_field
 from mloda.core.core.step.feature_group_step import FeatureGroupStep
@@ -200,6 +202,7 @@ class PlanStep:
     _match_digests: Mapping[Any, str] = field(default_factory=dict, compare=False, hash=False, repr=False)
     _match_key_id: str = field(default="", compare=False, hash=False, repr=False)
     _context_digest: str | None = field(default=None, compare=False, hash=False, repr=False)
+    _split_context: Mapping[str, Any] = field(default_factory=dict, compare=False, hash=False, repr=False)
 
     @property
     def content_options(self) -> Options | None:
@@ -316,6 +319,28 @@ def match_digests(group: Mapping[Any, Any]) -> dict[Any, str]:
         or key in names
         or isinstance(value, (Mapping, list, tuple))
     }
+
+
+def split_digest(value: Any) -> str:
+    """Per-process keyed digest of a raw split-context value."""
+    return hmac.new(_PROCESS_KEY, stable_text(_canonical(value)).encode(), hashlib.sha256).hexdigest()
+
+
+def step_split_values(step: FeatureGroupStep) -> dict[str, Any]:
+    """Raw value per split or pushed context key, from the members carrying it and only when they agree."""
+    members = [f.options for f in step.features.features]
+    first = step.features.options
+    keys = set(step.features.grouping_split_keys) | declared_split_keys(step.feature_group)
+    if first is not None:
+        keys |= first.split_context_keys
+    for member in members:
+        keys |= member.propagate_context_keys | member.cascade_context_keys
+    values: dict[str, Any] = {}
+    for key in sorted(keys):
+        held = [member.context[key] for member in members if key in member.context]
+        if held and all(_deep_equal(held[0], value) for value in held[1:]):
+            values[key] = held[0]
+    return values
 
 
 def _masked_group(group: Mapping[str, Any], feature_group: "type[FeatureGroup] | None") -> dict[str, Any]:
@@ -583,18 +608,12 @@ def build_plan_steps(
             hash_options = snapshot
             if snapshot is not None and snapshot.group.get(CONNECTION_HANDLE_OPTION) in auto_handles:
                 hash_options = Options(group={**snapshot.group, CONNECTION_HANDLE_OPTION: "<unnamed>"})
+            raw_split = None if options is None else step_split_values(step)
+            split_context = None if raw_split is None else snapshot_group(raw_split)
             twin_text = _twin_key_text(
                 feature_names,
                 None if hash_options is None else _masked_group(hash_options.group, step.feature_group),
-                None
-                if options is None
-                else snapshot_group(
-                    {
-                        k: options.context[k]
-                        for k in sorted(options.split_context_keys | step.features.grouping_split_keys)
-                        if k in options.context
-                    }
-                ),
+                split_context,
                 None if match is None else (_class_path(match[0]), identity),
             )
             twin_texts[len(plan)] = twin_text
@@ -627,6 +646,7 @@ def build_plan_steps(
                     _match_digests=match_digests(options.group) if options else {},
                     _match_key_id=_key_id(),
                     _context_digest=_step_context_digest(step, auto_handles),
+                    _split_context={} if raw_split is None else {k: split_digest(v) for k, v in raw_split.items()},
                     input_feature_edges={
                         name: tuple(sorted(inputs))
                         for name, inputs in (step.features.declared_input_feature_edges or {}).items()

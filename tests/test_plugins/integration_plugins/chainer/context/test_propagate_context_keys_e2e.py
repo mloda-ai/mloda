@@ -300,17 +300,18 @@ class TestPropagateContextKeysE2E:
 
     @pytest.mark.parametrize("copy_features", [True, False])
     @pytest.mark.parametrize("order", ["bcd", "cdb", "dcb"])
-    def test_requested_input_pushed_differing_values_raises_in_every_order(
+    def test_requested_input_pushed_differing_values_computes_each_copy_right_in_every_order(
         self, order: str, copy_features: bool
     ) -> None:
         prefix = f"twin_{order}_{int(copy_features)}"
-        with pytest.raises(ValueError, match="reached twice with differing values"):
-            mloda.run_all(
-                self._dup_requests(prefix, order, "plain", d_env="staging"),
-                compute_frameworks=[PandasDataFrame],
-                plugin_collector=self.plugin_collector,
-                copy_features=copy_features,
-            )
+        result = mloda.run_all(
+            self._dup_requests(prefix, order, "plain", d_env="staging"),
+            compute_frameworks=[PandasDataFrame],
+            plugin_collector=self.plugin_collector,
+            copy_features=copy_features,
+        )
+        assert find_column(result, f"{prefix}_c") == [4600, 5200, 5800, 6400, 7000]
+        assert find_column(result, f"{prefix}_d") == [2600, 3200, 3800, 4400, 5000]
 
     @staticmethod
     def _tier_requests(prefix: str, order: str) -> list[Feature | str]:

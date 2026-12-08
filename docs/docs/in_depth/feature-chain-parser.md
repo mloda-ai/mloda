@@ -334,10 +334,10 @@ candidates = Feature(
 )
 ```
 
-The split applies to root inputs and `replaces_rows` groups. A marked input with inputs of
-its own, reached twice with differing values over the same parents, is still rejected;
-use `cascade_context_keys` there. For a `replaces_rows` input, a marker on any copy splits
-every copy in the group's scope, as for roots.
+The split applies to every group. A marker on any copy splits every copy in the group's
+scope. On an appending group, where the copies read the same frame, each copy gets a frame
+of its own, as for group-option twins (see
+[One result frame per twin](mloda-api.md#twins)).
 
 ### Resolution errors from over-forwarding
 

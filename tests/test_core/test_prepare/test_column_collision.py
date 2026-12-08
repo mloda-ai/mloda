@@ -18,6 +18,7 @@ from tests.helpers.column_twin_groups import (
     TwinArrowSource,
     TwinConsumer,
     TwinConsumerBoth,
+    TwinConsumerBothContext,
     TwinDiamond,
     TwinHop,
     TwinJoinConsumer,
@@ -32,6 +33,9 @@ from tests.helpers.column_twin_groups import (
     TwinReadB,
     TwinRight,
     TwinSource,
+    context_twin,
+    pushed_twin,
+    read_column,
     twin,
     twin_steps,
 )
@@ -42,6 +46,7 @@ _ALL = {
     TwinAppend,
     TwinConsumer,
     TwinConsumerBoth,
+    TwinConsumerBothContext,
     TwinDiamond,
     TwinMixConsumer,
     TwinReadA,
@@ -98,6 +103,7 @@ def _request(
 
 SHAPES: dict[str, Callable[[], dict[str, Any]]] = {
     "one_consumer_of_both": lambda: _request([Feature("twin_both")], [PyArrowTable]),
+    "one_consumer_of_both_context": lambda: _request([Feature("twin_both_ctx")], [PyArrowTable]),
     "join_consumer": lambda: _request([twin("twin_j", "a"), twin("twin_lx", "b")], [PyArrowTable], _inner_link),
     "asof_join_consumer": lambda: _request([twin("twin_j", "a"), twin("twin_lx", "b")], [PyArrowTable], _asof_link),
     "join_over_twins_with_a_framework_change": lambda: _request(
@@ -140,15 +146,24 @@ def test_shape_not_on_the_fork_list_is_refused_before_any_read(shape: str, entry
 
 
 @pytest.mark.parametrize(
-    ("shape", "reader"),
-    [("one_consumer_of_both", "twin_both"), ("diamond", "twin_dia")],
+    ("shape", "reader", "remedy"),
+    [
+        ("one_consumer_of_both", "twin_both", None),
+        ("diamond", "twin_dia", None),
+        ("one_consumer_of_both_context", "twin_both_ctx", "Push the key to the input with cascade_context_keys"),
+    ],
 )
-def test_a_step_reading_two_twin_frames_names_the_reader_and_the_option_key(shape: str, reader: str) -> None:
+def test_a_step_reading_two_twin_frames_names_the_reader_and_the_option_key(
+    shape: str, reader: str, remedy: str | None
+) -> None:
     with pytest.raises(ColumnCollisionError, match="one step reads one frame") as raised:
         mloda.prepare(**SHAPES[shape]())
 
     assert reader in str(raised.value)
     assert "mode" in str(raised.value)
+    if remedy is not None:
+        assert remedy in str(raised.value)
+    assert raised.value.reason == "options"
     assert groups.CALLS == []
 
 
@@ -191,11 +206,13 @@ def test_a_link_on_the_source_group_is_refused_naming_the_twin_group(shape: str)
 
 
 @pytest.mark.parametrize("entry", ["prepare", "explain", "run_all"])
-@pytest.mark.parametrize("shape", ["direct", "consumer"])
+@pytest.mark.parametrize("shape", ["direct", "consumer", "split_context_direct", "split_context_consumer"])
 def test_framework_without_a_seed_is_refused_before_any_read(entry: str, shape: str) -> None:
     features = {
         "direct": [twin("twin_x", "a"), twin("twin_x", "b")],
         "consumer": [twin("twin_c", "a"), twin("twin_x", "b")],
+        "split_context_direct": [context_twin("twin_x", "a"), context_twin("twin_x", "b")],
+        "split_context_consumer": [pushed_twin("twin_c", "a", "cascade"), context_twin("twin_x", "b", marked=False)],
     }
     request = _request(features[shape], [NoSeedPyArrowTable])
     calls: dict[str, Callable[..., Any]] = {
@@ -267,6 +284,24 @@ def test_context_only_twins_on_an_appending_group_are_refused_by_the_engine() ->
 
     assert raised.value.reason == "context"
     assert groups.CALLS == []
+
+
+def test_a_marker_on_a_third_copy_makes_the_unmarked_pair_fork() -> None:
+    features = [
+        context_twin("twin_x", "a", marked=False),
+        context_twin("twin_x", "b", marked=False),
+        context_twin("twin_x", "c"),
+    ]
+    arguments = _request(features, [PyArrowTable])
+    arguments.pop("features")
+
+    steps = twin_steps(features, TwinAppend, **arguments)
+    results = mloda.run_all(features, **arguments)
+
+    assert len(steps) == 3
+    assert all(step.own_frame for step in steps)
+    for feature in features:
+        assert read_column(results.frame_for(feature), "twin_x") == groups.expected(str(feature.options.get("mode")))
 
 
 def test_a_typed_and_an_untyped_request_of_one_name_still_plans() -> None:

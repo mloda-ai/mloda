@@ -3868,10 +3868,7 @@ Available join types:
         split_keys = declared_split_keys(feature_group) | frozenset(
             key for feature in features for key in feature.options.split_context_keys
         )
-        if is_root or feature_group.replaces_rows():
-            self._option_split_keys[feature_group] = self._option_split_keys.get(feature_group, frozenset()) | (
-                split_keys
-            )
+        self._option_split_keys[feature_group] = self._option_split_keys.get(feature_group, frozenset()) | split_keys
         # Only a root can cause a missing-Links error; a split with ancestors is never the source read directly.
         if is_root:
             split_buckets = self._option_split_buckets.setdefault(feature_group, {})

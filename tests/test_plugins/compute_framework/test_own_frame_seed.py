@@ -45,6 +45,8 @@ from tests.helpers.column_twin_groups import (
     TwinPartsGroup,
     TwinRight,
     TwinSource,
+    context_twin,
+    pushed_twin,
     read_column,
     expected as twin_values,
     twin,
@@ -376,17 +378,28 @@ def _forked_join_run(framework: type[ComputeFramework]) -> tuple[list[FeatureGro
     return steps, mloda.run_all(features, **arguments), features
 
 
+_KINDS = pytest.mark.parametrize("kind", ["group", "split_context"])
+
+
+def _twin_of(kind: str, name: str, mode: str) -> Feature:
+    """The twin as a group option ('group') or as a marked context key ('split_context')."""
+    return twin(name, mode) if kind == "group" else context_twin(name, mode)
+
+
 class TestForkedTwins:
+    @_KINDS
     @pytest.mark.parametrize(("framework", "mode"), _FORK_CASES)
     def test_two_twins_return_the_frames_a_single_request_returns(
-        self, framework: type[ComputeFramework], mode: ParallelizationMode
+        self, framework: type[ComputeFramework], mode: ParallelizationMode, kind: str
     ) -> None:
         modes = {mode}
-        _, (alone_a,) = _run_twins(framework, [twin("twin_x", "a")], modes)
-        _, (alone_b,) = _run_twins(framework, [twin("twin_x", "b")], modes)
+        _, (alone_a,) = _run_twins(framework, [_twin_of(kind, "twin_x", "a")], modes)
+        _, (alone_b,) = _run_twins(framework, [_twin_of(kind, "twin_x", "b")], modes)
         twins.CALLS.clear()
 
-        count, (frame_a, frame_b) = _run_twins(framework, [twin("twin_x", "a"), twin("twin_x", "b")], modes)
+        count, (frame_a, frame_b) = _run_twins(
+            framework, [_twin_of(kind, "twin_x", "a"), _twin_of(kind, "twin_x", "b")], modes
+        )
 
         assert count == 2
         assert frame_a == alone_a
@@ -402,17 +415,18 @@ class TestForkedTwins:
         assert len(steps) == 2
         assert all(step.own_frame for step in steps)
 
+    @_KINDS
     @pytest.mark.parametrize(
         "framework", [PyArrowTable, PandasDataFrame, PolarsDataFrame, PythonDictFramework], ids=lambda f: f.__name__
     )
     def test_forced_failing_order_keeps_the_values_under_multiprocessing(
-        self, framework: type[ComputeFramework], flight_server: Any, monkeypatch: pytest.MonkeyPatch
+        self, framework: type[ComputeFramework], kind: str, flight_server: Any, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         modes = {ParallelizationMode.MULTIPROCESSING}
 
         with force_step_order(monkeypatch, _mode_step("b"), _mode_step("a")):
             count, (frame_a, frame_b) = _run_twins(
-                framework, [twin("twin_x", "a"), twin("twin_x", "b")], modes, flight_server
+                framework, [_twin_of(kind, "twin_x", "a"), _twin_of(kind, "twin_x", "b")], modes, flight_server
             )
 
         assert count == 2
@@ -500,11 +514,12 @@ _VIA = pytest.mark.parametrize("via", ["run_all", "prepare_run"])
 
 class TestForkedTwinOrder:
     @_VIA
+    @_KINDS
     @pytest.mark.parametrize(
         "framework", [PyArrowTable, PandasDataFrame, PythonDictFramework], ids=lambda f: f.__name__
     )
-    def test_reversed_request_order_is_kept(self, framework: type[ComputeFramework], via: str) -> None:
-        features = [twin("twin_x", "b"), twin("twin_x", "a")]
+    def test_reversed_request_order_is_kept(self, framework: type[ComputeFramework], via: str, kind: str) -> None:
+        features = [_twin_of(kind, "twin_x", "b"), _twin_of(kind, "twin_x", "a")]
 
         columns, results = _results_in_order(framework, features, via)
 
@@ -592,6 +607,38 @@ class TestForkedConsumers:
             assert frame[name] == _wanted(name, twin_mode)
             assert {key: frame.get(key) for key in single} == single
         assert len(twins.CALLS) == 1
+
+    @pytest.mark.parametrize(
+        "framework", [PyArrowTable, PandasDataFrame, PythonDictFramework], ids=lambda f: f.__name__
+    )
+    @pytest.mark.parametrize("shape", ["c2", "c4t"])
+    @pytest.mark.parametrize("directive", ["cascade", "propagate"])
+    def test_context_pushed_by_consumers_forks_the_input_with_right_values(
+        self, directive: str, shape: str, framework: type[ComputeFramework]
+    ) -> None:
+        requests = {
+            "c2": [pushed_twin("twin_c", "a", directive), context_twin("twin_x", "b", marked=False)],
+            "c4t": [pushed_twin("twin_c", "a", directive), pushed_twin("twin_c", "b", directive)],
+        }[shape]
+
+        _, frames = _run_twins(framework, requests, {_SYNC})
+
+        for feature, frame in zip(requests, frames):
+            name, mode = str(feature.name), str(feature.options.get("mode"))
+            assert frame[name] == _wanted(name, mode)
+        assert len(twins.CALLS) == 1
+        if shape == "c4t":
+            with _access(framework) as dac:
+                plan = mloda.run_all(
+                    requests,
+                    compute_frameworks=[framework],
+                    plugin_collector=PluginCollector.enabled_feature_groups(_TWIN_GROUPS),
+                    data_access_collection=dac,
+                    parallelization_modes={_SYNC},
+                ).plan
+            keys = [s.twin_key for s in plan if s.step_kind == "compute" and "twin_c" in s.requested_feature_names]
+            assert len(keys) == 2
+            assert keys[0] != keys[1]
 
     def test_a_consumer_name_sorting_after_the_twin_forks_right(self) -> None:
         features = [twin("twin_zc", "a"), twin("twin_zc", "b")]
@@ -736,23 +783,28 @@ _HOP_SHAPES: dict[str, list[tuple[str, str, str]]] = {
 }
 
 
-def _hop_features(spec: _HopSet, shape: str) -> list[Feature]:
+_HOP_CONTEXT_SHAPES = ["h0", "h1", "h1r"]  # direct twins only; a consumer would need a pushed key
+
+
+def _hop_features(spec: _HopSet, shape: str, split_context: bool = False) -> list[Feature]:
     features: list[Feature] = []
     for kind, mode, where in _HOP_SHAPES[shape]:
         if kind == "consumer":
             features.append(twin(spec.consumer, mode))
         else:
             framework = spec.here if where == "here" else spec.other
-            features.append(Feature(spec.twin, Options(group={"mode": mode}), compute_framework=framework))
+            options = Options(context={"mode": mode}) if split_context else Options(group={"mode": mode})
+            keys = {"mode"} if split_context else set()
+            features.append(Feature(spec.twin, options, compute_framework=framework, split_context_keys=keys))
     return features
 
 
 def _run_hop(
-    hop_set: str, shape: str, modes: set[ParallelizationMode], flight_server: Any = None
+    hop_set: str, shape: str, modes: set[ParallelizationMode], flight_server: Any = None, split_context: bool = False
 ) -> list[tuple[str, str, list[Any]]]:
     """Run the shape; return (name, mode, column) per request."""
     spec = _HOP_SETS[hop_set]
-    features = _hop_features(spec, shape)
+    features = _hop_features(spec, shape, split_context)
     named = [(str(f.name), str(f.options.get("mode"))) for f in features]
     results = mloda.run_all(
         features,
@@ -771,12 +823,16 @@ def _assert_hop_values(columns: list[tuple[str, str, list[Any]]]) -> None:
 
 class TestForkedTwinsOverAHop:
     @pytest.mark.parametrize("mode", [_SYNC, ParallelizationMode.THREADING], ids=lambda m: m.name)
-    @pytest.mark.parametrize("shape", list(_HOP_SHAPES))
+    @pytest.mark.parametrize(
+        ("kind", "shape"),
+        [("group", shape) for shape in _HOP_SHAPES] + [("split_context", shape) for shape in _HOP_CONTEXT_SHAPES],
+        ids=lambda v: str(v),
+    )
     @pytest.mark.parametrize("hop_set", list(_HOP_SETS))
     def test_forked_twins_across_a_hop_keep_their_values(
-        self, hop_set: str, shape: str, mode: ParallelizationMode
+        self, hop_set: str, kind: str, shape: str, mode: ParallelizationMode
     ) -> None:
-        columns = _run_hop(hop_set, shape, {mode})
+        columns = _run_hop(hop_set, shape, {mode}, split_context=kind == "split_context")
 
         _assert_hop_values(columns)
         assert twins.CALLS == [_HOP_SOURCES[hop_set]]

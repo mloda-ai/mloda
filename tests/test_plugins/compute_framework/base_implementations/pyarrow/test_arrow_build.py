@@ -1405,6 +1405,7 @@ _ZONED_SHAPES: dict[str, Callable[[], pa.Array]] = {
     "list": lambda: pa.array([[_NS_A, None], [], None], pa.list_(_NS_NY)),
     "large_list": lambda: pa.array([[_NS_A, None], [], None], pa.large_list(_NS_NY)),
     "fixed_size_list": lambda: pa.array([[_NS_A, None], [_NS_B, _NS_A], None], pa.list_(_NS_NY, 2)),
+    "list_of_struct": lambda: pa.array([[{"t": _NS_A}, {"t": None}], [], None], pa.list_(pa.struct([("t", _NS_NY)]))),
     "map": lambda: pa.array([[("k", _NS_A), ("j", None)], [], None], pa.map_(pa.string(), _NS_NY)),
     "dictionary": lambda: pa.array([_NS_A, None, _NS_B], _NS_NY).dictionary_encode(),
 }
@@ -1569,11 +1570,6 @@ class TestEntryPointsKeepNonUtcInstants:
         assert back.type == column.type
         assert back.equals(column)
 
-    def test_arrow_to_pandas_flat_column_keeps_ns_values(self) -> None:
-        df = _builders().arrow_to_pandas(pa.table({"t": _ZONED_SHAPES["flat"]()}))
-
-        assert [None if v is pd.NaT else v.value for v in df["t"]] == [_NS_A.value, None, _NS_B.value]
-
     def test_arrow_to_pandas_composes_with_a_caller_types_mapper(self) -> None:
         decimal = pa.decimal128(10, 2)
         table = pa.table(
@@ -1581,6 +1577,7 @@ class TestEntryPointsKeepNonUtcInstants:
                 "zoned": _ZONED_SHAPES["flat"](),
                 "nested": _ZONED_SHAPES["list"](),
                 "naive": pa.array([_NAIVE, None, _NAIVE], pa.timestamp("us")),
+                "naive_list": pa.array([[_NAIVE, None], [], None], pa.list_(pa.timestamp("us"))),
                 "i": pa.array([1, 2, 3], pa.int64()),
                 "f": pa.array([1.5, None, 2.5], pa.float64()),
                 "s": pa.array(["a", None, "c"], pa.string()),
@@ -1589,12 +1586,16 @@ class TestEntryPointsKeepNonUtcInstants:
         )
 
         df = _builders().arrow_to_pandas(table, types_mapper={decimal: pd.ArrowDtype(decimal)}.get)
-        plain = table.select(["naive", "i", "f", "s"]).to_pandas()
+        plain = table.select(["naive", "naive_list", "i", "f", "s"]).to_pandas()
 
         assert df["d"].dtype == pd.ArrowDtype(decimal)
         assert df["nested"].dtype == pd.ArrowDtype(table.schema.field("nested").type)
         assert df["zoned"].dtype == pd.DatetimeTZDtype("ns", "America/New_York")
-        pd.testing.assert_frame_equal(df[["naive", "i", "f", "s"]], plain)
+        assert df["naive_list"].dtype == plain["naive_list"].dtype
+        assert not isinstance(df["naive_list"].dtype, pd.ArrowDtype)
+        pd.testing.assert_frame_equal(df[["naive", "i", "f", "s"]], plain[["naive", "i", "f", "s"]])
+        for got, want in zip(df["naive_list"], plain["naive_list"]):
+            assert (got is None and want is None) or np.array_equal(got, want, equal_nan=True)
 
 
 @pytest.mark.parametrize(

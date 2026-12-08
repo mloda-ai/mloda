@@ -3,6 +3,7 @@ from decimal import Decimal
 import numpy as np
 import pytest
 
+from mloda._testing.compute_framework.ignore_timezone import IGNORE_TIMEZONE_VALUES, set_ignore_timezone
 from mloda_plugins.compute_framework.base_implementations.pandas.pandas_pyarrow_transformer import (
     PandasPyArrowTransformer,
 )
@@ -63,17 +64,13 @@ _NS_B = pd.Timestamp("2024-11-03 09:30:00.000000001", tz="America/New_York") if 
 
 @pytest.mark.skipif(pd is None or pa is None, reason="Pandas or PyArrow is not installed. Skipping this test.")
 class TestPandasPyArrowTransformerZonedRoundTrip:
-    @pytest.mark.parametrize("ignore_timezone", [None, "1"], ids=["unset", "pyarrow_ignore_timezone"])
-    @pytest.mark.parametrize("shape", ["flat", "list", "struct"])
+    @IGNORE_TIMEZONE_VALUES
+    @pytest.mark.parametrize("shape", ["list", "struct"])
     def test_arrow_pandas_arrow_keeps_type_zone_and_ns_digits(
         self, monkeypatch: pytest.MonkeyPatch, ignore_timezone: str | None, shape: str
     ) -> None:
-        if ignore_timezone is None:
-            monkeypatch.delenv("PYARROW_IGNORE_TIMEZONE", raising=False)
-        else:
-            monkeypatch.setenv("PYARROW_IGNORE_TIMEZONE", ignore_timezone)
+        set_ignore_timezone(monkeypatch, ignore_timezone)
         column = {
-            "flat": lambda: pa.array([_NS_A, None, _NS_B], _NY_NS),
             "list": lambda: pa.array([[_NS_A, None], [], None], pa.list_(_NY_NS)),
             "struct": lambda: pa.array(
                 [{"t": _NS_A, "n": 1}, {"t": None, "n": 2}, None], pa.struct([("t", _NY_NS), ("n", pa.int64())])

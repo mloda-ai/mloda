@@ -12,6 +12,7 @@ from zoneinfo import ZoneInfo
 import pandas as pd
 import pytest
 
+from mloda._testing.compute_framework.ignore_timezone import IGNORE_TIMEZONE_VALUES, set_ignore_timezone
 from mloda._testing.source import reclaim
 from mloda._testing.typed_data import TypedTestData
 from mloda.core.abstract_plugins.components.data_types import DataType
@@ -412,7 +413,7 @@ def test_to_arrow_table_keeps_instants_and_zone(
         assert got.utcoffset() == want.utcoffset()
 
 
-@pytest.mark.parametrize("ignore_timezone", [None, "1"], ids=["unset", "pyarrow_ignore_timezone"])
+@IGNORE_TIMEZONE_VALUES
 @pytest.mark.parametrize("shape", ["list_override", "list_of_list_override", "list_inferred"])
 def test_to_arrow_table_keeps_aware_values_in_nested_columns(
     monkeypatch: pytest.MonkeyPatch, ignore_timezone: str | None, shape: str
@@ -420,10 +421,7 @@ def test_to_arrow_table_keeps_aware_values_in_nested_columns(
     pa = pytest.importorskip("pyarrow")
     from mloda._testing.framework_adapter import to_arrow_table
 
-    if ignore_timezone is None:
-        monkeypatch.delenv("PYARROW_IGNORE_TIMEZONE", raising=False)
-    else:
-        monkeypatch.setenv("PYARROW_IGNORE_TIMEZONE", ignore_timezone)
+    set_ignore_timezone(monkeypatch, ignore_timezone)
     ny = ZoneInfo("America/New_York")
     noon, later = datetime(2023, 3, 11, 12, 0, tzinfo=ny), datetime(2023, 3, 13, 9, 30, tzinfo=ny)
     stamp = pa.timestamp("us", tz="America/New_York")

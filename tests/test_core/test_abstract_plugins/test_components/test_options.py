@@ -763,6 +763,7 @@ class TestOptionsWithCredentialValues:
             concrete_source_groups()
             walks = count_root_walks(monkeypatch, SourceFeatureGroup)
 
+            before = str(Options(group={"ZzCsgFreshSourceFG": {"toy_col": f"/raw/{marker}.db"}}))
             fresh: Any = type("ZzCsgFreshSourceFG", (ToySourceBase,), {})
 
             def read() -> tuple[str, dict[str, Any]]:
@@ -781,6 +782,7 @@ class TestOptionsWithCredentialValues:
         del fresh
         gc.collect()
 
+        assert marker in before
         assert marker not in text
         assert listed
         assert first_batch == 1

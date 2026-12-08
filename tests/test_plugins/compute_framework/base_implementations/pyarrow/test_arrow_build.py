@@ -1700,21 +1700,30 @@ class TestBuildsDatetime64Cells:
             stamp.value,
         ]
 
-    @pytest.mark.parametrize("build", _DATETIME64_ENTRY_POINTS, ids=lambda f: f.__name__.lstrip("_"))
+    @pytest.mark.parametrize(
+        "build, ns",
+        [
+            *[(b, ns) for b in _DATETIME64_ENTRY_POINTS for ns in (False, True)],
+            (_sqlite_from_dict, False),
+            (_sqlite_append_columns, False),
+        ],
+        ids=lambda v: v.__name__.lstrip("_") if callable(v) else ("ns" if v else "us"),
+    )
     @pytest.mark.parametrize("gap", [np.nan, pd.NA], ids=["nan", "pd_na"])
     @pytest.mark.parametrize("container", ["list", "object_series"])
-    @pytest.mark.parametrize("ns", [False, True], ids=["us", "ns"])
+    @pytest.mark.parametrize("order", ["gap_last", "gap_first"])
     def test_temporal_column_with_float_gaps_builds_none(
-        self, build: Callable[[dict[str, list[Any]]], Any], gap: Any, container: str, ns: bool
+        self, build: Callable[[dict[str, list[Any]]], Any], ns: bool, gap: Any, container: str, order: str
     ) -> None:
         stamp = pd.Timestamp("2024-01-01 00:00:00.000000001") if ns else pd.Timestamp("2024-01-01")
-        cells = [stamp, gap]
+        cells = [stamp, gap] if order == "gap_last" else [gap, stamp]
         column: Any = cells if container == "list" else pd.Series(cells, dtype=object)
 
         table = _arrow_of(build({"t": column}))
 
         want = stamp.value if ns else stamp.value // 1000
-        assert table.column("t").cast(pa.int64()).to_pylist() == [want, None]
+        assert table.column("t").cast(pa.int64()).to_pylist() == ([want, None] if order == "gap_last" else [None, want])
+        assert table.schema.field("t").type == pa.timestamp("ns" if ns else "us")
 
     @pytest.mark.parametrize("build", _DATETIME64_ENTRY_POINTS, ids=lambda f: f.__name__.lstrip("_"))
     @pytest.mark.parametrize(

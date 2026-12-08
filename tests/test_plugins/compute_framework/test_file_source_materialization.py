@@ -159,3 +159,19 @@ class TestFileSourcePyArrowTransformerContract:
         """pa.Table -> FileSource makes no sense; the reverse direction must raise."""
         with pytest.raises(NotImplementedError):
             FileSourcePyArrowTransformer.transform_other_fw_to_fw(pa.table({"A": [1]}))
+
+
+class TestPyarrowFileLoader:
+    def test_group_without_file_source_still_loads_a_csv(self, csv_path: str) -> None:
+        """A plain object without a ``file_source`` classmethod loads with the names of the features."""
+        from types import SimpleNamespace
+
+        from mloda_plugins.compute_framework.base_implementations.pyarrow.pyarrow_file_source_transformer import (
+            pyarrow_file_loader,
+        )
+
+        features = SimpleNamespace(get_all_names=lambda: {"A", "B"}, options=None)
+        table = pyarrow_file_loader("csv")(object(), SimpleNamespace(access=csv_path), features)
+
+        assert set(table.column_names) == {"A", "B"}
+        assert table.column("A").to_pylist() == [1, 2]

@@ -1,6 +1,14 @@
+from collections.abc import Sequence
 from typing import Any
 
 from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnKind, TimeUnit, TimeValueError
+from mloda.core.abstract_plugins.components.contract.time_value import (
+    ISO_OFFSET_PATTERN,
+    ISO_RANGE_PATTERN,
+    mixed_time_text_error,
+    parse_time_column,
+    time_text_error,
+)
 from mloda.core.abstract_plugins.components.link import AsOfJoinConfig
 from mloda.user import Index
 from mloda.user import JoinType
@@ -144,8 +152,37 @@ class PandasMergeEngine(BaseMergeEngine):
     def get_column_names(self, data: Any) -> list[str] | None:
         return [str(c) for c in data.columns]
 
-    def _coerce_asof_time_column(self, data: Any, column: str) -> Any:
-        return data.assign(**{column: pd.to_datetime(data[column], format="ISO8601")})
+    def _coerce_asof_time_column(self, data: Any, column: str, empty_kind: ColumnKind | None = None) -> Any:
+        series = data[column]
+        present = series.notna() & (series != "")
+        series = series.where(present)
+        if not present.any():
+            if empty_kind is None:
+                return data
+            dtypes = {ColumnKind.WALL_TIME: "datetime64[us]", ColumnKind.INSTANT: "datetime64[us, UTC]"}
+            if empty_kind is ColumnKind.DATE:
+                return data.assign(**{column: pd.Series(None, index=series.index, dtype="date32[day][pyarrow]")})
+            return data.assign(**{column: pd.Series(pd.NaT, index=series.index, dtype=dtypes[empty_kind])})
+        texts = series[present]
+        valid = texts.str.fullmatch(ISO_RANGE_PATTERN, na=False)
+        if not valid.all():
+            raise time_text_error(column, texts[~valid].iloc[0])
+        is_date = texts.str.len() == 10
+        is_aware = texts.str.contains(ISO_OFFSET_PATTERN, regex=True)
+        if sum(bool(mask.any()) for mask in (is_date, is_aware, ~is_date & ~is_aware)) > 1:
+            raise mixed_time_text_error(column)
+        if is_date.all():
+            cells = series.astype(object).where(present, None).tolist()
+            return data.assign(
+                **{column: pd.Series(parse_time_column(cells, column), index=series.index, dtype=object)}
+            )
+        parsed = pd.to_datetime(series, format="ISO8601", utc=bool(is_aware.all()), errors="coerce")
+        if parsed[present].isna().any():
+            raise time_text_error(column, texts[parsed[present].isna()].iloc[0])
+        return data.assign(**{column: parsed.dt.as_unit("us")})
+
+    def _project_columns(self, data: Any, columns: Sequence[tuple[str, str]]) -> Any:
+        return pd.concat([data[source].rename(target) for target, source in columns], axis=1)
 
     def join_logic(
         self, join_type: str, left_data: Any, right_data: Any, left_index: Index, right_index: Index, jointype: JoinType

@@ -225,7 +225,6 @@ Hosts that raise another error type on a zoned case declare it and override `uns
 A declared temporal case with cause `BACKEND`, or a `holds_*` flag set to False, also needs a matching gap record: the
 inherited check `test_declared_temporal_limits_are_gap_records` fails until the framework's `temporal_limits()` returns
 a [limit](divergence-records.md#temporal-limits) that case probes.
-Override `AsofMergeEngineSuite.coerced_time` where the backend coerces an ISO string to another form.
 
 ## Core feature groups
 

@@ -3,6 +3,7 @@ import re
 from collections.abc import Iterable
 from typing import Any
 
+from mloda.core.abstract_plugins.components.contract.time_value import try_parse_time_text
 from mloda.provider import BaseTransformer
 
 #: No leading ``+``: pyarrow's int64 parser refuses it, so such a column takes the float branch.
@@ -37,6 +38,8 @@ _NULL_TOKENS: frozenset[str] = frozenset(
         "null",
     }
 )
+_ISO_DATE_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
+_ISO_DATE_FORMAT = "%Y-%m-%d"
 _INT64_MIN = -(2**63)
 _INT64_MAX = 2**63 - 1
 #: An ``_INT_RE`` cell this short always fits int64, so ``int()`` needs no guard.
@@ -59,7 +62,18 @@ def _as_int64(text: str) -> int | None:
     return value if _INT64_MIN <= value <= _INT64_MAX else None
 
 
-def _infer_column(cells: list[str | None]) -> list[Any]:
+def _parse_dates(cells: list[str | None], typed: list[str], date_format: str | None) -> list[Any] | None:
+    """The cells as dates when every typed cell reads in the declared format or as a strict ISO date."""
+    for fmt in (date_format, _ISO_DATE_FORMAT):
+        if fmt is None or (fmt == _ISO_DATE_FORMAT and not all(_ISO_DATE_RE.fullmatch(c) for c in typed)):
+            continue
+        parsed = {c: try_parse_time_text(c, fmt) for c in set(typed)}
+        if None not in parsed.values():
+            return [None if c is None or c in _NULL_TOKENS else parsed[c] for c in cells]
+    return None
+
+
+def _infer_column(cells: list[str | None], date_format: str | None = None) -> list[Any]:
     """Infer a single column's type once (column-wise) and cast its cells, as pyarrow's CSV reader does.
 
     The type is decided from the cells that are neither empty nor a null token. Empty cells and null
@@ -101,6 +115,10 @@ def _infer_column(cells: list[str | None]) -> list[Any]:
     formatted = formatted_number_column(cells)
     if formatted is not None:
         return formatted
+
+    dates = _parse_dates(cells, typed, date_format)
+    if dates is not None:
+        return dates
 
     return ["" if c is None else c for c in cells]
 
@@ -204,4 +222,4 @@ class FileSourceDictTransformer(BaseTransformer):
                     cell = row[index[name]]
                     raw[name].append(None if cell == "" else cell)
 
-        return {name: _infer_column(cells) for name, cells in raw.items()}
+        return {name: _infer_column(cells, data.date_format) for name, cells in raw.items()}

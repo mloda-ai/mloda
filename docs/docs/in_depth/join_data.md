@@ -91,8 +91,7 @@ Other cross-backend caveats:
     SQL/`polars`/`python_dict` backends keep the left column and drop the right one. Rename
     conflicting columns upstream if you need both.
 -   **`sqlite` date/timestamp columns** (time column and `by` keys) match by instant (UTC offsets and DST respected).
-    Naive timestamps and dates are read as UTC (a date is midnight); string columns coerced with
-    `coerce_time_columns` keep a number tolerance in days.
+    Naive timestamps and dates are read as UTC (a date is midnight).
 -   **Time-column dtype.** As-of time columns must be an instant, wall time, date, number or duration. Any
     other column (e.g. ISO-date strings, time of day) raises a clear `TimeValueError` naming the
     column; cast it to a real datetime or numeric before joining. This is enforced uniformly across
@@ -103,14 +102,16 @@ Other cross-backend caveats:
     Null time values raise, also on typed columns, while other backends keep the left row.
 -   **`coerce_time_columns`** (opt-in flag on `Link.asof(...)` / `Link.asof_on(...)` /
     `AsOfJoinConfig`, default `False`). With the default, the strict error above applies.
-    When `True`, ISO-8601 string time columns are coerced per backend: `pandas`, `polars`,
-    `pyarrow`, and `spark` cast to native timestamps, `python_dict` to `datetime` (a trailing `Z`
-    on a datetime is accepted as UTC), and `sqlite` to `julianday` NUMERIC (so a numeric `tolerance` is in
-    days). `duckdb` rejects strings carrying a UTC offset or trailing `Z` (cast manually), and
-    `sqlite` additionally rejects one-sided string-vs-numeric coercion (cast manually). Coercion
-    fails hard on unparseable or non-ISO values and never produces silent null matches; mixed
-    tz-naive/tz-aware values are rejected where the backend can detect them (via the
-    [comparison contract](comparison-contract.md)).
+    When `True`, ISO-8601 text time columns are parsed on every backend (one side or both) and the result keeps
+    the original text. The text decides the kind: date-only text is a `date`, text without an offset a
+    `wall time`, text with `Z` or an offset an `instant` (UTC). A column that mixes kinds, or a cell outside
+    `YYYY-MM-DD[THH:MM[:SS[.f]][Z|+HH:MM]]`, raises `TimeValueError` naming the column. A parsed side then meets
+    the other side's kind like a typed column (a `date` against a `wall time` raises). A column without a value
+    takes the other side's kind. The tolerance must be a `timedelta`. Migration: `sqlite` no longer yields
+    `julianday` numbers, PythonDict CSV ISO dates become `date`, and a third-party engine that coerces needs
+    `_project_columns`. Empty text cells are null. When the right time column shares its name with a left column
+    and the two time columns differ, the left column wins and the right one stays parsed, not text. See the
+    [comparison contract](comparison-contract.md).
 -   **Ties.** When two right rows share the identical boundary timestamp within a by-key, the chosen
     row is backend-defined (each engine applies its own internal tie rule). `python_dict`,
     `duckdb`, `sqlite`, and `spark` resolve ties deterministically (smallest surviving right column

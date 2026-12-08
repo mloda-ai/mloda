@@ -117,6 +117,9 @@ _SHAPE_REJECTS: list[object] = [
 ]
 
 _RANGE_REJECTS: list[object] = [
+    "2025-06-01\n",
+    "2025-06-01T09:30:15\n",
+    "2025-06-01T09:30:15Z\n",
     "0000-01-01",
     "2025-00-10",
     "2025-13-01",
@@ -185,6 +188,138 @@ def test_iso_time_pattern_rejects_shapes(text: str) -> None:
 
 def test_iso_time_pattern_is_ascii_portable() -> None:
     assert "\\d" not in ISO_TIME_PATTERN
+
+
+# ---------------------------------------------------------------- parse_time_text / parse_time_column
+
+_DECLARED_DATES = [
+    ("03/10/2026", "%m/%d/%Y", date(2026, 3, 10)),
+    ("10.03.2026", "%d.%m.%Y", date(2026, 3, 10)),
+    ("1/5/2026", "%m/%d/%Y", date(2026, 1, 5)),
+    ("2026-03-10", "%Y-%m-%d", date(2026, 3, 10)),
+]
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("2025-06-01", date(2025, 6, 1)),
+        ("2025-06-01T09:30:15+02:00", datetime(2025, 6, 1, 9, 30, 15, tzinfo=PLUS2)),
+    ],
+)
+def test_parse_time_text_without_a_format_is_parse_iso(text: str, expected: date | datetime) -> None:
+    result = time_value.parse_time_text(text)
+    assert result == parse_iso(text) == expected
+    assert type(result) is type(expected)
+
+
+@pytest.mark.parametrize(("text", "fmt", "expected"), _DECLARED_DATES)
+def test_parse_time_text_declared_format_gives_a_date(text: str, fmt: str, expected: date) -> None:
+    result = time_value.parse_time_text(text, fmt)
+    assert result == expected
+    assert type(result) is date
+
+
+@pytest.mark.parametrize(
+    ("text", "fmt"),
+    [
+        ("2026-03-10", "%m/%d/%Y"),
+        ("31.02.2026", "%d.%m.%Y"),
+        ("03/10/2026 extra", "%m/%d/%Y"),
+        ("", "%m/%d/%Y"),
+    ],
+)
+def test_parse_time_text_declared_format_mismatch_raises(text: str, fmt: str) -> None:
+    with pytest.raises(TimeValueError):
+        time_value.parse_time_text(text, fmt)
+
+
+@pytest.mark.parametrize("fmt", ["%Y-%m-%d %H:%M", "%Y-%m-%dT%H:%M:%S%z", "%d.%m.%Y %I %p"])
+def test_parse_time_text_rejects_a_format_with_a_time_or_zone_directive(fmt: str) -> None:
+    with pytest.raises(TimeValueError):
+        time_value.parse_time_text("2026-03-10 08:30", fmt)
+
+
+@pytest.mark.parametrize("text", [5, None, b"2026-03-10", date(2026, 3, 10)])
+def test_parse_time_text_rejects_non_text(text: object) -> None:
+    with pytest.raises(TimeValueError):
+        time_value.parse_time_text(text)  # type: ignore[arg-type]
+
+
+def test_parse_time_column_date_text_keeps_none() -> None:
+    result = time_value.parse_time_column(["2025-06-01", None, "2025-06-02"], "t")
+    assert result == [date(2025, 6, 1), None, date(2025, 6, 2)]
+    assert all(type(v) is date for v in result if v is not None)
+
+
+def test_parse_time_column_wall_text_is_naive() -> None:
+    result = time_value.parse_time_column(["2025-06-01T08:30:00", "2025-06-01 09:00:00", None], "t")
+    assert result == [datetime(2025, 6, 1, 8, 30), datetime(2025, 6, 1, 9), None]
+    assert result[0].tzinfo is None
+
+
+def test_parse_time_column_instants_are_utc() -> None:
+    result = time_value.parse_time_column(["2025-06-01T12:00:00+02:00", "2025-06-01T09:30:00Z", None], "t")
+    assert result == [datetime(2025, 6, 1, 10, tzinfo=UTC), datetime(2025, 6, 1, 9, 30, tzinfo=UTC), None]
+    assert all(v is None or v.utcoffset() == timedelta(0) for v in result)
+
+
+def test_parse_time_column_declared_format() -> None:
+    result = time_value.parse_time_column(["03/10/2026", None, "1/5/2026"], "t", "%m/%d/%Y")
+    assert result == [date(2026, 3, 10), None, date(2026, 1, 5)]
+
+
+def test_parse_time_column_empty_cells_are_none() -> None:
+    assert time_value.parse_time_column(["2025-06-01", "", None], "t") == [date(2025, 6, 1), None, None]
+    assert time_value.parse_time_column(["03/10/2026", ""], "t", "%m/%d/%Y") == [date(2026, 3, 10), None]
+
+
+@pytest.mark.parametrize("values", [[""], ["", None], ["", ""]])
+def test_parse_time_column_only_empty_cells_is_all_none(values: list[Any]) -> None:
+    assert time_value.parse_time_column(values, "t") == [None] * len(values)
+
+
+@pytest.mark.parametrize("values", [[], [None], [None, None]])
+def test_parse_time_column_without_cells_is_all_none(values: list[None]) -> None:
+    assert time_value.parse_time_column(values, "t") == values
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        ["2025-06-01", "not-a-date"],
+        ["2025-06-01T08:00:00", "06/03/2025"],
+        ["2025-06-01", 5],
+        ["2025-06-01", datetime(2025, 6, 2)],
+        ["2025-06-01", b"2025-06-02"],
+        ["2025-06-01", "2024-02-30"],
+    ],
+    ids=repr,
+)
+def test_parse_time_column_bad_cell_raises_naming_the_column(values: list[Any]) -> None:
+    with pytest.raises(TimeValueError, match="event_ts"):
+        time_value.parse_time_column(values, "event_ts")
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        ["2025-06-01", "2025-06-02T08:00:00"],
+        ["2025-06-02T08:00:00", "2025-06-01"],
+        ["2025-06-01T08:00:00", "2025-06-02T08:00:00Z"],
+        ["2025-06-01T08:00:00+02:00", "2025-06-02T08:00:00"],
+        ["2025-06-01", "2025-06-02T08:00:00+02:00"],
+    ],
+    ids=repr,
+)
+def test_parse_time_column_mixed_kinds_raise_naming_the_column(values: list[str]) -> None:
+    with pytest.raises(TimeValueError, match="event_ts"):
+        time_value.parse_time_column(values, "event_ts")
+
+
+def test_parse_time_column_declared_format_mismatch_raises_naming_the_column() -> None:
+    with pytest.raises(TimeValueError, match="event_ts"):
+        time_value.parse_time_column(["03/10/2026", "2026-03-10"], "event_ts", "%m/%d/%Y")
 
 
 # ---------------------------------------------------------------- format_iso

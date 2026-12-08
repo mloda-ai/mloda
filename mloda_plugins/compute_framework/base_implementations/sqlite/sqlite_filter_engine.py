@@ -17,6 +17,7 @@ from mloda_plugins.compute_framework.base_implementations.sqlite.sqlite_text_awa
 
 class SqliteFilterEngine(SqlBaseFilterEngine):
     column_classifier = sql_type_semantics.column_semantics
+    text_rejects_temporal_bounds = False
 
     @classmethod
     def _validate_temporal_filter_bounds(cls, data: Any, filter_feature: SingleFilter) -> None:

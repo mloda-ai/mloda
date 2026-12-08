@@ -37,6 +37,7 @@ column semantics pyarrow's CSV reader gives, without pyarrow):
 from __future__ import annotations
 
 import math
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -75,17 +76,29 @@ _NULL_TOKENS: tuple[str, ...] = (
 )
 
 
-def _materialize(tmp_path: Path, content: str, columns: tuple[str, ...]) -> Any:
+def _csv_source(path: Path, columns: tuple[str, ...], date_format: str | None) -> FileSource:
+    if date_format is None:
+        return FileSource(path=str(path), format="csv", columns=columns)
+    return FileSource(path=str(path), format="csv", columns=columns, date_format=date_format)
+
+
+def _materialize(tmp_path: Path, content: str, columns: tuple[str, ...], date_format: str | None = None) -> Any:
     path = tmp_path / "data.csv"
     path.write_text(content, encoding="utf-8", newline="")
-    return FileSourceDictTransformer.transform_fw_to_other_fw(FileSource(path=str(path), format="csv", columns=columns))
+    return FileSourceDictTransformer.transform_fw_to_other_fw(_csv_source(path, columns, date_format))
 
 
 def _types(values: list[Any]) -> list[type[Any]]:
     return [type(v) for v in values]
 
 
-def _parity(tmp_path: Path, content: str, columns: tuple[str, ...], expected: dict[str, list[Any]]) -> dict[str, Any]:
+def _parity(
+    tmp_path: Path,
+    content: str,
+    columns: tuple[str, ...],
+    expected: dict[str, list[Any]],
+    date_format: str | None = None,
+) -> dict[str, Any]:
     """Assert the dict materializer yields ``expected``, then that pyarrow agrees on the SAME file.
 
     The dict-side assertion runs BEFORE ``importorskip("pyarrow")``, so the stdlib expectations stay
@@ -93,7 +106,7 @@ def _parity(tmp_path: Path, content: str, columns: tuple[str, ...], expected: di
     values, because ``==`` is type-blind (``5 == 5.0``, ``True == 1``) and would accept exactly the
     int / float / bool divergence this suite exists to catch.
     """
-    dict_result: dict[str, Any] = _materialize(tmp_path, content, columns)
+    dict_result: dict[str, Any] = _materialize(tmp_path, content, columns, date_format)
 
     assert dict_result == expected
     for name in columns:
@@ -104,7 +117,7 @@ def _parity(tmp_path: Path, content: str, columns: tuple[str, ...], expected: di
         FileSourcePyArrowTransformer,
     )
 
-    source = FileSource(path=str(tmp_path / "data.csv"), format="csv", columns=columns)
+    source = _csv_source(tmp_path / "data.csv", columns, date_format)
     table = FileSourcePyArrowTransformer.transform_fw_to_other_fw(source)
     for name in columns:
         pyarrow_column: list[Any] = table.column(name).to_pylist()
@@ -533,6 +546,130 @@ class TestCsvInferenceParityWithPyArrow:
             ("a",),
             {"a": [9.223372036854776e18, 1.0]},
         )
+
+    @pytest.mark.parametrize(
+        ("date_format", "content"),
+        [
+            ("%m/%d/%Y", "d,n\n11/15/2025,1\n,2\nNA,3\n10/03/2026,4\n"),
+            ("%d.%m.%Y", 'd,n\n15.11.2025,1\n"",2\nnull,3\n03.10.2026,4\n'),
+        ],
+        ids=["us_slash", "dotted"],
+    )
+    def test_date_format_types_a_date_column(self, tmp_path: Path, date_format: str, content: str) -> None:
+        """An empty cell and a null token are ``None``; the rest are ``datetime.date``."""
+        _parity(
+            tmp_path,
+            content,
+            ("d", "n"),
+            {"d": [date(2025, 11, 15), None, None, date(2026, 10, 3)], "n": [1, 2, 3, 4]},
+            date_format=date_format,
+        )
+
+    def test_every_default_null_token_in_a_date_format_column(self, tmp_path: Path) -> None:
+        """Every pyarrow default null token is ``None`` next to valid dates; both readers agree."""
+        pa_csv = pytest.importorskip("pyarrow.csv")
+        tokens = [t for t in pa_csv.ConvertOptions().null_values if t != ""]
+        assert set(tokens) == set(_NULL_TOKENS)
+        content = "d\n11/15/2025\n" + "\n".join(tokens) + "\n10/03/2026\n"
+        _parity(
+            tmp_path,
+            content,
+            ("d",),
+            {"d": [date(2025, 11, 15), *([None] * len(tokens)), date(2026, 10, 3)]},
+            date_format="%m/%d/%Y",
+        )
+
+    def test_only_null_tokens_with_a_date_format_is_all_none(self, tmp_path: Path) -> None:
+        """A column of only null tokens stays all-``None`` when ``date_format`` is set."""
+        _parity(
+            tmp_path,
+            "d\nNA\nnull\nNaN\n",
+            ("d",),
+            {"d": [None, None, None]},
+            date_format="%m/%d/%Y",
+        )
+
+    def test_column_not_matching_the_declared_format_stays_text(self, tmp_path: Path) -> None:
+        _parity(
+            tmp_path,
+            "d\n15.11.2025\n03.10.2026\n",
+            ("d",),
+            {"d": ["15.11.2025", "03.10.2026"]},
+            date_format="%m/%d/%Y",
+        )
+
+    def test_one_bad_cell_keeps_the_whole_column_text(self, tmp_path: Path) -> None:
+        _parity(
+            tmp_path,
+            "d\n11/15/2025\n13/45/2026\n",
+            ("d",),
+            {"d": ["11/15/2025", "13/45/2026"]},
+            date_format="%m/%d/%Y",
+        )
+
+    def test_slash_dates_stay_text_without_the_option(self, tmp_path: Path) -> None:
+        _parity(tmp_path, "d\n10/03/2026\n11/15/2025\n", ("d",), {"d": ["10/03/2026", "11/15/2025"]})
+
+    def test_non_padded_cells_are_accepted_by_both_readers(self, tmp_path: Path) -> None:
+        _parity(
+            tmp_path,
+            "d\n1/5/2026\n10/03/2026\n",
+            ("d",),
+            {"d": [date(2026, 1, 5), date(2026, 10, 3)]},
+            date_format="%m/%d/%Y",
+        )
+
+    @pytest.mark.parametrize(
+        ("date_format", "cell"),
+        [
+            ("%m/%d/%Y", "02/30/2026"),
+            ("%m/%d/%Y", "1/5/26"),
+            ("%m/%d/%Y", '" 1/5/2026"'),
+            ("%d.%m.%Y", "31.02.2026"),
+        ],
+        ids=["feb30", "two_digit_year", "leading_space", "dotted_feb31"],
+    )
+    def test_cell_outside_the_declared_format_keeps_the_column_text(
+        self, tmp_path: Path, date_format: str, cell: str
+    ) -> None:
+        valid = "11/15/2025" if date_format == "%m/%d/%Y" else "15.11.2025"
+        expected_cell = cell.strip('"')
+        _parity(
+            tmp_path,
+            f"d\n{valid}\n{cell}\n",
+            ("d",),
+            {"d": [valid, expected_cell]},
+            date_format=date_format,
+        )
+
+    def test_compact_numeric_dates_stay_int_with_a_compact_format(self, tmp_path: Path) -> None:
+        _parity(
+            tmp_path,
+            "d\n20260115\n20261003\n",
+            ("d",),
+            {"d": [20260115, 20261003]},
+            date_format="%Y%m%d",
+        )
+
+    def test_column_mixing_iso_and_declared_shapes_stays_text(self, tmp_path: Path) -> None:
+        _parity(
+            tmp_path,
+            "d\n2026-01-15\n10/03/2026\n",
+            ("d",),
+            {"d": ["2026-01-15", "10/03/2026"]},
+            date_format="%m/%d/%Y",
+        )
+
+    def test_iso_dates_are_typed_as_date_without_the_option(self, tmp_path: Path) -> None:
+        _parity(
+            tmp_path,
+            'd\n2026-01-15\n""\nNA\n2026-10-03\n',
+            ("d",),
+            {"d": [date(2026, 1, 15), None, None, date(2026, 10, 3)]},
+        )
+
+    def test_invalid_iso_date_keeps_the_column_text(self, tmp_path: Path) -> None:
+        _parity(tmp_path, "d\n2026-02-30\n2026-01-15\n", ("d",), {"d": ["2026-02-30", "2026-01-15"]})
 
 
 class TestEndToEndPythonDictCsv:

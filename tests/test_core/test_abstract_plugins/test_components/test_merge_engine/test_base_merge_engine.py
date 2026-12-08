@@ -5,6 +5,7 @@ import pytest
 import numpy as np
 import pandas as pd
 import pandas.testing as pdt
+from collections.abc import Sequence
 from typing import Any
 from mloda.core.abstract_plugins.components.contract.comparison_contract import (
     ColumnKind,
@@ -13,6 +14,7 @@ from mloda.core.abstract_plugins.components.contract.comparison_contract import 
     TimeValueError,
 )
 from mloda.core.abstract_plugins.components.link import AsOfJoinConfig
+from mloda.core.abstract_plugins.components.merge.base_merge_engine import pick_helper_column_name
 from mloda.provider import FeatureGroup
 from mloda.user import Feature
 from mloda.user import FeatureName
@@ -567,8 +569,11 @@ class _GateEngine(BaseMergeEngine):
     def get_column_names(self, data: Any) -> list[str] | None:
         return list(data)
 
-    def _coerce_asof_time_column(self, data: Any, column: str) -> Any:
+    def _coerce_asof_time_column(self, data: Any, column: str, empty_kind: ColumnKind | None = None) -> Any:
         return {**data, column: _sem(self.coerced_kind)}
+
+    def _project_columns(self, data: Any, columns: Sequence[tuple[str, str]]) -> Any:
+        return {target: data[source] for target, source in columns}
 
     def _merge_asof(
         self, left_data: Any, right_data: Any, left_index: Index, right_index: Index, asof_config: Any
@@ -713,7 +718,7 @@ class TestAsofGate:
 
     @pytest.mark.parametrize("tolerance", [None, timedelta(seconds=5)])
     def test_coerced_text_side_is_reread_and_passed_on(self, tolerance: Any) -> None:
-        engine = _GateEngine()
+        engine = _StashEngine()
         idx = Index(("k",))
         cfg = AsOfJoinConfig(
             left_time_column="lt", right_time_column="rt", tolerance=tolerance, coerce_time_columns=True
@@ -721,13 +726,14 @@ class TestAsofGate:
         left = {"lt": _sem(ColumnKind.TEXT)}
         right = {"rt": _sem(ColumnKind.WALL_TIME)}
 
-        assert engine.merge(left, right, make_merge_link(JoinType.ASOF, idx, idx, cfg)) is _SENTINEL
+        result = engine.merge(left, right, make_merge_link(JoinType.ASOF, idx, idx, cfg))
+
+        assert result["lt"].kind is ColumnKind.TEXT
 
         (left_seen, _right_seen) = engine.reached[0]
         left_sem = left_seen["lt"]
         assert left_sem is not None
         assert left_sem.kind is ColumnKind.WALL_TIME
-        assert engine.reads.count("lt") == 2
 
     def test_coerced_kind_is_checked_against_the_tolerance(self) -> None:
         engine = _GateEngine()
@@ -831,6 +837,158 @@ class TestAsofGate:
 
     def test_base_get_column_names_defaults_to_none(self) -> None:
         assert BaseMergeEngine().get_column_names({"a": 1}) is None
+
+
+class _NoProjectEngine(_GateEngine):
+    """Keeps the base _project_columns."""
+
+    def _project_columns(self, data: Any, columns: Sequence[tuple[str, str]]) -> Any:
+        return super(_GateEngine, self)._project_columns(data, columns)
+
+
+class _StashEngine(_GateEngine):
+    """Returns the merged columns of both sides so the restore step is visible; records every projection."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.projections: list[list[tuple[str, str]]] = []
+
+    def _project_columns(self, data: Any, columns: Sequence[tuple[str, str]]) -> Any:
+        self.projections.append(list(columns))
+        return super()._project_columns(data, columns)
+
+    def _merge_asof(
+        self, left_data: Any, right_data: Any, left_index: Index, right_index: Index, asof_config: Any
+    ) -> Any:
+        super()._merge_asof(left_data, right_data, left_index, right_index, asof_config)
+        return {**left_data, **right_data}
+
+
+def _stash_run(
+    engine: BaseMergeEngine, left: dict[str, Any], right: dict[str, Any], lt: str = "lt", rt: str = "rt", **cfg: Any
+) -> Any:
+    idx = Index(("k",))
+    config = AsOfJoinConfig(left_time_column=lt, right_time_column=rt, coerce_time_columns=True, **cfg)
+    return engine.merge(left, right, make_merge_link(JoinType.ASOF, idx, idx, config))
+
+
+def _kinds(data: dict[str, Any]) -> dict[str, ColumnKind]:
+    return {name: sem.kind for name, sem in data.items()}
+
+
+class TestAsofStashAndRestore:
+    def test_engine_without_project_columns_raises_naming_itself_when_coercion_applies(self) -> None:
+        with pytest.raises(NotImplementedError, match="_NoProjectEngine"):
+            _stash_run(_NoProjectEngine(), {"lt": _sem(ColumnKind.TEXT)}, {"rt": _sem(ColumnKind.WALL_TIME)})
+
+    @pytest.mark.parametrize("coerce", [False, True])
+    def test_project_columns_is_not_called_without_a_text_side(self, coerce: bool) -> None:
+        engine = _StashEngine()
+        idx = Index(("k",))
+        cfg = AsOfJoinConfig(left_time_column="lt", right_time_column="rt", coerce_time_columns=coerce)
+        left, right = {"lt": _sem(ColumnKind.WALL_TIME)}, {"rt": _sem(ColumnKind.WALL_TIME)}
+
+        assert engine.merge(left, right, make_merge_link(JoinType.ASOF, idx, idx, cfg)) == {**left, **right}
+        assert engine.projections == []
+
+    def test_project_columns_is_not_called_when_the_column_names_are_unknown(self) -> None:
+        class NoNamesEngine(_StashEngine):
+            def get_column_names(self, data: Any) -> list[str] | None:
+                return None
+
+        engine = NoNamesEngine()
+        _stash_run(engine, {"lt": _sem(ColumnKind.TEXT)}, {"rt": _sem(ColumnKind.WALL_TIME)})
+        assert engine.projections == []
+
+    def test_both_text_sides_are_stashed_then_restored_under_their_own_names(self) -> None:
+        engine = _StashEngine()
+        left = {"k": _sem(ColumnKind.NUMBER), "lt": _sem(ColumnKind.TEXT), "lv": _sem(ColumnKind.NUMBER)}
+        right = {"k": _sem(ColumnKind.NUMBER), "rt": _sem(ColumnKind.TEXT), "rv": _sem(ColumnKind.NUMBER)}
+
+        result = _stash_run(engine, left, right)
+
+        (left_seen, right_seen) = engine.reached[0]
+        assert left_seen["lt"].kind is ColumnKind.WALL_TIME and right_seen["rt"].kind is ColumnKind.WALL_TIME
+        left_extra = set(left_seen) - set(left)
+        right_extra = set(right_seen) - set(right)
+        assert len(left_extra) == 1 and len(right_extra) == 1 and left_extra != right_extra
+        assert _kinds({n: left_seen[n] for n in left_extra}) == {n: ColumnKind.TEXT for n in left_extra}
+        assert list(result) == ["k", "lt", "lv", "rt", "rv"]
+        assert _kinds(result) == {
+            "k": ColumnKind.NUMBER,
+            "lt": ColumnKind.TEXT,
+            "lv": ColumnKind.NUMBER,
+            "rt": ColumnKind.TEXT,
+            "rv": ColumnKind.NUMBER,
+        }
+
+    def test_same_named_time_column_comes_back_as_the_left_text(self) -> None:
+        engine = _StashEngine()
+        left = {"k": _sem(ColumnKind.NUMBER), "t": _sem(ColumnKind.TEXT), "lv": _sem(ColumnKind.NUMBER)}
+        right = {"k": _sem(ColumnKind.NUMBER), "t": _sem(ColumnKind.TEXT), "rv": _sem(ColumnKind.NUMBER)}
+
+        result = _stash_run(engine, left, right, lt="t", rt="t")
+
+        assert list(result) == ["k", "t", "lv", "rv"]
+        assert result["t"].kind is ColumnKind.TEXT
+
+    def test_one_text_side_is_stashed_and_restored_alone(self) -> None:
+        engine = _StashEngine()
+        left = {"lt": _sem(ColumnKind.TEXT), "lv": _sem(ColumnKind.NUMBER)}
+        right = {"rt": _sem(ColumnKind.WALL_TIME), "rv": _sem(ColumnKind.NUMBER)}
+
+        result = _stash_run(engine, left, right)
+
+        (left_seen, right_seen) = engine.reached[0]
+        assert len(set(left_seen) - set(left)) == 1
+        assert set(right_seen) == set(right)
+        assert list(result) == ["lt", "lv", "rt", "rv"]
+        assert result["lt"].kind is ColumnKind.TEXT
+        assert result["rt"].kind is ColumnKind.WALL_TIME
+
+    def test_helper_names_avoid_every_column_of_both_sides(self) -> None:
+        engine = _StashEngine()
+        taken = ["__mloda_rn0__", "__mloda_rn1__", "__mloda_rn2__", "__mloda_rn3__"]
+        left = {"lt": _sem(ColumnKind.TEXT), **{n: _sem(ColumnKind.NUMBER) for n in taken[:2]}}
+        right = {"rt": _sem(ColumnKind.TEXT), **{n: _sem(ColumnKind.NUMBER) for n in taken[2:]}}
+
+        result = _stash_run(engine, left, right)
+
+        (left_seen, right_seen) = engine.reached[0]
+        extras = (set(left_seen) - set(left)) | (set(right_seen) - set(right))
+        assert len(extras) == 2 and not extras & set(taken) and not extras & {"lt", "rt"}
+        assert sorted(result) == sorted(["lt", "rt", *taken])
+
+    @pytest.mark.parametrize(
+        ("other_kind", "empty_kind", "raises"),
+        [
+            (ColumnKind.DATE, ColumnKind.DATE, False),
+            (ColumnKind.WALL_TIME, ColumnKind.WALL_TIME, False),
+            (ColumnKind.INSTANT, ColumnKind.INSTANT, False),
+            (ColumnKind.NUMBER, ColumnKind.WALL_TIME, True),
+        ],
+    )
+    def test_text_side_without_values_is_recoerced_with_the_other_sides_kind(
+        self, other_kind: ColumnKind, empty_kind: ColumnKind, raises: bool
+    ) -> None:
+        class EmptyEngine(_StashEngine):
+            def __init__(self) -> None:
+                super().__init__()
+                self.calls: list[tuple[str, ColumnKind | None]] = []
+
+            def _coerce_asof_time_column(self, data: Any, column: str, empty_kind: ColumnKind | None = None) -> Any:
+                self.calls.append((column, empty_kind))
+                return data if empty_kind is None else {**data, column: _sem(empty_kind)}
+
+        engine = EmptyEngine()
+        left, right = {"lt": _sem(ColumnKind.TEXT)}, {"rt": _sem(other_kind)}
+
+        if raises:
+            with pytest.raises(TimeValueError):
+                _stash_run(engine, left, right)
+        else:
+            _stash_run(engine, left, right)
+        assert engine.calls == [("lt", None), ("lt", empty_kind)]
 
 
 class _AlignEngine(_GateEngine):
@@ -968,3 +1126,25 @@ class TestAlignTimeKeys:
         idx = Index(("k",))
         engine.merge({"lt": _INSTANT}, {"rt": _INSTANT}, make_merge_link(JoinType.ASOF, idx, idx, cfg))
         assert engine.reads == ["lt", "rt"]
+
+
+class TestPickHelperColumnName:
+    def test_pick_helper_column_name_skips_case_variant_taken(self) -> None:
+        """SQL identifiers are case-insensitive: taken={'__MLODA_RN0__'} must skip index 0."""
+        result = pick_helper_column_name(taken={"__MLODA_RN0__"})
+        assert result != "__mloda_rn0__"
+        assert result == "__mloda_rn1__"
+
+    def test_pick_helper_column_name_lowercases_uppercase_prefix(self) -> None:
+        """An uppercase prefix must be ASCII-lowercased before building the candidate name."""
+        result = pick_helper_column_name(taken=set(), prefix="__MLODA_RN")
+        assert result == "__mloda_rn0__"
+
+    def test_pick_helper_column_name_uppercase_prefix_skips_case_variant(self) -> None:
+        """A mixed-case prefix must not collide case-insensitively with taken."""
+        result = pick_helper_column_name(taken={"__mloda_rn0__"}, prefix="__MLODA_RN")
+        assert result == "__mloda_rn1__"
+
+    def test_pick_helper_column_name_folds_ascii_only(self) -> None:
+        result = pick_helper_column_name(taken={"straße0__"}, prefix="STRASSE")
+        assert result == "strasse0__"

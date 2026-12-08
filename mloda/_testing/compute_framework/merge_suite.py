@@ -17,7 +17,8 @@ from mloda._testing.compute_framework.host import ComputeFrameworkSuite
 from mloda._testing.compute_framework_shape import serves_asof_merge
 from mloda._testing.framework_adapter import FrameworkAdapter, to_arrow_table
 from mloda._testing.typed_data import TypedTestData
-from mloda.core.abstract_plugins.components.contract.comparison_contract import TimeValueError
+from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnKind, TimeValueError
+from mloda.core.abstract_plugins.components.contract.time_value import parse_time_column
 from mloda.core.abstract_plugins.components.data_types import DataType
 from mloda.core.abstract_plugins.components.index.index import Index
 from mloda.core.abstract_plugins.components.link import AsOfJoinConfig, JoinSpec, JoinType, Link
@@ -109,6 +110,24 @@ class AsofScenario(_AsofScenarioRequired, total=False):
 _I = DataType.INT64
 _S = DataType.STRING
 _D = DataType.DOUBLE
+# Instant row 1 is earlier by instant but later by text than left1 (+02:00 vs Z).
+# ISO text per parsed kind: (right1, right2, left1, left2); backward matches left1 to right1 and left2 to right2.
+_KIND_TEXT: dict[str, tuple[str, ...]] = {
+    "date": ("2025-06-01", "2025-06-04", "2025-06-03", "2025-06-05"),
+    "wall": ("2025-06-01T08:00:00", "2025-06-04T08:00:00", "2025-06-03T08:00:00", "2025-06-05T08:00:00"),
+    "instant": (
+        "2025-06-03T08:30:00+02:00",
+        "2025-06-04T08:00:00+00:00",
+        "2025-06-03T07:30:00Z",
+        "2025-06-05T08:00:00Z",
+    ),
+}
+
+_ONE_SIDED_LABELS: dict[tuple[str, str], tuple[str, str]] = {
+    ("date", "timestamp"): ("date", "wall time"),
+    ("wall", "date"): ("wall time", "date"),
+    ("wall", "numeric"): ("wall time", "number"),
+}
 
 PLAIN_LEFT = TypedTestData({"idx": (_I, [1, 3]), "col1": (_S, ["a", "b"])})
 PLAIN_RIGHT = TypedTestData({"idx": (_I, [1, 2]), "col2": (_S, ["x", "z"])})
@@ -1014,16 +1033,6 @@ class AsofMergeEngineSuite(ComputeFrameworkSuite, suite_base=True):
     def _serves(self, adapter: FrameworkAdapter, framework: type[ComputeFramework]) -> bool:
         return serves_asof_merge(framework)
 
-    @classmethod
-    def coercion_error_types(cls) -> tuple[type[BaseException], ...]:
-        """Exception types raised when opt-in time-column coercion hits a value that is not ISO-8601."""
-        return (ValueError,)
-
-    @classmethod
-    def coerced_time(cls, iso: str) -> Any:
-        """The value coerce_time_columns makes of an ISO string; override where the backend coerces to another form."""
-        return datetime.fromisoformat(iso)
-
     @pytest.fixture
     def merge_engine(self, adapter: FrameworkAdapter, framework: type[ComputeFramework]) -> Any:
         return framework.merge_engine()(adapter.connection)
@@ -1486,76 +1495,387 @@ class AsofMergeEngineSuite(ComputeFrameworkSuite, suite_base=True):
         with pytest.raises(ValueError, match=r"'t'.*(datetime|numeric)"):
             self._asof(merge_engine, left, right, Index(("k",)), Index(("k",)), cfg)
 
-    def _iso_frames(self, adapter: FrameworkAdapter, right_t: list[str], right_rv: list[float]) -> tuple[Any, Any]:
-        left = TypedTestData({"k": (_S, ["a", "a"]), "t": (_S, ["2025-06-03", "2025-06-05"]), "lv": (_I, [1, 2])})
-        right = TypedTestData({"k": (_S, ["a", "a"]), "t": (_S, right_t), "rv": (_D, right_rv)})
+    def _iso_frames(
+        self,
+        adapter: FrameworkAdapter,
+        right_t: list[str],
+        right_rv: list[float],
+        left_t: list[str] | None = None,
+        column: str = "t",
+    ) -> tuple[Any, Any]:
+        left_t = left_t or ["2025-06-03", "2025-06-05"]
+        left = TypedTestData(
+            {"k": (_S, ["a"] * len(left_t)), column: (_S, left_t), "lv": (_I, list(range(1, len(left_t) + 1)))}
+        )
+        right = TypedTestData({"k": (_S, ["a"] * len(right_t)), column: (_S, right_t), "rv": (_D, right_rv)})
         return self.frame(adapter, "iso_left", left), self.frame(adapter, "iso_right", right)
 
     @staticmethod
-    def _coerce_cfg() -> AsOfJoinConfig:
+    def _coerce_cfg(left_column: str = "t", right_column: str = "t", **kwargs: Any) -> AsOfJoinConfig:
         return AsOfJoinConfig(
-            left_time_column="t", right_time_column="t", direction="backward", coerce_time_columns=True
+            left_time_column=left_column,
+            right_time_column=right_column,
+            direction="backward",
+            coerce_time_columns=True,
+            **kwargs,
         )
 
-    def test_coerce_time_columns_opt_in_iso_strings(self, adapter: FrameworkAdapter, merge_engine: Any) -> None:
-        """With coerce_time_columns=True, ISO-8601 string time columns are coerced and the join succeeds."""
-        left, right = self._iso_frames(adapter, ["2025-06-01", "2025-06-04"], [1.0, 2.0])
+    @staticmethod
+    def _typed_time(kind: str, texts: tuple[str, ...]) -> tuple[DataType, list[Any]]:
+        if kind == "date":
+            return DataType.DATE, [date.fromisoformat(t) for t in texts]
+        return DataType.TIMESTAMP_MICROS, [datetime.fromisoformat(t) for t in texts]
 
-        result = self._asof(merge_engine, left, right, Index(("k",)), Index(("k",)), self._coerce_cfg())
-        rows = self.rows(adapter, result)
+    def _kind_frames(
+        self,
+        adapter: FrameworkAdapter,
+        kind: str,
+        left_column: str,
+        right_column: str,
+        left_text: bool = True,
+        right_text: bool = True,
+        prefix: str = "kind",
+    ) -> tuple[Any, Any]:
+        """Left and right frames (2 rows each, by key 'a'); a side is ISO text or the same times typed."""
+        right1, right2, left1, left2 = _KIND_TEXT[kind]
+
+        def column(texts: tuple[str, ...], as_text: bool) -> tuple[DataType, list[Any]]:
+            return (_S, list(texts)) if as_text else self._typed_time(kind, texts)
+
+        left = TypedTestData(
+            {
+                "k": (_S, ["a", "a"]),
+                left_column: column((left1, left2), left_text),
+                "lv": (_I, [1, 2]),
+            }
+        )
+        right = TypedTestData(
+            {
+                "k": (_S, ["a", "a"]),
+                right_column: column((right1, right2), right_text),
+                "rv": (_D, [1.0, 2.0]),
+            }
+        )
+        return self.frame(adapter, f"{prefix}_left", left), self.frame(adapter, f"{prefix}_right", right)
+
+    @pytest.mark.parametrize(
+        ("kind", "shape"),
+        [
+            (kind, shape)
+            for kind in ("date", "wall", "instant")
+            for shape in ("same_name", "different_names", "one_sided_left", "one_sided_right")
+            if kind != "instant" or not shape.startswith("one_sided")
+        ],
+    )
+    def test_coerce_result_keeps_the_original_text(
+        self, adapter: FrameworkAdapter, merge_engine: Any, kind: str, shape: str
+    ) -> None:
+        """The as-of result holds the user's text time column, not the parsed one, and no helper column."""
+        left_column, right_column = ("t", "t") if shape == "same_name" else ("lt", "rt")
+        left_text, right_text = shape != "one_sided_right", shape != "one_sided_left"
+        left, right = self._kind_frames(adapter, kind, left_column, right_column, left_text, right_text)
+        right1, right2, left1, left2 = _KIND_TEXT[kind]
+
+        rows = self.rows(
+            adapter,
+            self._asof(
+                merge_engine, left, right, Index(("k",)), Index(("k",)), self._coerce_cfg(left_column, right_column)
+            ),
+        )
         rows.sort(key=lambda row: row["lv"])
 
-        assert [row["lv"] for row in rows] == [1, 2], "Every left row must survive the as-of join"
-        actual_rv = [_norm(row["rv"]) for row in rows]
-        assert actual_rv == [1.0, 2.0], f"rv mismatch after coercion: got {actual_rv}, expected [1.0, 2.0]"
+        assert [_norm(row["rv"]) for row in rows] == [1.0, 2.0]
+        if left_text:
+            assert [row[left_column] for row in rows] == [left1, left2]
+        if right_text and left_column != right_column:
+            assert [row[right_column] for row in rows] == [right1, right2]
+        expected_columns = {"k", "lv", "rv", left_column, right_column}
+        assert set(rows[0]) == expected_columns, f"helper columns left in the result: {sorted(rows[0])}"
+        if kind != "instant":
+            twin_left, twin_right = self._kind_frames(adapter, kind, left_column, right_column, False, False, "twin")
+            twin_cfg = AsOfJoinConfig(
+                left_time_column=left_column, right_time_column=right_column, direction="backward"
+            )
+            twin_rows = self.rows(
+                adapter, self._asof(merge_engine, twin_left, twin_right, Index(("k",)), Index(("k",)), twin_cfg)
+            )
+            assert list(rows[0]) == list(twin_rows[0]), "the coerced join must keep the uncoerced join's column order"
+
+    def test_coerce_restore_keeps_a_left_column_named_like_the_right_time_column(
+        self, adapter: FrameworkAdapter, merge_engine: Any
+    ) -> None:
+        """With lt != rt and a non-time left column named rt, that column keeps its left values."""
+        right1, right2, left1, left2 = _KIND_TEXT["wall"]
+
+        def frames(as_text: bool, prefix: str) -> tuple[Any, Any]:
+            def col(texts: tuple[str, ...]) -> tuple[DataType, list[Any]]:
+                return (_S, list(texts)) if as_text else self._typed_time("wall", texts)
+
+            left = TypedTestData(
+                {
+                    "k": (_S, ["a", "a"]),
+                    "lt": col((left1, left2)),
+                    "rt": (_I, [10, 20]),
+                    "lv": (_I, [1, 2]),
+                }
+            )
+            right = TypedTestData({"k": (_S, ["a", "a"]), "rt": col((right1, right2)), "rv": (_D, [1.0, 2.0])})
+            return self.frame(adapter, f"{prefix}_left", left), self.frame(adapter, f"{prefix}_right", right)
+
+        left, right = frames(True, "clash")
+        cfg = self._coerce_cfg("lt", "rt")
+        rows = self.rows(adapter, self._asof(merge_engine, left, right, Index(("k",)), Index(("k",)), cfg))
+        rows.sort(key=lambda row: row["lv"])
+
+        assert [row["rt"] if "rt" in row else row["rt_x"] for row in rows] == [10, 20]  # pandas suffixes a clash
+        twin_left, twin_right = frames(False, "clash_twin")
+        twin_cfg = AsOfJoinConfig(left_time_column="lt", right_time_column="rt", direction="backward")
+        twin_rows = self.rows(
+            adapter, self._asof(merge_engine, twin_left, twin_right, Index(("k",)), Index(("k",)), twin_cfg)
+        )
+        assert list(rows[0]) == list(twin_rows[0]), "the coerced join must keep the uncoerced join's column order"
+
+    @pytest.mark.parametrize(
+        ("texts", "kind"),
+        [
+            pytest.param(["2025-06-01", None, "2025-06-02"], ColumnKind.DATE, id="date"),
+            pytest.param(["2025-06-01", "", None, "2025-06-02"], ColumnKind.DATE, id="date_empty_cell"),
+            pytest.param(["2025-06-01T08:30:00", None], ColumnKind.WALL_TIME, id="wall"),
+            pytest.param(
+                ["2025-06-01T08:30:00", "", "2025-06-01T08:30:00.5"], ColumnKind.WALL_TIME, id="wall_empty_cell"
+            ),
+            pytest.param(
+                ["2025-06-01 08:30:00", "2025-06-01T08:30:00.123456000", None], ColumnKind.WALL_TIME, id="wall_variants"
+            ),
+            pytest.param(
+                ["2025-06-01T08:30:00.5", "2025-06-01T08:30:00.123456", None], ColumnKind.WALL_TIME, id="wall_fraction"
+            ),
+            pytest.param(["2025-06-01T08:30:00Z", "2025-06-01T10:30:00+02:00", None], ColumnKind.INSTANT, id="instant"),
+            pytest.param(
+                ["2025-06-01T08:30:00-05:30", "2025-06-01T10:30:00+02:00"], ColumnKind.INSTANT, id="instant_offsets"
+            ),
+            pytest.param(
+                ["2025-06-01T08:30:00Z", "", "2025-06-01T10:30:00+02:00"], ColumnKind.INSTANT, id="instant_empty_cell"
+            ),
+            pytest.param(["2025-06-01T08:30:00+00:00", None], ColumnKind.INSTANT, id="instant_zero_offset"),
+        ],
+    )
+    def test_coerce_gives_the_kind_of_the_text_and_keeps_nulls(
+        self, adapter: FrameworkAdapter, merge_engine: Any, texts: list[str | None], kind: ColumnKind
+    ) -> None:
+        """Kind follows the text; null and empty cells stay null; each cell equals the core parse."""
+        frame = self.frame(adapter, "kinds", TypedTestData({"t": (_S, texts), "lv": (_I, list(range(len(texts))))}))
+
+        out = merge_engine._coerce_asof_time_column(frame, "t")
+
+        sem = merge_engine._classify(out, "t")
+        assert sem is not None and sem.kind is kind
+        expected = parse_time_column(texts, "t")
+        by_lv = {row["lv"]: row["t"] for row in self.rows(adapter, out)}
+        for lv, text in enumerate(texts):
+            assert (self._normalize_time_value(by_lv[lv]) is None) == (text is None or text == "")
+            assert self._comparable_time(by_lv[lv], kind) == self._comparable_time(expected[lv], kind)
+
+    def _comparable_time(self, value: Any, kind: ColumnKind) -> Any:
+        """The cell as a plain date, naive datetime or UTC datetime, whatever the engine returned."""
+        value = self._normalize_time_value(value)
+        if value is None:
+            return None
+        if hasattr(value, "to_pydatetime"):
+            value = value.to_pydatetime()
+        if kind is ColumnKind.DATE:
+            return value.date() if isinstance(value, datetime) else value
+        if kind is ColumnKind.INSTANT:
+            return value.astimezone(UTC) if value.tzinfo else value.replace(tzinfo=UTC)
+        return value.replace(tzinfo=None)
+
+    @pytest.mark.parametrize("empty_kind", [ColumnKind.DATE, ColumnKind.WALL_TIME, ColumnKind.INSTANT])
+    @pytest.mark.parametrize(
+        "cells", [[None, None], [], ["", ""], ["", None]], ids=["all_null", "zero_rows", "all_empty", "empty_and_null"]
+    )
+    def test_coerce_text_column_without_values_takes_the_empty_kind(
+        self, adapter: FrameworkAdapter, merge_engine: Any, cells: list[str | None], empty_kind: ColumnKind
+    ) -> None:
+        """No non-null cell: the hook returns the column as it is, or typed as empty_kind with every cell null."""
+        frame = self.frame(
+            adapter, "empty_kinds", TypedTestData({"t": (_S, cells), "lv": (_I, list(range(len(cells))))})
+        )
+
+        unchanged = merge_engine._coerce_asof_time_column(frame, "t")
+        sem = merge_engine._classify(unchanged, "t")
+        assert sem is None or sem.kind is ColumnKind.TEXT
+
+        typed = merge_engine._coerce_asof_time_column(frame, "t", empty_kind)
+        sem = merge_engine._classify(typed, "t")
+        assert sem is None or sem.kind is empty_kind
+        assert [self._normalize_time_value(row["t"]) for row in self.rows(adapter, typed)] == [None] * len(cells)
 
     def test_coerce_time_columns_with_timedelta_tolerance(self, adapter: FrameworkAdapter, merge_engine: Any) -> None:
-        """Coerced ISO strings are timestamps, so a timedelta tolerance applies: gap 2 days is null, gap 1 day matches."""
+        """Coerced ISO strings are temporal, so a timedelta tolerance applies: gap 2 days is null, gap 1 day matches."""
         left, right = self._iso_frames(adapter, ["2025-06-01", "2025-06-04"], [1.0, 2.0])
-        cfg = AsOfJoinConfig(
-            left_time_column="t",
-            right_time_column="t",
-            direction="backward",
-            tolerance=timedelta(days=1),
-            coerce_time_columns=True,
-        )
+        cfg = self._coerce_cfg(tolerance=timedelta(days=1))
 
         rows = self.rows(adapter, self._asof(merge_engine, left, right, Index(("k",)), Index(("k",)), cfg))
         rows.sort(key=lambda row: row["lv"])
 
         assert [_norm(row["rv"]) for row in rows] == [None, 2.0]
 
-    def test_coerce_unparseable_string_raises(self, adapter: FrameworkAdapter, merge_engine: Any) -> None:
-        """Coercion fails HARD: a value that is not ISO-8601 must raise (lazy engines raise on read)."""
-        left, right = self._iso_frames(adapter, ["2025-06-01", "not-a-date"], [1.0, 9.0])
+    @pytest.mark.parametrize("kind", ["date", "wall", "instant"])
+    def test_coerce_number_tolerance_raises(self, adapter: FrameworkAdapter, merge_engine: Any, kind: str) -> None:
+        """A coerced column is temporal, so a number tolerance raises."""
+        left, right = self._kind_frames(adapter, kind, "t", "t")
 
-        with pytest.raises(self.coercion_error_types()):
-            result = self._asof(merge_engine, left, right, Index(("k",)), Index(("k",)), self._coerce_cfg())
+        with pytest.raises(TimeValueError, match="timedelta"):
+            self._asof(merge_engine, left, right, Index(("k",)), Index(("k",)), self._coerce_cfg(tolerance=1))
+
+    @pytest.mark.parametrize(
+        ("kind", "bad"),
+        [
+            pytest.param("wall", "not-a-date", id="not_a_date"),
+            pytest.param("wall", "06/03/2025", id="mixed_format"),
+            pytest.param("wall", "2025-06-04T08:00:00.1234567", id="sub_microsecond_digits"),
+            pytest.param("wall", "2025-06-04T24:00:00", id="hour_24"),
+            pytest.param("wall", "2025-06-04T10", id="hour_only"),
+            pytest.param("instant", "2025-06-04T08:00:00+24:00", id="offset_24"),
+            pytest.param("instant", "20250604T000000+0000", id="basic_form_instant"),
+            pytest.param("date", "2024-02-30", id="feb_30"),
+            pytest.param("date", "2025-06-04Z", id="date_only_z"),
+            pytest.param("date", "20250604", id="basic_form"),
+            pytest.param("date", "0000-01-01", id="year_zero_date"),
+            pytest.param("wall", "0000-01-01T08:00:00", id="year_zero_wall"),
+            pytest.param("instant", "0000-01-01T08:00:00Z", id="year_zero_instant"),
+            pytest.param("date", "2025-06-04\n", id="trailing_newline_date"),
+            pytest.param("wall", "2025-06-04T08:00:00\n", id="trailing_newline_wall"),
+            pytest.param("instant", "2025-06-04T08:00:00Z\n", id="trailing_newline_instant"),
+        ],
+    )
+    def test_coerce_unparseable_string_raises(
+        self, adapter: FrameworkAdapter, merge_engine: Any, kind: str, bad: str
+    ) -> None:
+        """A cell outside the ISO profile raises TimeValueError naming the user's column (lazy engines on read)."""
+        right1, _right2, left1, left2 = _KIND_TEXT[kind]
+        left, right = self._iso_frames(adapter, [right1, bad], [1.0, 9.0], left_t=[left1, left2], column="event_ts")
+
+        with pytest.raises(TimeValueError, match="event_ts") as excinfo:
+            result = self._asof(
+                merge_engine, left, right, Index(("k",)), Index(("k",)), self._coerce_cfg("event_ts", "event_ts")
+            )
             self.rows(adapter, result)
+        assert "mloda" not in str(excinfo.value), "the error must name the user's column, not a helper"
+        assert "differ in kind" not in str(excinfo.value)
 
-    def test_coerce_mixed_format_raises(self, adapter: FrameworkAdapter, merge_engine: Any) -> None:
-        """A non-ISO format ('06/03/2025') mixed into ISO strings must raise (lazy engines raise on read)."""
-        left, right = self._iso_frames(adapter, ["2025-06-01", "06/03/2025"], [1.0, 2.0])
+    @pytest.mark.parametrize("side", ["left", "right"])
+    @pytest.mark.parametrize(
+        "mixed",
+        [
+            pytest.param(["2025-06-01", "2025-06-02T08:00:00"], id="date_and_wall"),
+            pytest.param(["2025-06-01T08:00:00", "2025-06-02T08:00:00Z"], id="wall_and_instant"),
+            pytest.param(["2025-06-01", "2025-06-02T08:00:00+02:00"], id="date_and_instant"),
+        ],
+    )
+    def test_coerce_mixed_kinds_raise(
+        self, adapter: FrameworkAdapter, merge_engine: Any, mixed: list[str], side: str
+    ) -> None:
+        """A column mixing date, naive and offset text raises TimeValueError naming the user's column."""
+        other = [mixed[0], mixed[0]]
+        left, right = self._iso_frames(
+            adapter,
+            mixed if side == "right" else other,
+            [1.0, 2.0],
+            left_t=mixed if side == "left" else other,
+            column="event_ts",
+        )
 
-        with pytest.raises(self.coercion_error_types()):
-            result = self._asof(merge_engine, left, right, Index(("k",)), Index(("k",)), self._coerce_cfg())
+        with pytest.raises(TimeValueError, match="event_ts") as excinfo:
+            result = self._asof(
+                merge_engine, left, right, Index(("k",)), Index(("k",)), self._coerce_cfg("event_ts", "event_ts")
+            )
             self.rows(adapter, result)
+        assert "mloda" not in str(excinfo.value)
 
-    def test_coerce_preserves_nulls_and_transforms_strings(self, adapter: FrameworkAdapter, merge_engine: Any) -> None:
-        """validate_asof_time_columns coerces an ISO string to the exact backend time value; nulls stay null."""
-        iso = "2025-06-01T08:30:00"
-        data = TypedTestData({"k": (_S, ["a", "a"]), "t": (_S, [iso, None]), "lv": (_I, [1, 2])})
-        left = self.frame(adapter, "nulls_left", data)
-        right = self.frame(adapter, "nulls_right", data)
-        cfg = AsOfJoinConfig(left_time_column="t", right_time_column="t", coerce_time_columns=True)
+    @pytest.mark.parametrize(
+        ("text_side", "text_kind", "other_kind", "message"),
+        [
+            *(
+                pytest.param(
+                    side,
+                    text_kind,
+                    other_kind,
+                    "differ in kind",
+                    id=f"{side}_{text_kind}_text_vs_{other_kind}",
+                )
+                for side in ("left", "right")
+                for text_kind, other_kind in (("date", "timestamp"), ("wall", "date"), ("wall", "numeric"))
+            ),
+            pytest.param("both", "wall", "instant", "both naive or both aware", id="both_text_wall_vs_instant"),
+            pytest.param("both", "instant", "wall", "both naive or both aware", id="both_text_instant_vs_wall"),
+        ],
+    )
+    def test_coerce_text_of_another_kind_raises(
+        self,
+        adapter: FrameworkAdapter,
+        merge_engine: Any,
+        text_side: str,
+        text_kind: str,
+        other_kind: str,
+        message: str,
+    ) -> None:
+        """A parsed text side meeting a side of another kind raises the kind mismatch, one text side or both."""
+        if text_side == "both":
+            left, _ = self._kind_frames(adapter, text_kind, "lt", "rt", prefix="first")
+            _, right = self._kind_frames(adapter, other_kind, "lt", "rt", prefix="second")
+            expected_message = message
+        else:
+            labels = _ONE_SIDED_LABELS[(text_kind, other_kind)]
+            text_type, text_values = _S, list(_KIND_TEXT[text_kind][2:3])
+            other_type, other_values = self._kind_values(other_kind)
+            if text_side == "left":
+                left_data, right_data = self._typed_pair(text_type, text_values, other_type, other_values)
+                shown = labels
+            else:
+                left_data, right_data = self._typed_pair(other_type, other_values, text_type, text_values)
+                shown = (labels[1], labels[0])
+            left = self.frame(adapter, "one_sided_left", left_data)
+            right = self.frame(adapter, "one_sided_right", right_data)
+            expected_message = re.escape(
+                f"As-of time columns 'lt' ({shown[0]}) and 'rt' ({shown[1]}) differ in kind; "
+                f"cast them to the same kind before joining."
+            )
 
-        left_out, right_out, _cfg = merge_engine.validate_asof_time_columns(left, right, cfg)
-        assert right_out is not None
+        with pytest.raises(TimeValueError, match=expected_message):
+            self._asof(merge_engine, left, right, Index(("k",)), Index(("k",)), self._coerce_cfg("lt", "rt"))
 
-        by_lv = {row["lv"]: row for row in self.rows(adapter, left_out)}
+    @pytest.mark.parametrize("text_side", ["left", "right"])
+    @pytest.mark.parametrize("cells", [[None, None], []], ids=["all_null", "zero_rows"])
+    @pytest.mark.parametrize("other_kind", ["date", "timestamp"])
+    def test_coerce_text_side_without_values_joins_a_typed_side(
+        self, adapter: FrameworkAdapter, merge_engine: Any, text_side: str, cells: list[None], other_kind: str
+    ) -> None:
+        """An all-null or zero-row text side takes the typed side's kind and joins without error."""
+        other_type, other_values = self._kind_values(other_kind)
+        n = len(cells)
+        text: dict[str, tuple[DataType, Any]] = {"k": (_I, [1] * n), "t": (_S, cells)}
+        typed: dict[str, tuple[DataType, Any]] = {"k": (_I, [1]), "t": (other_type, other_values)}
+        if text_side == "left":
+            left = TypedTestData({**text, "lv": (_I, list(range(n)))})
+            right = TypedTestData({**typed, "rv": (_I, [7])})
+        else:
+            left = TypedTestData({**typed, "lv": (_I, [0])})
+            right = TypedTestData({**text, "rv": (_I, [7] * n)})
 
-        assert by_lv[1]["t"] == self.coerced_time(iso)
-        assert self._normalize_time_value(by_lv[2]["t"]) is None, "Pre-existing null must stay null after coercion"
+        result = self._asof(
+            merge_engine,
+            self.frame(adapter, "empty_text_left", left),
+            self.frame(adapter, "empty_text_right", right),
+            Index(("k",)),
+            Index(("k",)),
+            self._coerce_cfg(),
+        )
+        rows = self.rows(adapter, result)
+
+        assert len(rows) == (n if text_side == "left" else 1)
+        if text_side == "right":
+            assert [_norm(row["rv"]) for row in rows] == [None]
 
     def test_coerce_flag_noop_on_ordered_columns(self, adapter: FrameworkAdapter, merge_engine: Any) -> None:
         """coerce_time_columns=True is a no-op when the time columns are already ordered."""

@@ -1,8 +1,15 @@
+from collections.abc import Sequence
 from datetime import timedelta
 from typing import Any
 
 from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnKind, TimeUnit
-from mloda.core.abstract_plugins.components.contract.time_value import duration_micros
+from mloda.core.abstract_plugins.components.contract.time_value import (
+    ISO_OFFSET_PATTERN,
+    ISO_RANGE_PATTERN,
+    duration_micros,
+    mixed_time_text_error,
+    time_text_error,
+)
 from mloda.core.abstract_plugins.components.index.index import Index
 from mloda.core.abstract_plugins.components.link import AsOfJoinConfig
 from mloda_plugins.compute_framework.base_implementations.duckdb import duckdb_type_semantics
@@ -26,6 +33,7 @@ _WALL_TYPES = {
     TimeUnit.MICROSECOND: "TIMESTAMP",
     TimeUnit.NANOSECOND: "TIMESTAMP_NS",
 }
+_SQL_TYPES = {ColumnKind.DATE: "DATE", ColumnKind.INSTANT: "TIMESTAMPTZ"}
 _INSTANT_TYPES = {TimeUnit.MICROSECOND: "TIMESTAMPTZ", TimeUnit.NANOSECOND: "TIMESTAMPTZ_NS"}
 
 
@@ -137,19 +145,43 @@ class DuckDBMergeEngine(SqlBaseMergeEngine):
         result = picked.project(", ".join(final_proj))
         return DuckdbRelation(self.framework_connection, result, DuckdbRelation._kept_zones(left_data, right_data))
 
-    def _coerce_asof_time_column(self, data: Any, column: str) -> Any:
+    def _coerce_asof_time_column(self, data: Any, column: str, empty_kind: ColumnKind | None = None) -> Any:
         qc = quote_ident(column)
-        # CAST AS TIMESTAMP silently drops UTC offsets, corrupting as-of ordering, so fail eagerly.
-        offset_pattern = "([+-][0-9]{2}:?[0-9]{2}|Z)$"
-        offending = data.filter(f"{qc} IS NOT NULL AND regexp_matches(CAST({qc} AS VARCHAR), '{offset_pattern}')")
-        offset_count = len(offending)
-        if offset_count > 0:
-            raise ValueError(
-                f"As-of time column '{column}' contains {offset_count} value(s) with a UTC offset or "
-                f"trailing 'Z'; duckdb's CAST AS TIMESTAMP silently drops the offset. Cast the column "
-                f"manually (e.g. via TIMESTAMPTZ) before joining."
+        text = f"NULLIF(CAST({qc} AS VARCHAR), '')"
+        valid = f"regexp_full_match({text}, '{ISO_RANGE_PATTERN}')"
+        unread = f"{text} IS NOT NULL AND NOT coalesce({valid}, false)"
+        present, invalid, bad, dates, aware = (
+            data.aggregate(
+                f"COUNT({text}) AS a, COUNT(*) FILTER (WHERE {unread}) AS b, first({text}) FILTER (WHERE {unread}) AS c, "
+                f"COUNT(*) FILTER (WHERE {valid} AND length({text}) = 10) AS d, "
+                f"COUNT(*) FILTER (WHERE {valid} AND regexp_matches({text}, '{ISO_OFFSET_PATTERN}')) AS e"
             )
-        return data.project(f"* REPLACE (CAST({qc} AS TIMESTAMP) AS {qc})")
+            .to_arrow_table()
+            .to_pylist()[0]
+            .values()
+        )
+        if invalid:
+            raise time_text_error(column, bad)
+        wall = present - dates - aware
+        if sum(bool(n) for n in (dates, aware, wall)) > 1:
+            raise mixed_time_text_error(column)
+        if not present and empty_kind is None:
+            return data
+        kind = empty_kind if not present else ColumnKind.DATE if dates else ColumnKind.INSTANT if aware else None
+        sql_type = _SQL_TYPES.get(kind, "TIMESTAMP") if kind is not None else "TIMESTAMP"
+        parsed = f"TRY_CAST({text} AS {sql_type})"
+        unread_value = (
+            data.aggregate(f"first({text}) FILTER (WHERE {text} IS NOT NULL AND {parsed} IS NULL) AS u")
+            .to_arrow_table()[0][0]
+            .as_py()
+        )
+        if unread_value is not None:
+            raise time_text_error(column, unread_value)
+        result = data.project(f"* REPLACE ({parsed} AS {qc})")
+        return result.with_time_zone(column, "UTC") if sql_type == "TIMESTAMPTZ" else result
+
+    def _project_columns(self, data: Any, columns: Sequence[tuple[str, str]]) -> Any:
+        return data.project(", ".join(f"{quote_ident(source)} AS {quote_ident(target)}" for target, source in columns))
 
     def _set_alias(self, data: Any, alias: str) -> Any:
         return data.set_alias(alias)

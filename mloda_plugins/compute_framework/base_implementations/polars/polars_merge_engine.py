@@ -1,11 +1,18 @@
 import inspect
+from collections.abc import Sequence
 from typing import Any
 
 from mloda.core.abstract_plugins.components.link import AsOfJoinConfig
 from mloda.user import Index
 from mloda.user import JoinType
 from mloda.provider import BaseMergeEngine
-from mloda.core.abstract_plugins.components.contract.comparison_contract import TimeUnit, TimeValueError
+from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnKind, TimeUnit, TimeValueError
+from mloda.core.abstract_plugins.components.contract.time_value import (
+    ISO_OFFSET_PATTERN,
+    ISO_RANGE_PATTERN,
+    mixed_time_text_error,
+    time_text_error,
+)
 from mloda_plugins.compute_framework.base_implementations.polars import polars_type_semantics
 
 try:
@@ -114,8 +121,50 @@ class PolarsMergeEngine(BaseMergeEngine):
             right_data = right_data.with_columns(right_expr)
         return left_data, right_data
 
-    def _coerce_asof_time_column(self, data: Any, column: str) -> Any:
-        return data.with_columns(pl.col(column).str.to_datetime(time_unit="us", strict=True))
+    def _coerce_asof_time_column(self, data: Any, column: str, empty_kind: ColumnKind | None = None) -> Any:
+        lazy = isinstance(data, pl.LazyFrame)
+        frame = data.collect() if lazy else data
+        text = pl.col(column).cast(pl.String)
+        col = pl.when(text != "").then(text)
+        present = col.is_not_null()
+        valid = col.str.contains(ISO_RANGE_PATTERN).fill_null(False)
+        stats = frame.select(
+            present.sum().alias("present"),
+            (present & ~valid).sum().alias("invalid"),
+            (valid & (col.str.len_chars() == 10)).sum().alias("dates"),
+            (valid & col.str.contains(ISO_OFFSET_PATTERN)).sum().alias("aware"),
+            col.filter(present & ~valid).first().alias("bad"),
+        ).row(0, named=True)
+        if stats["invalid"]:
+            raise time_text_error(column, stats["bad"])
+        if not stats["present"]:
+            dtypes: dict[ColumnKind, Any] = {ColumnKind.DATE: pl.Date, ColumnKind.WALL_TIME: pl.Datetime("us")}
+            dtype = dtypes.get(empty_kind, pl.Datetime("us", "UTC")) if empty_kind is not None else None
+            return data if dtype is None else data.with_columns(pl.lit(None, dtype=dtype).alias(column))
+        wall = stats["present"] - stats["dates"] - stats["aware"]
+        if sum(bool(n) for n in (stats["dates"], stats["aware"], wall)) > 1:
+            raise mixed_time_text_error(column)
+        if stats["dates"]:
+            parsed = col.str.to_date("%Y-%m-%d", strict=False)
+        else:
+            iso = col.str.replace(" ", "T", literal=True)
+            offset = "%#z" if stats["aware"] else ""
+            if stats["aware"]:
+                iso = iso.str.replace(r"Z$", "+00:00")
+            parsed = pl.coalesce(
+                *(
+                    iso.str.to_datetime(f"%Y-%m-%dT%H:%M{seconds}{offset}", time_unit="us", strict=False)
+                    for seconds in (":%S%.f", "")
+                )
+            )
+        unread = frame.select(col.filter(present & parsed.is_null()).first()).item()
+        if unread is not None:
+            raise time_text_error(column, unread)
+        result = frame.with_columns(parsed.alias(column))
+        return result.lazy() if lazy else result
+
+    def _project_columns(self, data: Any, columns: Sequence[tuple[str, str]]) -> Any:
+        return data.select([pl.col(source).alias(target) for target, source in columns])
 
     def get_column_names(self, data: Any) -> list[str]:
         """Get column names from data. Override in subclasses for different data types."""

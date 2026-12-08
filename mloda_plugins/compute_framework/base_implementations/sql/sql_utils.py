@@ -18,6 +18,10 @@ from datetime import date
 from decimal import Decimal
 from typing import Any
 
+from mloda.core.abstract_plugins.components.merge.base_merge_engine import (
+    pick_helper_column_name as pick_helper_column_name,
+)
+
 _ASCII_FOLD = str.maketrans(string.ascii_uppercase, string.ascii_lowercase)
 
 
@@ -102,20 +106,6 @@ def require_exact_columns(
             raise MissingRelationColumnError(
                 f"Column {name!r} is not a column of the relation; column names are case-sensitive"
             )
-
-
-def pick_helper_column_name(taken: set[str], prefix: str = "__mloda_rn") -> str:
-    """Return the lowest ``{prefix}{n}__`` name not present in ``taken`` (ASCII case-insensitive).
-
-    The ``prefix`` is ASCII-lowercased, so a mixed-case ``prefix`` cannot return a name
-    that collides with an entry in ``taken``.
-    """
-    prefix_cf = fold_identifier(prefix)
-    taken_cf = {fold_identifier(t) for t in taken}
-    n = 0
-    while f"{prefix_cf}{n}__" in taken_cf:
-        n += 1
-    return f"{prefix_cf}{n}__"
 
 
 def inline_params(condition: str, params: tuple[Any, ...]) -> str:

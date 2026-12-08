@@ -2,16 +2,18 @@
 from __future__ import annotations
 
 import numbers
+from collections.abc import Sequence
 from datetime import timedelta
 from typing import Any
 
-from mloda.core.abstract_plugins.components.contract.comparison_contract import TimeUnit
+from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnKind, TimeUnit
 from mloda.core.abstract_plugins.components.contract.time_value import duration_micros
 from mloda.core.abstract_plugins.components.link import AsOfJoinConfig
 from mloda.user import Index
 from mloda.user import JoinType
 from mloda.provider import BaseMergeEngine
 from mloda_plugins.compute_framework.base_implementations.pyarrow import pyarrow_type_semantics
+from mloda_plugins.compute_framework.base_implementations.pyarrow.pyarrow_time_text import parse_iso_time_text
 from mloda_plugins.compute_framework.base_implementations.sql.sql_utils import (
     pick_helper_column_name,
 )
@@ -320,10 +322,13 @@ class PyArrowMergeEngine(BaseMergeEngine):
         factor = {"s": 1_000_000, "ms": 1000, "us": 1, "ns": 1}[on_type.unit]
         return micros * 1000 if on_type.unit == "ns" else micros // factor
 
-    def _coerce_asof_time_column(self, data: Any, column: str) -> Any:
+    def _coerce_asof_time_column(self, data: Any, column: str, empty_kind: ColumnKind | None = None) -> Any:
+        parsed = parse_iso_time_text(data.column(column), column, empty_kind)
         index = data.schema.get_field_index(column)
-        casted = pc.cast(data.column(column), pa.timestamp("us"))
-        return data.set_column(index, pa.field(column, pa.timestamp("us")), casted)
+        return data.set_column(index, pa.field(column, parsed.type), parsed)
+
+    def _project_columns(self, data: Any, columns: Sequence[tuple[str, str]]) -> Any:
+        return pa.table([data[source] for _, source in columns], names=[target for target, _ in columns])
 
     def get_column_names(self, data: Any) -> list[str] | None:
         return list(data.column_names)

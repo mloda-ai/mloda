@@ -11,9 +11,9 @@ import pyarrow as pa
 import pytest
 
 from mloda._testing.compute_framework.merge_suite import AsofMergeEngineSuite, _norm, make_merge_link
-from mloda._testing.framework_adapter import PandasAdapter
+from mloda._testing.framework_adapter import FrameworkAdapter, PandasAdapter
 from mloda.core.abstract_plugins.components.contract.comparison_contract import TimeValueError
-from mloda.provider import FeatureGroup
+from mloda.provider import Cause, FeatureGroup
 from mloda.user import FeatureName
 from mloda.user import Index
 from mloda.user import Options
@@ -46,6 +46,19 @@ class TestPandasAsofMergeEngine(AsofMergeEngineSuite):
     """Unit tests for PandasMergeEngine.merge_asof."""
 
     adapter_class = PandasAdapter
+    switched_off = {"test_coerce_text_side_without_values_joins_a_typed_side": Cause.BACKEND}
+
+    @pytest.mark.parametrize("text_side", ["left", "right"])
+    @pytest.mark.parametrize("cells", [[None, None], []], ids=["all_null", "zero_rows"])
+    @pytest.mark.parametrize("other_kind", ["date", "timestamp"])
+    def test_coerce_text_side_without_values_joins_a_typed_side(
+        self, adapter: FrameworkAdapter, merge_engine: Any, text_side: str, cells: list[None], other_kind: str
+    ) -> None:
+        if cells:
+            pytest.skip("pandas merge_asof rejects null time keys")
+        super().test_coerce_text_side_without_values_joins_a_typed_side(
+            adapter, merge_engine, text_side, cells, other_kind
+        )
 
     @pytest.mark.parametrize("arrow_backed", [False, True], ids=["object_date", "arrow_date32"])
     @pytest.mark.parametrize("right_time_column", ["rt", "t"])
@@ -280,26 +293,3 @@ class TestPandasAsofMergeEngine(AsofMergeEngineSuite):
         rows = {row["lv"]: _norm(row["rv"]) for _, row in result.iterrows()}
         assert rows[1] == 7.0
         assert rows[2] == 7.0
-
-    def test_coerce_mixed_tz_naive_and_aware_raises(self) -> None:
-        """Coercion of a column mixing tz-aware and tz-naive ISO strings must raise: pandas'
-        pd.to_datetime(format='ISO8601') rejects mixed timezone-awareness with ValueError, and
-        the engine forwards that hard failure instead of silently producing NaT matches."""
-        left = pd.DataFrame(
-            {
-                "k": ["a", "a"],
-                "t": ["2025-06-01T00:00:00+00:00", "2025-06-01T01:00:00"],
-                "lv": [1, 2],
-            }
-        )
-        right = pd.DataFrame({"k": ["a"], "t": ["2025-05-01T00:00:00"], "rv": [1.0]})
-
-        engine = PandasMergeEngine()
-        cfg = AsOfJoinConfig(
-            left_time_column="t",
-            right_time_column="t",
-            direction="backward",
-            coerce_time_columns=True,
-        )
-        with pytest.raises(ValueError):
-            engine.merge(left, right, make_merge_link(JoinType.ASOF, Index(("k",)), Index(("k",)), cfg))

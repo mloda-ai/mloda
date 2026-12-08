@@ -1,6 +1,7 @@
 from collections.abc import Callable, Iterator
 from typing import Any
 
+from mloda.core.abstract_plugins.components.input_data.file_source import FileSource
 from mloda.core.optional_dependency import require
 from mloda.provider import BaseTransformer
 from mloda_plugins.compute_framework.base_implementations.python_dict.python_dict_file_source_transformer import (
@@ -32,9 +33,11 @@ def pyarrow_file_loader(file_format: str) -> Callable[[Any, Any, Any], Any]:
     """Build a ``(group, match, features)`` loader reading one fixed file format into a pa.Table."""
 
     def load(group: Any, match: Any, features: Any) -> Any:
-        from mloda.core.abstract_plugins.components.input_data.file_source import FileSource
-
-        source = FileSource(path=match.access, format=file_format, columns=tuple(sorted(features.get_all_names())))
+        build = getattr(group, "file_source", None)
+        if build is not None:
+            source = build(match.access, file_format, features)
+        else:
+            source = FileSource(path=match.access, format=file_format, columns=tuple(sorted(features.get_all_names())))
         return FileSourcePyArrowTransformer.transform_fw_to_other_fw(source)
 
     return load
@@ -84,6 +87,17 @@ class FileSourcePyArrowTransformer(BaseTransformer):
                     values = formatted_number_column(_chunked_cells(column))
                     if values is not None:
                         table = table.set_column(index, field.name, pa.array(values))
+            if data.date_format is None:
+                return table
+            from mloda_plugins.compute_framework.base_implementations.pyarrow.pyarrow_time_text import (
+                parse_declared_date_column,
+            )
+
+            for index, field in enumerate(table.schema):
+                if pa.types.is_string(field.type):
+                    parsed = parse_declared_date_column(table.column(index), data.date_format)
+                    if parsed is not None:
+                        table = table.set_column(index, field.name, parsed)
             return table
         if data.format == "parquet":
             pyarrow_parquet = require("pyarrow.parquet", "reading Parquet files")

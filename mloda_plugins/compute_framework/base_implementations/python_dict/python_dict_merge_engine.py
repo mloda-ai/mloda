@@ -1,7 +1,8 @@
-from datetime import datetime, time, timedelta
+from collections.abc import Sequence
+from datetime import timedelta
 from typing import Any
-from mloda.core.abstract_plugins.components.contract.comparison_contract import TimeValueError
-from mloda.core.abstract_plugins.components.contract.time_value import parse_iso
+from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnKind
+from mloda.core.abstract_plugins.components.contract.time_value import parse_time_column
 from mloda.core.abstract_plugins.components.link import AsOfJoinConfig, JoinType
 from mloda.core.abstract_plugins.components.merge.base_merge_engine import BaseMergeEngine
 from mloda.core.abstract_plugins.components.index.index import Index
@@ -118,33 +119,18 @@ class PythonDictMergeEngine(BaseMergeEngine):
 
         return self._to_columnar(result_rows, out_columns)
 
-    def _coerce_asof_time_column(self, data: Any, column: str) -> Any:
-        column_values = data.get(column, [])
-        new_column: list[Any] = []
-        parsed_values: list[datetime] = []
-        for v in column_values:
-            if v is None:
-                new_column.append(None)
-                continue
-            if not isinstance(v, str):
-                raise ValueError(
-                    f"Cannot coerce as-of time column '{column}': expected ISO-8601 string or None, "
-                    f"got {type(v).__name__}."
-                )
-            read = parse_iso(v)
-            parsed = read if isinstance(read, datetime) else datetime.combine(read, time())
-            new_column.append(parsed)
-            parsed_values.append(parsed)
-        has_naive = any(p.utcoffset() is None for p in parsed_values)
-        has_aware = any(p.utcoffset() is not None for p in parsed_values)
-        if has_naive and has_aware:
-            raise TimeValueError(
-                f"Cannot coerce as-of time column '{column}': mixed tz-naive and tz-aware values; "
-                "make them all naive or all aware."
-            )
-        coerced = dict(data)
-        coerced[column] = new_column
-        return coerced
+    def _coerce_asof_time_column(self, data: Any, column: str, empty_kind: ColumnKind | None = None) -> Any:
+        cells = data.get(column, [])
+        if empty_kind is None:
+            parsed = parse_time_column(cells, column)
+        elif any(cell is not None and cell != "" for cell in cells):
+            return data
+        else:
+            parsed = [None] * len(cells)
+        return {**data, column: parsed}
+
+    def _project_columns(self, data: Any, columns: Sequence[tuple[str, str]]) -> Any:
+        return {target: list(data[source]) for target, source in columns}
 
     def get_column_names(self, data: Any) -> list[str] | None:
         return list(data) if data else None

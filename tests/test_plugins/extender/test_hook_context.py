@@ -23,7 +23,9 @@ from mloda.core.abstract_plugins.components.credential_access import (
 )
 from mloda.core.abstract_plugins.components.input_data.source_feature_group import SourceFeatureGroup
 from mloda.core.abstract_plugins.function_extender import ExtenderHook
+from mloda.core.abstract_plugins.components.feature_set import FeatureSet
 from mloda.core.abstract_plugins.hook_context import HookContext, instrument
+from mloda.user import Feature
 
 
 class _NoLenDouble:
@@ -1108,3 +1110,62 @@ class TestHookContextSpecializedFromField:
         context = _make_context(specialized_from=("pkg.mod.Parent",))
 
         assert context.specialized_from == ("pkg.mod.Parent",)
+
+
+_TEMPLATE_BASELINE: tuple[Any, ...] = (None, None, None, None)
+_TEMPLATE_KEY = (ExtenderHook.FEATURE_GROUP_CALCULATE_FEATURE, "group", "framework")
+
+
+def _filled_templates() -> Any:
+    from mloda.core.abstract_plugins.hook_context import _HookContextTemplates
+
+    templates = _HookContextTemplates(_TEMPLATE_BASELINE)
+    templates.put(_TEMPLATE_KEY, {"feature_group_class": "x"})  # type: ignore[arg-type]
+    assert templates.get(_TEMPLATE_KEY) is not None
+    return templates
+
+
+def _frozen_feature_set() -> FeatureSet:
+    features = FeatureSet([Feature("col")])
+    features.freeze()
+    return features
+
+
+class TestHookContextTemplatesCarryNoEntriesAcrossCopies:
+    """The template cache container comes back empty from pickle, copy and deepcopy."""
+
+    @pytest.mark.parametrize(
+        "clone",
+        [
+            lambda t: pickle.loads(pickle.dumps(t)),  # nosec B301
+            copy.copy,
+            copy.deepcopy,
+        ],
+        ids=["pickle", "copy", "deepcopy"],
+    )
+    def test_container_with_entries_comes_back_empty(self, clone: Callable[[Any], Any]) -> None:
+        cloned = clone(_filled_templates())
+
+        assert type(cloned) is type(_filled_templates())
+        assert cloned.get(_TEMPLATE_KEY) is None
+
+    @pytest.mark.parametrize(
+        "clone",
+        [
+            lambda f: pickle.loads(pickle.dumps(f)),  # nosec B301
+            copy.deepcopy,
+        ],
+        ids=["pickle", "deepcopy"],
+    )
+    def test_frozen_feature_set_container_comes_back_empty(self, clone: Callable[[Any], Any]) -> None:
+        features = _frozen_feature_set()
+        container = features.__dict__["_hook_context_templates"]
+        container.put(_TEMPLATE_KEY, {"feature_group_class": "x"})
+
+        cloned = clone(features)
+
+        cloned_container = cloned.__dict__["_hook_context_templates"]
+        assert type(cloned_container) is type(container)
+        assert cloned_container is not container
+        assert cloned_container.get(_TEMPLATE_KEY) is None
+        assert container.get(_TEMPLATE_KEY) is not None

@@ -5,6 +5,7 @@ run_validate_output_features on a concrete PythonDictFramework instance. Also co
 run_context/worker_index surfacing on the captured HookContext.
 """
 
+import dataclasses
 import functools
 import gc
 import importlib
@@ -21,6 +22,7 @@ from mloda.core.abstract_plugins.function_extender import Extender, ExtenderHook
 from mloda.core.abstract_plugins.hook_context import HookContext
 from mloda.core.abstract_plugins.run_context import RunContext
 from mloda.provider import (
+    ApiDataFG,
     Cause,
     ComputeFramework,
     DataCreatorFeatureGroup,
@@ -29,7 +31,7 @@ from mloda.provider import (
     FeatureGroup,
     credential_handle_spec,
 )
-from mloda.user import Feature, ParallelizationMode, PluginCollector, mloda
+from mloda.user import Feature, FeatureName, Index, Options, ParallelizationMode, PluginCollector, mloda
 from mloda_plugins.compute_framework.base_implementations.python_dict.python_dict_framework import PythonDictFramework
 
 from mloda_plugins.compute_framework.base_implementations.pandas.dataframe import PandasDataFrame
@@ -1116,6 +1118,227 @@ class TestAttachedFrameworkIsSealedDuringARealRun:
             results = session.run()
             assert results
             assert _forge_outcomes["columns"] is TypeError
+
+
+_TPL_HOOKS = (
+    ExtenderHook.VALIDATE_INPUT_FEATURE,
+    ExtenderHook.FEATURE_GROUP_CALCULATE_FEATURE,
+    ExtenderHook.VALIDATE_OUTPUT_FEATURE,
+)
+
+
+class _TplApiFG(FeatureGroup):
+    """Pandas group over api data that counts its version() and declared_attributes(features) calls."""
+
+    version_calls = 0
+    declared_calls = 0
+
+    def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
+        return {Feature(name="api_id", index=Index(("api_id",))), Feature(name="api_value", index=Index(("api_id",)))}
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"TplApiFeature"}
+
+    @classmethod
+    def version(cls) -> str:
+        cls.version_calls += 1
+        return "tpl-1"
+
+    @classmethod
+    def declared_attributes(cls, features: FeatureSet | None) -> dict[str, str | int | float | bool]:
+        if features is not None:
+            cls.declared_calls += 1
+        return {"unit": "m"}
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        HookContext.publish_result_attributes({"n": len(data)})
+        data["TplApiFeature"] = data["api_id"].astype(str) + "_" + data["api_value"]
+        return data
+
+
+class _TplRaisingFG(DataCreatorFeatureGroup):
+    """Root group whose version() and declared_attributes() raise."""
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"tpl_raising_col"}
+
+    @classmethod
+    def compute_framework_rule(cls) -> set[type[ComputeFramework]]:
+        return {PythonDictFramework}
+
+    @classmethod
+    def version(cls) -> str:
+        raise RuntimeError("version boom")
+
+    @classmethod
+    def declared_attributes(cls, features: FeatureSet | None) -> dict[str, str | int | float | bool]:
+        raise RuntimeError("declaration boom")
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        return {"tpl_raising_col": [1, 2]}
+
+
+class _TemplateRecorder(_MultiHookCapturingExtender):
+    """Records every context of the three validate/calculate hooks, plus status and duration before func ran."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.calls: list[HookContext] = []
+        self.before: list[tuple[str | None, float | None]] = []
+
+    def wraps(self) -> set[ExtenderHook]:
+        return set(_TPL_HOOKS)
+
+    def __call__(self, func: Any, *args: Any, **kwargs: Any) -> Any:
+        context = HookContext.current()
+        assert context is not None
+        self.before.append((context.status, context.duration_seconds))
+        result = func(*args, **kwargs)
+        self.calls.append(context)
+        return result
+
+
+def _tpl_data(rows: int) -> dict[str, Any]:
+    return {"TplData": {"api_id": list(range(rows)), "api_value": [f"v{i}" for i in range(rows)]}}
+
+
+def _tpl_session(extender: Extender) -> Any:
+    return mloda.prepare(
+        [Feature(name="TplApiFeature")],
+        compute_frameworks=[PandasDataFrame],
+        api_data=_tpl_data(1),
+        plugin_collector=PluginCollector.enabled_feature_groups({ApiDataFG, _TplApiFG}),
+        parallelization_modes={ParallelizationMode.SYNC},
+        function_extender={extender},
+    )
+
+
+_TPL_RUN_FIELDS = frozenset(
+    {
+        "rows_in",
+        "input_check",
+        "run_id",
+        "plan_id",
+        "structure_hash",
+        "content_hash",
+        "twin_key",
+        "carrier",
+        "tenant_id",
+        "project_id",
+        "principal",
+        "worker_index",
+        "plugin_version",
+    }
+)
+_TPL_INSTRUMENTED_FIELDS = frozenset(
+    {"rows_out", "output_schema", "duration_seconds", "status", "result_attributes", "failed_rows", "credentials_read"}
+)
+
+
+class TestPreparedStepHookContextTemplate:
+    """A warm prepared run reads the same plan-fixed context values as the first run, without re-deriving them."""
+
+    @pytest.fixture(autouse=True)
+    def _reset_counters(self) -> None:
+        _TplApiFG.version_calls = 0
+        _TplApiFG.declared_calls = 0
+
+    def test_group_version_and_declared_attributes_are_not_reread_on_warm_runs(self) -> None:
+        session = _tpl_session(_TemplateRecorder())
+        session.run(api_data=_tpl_data(2))
+        version_after_first = _TplApiFG.version_calls
+        declared_after_first = _TplApiFG.declared_calls
+        assert version_after_first > 0
+        assert declared_after_first > 0
+
+        session.run(api_data=_tpl_data(3))
+        session.run(api_data=_tpl_data(4))
+
+        assert _TplApiFG.version_calls - version_after_first == 0
+        assert _TplApiFG.declared_calls - declared_after_first == 0
+
+    def test_warm_run_context_equals_first_run_on_every_plan_field(self) -> None:
+        extender = _TemplateRecorder()
+        session = _tpl_session(extender)
+        carrier_a = {"traceparent": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"}
+        carrier_b = {"traceparent": "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"}
+
+        session.run(api_data=_tpl_data(2), carrier=carrier_a)
+        first = {(c.hook, c.feature_group_class): c for c in extender.calls}
+        extender.calls.clear()
+        session.run(api_data=_tpl_data(3), carrier=carrier_b)
+        second = {(c.hook, c.feature_group_class): c for c in extender.calls}
+
+        assert first.keys() == second.keys()
+        assert {hook for hook, _ in first} == set(_TPL_HOOKS)
+        assert len({group for _, group in first}) == 2
+        plan_fields = [
+            f.name for f in dataclasses.fields(HookContext) if f.name not in _TPL_RUN_FIELDS | _TPL_INSTRUMENTED_FIELDS
+        ]
+        for key, warm in second.items():
+            cold = first[key]
+            for name in plan_fields:
+                assert getattr(warm, name) == getattr(cold, name), (key, name)
+            assert warm.run_id is not None
+            assert warm.run_id != cold.run_id
+            assert warm.carrier == carrier_b
+            assert cold.carrier == carrier_a
+        calculate = (ExtenderHook.FEATURE_GROUP_CALCULATE_FEATURE, f"{_TplApiFG.__module__}.{_TplApiFG.__qualname__}")
+        assert first[calculate].rows_in == 2
+        assert second[calculate].rows_in == 3
+
+    def test_each_warm_call_gets_a_fresh_context(self) -> None:
+        extender = _TemplateRecorder()
+        session = _tpl_session(extender)
+        session.run(api_data=_tpl_data(2))
+        run_one = list(extender.calls)
+        snapshot = [(c.run_id, c.status, dict(c.result_attributes or {})) for c in run_one]
+        extender.calls.clear()
+        extender.before.clear()
+
+        session.run(api_data=_tpl_data(3))
+
+        assert extender.before
+        assert all(entry == (None, None) for entry in extender.before)
+        assert all(c.run_id not in {s[0] for s in snapshot} for c in extender.calls)
+        assert [(c.run_id, c.status, dict(c.result_attributes or {})) for c in run_one] == snapshot
+        assert any(c.status is not None for c in run_one)
+        published = [c.result_attributes for c in run_one if c.hook == ExtenderHook.FEATURE_GROUP_CALCULATE_FEATURE]
+        assert {"n": 2} in published
+        assert all(c.run_id == run_one[0].run_id for c in run_one)
+
+    def test_raising_version_and_declarations_stay_degraded_and_warn_once(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        extender = _TemplateRecorder()
+        session = mloda.prepare(
+            [Feature(name="tpl_raising_col")],
+            compute_frameworks=["PythonDictFramework"],
+            plugin_collector=PluginCollector.enabled_feature_groups({_TplRaisingFG}),
+            parallelization_modes={ParallelizationMode.SYNC},
+            function_extender={extender},
+        )
+
+        with caplog.at_level(logging.WARNING, logger=SAFE_FIELD_LOGGER):
+            for _ in range(3):
+                extender.calls.clear()
+                session.run()
+                assert {ExtenderHook.FEATURE_GROUP_CALCULATE_FEATURE, ExtenderHook.VALIDATE_OUTPUT_FEATURE} <= {
+                    c.hook for c in extender.calls
+                }
+                for context in extender.calls:
+                    assert context.feature_group_version == "unavailable"
+                    assert context.declared_attributes is None
+
+        messages = [
+            r.getMessage() for r in caplog.records if r.levelno == logging.WARNING and r.name == SAFE_FIELD_LOGGER
+        ]
+        assert len([m for m in messages if "_TplRaisingFG.version" in m]) == 1
+        assert len([m for m in messages if "_TplRaisingFG" in m]) == 1
 
 
 class TestImplementationIdentityOnCalculateFeature:

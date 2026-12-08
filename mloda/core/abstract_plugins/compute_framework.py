@@ -1322,6 +1322,38 @@ class ComputeFramework(ABC):
 
         feature_group_class = f"{feature_group_cls.__module__}.{feature_group_cls.__qualname__}"
 
+        templates: Any = None
+        if facts is not None and isinstance(features, FeatureSet):
+            templates = features.__dict__.get("_hook_context_templates")
+        key = (hook, feature_group_cls, type(self))
+        template = templates.get(key) if templates is not None else None
+        if template is not None:
+            run_fields: dict[str, Any] = {
+                "rows_in": safe_field(lambda: self._row_count(self.data), None),
+                "input_check": features.input_check,
+                "run_id": self.run_context.run_id,
+                "plan_id": self.run_context.plan_id,
+                "structure_hash": self.run_context.structure_hash,
+                "content_hash": self.run_context.content_hash,
+                "twin_key": self.run_context._twin_keys.get(template["step_uuid"])
+                if template["step_uuid"] is not None
+                else None,
+                "carrier": self.run_context.carrier,
+                "tenant_id": self.run_context.tenant_id,
+                "project_id": self.run_context.project_id,
+                "principal": self.run_context.principal,
+                "worker_index": self.worker_index,
+                "plugin_version": (self.run_context.plugin_versions or {}).get(feature_group_cls.__module__),
+            }
+            if not templates.matches_baseline(features):
+                run_fields["declared_attributes"] = safe_field(
+                    lambda: read_declared_attributes(feature_group_cls, features),
+                    None,
+                    field=f"{feature_group_class}.declared_attributes",
+                    warn_once_for=feature_group_cls,
+                )
+            return HookContext._from_template(template, **run_fields)
+
         feature_names: tuple[str, ...] = ()
         input_features: frozenset[str] | None = None
         input_feature_edges: dict[str, tuple[str, ...]] | None = None
@@ -1361,7 +1393,7 @@ class ComputeFramework(ABC):
             input_check = features.input_check
             specialized_from = facts.specialized_from
 
-        return HookContext(
+        context = HookContext(
             hook=hook,
             feature_group_class=feature_group_class,
             feature_group_version=safe_field(
@@ -1403,6 +1435,9 @@ class ComputeFramework(ABC):
             contract_version=getattr(feature_group_cls, "CONTRACT_VERSION", None),
             allowed_variants=allowed_variants,
         )
+        if templates is not None and templates.matches_baseline(features):
+            templates.put(key, HookContext._snapshot(context))
+        return context
 
     @staticmethod
     @final

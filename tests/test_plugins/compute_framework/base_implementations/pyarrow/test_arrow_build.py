@@ -1066,6 +1066,53 @@ def test_is_gap(value: Any, expected: bool) -> None:
 
 
 @pytest.mark.parametrize(
+    "values, expected",
+    [
+        pytest.param(["a", "b"], False, id="str"),
+        pytest.param([None, None], False, id="all_none"),
+        pytest.param([], False, id="empty"),
+        pytest.param(
+            [None, 1, True, b"x", 1.5, float("nan"), date(2023, 3, 11), _NAIVE, NOON_NY], False, id="mixed_plain"
+        ),
+        pytest.param(("a", 1, None), False, id="tuple_plain"),
+        pytest.param([["a", "b"], ("c",)], False, id="nested_plain"),
+        pytest.param([pd.Timestamp("2023-03-11 12:00")], False, id="pd_timestamp"),
+        pytest.param([np.datetime64("2023-03-11T12:00")], False, id="np_datetime64"),
+        pytest.param({"a": "x"}, False, id="dict_plain"),
+        pytest.param(["a", pd.NaT], True, id="nat"),
+        pytest.param([1, np.datetime64("NaT")], True, id="np_datetime64_nat"),
+        pytest.param([np.timedelta64("NaT")], True, id="np_timedelta64_nat"),
+        pytest.param(["a", ["b", pd.NaT]], True, id="nested_list_nat"),
+        pytest.param([("a", pd.NaT)], True, id="nested_tuple_nat"),
+        pytest.param([{"k": pd.NaT}], True, id="nested_dict_nat"),
+        pytest.param({"a": "x", "b": pd.NaT}, True, id="dict_nat"),
+        pytest.param(("a", pd.NaT), True, id="tuple_nat"),
+    ],
+)
+def test_has_gap(values: Any, expected: bool) -> None:
+    assert _builders().has_gap(values) is expected
+
+
+def test_has_gap_plain_cells_skip_the_cell_scan(monkeypatch: pytest.MonkeyPatch) -> None:
+    builders = _builders()
+    real_is_gap = builders.is_gap
+    calls: list[Any] = []
+
+    def recording(value: Any) -> bool:
+        calls.append(value)
+        return bool(real_is_gap(value))
+
+    monkeypatch.setattr(builders, "is_gap", recording)
+
+    assert builders.has_gap(["a", 1, None]) is False
+    assert builders.has_gap([["a", "b"]]) is False
+    assert calls == []
+
+    assert builders.has_gap(["a", pd.NaT]) is True
+    assert pd.NaT in calls
+
+
+@pytest.mark.parametrize(
     "values, zones",
     [
         pytest.param([NOON_NY, datetime(2023, 3, 11, tzinfo=KOLKATA)], ["America/New_York", "+05:30"], id="ny_kolkata"),

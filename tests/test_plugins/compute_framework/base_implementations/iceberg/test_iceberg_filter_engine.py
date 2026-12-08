@@ -15,6 +15,7 @@ from mloda._testing.typed_data import TypedTestData
 from mloda.core.abstract_plugins.components.data_types import DataType
 from mloda._testing.framework_adapter import FrameworkAdapter, IcebergAdapter
 from mloda.provider import Cause
+from mloda.core.abstract_plugins.components.contract.comparison_contract import TimeValueError
 
 import logging
 
@@ -602,6 +603,16 @@ class TestIcebergFilterEngine(FilterEngineSuite):
         with patch.object(frame, "scan", wraps=frame.scan) as scan_spy:
             with pytest.raises(ValueError, match="incompatible timezone awareness"):
                 IcebergFilterEngine.apply_filters(frame, feature_set)
+
+        scan_spy.assert_not_called()
+
+    def test_apply_filters_rejects_non_time_text_bound_before_scan(self, time_data: Any) -> None:
+        bad = SingleFilter(Feature("ts"), FilterType.MIN, {"value": "yesterday"})
+        feature_set = self._ts_feature_set([bad], ["id", "ts"])
+
+        with patch.object(time_data, "scan", wraps=time_data.scan) as scan_spy:
+            with pytest.raises(TimeValueError, match="ts"):
+                IcebergFilterEngine.apply_filters(time_data, feature_set)
 
         scan_spy.assert_not_called()
 

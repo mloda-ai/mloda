@@ -196,9 +196,7 @@ class TestGlobalFilterTimeTravel:
             self.global_filter.add_time_and_time_travel_filters(event_from, event_to, valid_from)
 
     @pytest.mark.parametrize("argument", ["event_from", "event_to", "valid_from", "valid_to"])
-    @pytest.mark.parametrize(
-        "bad", [datetime(2023, 1, 1), "2023-01-01T00:00:00+00:00", ""], ids=["naive", "str", "empty"]
-    )
+    @pytest.mark.parametrize("bad", [datetime(2023, 1, 1), ""], ids=["naive", "empty"])
     def test_add_time_filters_raises_time_value_error_for_a_bad_bound(self, argument: str, bad: Any) -> None:
         """A non-aware bound in any argument raises TimeValueError and adds no filter."""
         bounds: dict[str, Any] = {

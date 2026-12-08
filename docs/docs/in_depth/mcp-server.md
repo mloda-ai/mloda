@@ -124,6 +124,8 @@ The resource `mloda://schema/feature-request` is the JSON Schema of a request. A
 }
 ```
 
+An ISO-8601 text bound (`min`, `max`, `eq` or `in` values) on a date or timestamp column is parsed by its own shape and then checked like the matching native bound, so a kind or awareness mismatch or text outside the ISO profile fails the run with `TimeValueError`; on a text column the text is compared as text.
+
 `data` is optional inline data, `{"<set>": {"<column>": [values]}}`. It needs `inline_data = true` under `[mcp]`
 (default off) and a set name that is not a source alias. Values travel in the signed, unencrypted plan id and are echoed in the `normalized_request` of explain. Inline
 columns are unclassified, so the preview is empty unless you classify them in `[mcp.classification]`. Use it for trusted

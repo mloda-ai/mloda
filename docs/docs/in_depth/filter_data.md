@@ -39,10 +39,11 @@ The GlobalFilter provides methods to add filters to the collection. The preferre
 
 A `Feature` passed as `filter_feature` is snapshotted, so later changes to your own object do not affect the stored filter.
 
-**add_time_and_time_travel_filters**: Adds an event time range (`event_from`, `event_to`) and optionally a validity period (`valid_from`, `valid_to`, which must be given together). `max_exclusive` (default `True`) makes the upper bounds exclusive. The filters apply to the `reference_time` column by default for the event range and the `time_travel` column for validity; override with `event_time_column` and `validity_time_column`. Bounds must be tz-aware (a naive `datetime` raises `ValueError`). The event range alone gives the state at event time; add the validity range when earlier actions (for example payments made before the event) matter.
+**add_time_and_time_travel_filters**: Adds an event time range (`event_from`, `event_to`) and optionally a validity period (`valid_from`, `valid_to`, which must be given together). `max_exclusive` (default `True`) makes the upper bounds exclusive. The filters apply to the `reference_time` column by default for the event range and the `time_travel` column for validity; override with `event_time_column` and `validity_time_column`. Bounds must be tz-aware (a naive `datetime` raises `TimeValueError`). The event range alone gives the state at event time; add the validity range when earlier actions (for example payments made before the event) matter.
 
 The bounds of the created **single_filters** are normalized to tz-aware `datetime` objects in UTC, so each filter engine can compare them directly against the framework's native temporal type.
 
+An ISO-8601 text bound (`value`, `values`, `min`, `max`) on a date or timestamp column is parsed with `parse_iso` by its own shape and then checked like the matching native bound, so date text on a timestamp column, datetime text on a date column, or an awareness mismatch raises `TimeValueError`, as does text outside the ISO profile.
 #### How to create a collection of single filters (GlobalFilter)
 
 In this example, we simply instantiate a GlobalFilter and add a SingleFilter.

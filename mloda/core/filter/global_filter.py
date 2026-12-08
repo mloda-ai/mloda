@@ -13,6 +13,7 @@ from mloda.core.abstract_plugins.components.property_spec import is_no_default
 from mloda.core.abstract_plugins.components.utils import as_str, contained_raise_reason, is_nominal_subclass, safe_field
 from mloda.core.abstract_plugins.components.feature_name import FeatureName
 from mloda.core.abstract_plugins.components.options import Options, _isolate_forwarded_value, reject_reserved_reader_key
+from mloda.core.abstract_plugins.components.contract.comparison_contract import TimeValueError
 from mloda.core.abstract_plugins.components.contract.time_value import TimeKind, normalize_time_value, time_kind
 from mloda.core.abstract_plugins.components.credential_scrub import redact_option_value
 from mloda.core.abstract_plugins.components.data_access_collection import DataAccessCollection
@@ -702,29 +703,23 @@ class GlobalFilter:
         without re-parsing.
         """
 
-        self._add_range_filter(event_time_column, event_from, event_to, max_exclusive)
-
-        # validate that both valid_from and valid_to are provided together
         if (valid_from is not None and valid_to is None) or (valid_from is None and valid_to is not None):
             raise ValueError("Both `valid_from` and `valid_to` must be provided together, or neither should be.")
 
-        if valid_from and valid_to:
-            self._add_range_filter(validity_time_column, valid_from, valid_to, max_exclusive)
-
-    def _add_range_filter(
-        self, filter_feature: str | Feature, time_from: datetime, time_to: datetime, max_exclusive: bool
-    ) -> None:
-        _time_from = GlobalFilter._normalize_to_utc(time_from)
-        _time_to = GlobalFilter._normalize_to_utc(time_to)
-        self.add_filter(
-            filter_feature, FilterType.RANGE, {"min": _time_from, "max": _time_to, "max_exclusive": max_exclusive}
-        )
+        ranges = [(event_time_column, event_from, event_to)]
+        if valid_from is not None and valid_to is not None:
+            ranges.append((validity_time_column, valid_from, valid_to))
+        normalized = [(c, self._normalize_to_utc(a), self._normalize_to_utc(b)) for c, a, b in ranges]
+        for column, time_from, time_to in normalized:
+            self.add_filter(
+                column, FilterType.RANGE, {"min": time_from, "max": time_to, "max_exclusive": max_exclusive}
+            )
 
     @staticmethod
     def _normalize_to_utc(time_with_tz: datetime) -> datetime:
         """Validate tz-aware datetime and normalize to UTC for filtering."""
-        if time_kind(time_with_tz) is not TimeKind.INSTANT:
-            raise ValueError(f"Timezone information is missing in {time_with_tz}")
+        if time_kind(time_with_tz) is not TimeKind.INSTANT or not isinstance(time_with_tz, datetime):
+            raise TimeValueError(f"A filter bound must be a timezone-aware datetime, got {time_with_tz!r}")
 
         normalized = normalize_time_value(time_with_tz)
         assert isinstance(normalized, datetime)

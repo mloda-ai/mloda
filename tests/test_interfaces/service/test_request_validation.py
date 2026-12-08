@@ -141,6 +141,16 @@ def test_valid_request_has_no_problems() -> None:
 
 
 @pytest.mark.parametrize(
+    "bounds",
+    [{"min": "2025-06-01T08:00:00Z", "max": "2025-06-30T12:00:00+02:00"}, {"min": "2025-06-01T08:00:00Z"}],
+    ids=["min_and_max", "min_only"],
+)
+def test_iso_text_range_bounds_have_no_problems(bounds: dict[str, str]) -> None:
+    request = {"features": ["a"], "filters": [{"feature": "a", "op": "range", **bounds}]}
+    assert validate_request(request, SALES_SETTINGS) == []
+
+
+@pytest.mark.parametrize(
     ("request_value", "path"),
     [
         pytest.param("not an object", "", id="non_object_root"),
@@ -257,10 +267,14 @@ AGREEMENT_CORPUS: list[Any] = [
     _filter_request(op="range", min=1),
     _filter_request(op="range", max=10, max_exclusive=True),
     _filter_request(op="range", min=1, max=10),
+    _filter_request(op="range", min="2025-06-01", max="2025-06-30T12:00:00+02:00"),
+    _filter_request(op="range", min="not a time"),
     {"features": [{"name": "b", "implementation": "x"}]},
     {"features": [{"name": "b", "implementation": ["x", "y"]}]},
     {"features": [{"name": "x", "implementation": ["x", "x"]}]},
     # invalid
+    _filter_request(op="range", min=True),
+    _filter_request(op="range", max=None),
     {"features": [{"name": "x", "column_index": True}]},
     {"features": [{"name": "x", "implementation": 5}]},
     {"features": [{"name": "x", "implementation": []}]},

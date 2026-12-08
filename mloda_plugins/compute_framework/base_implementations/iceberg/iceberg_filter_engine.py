@@ -89,14 +89,17 @@ class IcebergFilterEngine(PyArrowFilterEngine):
             return data
 
         # Guard before the scan so a tz mismatch raises without I/O.
-        for f in applicable:
+        prepared = [
+            cls._prepared_filter(data, f) if f.filter_type in TEMPORAL_GUARD_FILTER_TYPES else f for f in applicable
+        ]
+        for f in prepared:
             if f.filter_type in TEMPORAL_GUARD_FILTER_TYPES:
                 cls._validate_temporal_filter_bounds(data, f)
 
         schema = data.schema()
         # Build pushable expressions before scanning: a malformed filter raises before the scan
         # only when it is pushable.
-        expressions: list[Any] = [cls._build_iceberg_expression(f) for f in applicable if cls._is_pushable(schema, f)]
+        expressions: list[Any] = [cls._build_iceberg_expression(f) for f in prepared if cls._is_pushable(schema, f)]
         row_filter = reduce(And, expressions, AlwaysTrue())
 
         feature_names = features.get_all_names()

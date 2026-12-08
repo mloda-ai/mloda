@@ -7,10 +7,13 @@ import itertools
 import sys
 import time
 from collections.abc import Callable, Mapping
+from datetime import UTC, date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, NamedTuple
 from uuid import UUID
 
+import numpy as np
+import pandas as pd
 import pyarrow as pa
 import pytest
 
@@ -2037,6 +2040,9 @@ class _IndexHolder(NamedTuple):
         (Index(("a",)), Index(("b",))),
         (Domain("x"), Domain("y")),
         (_IndexHolder(Index(("a",))), _IndexHolder(Index(("b",)))),
+        (datetime(2025, 6, 1, 8), datetime(2025, 6, 1, 8, tzinfo=UTC)),
+        (date(2025, 6, 1), datetime(2025, 6, 1)),
+        ("2025-06-01T08:00:00", datetime(2025, 6, 1, 8)),
     ],
     ids=[
         "str_vs_int",
@@ -2052,12 +2058,61 @@ class _IndexHolder(NamedTuple):
         "index",
         "domain",
         "namedtuple_index",
+        "naive_vs_aware_same_wall_clock",
+        "date_vs_midnight_datetime",
+        "iso_str_vs_datetime",
     ],
 )
 def test_stable_text_keeps_distinct_values_distinct(a: Any, b: Any) -> None:
     assert choose_compute_frameworks.stable_text(Options(group={"k": a})) != choose_compute_frameworks.stable_text(
         Options(group={"k": b})
     )
+
+
+_PLUS_TWO = timezone(timedelta(hours=2))
+
+
+@pytest.mark.parametrize(
+    ("a", "b"),
+    [
+        (datetime(2025, 6, 1, 8, tzinfo=UTC), datetime(2025, 6, 1, 10, tzinfo=_PLUS_TWO)),
+        (pd.Timestamp("2025-06-01T08:00:00"), datetime(2025, 6, 1, 8)),
+        (np.datetime64("2025-06-01T08:00:00", "us"), datetime(2025, 6, 1, 8)),
+    ],
+    ids=["utc_vs_offset", "pandas_vs_datetime", "numpy_vs_datetime"],
+)
+def test_stable_text_renders_equal_time_values_alike(a: Any, b: Any) -> None:
+    assert choose_compute_frameworks.stable_text(Options(group={"k": a})) == choose_compute_frameworks.stable_text(
+        Options(group={"k": b})
+    )
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (datetime(2025, 6, 1, 10, tzinfo=_PLUS_TWO), "2025-06-01T08:00:00+00:00"),
+        (datetime(2025, 6, 1, 8), "2025-06-01T08:00:00"),
+        (date(2025, 6, 1), "2025-06-01"),
+    ],
+    ids=["aware_as_utc", "naive", "date"],
+)
+def test_stable_text_pins_the_iso_text_of_a_time_value(value: Any, expected: Any) -> None:
+    assert choose_compute_frameworks.stable_text(value) == expected
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        pd.Timestamp("2025-06-01T08:00:00.000000001"),
+        datetime(1, 1, 1, tzinfo=timezone(timedelta(hours=1))),
+        np.datetime64("2025-06-01T08:00:00.000000001"),
+        np.datetime64("NaT"),
+        pd.NaT,
+    ],
+    ids=["pandas_ns", "aware_out_of_range", "numpy_sub_microsecond", "numpy_nat", "pandas_nat"],
+)
+def test_stable_text_keeps_the_repr_of_an_unrenderable_time_value(value: Any) -> None:
+    assert repr(value) in choose_compute_frameworks.stable_text(Options(group={"k": value}))
 
 
 def test_stable_text_strips_the_address_of_a_nested_dict_key() -> None:

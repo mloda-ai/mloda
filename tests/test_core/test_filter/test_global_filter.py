@@ -1,11 +1,13 @@
-from datetime import UTC, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta, timezone
 from typing import Any
 
 import copy
 from uuid import uuid4
 
+import numpy as np
 import pytest
 
+from mloda.core.abstract_plugins.components.contract.comparison_contract import TimeValueError
 from mloda.core.abstract_plugins.components.feature_name import FeatureName
 from mloda.core.abstract_plugins.components.plan_freeze import FrozenPlanError
 from mloda.provider import DataCreatorFeatureGroup
@@ -193,6 +195,23 @@ class TestGlobalFilterTimeTravel:
         with pytest.raises(ValueError):
             self.global_filter.add_time_and_time_travel_filters(event_from, event_to, valid_from)
 
+    @pytest.mark.parametrize("argument", ["event_from", "event_to", "valid_from", "valid_to"])
+    @pytest.mark.parametrize("bad", [datetime(2023, 1, 1), ""], ids=["naive", "empty"])
+    def test_add_time_filters_raises_time_value_error_for_a_bad_bound(self, argument: str, bad: Any) -> None:
+        """A non-aware bound in any argument raises TimeValueError and adds no filter."""
+        bounds: dict[str, Any] = {
+            "event_from": datetime(2023, 1, 1, tzinfo=UTC),
+            "event_to": datetime(2023, 12, 31, tzinfo=UTC),
+            "valid_from": datetime(2022, 1, 1, tzinfo=UTC),
+            "valid_to": datetime(2022, 12, 31, tzinfo=UTC),
+        }
+        bounds[argument] = bad
+
+        with pytest.raises(TimeValueError):
+            self.global_filter.add_time_and_time_travel_filters(**bounds)
+
+        assert len(self.global_filter.filters) == 0
+
     def test_normalize_to_utc(self) -> None:
         """Test the _normalize_to_utc method returns a UTC-normalized datetime (not a string)."""
         # Identity case: already-UTC input passes through unchanged.
@@ -207,16 +226,21 @@ class TestGlobalFilterTimeTravel:
         assert converted_offset == datetime(2023, 1, 1, 7, tzinfo=UTC)
         assert converted_offset.tzinfo == UTC
 
-    def test_normalize_to_utc_without_tz(self) -> None:
-        """Test the _normalize_to_utc method with missing timezone info."""
-        time_without_tz = datetime(2023, 1, 1)
-
-        with pytest.raises(ValueError):
-            self.global_filter._normalize_to_utc(time_without_tz)
-
-        np = pytest.importorskip("numpy")
-        with pytest.raises(ValueError):
-            self.global_filter._normalize_to_utc(np.datetime64("2023-01-01T00:00:00"))
+    @pytest.mark.parametrize(
+        "bad",
+        [
+            datetime(2023, 1, 1),
+            np.datetime64("2023-01-01T00:00:00"),
+            "2023-01-01T00:00:00+00:00",
+            date(2023, 1, 1),
+            None,
+        ],
+        ids=["naive", "numpy", "str", "date", "none"],
+    )
+    def test_normalize_to_utc_without_tz(self, bad: Any) -> None:
+        """A bound that is not an aware datetime raises TimeValueError."""
+        with pytest.raises(TimeValueError):
+            self.global_filter._normalize_to_utc(bad)
 
     def test_normalize_to_utc_sub_microsecond_timestamp_raises(self) -> None:
         """A pandas Timestamp bound with nanosecond digits cannot be held exactly and must raise."""

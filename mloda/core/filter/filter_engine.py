@@ -8,6 +8,7 @@ from mloda.core.abstract_plugins.components.contract.comparison_contract import 
     ColumnKind,
     ColumnSemantics,
     ComparisonContract,
+    TimeValueError,
     _REMOVED_HOOKS,
     classify,
 )
@@ -16,10 +17,12 @@ from mloda.core.abstract_plugins.components.contract.time_value import (
     bound_semantics,
     datetime_bounds,
     is_numpy_day,
+    _read_iso,
     time_kind,
 )
 from mloda.core.filter.single_filter import SingleFilter
 
+_BOUND_KEYS = frozenset({"value", "values", "min", "max"})
 TEMPORAL_GUARD_FILTER_TYPES = frozenset({"range", "min", "max", "equal", "categorical_inclusion"})
 
 
@@ -36,6 +39,21 @@ def _midnight(value: Any) -> Any:
         return value.astype("datetime64[us]").item()
     if isinstance(value, (tuple, frozenset)):
         return type(value)(_midnight(v) for v in value)
+    return value
+
+
+def _has_text(value: Any) -> bool:
+    return isinstance(value, str) or (isinstance(value, (tuple, frozenset)) and any(_has_text(v) for v in value))
+
+
+def _parse_text(value: Any, column: str) -> Any:
+    if isinstance(value, str):
+        parsed = _read_iso(value)
+        if isinstance(parsed, TimeValueError):
+            raise TimeValueError(f"Column '{column}' bound: {parsed}")
+        return parsed
+    if isinstance(value, (tuple, frozenset)):
+        return type(value)(_parse_text(v, column) for v in value)
     return value
 
 
@@ -96,8 +114,8 @@ class BaseFilterEngine(ABC):
             raise ValueError(f"Filter type evaluates to None {filter_feature.filter_feature.name}.")
 
         if filter_feature.filter_type in TEMPORAL_GUARD_FILTER_TYPES:
+            filter_feature = cls._prepared_filter(data, filter_feature)
             cls._validate_temporal_filter_bounds(data, filter_feature)
-            filter_feature = cls._day_bounds_as_midnight(data, filter_feature)
 
         if filter_feature.filter_type == "range":
             return cls.do_range_filter(data, filter_feature)
@@ -181,6 +199,21 @@ class BaseFilterEngine(ABC):
     @classmethod
     def do_custom_filter(cls, data: Any, filter_feature: SingleFilter) -> Any:
         raise NotImplementedError
+
+    @classmethod
+    def _prepared_filter(cls, data: Any, filter_feature: SingleFilter) -> SingleFilter:
+        """Parse ISO text bounds on a temporal column, then turn day-unit numpy bounds into midnights."""
+        raw = filter_feature.parameter._raw
+        if cls.column_classifier is not None and any(k in _BOUND_KEYS and _has_text(v) for k, v in raw):
+            col_sem = cls._classify(data, filter_feature.name)
+            if col_sem is not None and col_sem.kind in (ColumnKind.DATE, ColumnKind.WALL_TIME, ColumnKind.INSTANT):
+                parsed = copy(filter_feature)
+                parsed.parameter = replace(
+                    filter_feature.parameter,
+                    _raw=tuple((k, _parse_text(v, filter_feature.name) if k in _BOUND_KEYS else v) for k, v in raw),
+                )
+                filter_feature = parsed
+        return cls._day_bounds_as_midnight(data, filter_feature)
 
     @classmethod
     def _day_bounds_as_midnight(cls, data: Any, filter_feature: SingleFilter) -> SingleFilter:

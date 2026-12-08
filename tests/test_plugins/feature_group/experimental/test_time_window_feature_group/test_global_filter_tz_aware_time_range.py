@@ -109,9 +109,9 @@ def test_pyarrow_tz_aware_time_range_filter() -> None:
 
 
 def test_pyarrow_tz_aware_time_range_filter_with_validity_window() -> None:
-    """Regression guard for #435 on the time-travel (validity_from / validity_to) path.
+    """Regression guard for the time-travel (validity_from / validity_to) path.
 
-    The fix sits in the shared ``_add_range_filter`` helper, so both the event-time
+    ``add_time_and_time_travel_filters`` normalizes bounds, so both the event-time
     and validity-time bounds go through the same normalization. This case pins the
     second invocation explicitly.
     """

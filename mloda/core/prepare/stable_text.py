@@ -2,6 +2,9 @@
 
 import re
 
+from mloda.core.abstract_plugins.components.contract.comparison_contract import TimeValueError
+from mloda.core.abstract_plugins.components.contract.time_value import TimeKind, format_iso, time_kind
+from mloda.core.abstract_plugins.components.utils import safe_field
 from mloda.core.abstract_plugins.components.feature import Feature
 from mloda.core.abstract_plugins.components.options import Options, _str_option_dict
 from mloda.core.abstract_plugins.components.plan_freeze import ReadOnlyDict, ReadOnlyList, ReadOnlySet
@@ -57,4 +60,8 @@ def _stable_text(value: object, path: frozenset[int]) -> str:
         return "(" + ", ".join(_stable_text(v, inner) for v in value) + ("," if len(value) == 1 else "") + ")"
     if type(value) is set or type(value) is frozenset or type(value) is ReadOnlySet:
         return "{" + ", ".join(sorted(_stable_text(v, path) for v in value)) + "}"
+    if time_kind(value) in (TimeKind.DATE, TimeKind.WALL_TIME, TimeKind.INSTANT):
+        iso = safe_field(lambda: format_iso(value), None, catching=(TimeValueError,))
+        if iso is not None:
+            return iso
     return _ADDRESS.sub("", repr(value))

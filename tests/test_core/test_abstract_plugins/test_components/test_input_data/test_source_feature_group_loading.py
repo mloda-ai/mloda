@@ -1100,6 +1100,52 @@ class TestImplementationPin:
         assert result.frame_for(pinned) is not result.frame_for(other)
         assert not [r for r in caplog.records if "without an implementation pin" in r.getMessage()]
 
+    def test_a_pinned_request_is_not_joined_with_an_unpinned_one_of_another_split_context_value(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        toy = _toy_operation()
+
+        def request(k: int, **kwargs: Any) -> Feature:
+            options = Options(group={toy.OPTOY_KEY: "sum"}, context={"k": k})
+            return Feature(toy.OPTOY_FEATURE, options, split_context_keys={"k"}, **kwargs)
+
+        pinned = request(0, implementation="OpToyPandas")
+        other = request(1)
+
+        with caplog.at_level("WARNING"):
+            result: Any = _run_pinned([pinned, other])
+
+        assert len(result) == 2
+        assert column_values([result.frame_for(pinned)], toy.OPTOY_FEATURE) == [1]
+        assert column_values([result.frame_for(other)], toy.OPTOY_FEATURE) == [2]
+        assert not [r for r in caplog.records if "without an implementation pin" in r.getMessage()]
+
+    def test_a_pinned_request_is_not_warned_about_for_an_unpinned_twin_restricted_to_the_pin_framework(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        pinned = _op_feature("OpToyPandas")
+        other = _op_feature(None, compute_framework="PandasDataFrame")
+
+        with caplog.at_level("WARNING"):
+            _run_pinned([pinned, other])
+
+        assert not [r for r in caplog.records if "without an implementation pin" in r.getMessage()]
+
+    def test_two_pinning_requests_reaching_one_unpinned_step_warn_once(self, caplog: pytest.LogCaptureFixture) -> None:
+        pin = "OpToyChainPyArrow"
+        features = [
+            Feature(OUTER, implementation=pin),
+            Feature(OUTER + "__optoy_chain", implementation=pin),
+            Feature(INNER),
+        ]
+
+        with caplog.at_level("WARNING"):
+            _run_chain(features)
+
+        messages = [r.getMessage() for r in caplog.records if "without an implementation pin" in r.getMessage()]
+        assert len(messages) == 1
+        assert INNER in messages[0]
+
     def test_naming_a_parent_implementation_lets_a_subclass_implementation_serve(
         self, make_implementation: Any
     ) -> None:

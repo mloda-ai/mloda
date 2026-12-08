@@ -40,6 +40,8 @@ from mloda_plugins.feature_group.input_data.db_sources.sqlite_fg import SqliteFG
 from mloda_plugins.feature_group.input_data.file_formats.csv_fg import CsvFG
 from tests.helpers.bound_credential_cases import BOUND_KINDS, bound_case, csv_file_source, write_bound_sqlite
 from tests.helpers.credential_handle_stubs import HANDLE_KEY, ChsConsumerFG, ChsRawSecretFG, ChsVaultFG
+from tests.helpers.column_twin_groups import TwinAppend, TwinSource, twin
+from tests.helpers.hook_capture_extenders import MultiHookCapturingExtender
 from tests.mixins.neutral_csv_source import neutral_csv_group
 from tests.test_plugins.extender.test_input_data_load_hook import _DirectLoader, _load
 from tests.test_core.test_abstract_plugins.test_components.test_input_data.toy_source_group import (
@@ -952,25 +954,7 @@ _PLAN_FIELDS = (
 )
 
 
-class _MultiHookCapturingExtender(Extender):
-    """Records the HookContext seen after CALCULATE and VALIDATE_OUTPUT hooks."""
-
-    def __init__(self) -> None:
-        self.priority = 100
-        self.captured: dict[ExtenderHook, HookContext] = {}
-
-    def wraps(self) -> set[ExtenderHook]:
-        return {ExtenderHook.FEATURE_GROUP_CALCULATE_FEATURE, ExtenderHook.VALIDATE_OUTPUT_FEATURE}
-
-    def __call__(self, func: Any, *args: Any, **kwargs: Any) -> Any:
-        result = func(*args, **kwargs)
-        context = HookContext.current()
-        assert context is not None
-        self.captured[context.hook] = context
-        return result
-
-
-class _ValidateInputCapturingExtender(_MultiHookCapturingExtender):
+class _ValidateInputCapturingExtender(MultiHookCapturingExtender):
     """Also records the VALIDATE_INPUT_FEATURE and INPUT_DATA_LOAD contexts."""
 
     def wraps(self) -> set[ExtenderHook]:
@@ -983,9 +967,9 @@ class TestAttachedFrameworkIsSealedDuringARealRun:
         mode: ParallelizationMode = ParallelizationMode.SYNC,
         group: type[FeatureGroup] = _ForgingFeatureGroup,
         options: dict[str, Any] | None = None,
-    ) -> _MultiHookCapturingExtender:
+    ) -> MultiHookCapturingExtender:
         _forge_outcomes.clear()
-        extender = _MultiHookCapturingExtender()
+        extender = MultiHookCapturingExtender()
         collection: dict[str, Any] = {}
         if options is not None:
             collection["data_access_collection"] = DataAccessCollection(credentials={"vault-main": {"key": "forge-1"}})
@@ -1085,7 +1069,7 @@ class TestAttachedFrameworkIsSealedDuringARealRun:
                 assert getattr(later, field) == getattr(planned, field), (hook, field)
 
     def test_prepared_session_keeps_its_extenders_across_runs(self) -> None:
-        extender = _MultiHookCapturingExtender()
+        extender = MultiHookCapturingExtender()
         session = mloda.prepare(
             [Feature(name="sealed_forge_col")],
             compute_frameworks=["PythonDictFramework"],
@@ -1182,7 +1166,7 @@ class _TplRaisingFG(DataCreatorFeatureGroup):
         return {"tpl_raising_col": [1, 2]}
 
 
-class _TemplateRecorder(_MultiHookCapturingExtender):
+class _TemplateRecorder(MultiHookCapturingExtender):
     """Records every context of the three validate/calculate hooks, plus status and duration before func ran."""
 
     def __init__(self) -> None:
@@ -1290,6 +1274,45 @@ class TestPreparedStepHookContextTemplate:
         calculate = (ExtenderHook.FEATURE_GROUP_CALCULATE_FEATURE, f"{_TplApiFG.__module__}.{_TplApiFG.__qualname__}")
         assert first[calculate].rows_in == 2
         assert second[calculate].rows_in == 3
+
+    def test_twin_key_of_a_twin_step_survives_the_cache_hit(self) -> None:
+        extender = _TemplateRecorder()
+        session = mloda.prepare(
+            [twin("twin_x", "a"), twin("twin_x", "b")],
+            compute_frameworks=["PythonDictFramework"],
+            plugin_collector=PluginCollector.enabled_feature_groups({TwinSource, TwinAppend}),
+            parallelization_modes={ParallelizationMode.SYNC},
+            function_extender={extender},
+        )
+
+        def twin_keys() -> set[str | None]:
+            return {
+                c.twin_key
+                for c in extender.calls
+                if c.hook == ExtenderHook.FEATURE_GROUP_CALCULATE_FEATURE
+                and c.feature_group_class == f"{TwinAppend.__module__}.{TwinAppend.__qualname__}"
+            }
+
+        session.run()
+        first = twin_keys()
+        extender.calls.clear()
+        session.run()
+
+        assert None not in first
+        assert len(first) == 2
+        assert twin_keys() == first
+
+    def test_facts_none_build_skips_the_template_cache(self) -> None:
+        features = _build_feature_set()
+        features.declared_input_features_resolved = True
+        features.freeze()
+        framework = _build_framework(set())
+        hook = ExtenderHook.FEATURE_GROUP_CALCULATE_FEATURE
+
+        context = framework._build_hook_context(hook, _CalcFeatureGroup, features)
+
+        assert context.hook == hook
+        assert features.__dict__["_hook_context_templates"].get((hook, _CalcFeatureGroup, type(framework))) is None
 
     def test_each_warm_call_gets_a_fresh_context(self) -> None:
         extender = _TemplateRecorder()

@@ -51,7 +51,7 @@ from mloda.provider import (
     PropertySpec,
     property_spec,
 )
-from tests.test_plugins.extender.test_hook_context_wiring import _MultiHookCapturingExtender
+from tests.helpers.hook_capture_extenders import MultiHookCapturingExtender
 from tests.test_core.test_abstract_plugins.name_bound_fixtures import make_name_bound_fg, make_root_fg
 from mloda.steward import RunSurface
 from mloda.user import Options, FeatureName, Index
@@ -1768,7 +1768,7 @@ class TestDeclaredAttributesFollowRuntimeParameters:
     """A declared_attributes derived from a runtime parameter follows each run, never a stored copy."""
 
     def test_each_run_sees_its_own_level_and_a_plain_run_sees_the_baseline(self) -> None:
-        extender = _MultiHookCapturingExtender()
+        extender = MultiHookCapturingExtender()
         session = mloda.prepare(
             ["rtp_level_col"],
             compute_frameworks=["PythonDictFramework"],
@@ -1784,7 +1784,7 @@ class TestDeclaredAttributesFollowRuntimeParameters:
         ):
             extender.captured.clear()
             session.run(parameters=parameters)
-            assert set(extender.captured) == set(_MultiHookCapturingExtender().wraps())
+            assert set(extender.captured) == set(extender.wraps())
             for context in extender.captured.values():
                 assert context.declared_attributes == {"level": expected}, context.hook
 

@@ -1131,6 +1131,25 @@ def _frozen_feature_set() -> FeatureSet:
     return features
 
 
+class TestHookContextTemplatesMatchBaseline:
+    """matches_baseline holds for a for_run view of the frozen set and fails once one run slot is rebound."""
+
+    _SLOTS = ("run_parameters", "artifact_to_load", "artifact_to_save", "artifact_value")
+
+    def test_a_for_run_view_matches_the_baseline(self) -> None:
+        features = _frozen_feature_set()
+
+        assert features.__dict__["_hook_context_templates"].matches_baseline(features.for_run(None))
+
+    @pytest.mark.parametrize("slot", _SLOTS)
+    def test_rebinding_one_slot_breaks_the_match(self, slot: str) -> None:
+        features = _frozen_feature_set()
+        view = features.for_run(None)
+        setattr(view, slot, object())
+
+        assert not features.__dict__["_hook_context_templates"].matches_baseline(view)
+
+
 class TestHookContextTemplatesCarryNoEntriesAcrossCopies:
     """The template cache container comes back empty from pickle, copy and deepcopy."""
 

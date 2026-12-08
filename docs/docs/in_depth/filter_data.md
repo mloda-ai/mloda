@@ -43,7 +43,7 @@ A `Feature` passed as `filter_feature` is snapshotted, so later changes to your 
 
 The bounds of the created **single_filters** are normalized to tz-aware `datetime` objects in UTC, so each filter engine can compare them directly against the framework's native temporal type.
 
-An ISO-8601 text bound (`value`, `values`, `min`, `max`) on a date or timestamp column is parsed with `parse_iso` by its own shape and then checked like the matching native bound, so date text on a timestamp column, datetime text on a date column, or an awareness mismatch raises `TimeValueError`, as does text outside the ISO profile. On SQLite, a date or datetime bound on a text column raises `TimeValueError`.
+An ISO-8601 text bound (`value`, `values`, `min`, `max`) on a date or timestamp column is parsed with `parse_iso` by its own shape and then checked like the matching native bound, so date text on a timestamp column, datetime text on a date column, or an awareness mismatch raises `TimeValueError`, as does text outside the ISO profile. A date or datetime bound on a text column raises `TimeValueError` on every built-in engine.
 #### How to create a collection of single filters (GlobalFilter)
 
 In this example, we simply instantiate a GlobalFilter and add a SingleFilter.

@@ -6,20 +6,20 @@ Windows only). Backends and integrations are optional extras; the supported plat
 | Extra | Enables | Supported versions |
 | --- | --- | --- |
 | `pyarrow` | PyArrow tables and file readers | pyarrow 14.0.1+ |
-| `pandas` | Pandas DataFrames | pandas, no bound declared (CI tests 2.x and 3.x) |
+| `pandas` | Pandas DataFrames | pandas 2.x and 3.x (no bound declared) |
 | `polars` | Polars DataFrames | polars 1.21+ |
 | `numpy` | NumPy for PyArrow multi-column aggregations and time windows | numpy, no bound declared |
 | `yaml` | YAML file input | pyyaml, no bound declared |
-| `duckdb` | DuckDB SQL backend | duckdb below 3 (CI tests 1.x and 2.x), pyarrow 14.0.1+ |
+| `duckdb` | DuckDB SQL backend | duckdb 1.x or 2.x (declared below 3), pyarrow 14.0.1+ |
 | `sqlite` | SQLite SQL backend | sqlite3 from the standard library, pyarrow 14.0.1+ |
 | `iceberg` | Apache Iceberg tables | pyiceberg, no bound declared, pyarrow 14.0.1+ |
 | `spark` | PySpark DataFrames | Spark 4.0+ only: pyspark 4.0+, pyarrow 15.0.0+, Java 17+ |
 | `sklearn` | scikit-learn transformations and pipelines | scikit-learn 1.0.0+, joblib 1.0.0+ |
 | `text_cleaning` | NLTK text cleaning | nltk 3.8+ |
-| `mcp` | Model Context Protocol (MCP) server | mcp 2.3+, below 3 |
+| `mcp` | Model Context Protocol (MCP) server | mcp 2.3+ (below 3) |
 
 Spark 3.x is not supported. If you supply your own pyarrow, use 14.0.1 or newer (CVE-2023-47248). The minimums are the
-bounds the extras declare; CI runs the locked versions, plus pandas 2.x and DuckDB 1.x.
+bounds the extras declare; most CI jobs run the locked versions, plus pandas 2.x and DuckDB 1.x.
 
 ## 1. Install mloda via pip
 You can install mloda using either pip or by cloning the repository from Git.

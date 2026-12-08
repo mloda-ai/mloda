@@ -1,6 +1,7 @@
 from typing import Any
 
 from mloda.provider import BaseTransformer
+from mloda_plugins.compute_framework.base_implementations.pyarrow.arrow_build import arrow_to_pandas
 
 try:
     import pandas as pd
@@ -67,4 +68,4 @@ class PandasPyArrowTransformer(BaseTransformer):
 
     @classmethod
     def transform_other_fw_to_fw(cls, data: Any, framework_connection_object: Any | None = None) -> Any:
-        return pa.Table.to_pandas(data, types_mapper=_decimal_types_mapper)
+        return arrow_to_pandas(data, _decimal_types_mapper)

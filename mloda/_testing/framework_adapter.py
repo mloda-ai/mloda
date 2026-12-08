@@ -5,7 +5,6 @@ from __future__ import annotations
 import uuid
 from abc import ABC, abstractmethod
 from collections.abc import Mapping
-from datetime import UTC
 from dataclasses import dataclass
 from types import TracebackType
 from typing import TYPE_CHECKING, Any, ClassVar, Self
@@ -50,15 +49,11 @@ def _module_available(name: str) -> bool:
     return importlib.util.find_spec(name) is not None
 
 
-def _to_utc(values: list[Any]) -> list[Any]:
-    return [None if v is None else v.astimezone(UTC) for v in values]
-
-
 def to_arrow_table(data: TypedTestData, arrow_types: Mapping[str, pa.DataType] | None = None) -> pa.Table:
     """Build an Arrow table from typed data; arrow_types overrides a column's physical type."""
 
     pa = require("pyarrow", "building Arrow test tables")
-    from mloda_plugins.compute_framework.base_implementations.pyarrow.arrow_build import is_gap
+    from mloda_plugins.compute_framework.base_implementations.pyarrow.arrow_build import arrow_array, is_gap
 
     overrides = arrow_types or {}
     columns = data.to_python_dict()
@@ -67,16 +62,14 @@ def to_arrow_table(data: TypedTestData, arrow_types: Mapping[str, pa.DataType] |
         values = [None if is_gap(v) else v for v in columns[name]]
         if name in overrides:
             override = overrides[name]
-            if pa.types.is_timestamp(override) and override.tz is not None:
-                values = _to_utc(values)
-            arrays.append(pa.array(values, type=override))
+            arrays.append(arrow_array(values, type=override, column=name))
         elif data_type == DataType.TIMESTAMP_MICROS_TZ:
             from mloda_plugins.compute_framework.base_implementations.pyarrow.arrow_build import aware_zone
 
             zone = aware_zone(values, name) or "UTC"
-            arrays.append(pa.array(_to_utc(values), type=pa.timestamp("us", tz=zone)))
+            arrays.append(arrow_array(values, type=pa.timestamp("us", tz=zone), column=name))
         elif data_type == DataType.LIST:
-            array = pa.array(values)
+            array = arrow_array(values, column=name)
             if pa.types.is_null(array.type) or (
                 pa.types.is_list(array.type) and pa.types.is_null(array.type.value_type)
             ):
@@ -355,6 +348,7 @@ class PandasAdapter(FrameworkAdapter):
         from mloda_plugins.compute_framework.base_implementations.pandas.pandas_pyarrow_transformer import (
             PandasPyArrowTransformer,
         )
+        from mloda_plugins.compute_framework.base_implementations.pyarrow.arrow_build import arrow_to_pandas
 
         # Nullable dtypes only for int/bool columns with nulls; production widens those to float64/object.
         nullable = {
@@ -372,7 +366,8 @@ class PandasAdapter(FrameworkAdapter):
         frame = PandasPyArrowTransformer.transform_other_fw_to_fw(table)
         for i, field in enumerate(table.schema):
             if field.type in nullable and table.column(i).null_count > 0:
-                frame.isetitem(i, table.column(i).to_pandas(types_mapper=nullable.get))
+                one = pa.table([table.column(i)], names=["c"])
+                frame.isetitem(i, arrow_to_pandas(one, nullable.get).iloc[:, 0])
         return frame
 
     def duplicate_column_frame(self, first_type: DataType, second_type: DataType) -> Any:

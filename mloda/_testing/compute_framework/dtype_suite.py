@@ -13,6 +13,7 @@ import pytest
 from mloda.core.abstract_plugins.components.divergence import TemporalLimit
 from mloda._testing.compute_framework.host import ComputeFrameworkSuite
 from mloda._testing.framework_adapter import FrameworkAdapter
+from mloda._testing.compute_framework.ignore_timezone import IGNORE_TIMEZONE_VALUES, set_ignore_timezone
 from mloda._testing.typed_data import TypedTestData
 from mloda.core.abstract_plugins.components.validators.datatype_validator import (
     DataTypeMismatchError,
@@ -496,7 +497,7 @@ class DataTypeValidatorSuite(ComputeFrameworkSuite, suite_base=True):
                 strict=True,
             )
 
-    @pytest.mark.parametrize("ignore_timezone", [None, "1"], ids=["unset", "pyarrow_ignore_timezone"])
+    @IGNORE_TIMEZONE_VALUES
     @pytest.mark.parametrize("case_id", list(_ZONED_CASES))
     def test_zoned_column_keeps_instants_and_zone(
         self,
@@ -507,10 +508,7 @@ class DataTypeValidatorSuite(ComputeFrameworkSuite, suite_base=True):
         ignore_timezone: str | None,
     ) -> None:
         """Instants and zone survive; a declared case raises naming the column and the zone."""
-        if ignore_timezone is None:
-            monkeypatch.delenv("PYARROW_IGNORE_TIMEZONE", raising=False)
-        else:
-            monkeypatch.setenv("PYARROW_IGNORE_TIMEZONE", ignore_timezone)
+        set_ignore_timezone(monkeypatch, ignore_timezone)
         zone, zone_name, instants = _ZONED_CASES[case_id]
         values = [None if v is None else v.astimezone(zone) for v in instants]
         data = TypedTestData({case_id: (DataType.TIMESTAMP_MICROS_TZ, values)})

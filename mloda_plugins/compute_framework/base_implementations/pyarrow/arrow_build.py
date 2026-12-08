@@ -8,6 +8,7 @@ from __future__ import annotations
 from collections.abc import Callable, Collection, Iterator, Mapping
 from datetime import UTC, date, datetime, tzinfo
 from typing import Any
+from mloda.core.optional_dependency import loaded
 from mloda.core.abstract_plugins.components.contract.comparison_contract import (
     TimeValueError,
     unnameable_zone,
@@ -553,6 +554,38 @@ def _build_array(values: Any, type: pa.DataType | None, column: str | None, unit
         if has_gap(values):
             values = null_gaps(values)
     return pa.array(values, type=type)
+
+
+def _holds_nested_zone(dtype: Any) -> bool:
+    """True if a list, struct or map ``dtype`` holds a zoned timestamp below its top level."""
+    if _is_list_like(dtype):
+        return _holds_zone(dtype.value_type)
+    if pa.types.is_struct(dtype):
+        return any(_holds_zone(f.type) for f in dtype)
+    if pa.types.is_map(dtype):
+        return _holds_zone(dtype.key_type) or _holds_zone(dtype.item_type)
+    return False
+
+
+def _holds_zone(dtype: Any) -> bool:
+    if pa.types.is_dictionary(dtype):
+        return _holds_zone(dtype.value_type)
+    return bool(pa.types.is_timestamp(dtype) and dtype.tz) or _holds_nested_zone(dtype)
+
+
+def arrow_to_pandas(table: pa.Table, types_mapper: Callable[[pa.DataType], Any] | None = None) -> Any:
+    """Read a table to pandas; nested zoned timestamps stay Arrow-backed and win over ``types_mapper``."""
+    for index, field in enumerate(table.schema):
+        if pa.types.is_dictionary(field.type) and _holds_zone(field.type.value_type):
+            table = table.set_column(index, field.name, table.column(index).cast(field.type.value_type))
+
+    def mapper(dtype: pa.DataType) -> Any:
+        if _holds_nested_zone(dtype):
+            pandas: Any = loaded("pandas")
+            return pandas.ArrowDtype(dtype)
+        return None if types_mapper is None else types_mapper(dtype)
+
+    return table.to_pandas(types_mapper=mapper)
 
 
 def arrow_table(data: Mapping[str, Any]) -> pa.Table:

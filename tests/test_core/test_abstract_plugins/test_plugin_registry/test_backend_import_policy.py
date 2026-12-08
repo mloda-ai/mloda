@@ -24,6 +24,7 @@ result does not depend on which extras the current env happens to install.
 
 from __future__ import annotations
 
+import ast
 from pathlib import Path
 from typing import NamedTuple
 
@@ -172,3 +173,41 @@ def test_every_shipped_backend_module_is_covered_by_the_policy() -> None:
         f"discovery finds it. Missing rows: {sorted(shipped - covered)}. Rows for modules that do not exist: "
         f"{sorted(covered - shipped)}."
     )
+
+
+def _to_pandas_calls(tree: ast.AST, exempt_helper: bool) -> list[int]:
+    exempt: set[int] = set()
+    if exempt_helper:
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == "arrow_to_pandas":
+                exempt.update(id(inner) for inner in ast.walk(node))
+    return [
+        node.lineno
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "to_pandas"
+        and id(node) not in exempt
+    ]
+
+
+def test_no_to_pandas_call_outside_arrow_to_pandas() -> None:
+    """Every Arrow to pandas conversion goes through arrow_to_pandas, which keeps nested zones."""
+    import mloda
+    import mloda_plugins
+
+    roots = [Path(entry) for package in (mloda, mloda_plugins) for entry in package.__path__ if Path(entry).is_dir()]
+    visited: list[Path] = []
+    offenders: list[str] = []
+    for root in roots:
+        for source in sorted(root.rglob("*.py")):
+            visited.append(source)
+            text = source.read_text(encoding="utf-8")
+            if "to_pandas(" not in text:
+                continue
+            is_helper_home = source.parts[-2:] == ("pyarrow", "arrow_build.py")
+            offenders.extend(f"{source}:{line}" for line in _to_pandas_calls(ast.parse(text), is_helper_home))
+
+    for expected in (("pyarrow", "arrow_build.py"), ("_testing", "framework_adapter.py")):
+        assert any(path.parts[-2:] == expected for path in visited), f"scan never visited {'/'.join(expected)}"
+    assert offenders == [], f"Use arrow_to_pandas instead of to_pandas: {offenders}"

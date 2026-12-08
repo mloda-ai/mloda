@@ -20,6 +20,7 @@ from mloda.core.abstract_plugins.components.contract.time_value import (
 from mloda_plugins.compute_framework.base_implementations.pyarrow.arrow_build import (
     _gaps_to_none,
     assert_arrow_microsecond_precision,
+    arrow_to_pandas,
     aware_zone,
     is_gap,
     reject_time_cell_mix,
@@ -915,7 +916,7 @@ class SqliteRelation(SqlBaseRelation):
         return pa.table(dict(zip(cols, arrays, strict=True)))
 
     def df(self) -> Any:
-        return self.to_arrow_table().to_pandas()
+        return arrow_to_pandas(self.to_arrow_table())
 
     def __len__(self) -> int:
         cursor = self._connection.execute(f"SELECT COUNT(*) FROM {quote_ident(self._table_name)}")  # nosec

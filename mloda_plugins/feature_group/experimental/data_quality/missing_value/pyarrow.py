@@ -9,7 +9,7 @@ import pyarrow.compute as pc
 
 from mloda.provider import ComputeFramework, FeatureSet, Implementation
 
-from mloda.user.pyarrow import PyArrowTable, arrow_array
+from mloda.user.pyarrow import PyArrowTable, arrow_array, arrow_to_pandas
 from mloda_plugins.feature_group.experimental.data_quality.missing_value.base import MissingValueFeatureGroup
 
 
@@ -135,7 +135,9 @@ class PyArrowMissingValueImputation(Implementation[MissingValueFeatureGroup]):
             # Convert columns to pandas for easier row-wise operations
             import pandas as pd
 
-            df_subset = pa.Table.from_arrays([data.column(col) for col in in_features], names=in_features).to_pandas()
+            df_subset = arrow_to_pandas(
+                pa.Table.from_arrays([data.column(col) for col in in_features], names=in_features)
+            )
 
             if imputation_method == "mean":
                 result = df_subset.mean(axis=1)

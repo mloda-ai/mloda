@@ -412,6 +412,36 @@ def test_to_arrow_table_keeps_instants_and_zone(
         assert got.utcoffset() == want.utcoffset()
 
 
+@pytest.mark.parametrize("ignore_timezone", [None, "1"], ids=["unset", "pyarrow_ignore_timezone"])
+@pytest.mark.parametrize("shape", ["list_override", "list_of_list_override", "list_inferred"])
+def test_to_arrow_table_keeps_aware_values_in_nested_columns(
+    monkeypatch: pytest.MonkeyPatch, ignore_timezone: str | None, shape: str
+) -> None:
+    pa = pytest.importorskip("pyarrow")
+    from mloda._testing.framework_adapter import to_arrow_table
+
+    if ignore_timezone is None:
+        monkeypatch.delenv("PYARROW_IGNORE_TIMEZONE", raising=False)
+    else:
+        monkeypatch.setenv("PYARROW_IGNORE_TIMEZONE", ignore_timezone)
+    ny = ZoneInfo("America/New_York")
+    noon, later = datetime(2023, 3, 11, 12, 0, tzinfo=ny), datetime(2023, 3, 13, 9, 30, tzinfo=ny)
+    stamp = pa.timestamp("us", tz="America/New_York")
+    values: list[Any]
+    if shape == "list_of_list_override":
+        values = [[[noon, None], []], [[later]]]
+        want_type = pa.list_(pa.list_(stamp))
+    else:
+        values = [[noon, None], [later]]
+        want_type = pa.list_(stamp)
+    arrow_types = None if shape == "list_inferred" else {"c": want_type}
+
+    table = to_arrow_table(TypedTestData({"c": (DataType.LIST, values)}), arrow_types=arrow_types)
+
+    assert table.schema.field("c").type == want_type
+    assert table.column("c").to_pylist() == values
+
+
 def test_to_arrow_table_reads_nat_as_null_in_naive_column() -> None:
     pa = pytest.importorskip("pyarrow")
     from mloda._testing.framework_adapter import to_arrow_table

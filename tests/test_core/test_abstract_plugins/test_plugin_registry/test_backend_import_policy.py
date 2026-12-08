@@ -24,6 +24,7 @@ result does not depend on which extras the current env happens to install.
 
 from __future__ import annotations
 
+import ast
 from pathlib import Path
 from typing import NamedTuple
 
@@ -172,3 +173,39 @@ def test_every_shipped_backend_module_is_covered_by_the_policy() -> None:
         f"discovery finds it. Missing rows: {sorted(shipped - covered)}. Rows for modules that do not exist: "
         f"{sorted(covered - shipped)}."
     )
+
+
+def _to_pandas_calls(tree: ast.AST) -> list[int]:
+    lines: list[int] = []
+
+    def visit(node: ast.AST, inside_helper: bool) -> None:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == "arrow_to_pandas":
+            inside_helper = True
+        if (
+            not inside_helper
+            and isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "to_pandas"
+        ):
+            lines.append(node.lineno)
+        for child in ast.iter_child_nodes(node):
+            visit(child, inside_helper)
+
+    visit(tree, False)
+    return lines
+
+
+def test_no_to_pandas_call_outside_arrow_to_pandas() -> None:
+    """Every Arrow to pandas conversion goes through arrow_to_pandas, which keeps nested zones."""
+    import mloda
+    import mloda_plugins
+
+    roots = [Path(next(iter(package.__path__))) for package in (mloda, mloda_plugins)]
+    offenders = [
+        f"{source}:{line}"
+        for root in roots
+        for source in sorted(root.rglob("*.py"))
+        for line in _to_pandas_calls(ast.parse(source.read_text(encoding="utf-8")))
+    ]
+
+    assert offenders == [], f"Use arrow_to_pandas instead of to_pandas: {offenders}"

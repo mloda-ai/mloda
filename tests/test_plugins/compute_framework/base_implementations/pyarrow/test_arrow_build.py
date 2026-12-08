@@ -1394,6 +1394,22 @@ _GAP_MIX_ENTRY_POINTS = [
 _NESTED_ENTRY_POINTS = [build for build in _ENTRY_POINTS if build is not _sqlite_from_dict]
 
 
+_NS_NY = pa.timestamp("ns", tz="America/New_York")
+_NS_A = pd.Timestamp("2024-03-10 12:00:00.123456789", tz="America/New_York")
+_NS_B = pd.Timestamp("2024-11-03 09:30:00.000000001", tz="America/New_York")
+_ZONED_SHAPES: dict[str, Callable[[], pa.Array]] = {
+    "flat": lambda: pa.array([_NS_A, None, _NS_B], _NS_NY),
+    "struct": lambda: pa.array(
+        [{"t": _NS_A, "n": 1}, {"t": None, "n": 2}, None], pa.struct([("t", _NS_NY), ("n", pa.int64())])
+    ),
+    "list": lambda: pa.array([[_NS_A, None], [], None], pa.list_(_NS_NY)),
+    "large_list": lambda: pa.array([[_NS_A, None], [], None], pa.large_list(_NS_NY)),
+    "fixed_size_list": lambda: pa.array([[_NS_A, None], [_NS_B, _NS_A], None], pa.list_(_NS_NY, 2)),
+    "map": lambda: pa.array([[("k", _NS_A), ("j", None)], [], None], pa.map_(pa.string(), _NS_NY)),
+    "dictionary": lambda: pa.array([_NS_A, None, _NS_B], _NS_NY).dictionary_encode(),
+}
+
+
 @ENV_VALUES
 @pytest.mark.usefixtures("ignore_timezone_env")
 class TestEntryPointsKeepNonUtcInstants:
@@ -1536,6 +1552,49 @@ class TestEntryPointsKeepNonUtcInstants:
     def test_value_set_naive_values_on_aware_column_stay_naive(self) -> None:
         column = pa.array([NOON_NY.astimezone(UTC)], type=pa.timestamp("us", tz="America/New_York"))
         assert value_set(column, [_NAIVE]).type == pa.timestamp("us")
+
+    @pytest.mark.parametrize("rows", [3, 0], ids=["rows", "zero_rows"])
+    @pytest.mark.parametrize("shape", list(_ZONED_SHAPES), ids=list(_ZONED_SHAPES))
+    def test_arrow_to_pandas_keeps_instants_zone_and_ns_digits(self, shape: str, rows: int) -> None:
+        column = _ZONED_SHAPES[shape]().slice(0, rows)
+        table = pa.table({"t": column})
+
+        df = _builders().arrow_to_pandas(table)
+
+        if shape == "flat":
+            assert df["t"].dtype == pd.DatetimeTZDtype("ns", "America/New_York")
+        else:
+            assert df["t"].dtype == pd.ArrowDtype(column.type)
+        back = pa.Table.from_pandas(df).column("t").combine_chunks()
+        assert back.type == column.type
+        assert back.equals(column)
+
+    def test_arrow_to_pandas_flat_column_keeps_ns_values(self) -> None:
+        df = _builders().arrow_to_pandas(pa.table({"t": _ZONED_SHAPES["flat"]()}))
+
+        assert [None if v is pd.NaT else v.value for v in df["t"]] == [_NS_A.value, None, _NS_B.value]
+
+    def test_arrow_to_pandas_composes_with_a_caller_types_mapper(self) -> None:
+        decimal = pa.decimal128(10, 2)
+        table = pa.table(
+            {
+                "zoned": _ZONED_SHAPES["flat"](),
+                "nested": _ZONED_SHAPES["list"](),
+                "naive": pa.array([_NAIVE, None, _NAIVE], pa.timestamp("us")),
+                "i": pa.array([1, 2, 3], pa.int64()),
+                "f": pa.array([1.5, None, 2.5], pa.float64()),
+                "s": pa.array(["a", None, "c"], pa.string()),
+                "d": pa.array([Decimal("1.10"), None, Decimal("2.20")], decimal),
+            }
+        )
+
+        df = _builders().arrow_to_pandas(table, types_mapper={decimal: pd.ArrowDtype(decimal)}.get)
+        plain = table.select(["naive", "i", "f", "s"]).to_pandas()
+
+        assert df["d"].dtype == pd.ArrowDtype(decimal)
+        assert df["nested"].dtype == pd.ArrowDtype(table.schema.field("nested").type)
+        assert df["zoned"].dtype == pd.DatetimeTZDtype("ns", "America/New_York")
+        pd.testing.assert_frame_equal(df[["naive", "i", "f", "s"]], plain)
 
 
 @pytest.mark.parametrize(

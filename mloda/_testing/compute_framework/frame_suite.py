@@ -12,6 +12,7 @@ import pytest
 from mloda._testing.compute_framework.host import ComputeFrameworkSuite
 from mloda._testing.compute_framework_shape import serves_seed
 from mloda._testing.framework_adapter import FrameworkAdapter
+from mloda._testing.compute_framework.ignore_timezone import IGNORE_TIMEZONE_VALUES, set_ignore_timezone
 from mloda._testing.source import reclaim
 from mloda._testing.typed_data import TypedTestData
 from mloda.core.abstract_plugins.components.divergence import TemporalLimit
@@ -383,10 +384,17 @@ class AppendColumnsSuite(ComputeFrameworkSuite, suite_base=True):
         assert self.column_values(adapter, result, "A") == values
         assert self.column_values(adapter, result, "a") == self.column_values(adapter, appendable, "a")
 
+    @IGNORE_TIMEZONE_VALUES
     @pytest.mark.parametrize("kind", ["single_zone", "sub_hour_offset"])
     def test_append_aware_column_keeps_instants_and_zone(
-        self, adapter: FrameworkAdapter, framework_instance: Any, kind: str
+        self,
+        adapter: FrameworkAdapter,
+        framework_instance: Any,
+        monkeypatch: pytest.MonkeyPatch,
+        kind: str,
+        ignore_timezone: str | None,
     ) -> None:
+        set_ignore_timezone(monkeypatch, ignore_timezone)
         appendable = self._appendable(adapter)
         rows = self.row_count(adapter, appendable)
         start = datetime(2023, 3, 11, 12, 0, tzinfo=ZoneInfo("America/New_York"))
@@ -492,10 +500,19 @@ class AppendColumnsSuite(ComputeFrameworkSuite, suite_base=True):
             assert pd.Timestamp(read) == pd.Timestamp(want)
             assert pd.Timestamp(read).utcoffset() is None
 
+    @IGNORE_TIMEZONE_VALUES
     @pytest.mark.parametrize(
         "kind", ["timestamp_naive", "timestamp_aware", "datetime64_cells", "whole_microsecond_cells"]
     )
-    def test_append_sub_microsecond_column(self, adapter: FrameworkAdapter, framework_instance: Any, kind: str) -> None:
+    def test_append_sub_microsecond_column(
+        self,
+        adapter: FrameworkAdapter,
+        framework_instance: Any,
+        monkeypatch: pytest.MonkeyPatch,
+        kind: str,
+        ignore_timezone: str | None,
+    ) -> None:
+        set_ignore_timezone(monkeypatch, ignore_timezone)
         np = pytest.importorskip("numpy")
         pd = pytest.importorskip("pandas")
         appendable = self._appendable(adapter)
@@ -538,12 +555,20 @@ class AppendColumnsSuite(ComputeFrameworkSuite, suite_base=True):
             assert pd.Timestamp(read).value == want.value
             assert pd.Timestamp(read).utcoffset() == want.utcoffset()
 
+    @IGNORE_TIMEZONE_VALUES
     @pytest.mark.parametrize("container", ["list", "object_series", "object_ndarray"])
     @pytest.mark.parametrize("kind", ["list_timestamp_naive", "list_timestamp_aware", "struct_timestamp_naive"])
     def test_append_nested_sub_microsecond_column(
-        self, adapter: FrameworkAdapter, framework_instance: Any, kind: str, container: str
+        self,
+        adapter: FrameworkAdapter,
+        framework_instance: Any,
+        monkeypatch: pytest.MonkeyPatch,
+        kind: str,
+        container: str,
+        ignore_timezone: str | None,
     ) -> None:
         """Nested timestamp leaves with ns digits are held exactly where the host holds nanoseconds, else raise."""
+        set_ignore_timezone(monkeypatch, ignore_timezone)
         pd = pytest.importorskip("pandas")
         appendable = self._appendable(adapter)
         zone = "America/New_York" if kind == "list_timestamp_aware" else None

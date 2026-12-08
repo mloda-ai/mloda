@@ -224,7 +224,7 @@ class FrameMap:
         return j.link.uuid, frozenset(j.destination_framework_uuids), frozenset(j.source_framework_uuids)
 
     def own_join_frame(self, join: JoinStep, also_own: frozenset[UUID] = frozenset()) -> FeatureGroupStep | None:
-        """The one own-frame step whose frame the join merges into, when every consumer reads the dest side through it."""
+        """The own-frame step the join merges into, if every consumer reads the dest side through it."""
         if not (self._has_own or also_own):
             return None
         if (

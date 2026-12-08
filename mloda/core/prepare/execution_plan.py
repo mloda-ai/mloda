@@ -1687,7 +1687,7 @@ Available join types:
             for j in group
         }
 
-        # A join whose consumers read the destination side through one own-frame step merges into that frame.
+        # A join read through one own-frame step merges into that frame.
         join_frames = build_frame_map(execution_plan, graph)
         own_join_owner = {j.uuid: owner for j in planned_joins if (owner := join_frames.own_join_frame(j)) is not None}
 

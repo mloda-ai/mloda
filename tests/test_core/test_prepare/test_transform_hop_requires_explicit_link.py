@@ -533,6 +533,10 @@ _HOP_DIAMOND_EXPECTED_VALUES = {
     "hop_diamond_consumer_threading": "[[20, 40, 60]]",
     "hop_diamond_consumer_link": "[[21, 42, 63]]",
     "hop_diamond_consumer_link_threading": "[[21, 42, 63]]",
+    "hop_diamond_pq2": "[[21, 42, 63]]",
+    "hop_diamond_pq2_threading": "[[21, 42, 63]]",
+    "hop_diamond_link_mirror": "[[21, 42, 63]]",
+    "hop_diamond_link_mirror_threading": "[[21, 42, 63]]",
     "read_through_hop": "[[2, 4, 6]]",
     "read_through_root": "[[2, 4, 6]]",
 }
@@ -550,7 +554,7 @@ def test_same_root_diamond_with_a_hop_runs_correctly_under_every_hash_seed(
 
 
 @pytest.mark.timeout(60)
-@pytest.mark.parametrize("shape", ["hop_diamond_two_pandas"])
+@pytest.mark.parametrize("shape", ["hop_diamond_two_pandas", "hop_diamond_link_two_pandas"])
 def test_same_root_diamond_with_an_ambiguous_redirect_is_rejected_with_its_real_cause_under_every_hash_seed(
     shape: str, link_side_paths_outputs: list[dict[str, str]]
 ) -> None:
@@ -560,6 +564,7 @@ def test_same_root_diamond_with_an_ambiguous_redirect_is_rejected_with_its_real_
         assert output[f"{shape}_error"] == first, f"PYTHONHASHSEED={seed}"
     assert "nothing merges" in str(first)
     assert "missing Links" not in str(first)
+    assert "cannot compute feature" not in str(first)
 
 
 @pytest.mark.timeout(60)
@@ -585,8 +590,10 @@ def test_same_root_diamond_with_a_cycle_has_one_outcome_under_every_hash_seed(
         (hd_probe.HD_MIRROR_GROUPS, set(), "hd_c", [20, 40, 60]),
         (hd_probe.HD_DIAMOND_LINK_GROUPS | {hd_probe.HdD}, {hd_probe.HD_LINK}, "hd_d", [21, 42, 63]),
         (hd_probe.HD_DIAMOND_GROUPS | {hd_probe.HdD}, set(), "hd_d", [20, 40, 60]),
+        (hd_probe.HD_PQ2_GROUPS, {hd_probe.HD_LINK}, "hd_qp2", [21, 42, 63]),
+        (hd_probe.HD_LINK_MIRROR_GROUPS, {hd_probe.HD_LINK}, "hd_c", [21, 42, 63]),
     ],
-    ids=["plain", "mirror", "consumer_link", "consumer"],
+    ids=["plain", "mirror", "consumer_link", "consumer", "pq2_link", "link_mirror"],
 )
 def test_same_root_diamond_with_a_hop_runs_with_multiprocessing(
     groups: set[type[FeatureGroup]], links: set[Link], feature: str, expected: list[int], flight_server: Any
@@ -665,11 +672,22 @@ def test_a_join_frame_reader_dispatched_after_the_hop_reader_reported_resolves_i
     assert hd_k == [[11, 22, 33]]
 
 
-def test_mirror_diamond_consumer_reads_the_hop_that_waits_for_the_pyarrow_sibling() -> None:
+@pytest.mark.parametrize(
+    "groups, links, sibling_group",
+    [
+        (hd_probe.HD_MIRROR_GROUPS, set(), hd_probe.HdQ),
+        (hd_probe.HD_LINK_MIRROR_GROUPS, {hd_probe.HD_LINK}, hd_probe.HdQJoin),
+    ],
+    ids=["no_link", "link"],
+)
+def test_mirror_diamond_consumer_reads_the_hop_that_waits_for_the_pyarrow_sibling(
+    groups: set[type[FeatureGroup]], links: set[Link], sibling_group: type[FeatureGroup]
+) -> None:
     session = mloda.prepare(
         [Feature("hd_c")],
         compute_frameworks=[PandasDataFrame, PyArrowTable],
-        plugin_collector=PluginCollector.enabled_feature_groups(hd_probe.HD_MIRROR_GROUPS),
+        links=links,
+        plugin_collector=PluginCollector.enabled_feature_groups(groups),
         parallelization_modes={ParallelizationMode.SYNC},
     )
 
@@ -678,9 +696,27 @@ def test_mirror_diamond_consumer_reads_the_hop_that_waits_for_the_pyarrow_siblin
     hops = [s for s in steps if isinstance(s, TransformFrameworkStep)]
     assert len(hops) == 1
     consumer = next(s for s in steps if isinstance(s, FeatureGroupStep) and s.feature_group is hd_probe.HdCPandas)
-    sibling = next(s for s in steps if isinstance(s, FeatureGroupStep) and s.feature_group is hd_probe.HdQ)
+    sibling = next(s for s in steps if isinstance(s, FeatureGroupStep) and s.feature_group is sibling_group)
     assert consumer.tfs_ids == {hops[0].uuid}
     assert hops[0].order_after_uuids >= sibling.get_uuids()
+
+
+def test_pyarrow_join_reader_fed_by_a_pandas_group_waits_for_the_join_on_its_hop() -> None:
+    session = mloda.prepare(
+        [Feature("hd_qp2")],
+        compute_frameworks=[PandasDataFrame, PyArrowTable],
+        links={hd_probe.HD_LINK},
+        plugin_collector=PluginCollector.enabled_feature_groups(hd_probe.HD_PQ2_GROUPS),
+        parallelization_modes={ParallelizationMode.SYNC},
+    )
+
+    assert session.engine is not None
+    steps = list(session.engine.execution_planner)
+    pandas_reader = next(s for s in steps if isinstance(s, FeatureGroupStep) and s.feature_group is hd_probe.HdP)
+    join_reader = next(s for s in steps if isinstance(s, FeatureGroupStep) and s.feature_group is hd_probe.HdQJoin)
+    hops = [s for s in steps if isinstance(s, TransformFrameworkStep) and s.uuid in pandas_reader.tfs_ids]
+    assert len(hops) == 1
+    assert hops[0].order_after_uuids >= join_reader.get_uuids()
 
 
 _TWO_JOINS_PROBE = Path(__file__).with_name("two_joins_one_consumer_probe.py")

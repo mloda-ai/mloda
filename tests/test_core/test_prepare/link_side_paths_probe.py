@@ -168,6 +168,8 @@ HdCTwoPandas = _sum_group("HdCTwoPandas", ("hd_q", "hd_p", "hd_p2"), "hd_c", Pan
 HdCPandas = _sum_group("HdCPandas", ("hd_q", "hd_p"), "hd_c", PandasDataFrame)
 HdK = _sum_group("HdK", ("hd_a", "hd_b"), "hd_k", PyArrowTable)
 HdD = _sum_group("HdD", ("hd_c",), "hd_d", PyArrowTable)
+HdPq2 = _sum_group("HdPq2", ("hd_p",), "hd_pq2", PandasDataFrame)
+HdQP2 = _sum_group("HdQP2", ("hd_q", "hd_pq2"), "hd_qp2", PyArrowTable)
 
 
 class XpRootA(DataCreatorFeatureGroup):
@@ -230,6 +232,9 @@ HD_MIRROR_GROUPS: set[type[FeatureGroup]] = {HdRootA, HdP, HdQ, HdCPandas}
 HD_CYCLE_GROUPS: set[type[FeatureGroup]] = {HdRootA, HdP, HdQCycle, HdC}
 HD_TWO_PANDAS_GROUPS: set[type[FeatureGroup]] = {HdRootA, HdP, HdP2, HdQ, HdCTwoPandas}
 HD_LINK: Link = Link.inner(JoinSpec(HdRootA, "hd_rid"), JoinSpec(HdRootB, "hd_rid"))
+HD_PQ2_GROUPS: set[type[FeatureGroup]] = {HdRootA, HdRootB, HdP, HdQJoin, HdPq2, HdQP2}
+HD_LINK_MIRROR_GROUPS: set[type[FeatureGroup]] = (HD_DIAMOND_LINK_GROUPS - {HdC}) | {HdCPandas}
+HD_LINK_TWO_PANDAS_GROUPS: set[type[FeatureGroup]] = {HdRootA, HdRootB, HdP, HdP2, HdQJoin, HdCTwoPandas}
 
 
 def _column_list(result: Any, column: str) -> list[int] | None:
@@ -331,6 +336,29 @@ def hop_diamond_mirror_threading_shape() -> dict[str, str]:
     return hop_diamond_mirror_shape(ParallelizationMode.THREADING)
 
 
+def hop_diamond_pq2_shape(mode: ParallelizationMode = ParallelizationMode.SYNC) -> dict[str, str]:
+    """As hop_diamond_link, with a pyarrow join reader fed by a pandas group that reads P."""
+    return _run(["hd_qp2"], HD_PQ2_GROUPS, {HD_LINK}, "hd_qp2", mode)
+
+
+def hop_diamond_pq2_threading_shape() -> dict[str, str]:
+    return hop_diamond_pq2_shape(ParallelizationMode.THREADING)
+
+
+def hop_diamond_link_mirror_shape(mode: ParallelizationMode = ParallelizationMode.SYNC) -> dict[str, str]:
+    """As hop_diamond_link, but C is pandas, so P is same-framework and the join reader Q arrives through a hop."""
+    return _run(["hd_c"], HD_LINK_MIRROR_GROUPS, {HD_LINK}, "hd_c", mode)
+
+
+def hop_diamond_link_mirror_threading_shape() -> dict[str, str]:
+    return hop_diamond_link_mirror_shape(ParallelizationMode.THREADING)
+
+
+def hop_diamond_link_two_pandas_shape() -> dict[str, str]:
+    """As the link mirror, but C reads two same-framework parents P and P2, so the hop redirect is ambiguous."""
+    return _run(["hd_c"], HD_LINK_TWO_PANDAS_GROUPS, {HD_LINK}, "hd_c")
+
+
 def hop_diamond_two_pandas_shape() -> dict[str, str]:
     """As the mirror, but C reads two same-framework parents P and P2, so the hop redirect is ambiguous."""
     return _run(["hd_c"], HD_TWO_PANDAS_GROUPS, set(), "hd_c")
@@ -371,6 +399,11 @@ SHAPES: dict[str, Callable[[], dict[str, str]]] = {
     "hop_diamond_consumer_threading": hop_diamond_consumer_threading_shape,
     "hop_diamond_mirror": hop_diamond_mirror_shape,
     "hop_diamond_mirror_threading": hop_diamond_mirror_threading_shape,
+    "hop_diamond_pq2": hop_diamond_pq2_shape,
+    "hop_diamond_pq2_threading": hop_diamond_pq2_threading_shape,
+    "hop_diamond_link_mirror": hop_diamond_link_mirror_shape,
+    "hop_diamond_link_mirror_threading": hop_diamond_link_mirror_threading_shape,
+    "hop_diamond_link_two_pandas": hop_diamond_link_two_pandas_shape,
     "hop_diamond_two_pandas": hop_diamond_two_pandas_shape,
     "hop_diamond_cycle": hop_diamond_cycle_shape,
     "read_through_hop": read_through_hop_shape,

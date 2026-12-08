@@ -1227,7 +1227,13 @@ Available join types:
             source = steps_by_uuid.get(current.source_step_uuid) if current.source_step_uuid else None
             if not isinstance(source, FeatureGroupStep):
                 continue
-            for hop_uuid in source.tfs_ids:
+            lineage_hops = set(source.tfs_ids)
+            for member in source.get_uuids():
+                for ancestor in self._same_framework_lineage(member, graph, memo):
+                    ancestor_step = steps_by_uuid.get(owning_step_of.get(ancestor, ancestor))
+                    if isinstance(ancestor_step, FeatureGroupStep) and not ancestor_step.own_frame:
+                        lineage_hops |= ancestor_step.tfs_ids
+            for hop_uuid in sorted(lineage_hops, key=str):
                 upstream = steps_by_uuid.get(hop_uuid)
                 if not isinstance(upstream, TransformFrameworkStep) or upstream.link_id is not None:
                     continue
@@ -1247,8 +1253,6 @@ Available join types:
         joined = any(js.reads_join_frame(consumer.required_uuids) for js in join_steps) or any(
             self._parents_linked_by_join(parent, source, join_steps, graph, memo) for source in hop.required_uuids
         )
-        if not targets and joined:
-            return None
         producer_of = {token: step.uuid for step in plan for token in step.get_uuids()}
 
         if not targets:
@@ -1278,6 +1282,8 @@ Available join types:
                         }
                     ):
                         mirrors[cand.uuid] = cand
+            if len(mirrors) != 1 and joined:
+                return None
             if len(mirrors) != 1:
                 return error(
                     f"'{parent_name}' and the hopped frame live in two separate "
@@ -1288,6 +1294,8 @@ Available join types:
             if hop.source_step_uuid is not None:
                 dropped_starts.add(hop.source_step_uuid)
             if any(self._step_waits_for(start, mirror.uuid, steps_by_uuid, producer_of) for start in dropped_starts):
+                if joined:
+                    return None
                 return error(f"'{parent_name}' itself depends on that hop, so it cannot be ordered before it.")
             return mirror, error(
                 f"'{parent_name}' and the hopped frame live in two separate "
@@ -1734,11 +1742,17 @@ Available join types:
                 for u in reader.get_uuids()
             ):
                 continue
+            through_hop = any(
+                isinstance(consumer_step := steps_by_uuid[owning_step_of[c]], FeatureGroupStep)
+                and consumer_step.compute_framework is not reader.compute_framework
+                for u in reader.get_uuids()
+                for c in graph.parent_to_children_mapping.get(u, set()) & record_consumers
+                if c in owning_step_of
+            )
             for parent in reader.required_uuids:
                 parent_step = steps_by_uuid.get(owning_step_of.get(parent, parent))
-                if (
-                    isinstance(parent_step, FeatureGroupStep)
-                    and parent_step.compute_framework is not reader.compute_framework
+                if isinstance(parent_step, FeatureGroupStep) and (
+                    parent_step.compute_framework is not reader.compute_framework or through_hop
                 ):
                     hopped_excluded |= parent_step.get_uuids()
         excluded_readers |= hopped_excluded
@@ -2338,7 +2352,7 @@ Available join types:
                 sum(1 for c, h, _p in hop_same_framework_pairs if c is redirect_consumer and h.uuid == hop_uuid) > 1
                 for hop_uuid in by_hop
             )
-            if ambiguous or len(mirror_uuids) != 1 or set(by_hop) != set(redirect_consumer.tfs_ids):
+            if ambiguous or len(mirror_uuids) != 1 or set(by_hop) != set(redirect_consumer.tfs_ids) & set(tfs_by_uuid):
                 pair_outcomes.append(min(text for _mirror, text in by_hop.values()))
         if pair_outcomes:
             raise ValueError(min(pair_outcomes))

@@ -38,6 +38,7 @@ _NULL_TOKENS: frozenset[str] = frozenset(
         "null",
     }
 )
+MISSING_CELL_TOKENS: frozenset[str] = _NULL_TOKENS | {""}
 _ISO_DATE_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
 _ISO_DATE_FORMAT = "%Y-%m-%d"
 _INT64_MIN = -(2**63)
@@ -123,12 +124,30 @@ def _infer_column(cells: list[str | None], date_format: str | None = None) -> li
     return ["" if c is None else c for c in cells]
 
 
+# ISO 4217 List One (2026-09-17) and List Three (2026-01-01).
+_ISO_4217_CODES: frozenset[str] = frozenset(
+    (
+        "ADP AED AFA AFN ALK ALL AMD ANG AOA AOK AON AOR ARA ARP ARS ARY ATS AUD AWG AYM AZM AZN BAD BAM BBD BDT BEC "
+        "BEF BEL BGJ BGK BGL BGN BHD BIF BMD BND BOB BOP BOV BRB BRC BRE BRL BRN BRR BSD BTN BUK BWP BYB BYN BYR BZD "
+        "CAD CDF CHC CHE CHF CHW CLF CLP CNY COP COU CRC CSD CSJ CSK CUC CUP CVE CYP CZK DDM DEM DJF DKK DOP DZD ECS "
+        "ECV EEK EGP ERN ESA ESB ESP ETB EUR FIM FJD FKP FRF GBP GEK GEL GHC GHP GHS GIP GMD GNE GNF GNS GQE GRD GTQ "
+        "GWE GWP GYD HKD HNL HRD HRK HTG HUF IDR IEP ILP ILR ILS INR IQD IRR ISJ ISK ITL JMD JOD JPY KES KGS KHR KMF "
+        "KPW KRW KWD KYD KZT LAJ LAK LBP LKR LRD LSL LSM LTL LTT LUC LUF LUL LVL LVR LYD MAD MDL MGA MGF MKD MLF MMK "
+        "MNT MOP MRO MRU MTL MTP MUR MVQ MVR MWK MXN MXP MXV MYR MZE MZM MZN NAD NGN NIC NIO NLG NOK NPR NZD OMR PAB "
+        "PEH PEI PEN PES PGK PHP PKR PLN PLZ PTE PYG QAR RHD ROK ROL RON RSD RUB RUR RWF SAR SBD SCR SDD SDG SDP SEK "
+        "SGD SHP SIT SKK SLE SLL SOS SRD SRG SSP STD STN SUR SVC SYP SZL THB TJR TJS TMM TMT TND TOP TPE TRL TRY TTD "
+        "TWD TZS UAH UAK UGS UGW UGX USD USN USS UYI UYN UYP UYU UYW UZS VEB VED VEF VES VNC VND VUV WST XAD XAF XAG "
+        "XAU XBA XBB XBC XBD XCD XCG XDR XEU XFO XFU XOF XPD XPF XPT XRE XSU XTS XUA XXX YDD YER YUD YUM YUN ZAL ZAR "
+        "ZMK ZMW ZRN ZRZ ZWC ZWD ZWG ZWL ZWN ZWR"
+    ).split()
+)
 _MARK = r"\$|€|£|¥|[A-Z]{3}"
 _FORMATTED_RE = re.compile(
-    rf"(?P<paren>\()?(?P<neg1>-)?(?:(?P<lead>{_MARK}) ?)?(?P<neg2>-)?"
-    r"(?P<num>(?:[1-9][0-9]{0,2}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]+)?)"
+    rf"(?P<paren>\()?(?P<neg1>-)?(?:(?P<lead>{_MARK}) ?)?(?P<neg2>-)?(?P<nparen>\()?"
+    r"(?P<num>(?:[1-9][0-9]{0,2}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]+)?)(?(nparen)\))"
     rf"(?: ?(?P<trail>{_MARK}))?(?(paren)\))"
 )
+_THOUSANDS_LOOKALIKE_RE = re.compile(r"[1-9][0-9]{0,2}\.[0-9]{3}")
 
 
 def formatted_number_column(cells: Iterable[str | None]) -> list[Any] | None:
@@ -137,15 +156,18 @@ def formatted_number_column(cells: Iterable[str | None]) -> list[Any] | None:
     marker: tuple[str, str] | None = None
     anchored = seen = False
     for cell in cells:
-        if cell is None or cell == "" or cell in _NULL_TOKENS:
+        if cell is None or cell in MISSING_CELL_TOKENS:
             normalised.append(None)
             continue
         match = _FORMATTED_RE.fullmatch(cell)
         if match is None:
             return None
         lead, trail = match["lead"], match["trail"]
-        negatives = sum(match[name] is not None for name in ("paren", "neg1", "neg2"))
+        negatives = sum(match[name] is not None for name in ("paren", "neg1", "neg2", "nparen"))
         if (lead and trail) or negatives > 1:
+            return None
+        mark = lead or trail
+        if mark and mark.isalpha() and mark not in _ISO_4217_CODES:
             return None
         cell_marker = ("lead", lead) if lead else ("trail", trail) if trail else None
         if seen and marker != cell_marker:
@@ -153,7 +175,11 @@ def formatted_number_column(cells: Iterable[str | None]) -> list[Any] | None:
         marker, seen = cell_marker, True
         number = match["num"]
         commas = number.count(",")
-        anchored = anchored or commas >= 2 or (commas == 1 and "." in number)
+        anchored = (
+            anchored
+            or commas >= 2
+            or ("." in number and (commas == 1 or _THOUSANDS_LOOKALIKE_RE.fullmatch(number) is None))
+        )
         normalised.append(("-" if negatives else "") + number.replace(",", ""))
     if not anchored:
         return None

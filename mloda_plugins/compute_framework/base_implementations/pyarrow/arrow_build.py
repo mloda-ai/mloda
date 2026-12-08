@@ -5,7 +5,7 @@ With PYARROW_IGNORE_TIMEZONE=1 plain pyarrow reads the wall time of an aware dat
 
 from __future__ import annotations
 
-from collections.abc import Callable, Collection, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from datetime import UTC, date, datetime, tzinfo
 from typing import Any
 from mloda.core.abstract_plugins.components.contract.comparison_contract import (
@@ -288,6 +288,14 @@ def _wall_where(column: str | None, path: tuple[str, ...]) -> str:
 
 _GAP_TYPE_NAMES = frozenset({"NaTType", "NAType"})
 _PLAIN_CELL_TYPES = frozenset({int, str, bool, bytes})
+_NON_TIME_CELL_TYPES = _PLAIN_CELL_TYPES | {float, type(None)}
+
+
+def _plain_column(values: Iterable[Any]) -> bool:
+    """True when every cell is exactly a plain scalar or None, so no time cell can hide in it."""
+    return _NON_TIME_CELL_TYPES.issuperset(map(type, values))
+
+
 _CONTAINER_TYPES = frozenset({list, tuple, dict})
 
 
@@ -497,6 +505,8 @@ def arrow_array(values: Any, type: pa.DataType | None = None, column: str | None
     values = nested_cells(values) if type is None else values
     timed = type is None and (isinstance(values, (list, tuple)) or is_object_container(values))
     try:
+        if timed and _plain_column(values):
+            return pa.array(values)
         unit = check_time_column(values, column) if timed else None
         if timed:
             reject_time_cell_mix(values, column)
@@ -561,8 +571,9 @@ def arrow_table(data: Mapping[str, Any]) -> pa.Table:
     for name, col in data.items():
         try:
             col = nested_cells(col)
-            unit = check_time_column(col, name) if is_object_container(col) else None
-            if is_object_container(col):
+            timed = is_object_container(col) and not _plain_column(col)
+            unit = check_time_column(col, name) if timed else None
+            if timed:
                 reject_time_cell_mix(col, name)
             if isinstance(col, (list, tuple)):
                 columns[name] = arrow_array(col, column=name)

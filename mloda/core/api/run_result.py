@@ -49,9 +49,8 @@ class RunResult(_RunOutcomeFields, list[Any]):
     """The results list of a ``run_all`` or ``run()`` call, plus the resolved plan of the run that produced it.
 
     Slicing and concatenation return a plain ``list`` without ``plan`` (standard list-subclass behavior).
-    The list is in plan order (twins in request order),
-    one element per step that produced requested output; ``frames()``
-    pairs each frame with its ``PlanStep`` by step identity, regardless of order.
+    The list is in plan order (twins in request order), one element per step that produced requested output;
+    ``frames()`` pairs each frame with its ``PlanStep`` by step identity, regardless of order.
     """
 
     def __init__(

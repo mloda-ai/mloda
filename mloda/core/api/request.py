@@ -624,8 +624,8 @@ class mlodaAPI:
             ``RunResult``, a list of computed results, one per step that produced requested output, in
             ``result.plan`` order with twins in request order. Each element is a compute-framework object
             (e.g. ``pd.DataFrame``, ``pa.Table``) containing only the columns
-            for the requested features resolved by that group. When all
-            requested features resolve to a single group, the list has one
+            for the requested features resolved by that step. When all
+            requested features resolve to a single step, the list has one
             element. ``result.plan`` exposes the resolved plan of this run, and
             ``result.frames()`` pairs each result with the ``PlanStep`` that produced it.
             ``result.run_id``/``result.plan_id`` are the run's ``HookContext`` ids.
@@ -682,18 +682,18 @@ class mlodaAPI:
         graceful_shutdown_timeout: float = 2.0,
         output_framework: str | type[ComputeFramework] | None = None,
     ) -> ResultStream:
-        """Stream results at feature-group granularity.
+        """Stream results at step granularity.
 
-        Like ``run_all`` but yields each feature group's result as it completes.
+        Like ``run_all`` but yields each step's result as it completes.
         ``list(stream_all(...))`` carries the same elements as ``run_all(...)``. Planning happens
         eagerly at the call; the returned ``ResultStream`` exposes ``plan`` before iteration.
         ``carrier``/``child_bootstrap``/``graceful_shutdown_timeout`` behave as in ``run_all``. Unlike
         ``run_all``, it yields in completion order, which can differ from ``run_all``'s list order.
 
         Returns:
-            ``ResultStream`` yielding one complete result per feature group; ``stream.frames()`` pairs each
-            result with the ``PlanStep`` that produced it. ``stream.run_id``/``stream.plan_id`` are the run's
-            ``HookContext`` ids, set before iteration.
+            ``ResultStream`` yielding one complete result per step that produced requested output;
+            ``stream.frames()`` pairs each result with the ``PlanStep`` that produced it.
+            ``stream.run_id``/``stream.plan_id`` are the run's ``HookContext`` ids, set before iteration.
         """
         with _plan_origin("stream_all"):
             session = cls.prepare(
@@ -1155,7 +1155,7 @@ class mlodaAPI:
         credentials: Mapping[str, Any] | None = None,
         parameters: Mapping[str, Any] | None = None,
     ) -> ResultStream:
-        """Execute the prepared session and stream each feature group's result as it completes.
+        """Execute the prepared session and stream each step's result as it completes.
 
         Returns a ``ResultStream`` carrying the run's ``run_id``/``plan_id``. carrier/child_bootstrap and the
         active verified_context() scope are read here, at call time, not at first iteration: a function whose

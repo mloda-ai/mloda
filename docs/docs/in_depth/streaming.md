@@ -117,7 +117,7 @@ for batch in sensor_source():
         process(result)
 ```
 
-`stream_run()` has the same parameters as `run()` and returns a `ResultStream`. `list(session.stream_run(...))` produces the same results as `session.run(...)`, except that `run()` returns plan order ([twins](mloda-api.md#twins) aside) and the stream yields in completion order.
+`stream_run()` has the same parameters as `run()` and returns a `ResultStream`. `list(session.stream_run(...))` produces the same results as `session.run(...)`, except that `run()` returns plan order with [twins](mloda-api.md#twins) in request order and the stream yields in completion order.
 
 ## Pattern 3: One-shot streaming with `stream_all()`
 

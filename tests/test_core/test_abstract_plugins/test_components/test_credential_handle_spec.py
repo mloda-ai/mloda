@@ -18,7 +18,7 @@ from mloda.core.abstract_plugins.components.data_access_collection import DataAc
 from mloda.core.abstract_plugins.components.credential import RegisteredCredential
 from mloda.core.abstract_plugins.components.credential_scrub import current_registered_secrets
 from mloda.core.abstract_plugins.components.credential_access import ResolvedCredential, credentials_scope
-from mloda.core.abstract_plugins.components.credential_handle import refuse_credential_option_values
+from mloda.core.abstract_plugins.components.credential_handle import handle_option_keys, refuse_credential_option_values
 from mloda.core.abstract_plugins.components.input_data.read_db_fg import DBTable
 from mloda.core.prepare.identify_feature_group import FeatureResolutionError
 from mloda.core.abstract_plugins.function_extender import Extender, ExtenderHook
@@ -37,7 +37,7 @@ from mloda.core.api.plan_lock import _lock_text
 from mloda.core.core.step.feature_group_step import FeatureGroupStep
 from mloda.core.runtime.run import ExecutionOrchestrator
 from tests.helpers.bound_credential_cases import bound_case, write_bound_sqlite
-from tests.helpers.subclass_walks import count_public_key_walks, gc_paused
+from tests.helpers.subclass_walks import count_key_walks, gc_paused
 from tests.helpers.credential_handle_stubs import HANDLE_KEY, ChsRawSecretFG, ChsSource, ChsVaultFG
 from tests.test_core.test_tooling.runner_recorder import record_runners
 from mloda.provider import (
@@ -1225,7 +1225,7 @@ class TestFreshRunRecord:
         with gc_paused():
             gc.collect()
             session.run(credentials={"vault-a": _FRESH})
-            walks = count_public_key_walks(monkeypatch)
+            walks = count_key_walks(monkeypatch, "_walk_public_credential_keys")
             session.run(credentials={"vault-a": _FRESH})
 
         assert walks == []
@@ -2014,6 +2014,33 @@ class TestDisplay:
         options = Options(group=entry) if scope == "group" else Options(context=entry)
 
         assert SECRET not in str(options)
+
+    def test_handle_keys_are_walked_once_per_registry_change(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        with gc_paused():
+            gc.collect()
+            # Warm-up: a lazy import behind either call may load groups, which would add a walk below.
+            handle_option_keys()
+            str(Options(group={"chs_warm_key": SECRET}))
+            walks = count_key_walks(monkeypatch, "_walk_declared_handle_option_keys")
+            before = handle_option_keys()
+
+            class _CachedKeyFG(FeatureGroup):
+                PROPERTY_MAPPING = {"chs_cached_walk_handle": credential_handle_spec("Cached walk handle.")}
+
+            def read() -> tuple[frozenset[str], str]:
+                return handle_option_keys(), str(Options(group={"chs_cached_walk_handle": SECRET}))
+
+            for _ in range(3):
+                after, text = read()
+            first_batch = len(walks)
+            for _ in range(3):
+                read()
+
+        assert "chs_cached_walk_handle" not in before
+        assert "chs_cached_walk_handle" in after
+        assert SECRET not in text
+        assert first_batch == 1
+        assert len(walks) == 1
 
     def test_the_snapshot_shows_the_handle_and_no_credential_value(self) -> None:
         plan = mloda.explain(

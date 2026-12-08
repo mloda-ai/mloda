@@ -16,6 +16,7 @@ from mloda.provider import OperationFeatureGroup
 from mloda.provider import DefaultOptionKeys
 from mloda.provider import PropertySpec
 from mloda.provider import SubtypeDeclaration
+from mloda.provider import ColumnKind, ColumnSemantics
 
 
 class AggregatedFeatureGroup(FeatureChainParserMixin, OperationFeatureGroup):
@@ -41,6 +42,8 @@ class AggregatedFeatureGroup(FeatureChainParserMixin, OperationFeatureGroup):
 
     Reference contract: null and NaN are both missing and skipped; count counts non-missing values.
     Over no values (empty or all missing), sum and count are 0 and the other functions give a missing value.
+    Only count accepts a text column; the others raise TypeError naming it. A column with no values is
+    refused only where the frame has a schema type.
 
     ## Feature Creation Methods
 
@@ -157,6 +160,7 @@ class AggregatedFeatureGroup(FeatureChainParserMixin, OperationFeatureGroup):
         perform: Callable[[Any, str, list[str]], Any],
         add_column: Callable[[Any, str, Any], Any],
         columns: Callable[[Any], set[str]],
+        column_semantics: Callable[[Any, str], ColumnSemantics | None],
     ) -> Any:
         """Shared loop: resolve each feature's source columns, run perform, add the result with add_column."""
         for feature in features.get_sorted_features():
@@ -165,5 +169,13 @@ class AggregatedFeatureGroup(FeatureChainParserMixin, OperationFeatureGroup):
             resolved = cls.resolve_multi_column_feature(source_feature_name, available)
             if aggregation_type not in cls.AGGREGATION_TYPES:
                 raise ValueError(f"Unsupported aggregation type: {aggregation_type}")
+            if aggregation_type != "count":
+                for column in resolved:
+                    semantics = column_semantics(data, column)
+                    if semantics is not None and semantics.kind is ColumnKind.TEXT:
+                        raise TypeError(
+                            f"{aggregation_type} aggregation needs a numeric column, "
+                            f"but '{column}' is {ColumnKind.TEXT.value}; parse it to numbers first"
+                        )
             data = add_column(data, feature.name, perform(data, aggregation_type, resolved))
         return data

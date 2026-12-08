@@ -27,6 +27,7 @@ class PythonDictAggregation(Implementation[AggregatedFeatureGroup]):
             perform=cls._perform_aggregation,
             add_column=cls._add_result_to_data,
             columns=cls.compute_framework.extract_column_names,
+            column_semantics=cls.compute_framework.column_semantics,
         )
 
     @classmethod

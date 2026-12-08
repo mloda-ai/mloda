@@ -38,6 +38,7 @@ class PyArrowAggregation(Implementation[AggregatedFeatureGroup]):
             perform=cls._perform_aggregation,
             add_column=cls._add_result_to_data,
             columns=cls.compute_framework.extract_column_names,
+            column_semantics=cls.compute_framework.column_semantics,
         )
 
     @classmethod
@@ -83,6 +84,17 @@ class PyArrowAggregation(Implementation[AggregatedFeatureGroup]):
             # PyArrow doesn't have direct horizontal operations, need to implement manually
             columns = [data.column(name) for name in in_features]
 
+            missing = [
+                pc.or_(pc.is_null(col), pc.fill_null(pc.is_nan(col), False))
+                if pa.types.is_floating(col.type)
+                else pc.is_null(col)
+                for col in columns
+            ]
+            null_mask = np.column_stack([m.to_numpy(zero_copy_only=False) for m in missing])
+            valid_counts = np.sum(~null_mask, axis=1)
+            if aggregation_type == "count":
+                return valid_counts
+
             # Cast to float64 only when a null is present, so it can be represented as NaN for the
             # np.nan* reducers to skip. Casting unconditionally would both force every result to
             # float64 and silently lose precision for int64 values beyond +/-2**53.
@@ -92,16 +104,7 @@ class PyArrowAggregation(Implementation[AggregatedFeatureGroup]):
                 arrays = [col.to_numpy() for col in columns]
             stacked = np.column_stack(arrays)
 
-            # Reducers run on the null mask below; degenerate rows are patched so numpy never warns.
-            # Null and NaN are both missing: the mask covers Arrow nulls and float NaN.
-            missing = [
-                pc.or_(pc.is_null(col), pc.fill_null(pc.is_nan(col), False))
-                if pa.types.is_floating(col.type)
-                else pc.is_null(col)
-                for col in columns
-            ]
-            null_mask = np.column_stack([m.to_numpy(zero_copy_only=False) for m in missing])
-            valid_counts = np.sum(~null_mask, axis=1)
+            # Reducers run on the null mask; degenerate rows are patched so numpy never warns.
             zeroed = np.where(null_mask, 0, stacked)
 
             if aggregation_type == "sum":

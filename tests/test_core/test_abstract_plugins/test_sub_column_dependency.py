@@ -1480,6 +1480,39 @@ class PlainOutputReader(PlainFlexibleConsumer):
         return _with_column(data, "pmeasure_plain_reader_output", values)
 
 
+class CleanImplementedConsumer(OperationFeatureGroup):
+    """Consumer of pmeasure~v with a PythonDict and a PyArrow implementation and no declared divergence."""
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"pmeasure_clean_output"}
+
+    def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature]:
+        return {Feature("pmeasure~v")}
+
+
+class CleanPythonDictImpl(Implementation[CleanImplementedConsumer]):
+    feature_group = CleanImplementedConsumer
+    compute_framework = PythonDictFramework
+
+    @classmethod
+    def calculate(
+        cls, group: type[CleanImplementedConsumer], data: Any, features: FeatureSet, framework: ComputeFramework | None
+    ) -> Any:
+        return {"pmeasure_clean_output": [int(value) * 2 for value in data["pmeasure~v"]]}
+
+
+class CleanPyArrowImpl(Implementation[CleanImplementedConsumer]):
+    feature_group = CleanImplementedConsumer
+    compute_framework = PyArrowTable
+
+    @classmethod
+    def calculate(
+        cls, group: type[CleanImplementedConsumer], data: Any, features: FeatureSet, framework: ComputeFramework | None
+    ) -> Any:
+        return data.append_column("pmeasure_clean_output", pc.multiply(data["pmeasure~v"], 2))
+
+
 def _has_input_data_rejection() -> bool:
     reasons = MATCH_REJECTION_REASONS.get()
     return reasons is not None and any(r.stage == INPUT_DATA_STAGE for r in reasons.values())
@@ -2412,6 +2445,28 @@ class TestPartAwareFrameworkCheck:
         assert not isinstance(frame, pa.Table)
         assert column_values([frame], "pmeasure_plain_output") == [2, 4, 6]
 
+    @pytest.mark.parametrize(
+        ("pin", "calls"),
+        [(None, 1), (CleanPyArrowImpl, 2)],
+        ids=["unpinned_narrowed", "implementation_pinned_not_narrowed"],
+    )
+    def test_an_implementation_pin_keeps_a_consumer_from_being_narrowed(
+        self, pin: type[Implementation[Any]] | None, calls: int
+    ) -> None:
+        output = "pmeasure_clean_output"
+        results = _run(
+            [Feature("pmeasure"), Feature(output, implementation=pin)],
+            PartAwareProducer,
+            CleanImplementedConsumer,
+            frameworks=[PythonDictFramework, PyArrowTable],
+        )
+
+        assert column_values([results.frame_for(output)], output) == [2, 4, 6]
+        assert PartAwareProducer.calls == calls
+        assert sorted(PartAwareProducer.ran_on) == (
+            ["PythonDictFramework"] if pin is None else ["PyArrowTable", "PythonDictFramework"]
+        )
+
     def test_narrowed_consumer_reason_names_the_shared_computation(self) -> None:
         session = mloda.prepare(
             [Feature("pmeasure"), "pmeasure_plain_output"],
@@ -2431,33 +2486,29 @@ class TestPartAwareFrameworkCheck:
         assert len(reasons) == 1
         assert "to share the computation of 'pmeasure'" in reasons[0]
 
-    def test_consumer_with_a_second_input_is_not_narrowed(self) -> None:
+    @pytest.mark.parametrize(
+        ("groups", "output", "expected"),
+        [
+            (
+                (PlainTwoInputConsumer, PythonDictPartConsumer),
+                "pmeasure_plain_two_output",
+                [3, 6, 9],
+            ),
+            ((PlainFlexibleConsumer, PlainOutputReader), "pmeasure_plain_reader_output", [3, 5, 7]),
+        ],
+        ids=["second_input", "read_by_another_feature"],
+    )
+    def test_consumer_that_reads_more_or_is_read_is_not_narrowed(
+        self, groups: tuple[type[FeatureGroup], ...], output: str, expected: list[int]
+    ) -> None:
         results = _run(
-            [Feature("pmeasure"), "pmeasure_plain_two_output"],
+            [Feature("pmeasure"), output],
             PartAwareProducer,
-            PlainTwoInputConsumer,
-            PythonDictPartConsumer,
+            *groups,
             frameworks=[PythonDictFramework, PyArrowTable],
         )
 
-        assert column_values([results.frame_for("pmeasure_plain_two_output")], "pmeasure_plain_two_output") == [
-            3,
-            6,
-            9,
-        ]
-        assert PartAwareProducer.calls == 2
-
-    def test_consumer_that_another_feature_reads_is_not_narrowed(self) -> None:
-        results = _run(
-            [Feature("pmeasure"), "pmeasure_plain_reader_output"],
-            PartAwareProducer,
-            PlainFlexibleConsumer,
-            PlainOutputReader,
-            frameworks=[PythonDictFramework, PyArrowTable],
-        )
-
-        output = "pmeasure_plain_reader_output"
-        assert column_values([results.frame_for(output)], output) == [3, 5, 7]
+        assert column_values([results.frame_for(output)], output) == expected
         assert PartAwareProducer.calls == 2
 
     @pytest.mark.parametrize("reverse", [False, True], ids=["unpinned-first", "pinned-first"])
@@ -2481,7 +2532,7 @@ class TestPartAwareFrameworkCheck:
         for frame in results:
             if "pmeasure_plain_output" in _frame_column_names(frame):
                 assert column_values([frame], "pmeasure_plain_output") == [2, 4, 6]
-        assert PartAwareProducer.calls <= 2
+        assert PartAwareProducer.calls == 2
 
     def test_narrowable_consumer_beside_a_consumer_fixed_to_another_framework_keeps_its_frame(self) -> None:
         results = _run(

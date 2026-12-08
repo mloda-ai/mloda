@@ -2691,16 +2691,18 @@ class TestDeclaredPartsAsKeyColumns:
         assert set(seen) == expected
 
     @pytest.mark.parametrize(
-        "left",
-        [_AnyPartsDeclaredFG, _DeclinesWholePartNamesFG, _HiddenPartsCheckedFG],
+        ("left", "discriminated"),
+        [(_AnyPartsDeclaredFG, False), (_DeclinesWholePartNamesFG, False), (_HiddenPartsCheckedFG, True)],
         ids=["any", "declines_whole", "checked_hidden_parts"],
     )
     @pytest.mark.parametrize("read", [_JoinedFG, _JoinedSFG], ids=["other_part", "key_part_itself"])
-    def test_a_link_keyed_on_a_part_joins_on_that_part_column(self, read: type[_JoinedFG], left: _Recording) -> None:
+    def test_a_link_keyed_on_a_part_joins_on_that_part_column(
+        self, read: type[_JoinedFG], left: _Recording, discriminated: bool
+    ) -> None:
         link = Link.inner(
             left=JoinSpec(left, Index((f"{_CONN}~s",))),
             right=JoinSpec(_OtherKeyedFG, Index(("toyfmt_other_key",))),
-            **_LINK_DISCRIMINATORS,
+            **(_LINK_DISCRIMINATORS if discriminated else {}),
         )
         results: list[Any] = []
         column = f"toyfmt_joined_{read.READ}"
@@ -2736,6 +2738,75 @@ class TestDeclaredPartsAsKeyColumns:
                 groups={_HiddenPartsCheckedFG, _OtherKeyedFG, _JoinedSFG},
                 links={link},
             )
+
+
+class _JoinedBaseFG(_JoinedFG):
+    """Reads the whole base from the pointed open any-parts group."""
+
+    READ = "base"
+
+    def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
+        return {
+            Feature(_CONN, {HANDLE_OPTION: "h1"}, feature_group=_AnyPartsOpenFG),
+            Feature("toyfmt_other_val", {HANDLE_OPTION: "h2"}),
+        }
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        return data.append_column("toyfmt_joined_base", pc.add(data[_CONN], data["toyfmt_other_val"]))
+
+
+class _ColumnAskingOpenFG(_AnyPartsOpenFG):
+    """Records every column name has_column is asked about."""
+
+    asked: ClassVar[list[str]] = []
+
+    @classmethod
+    def has_column(cls, match: SourceMatch, column: str) -> bool | None:
+        cls.asked.append(column)
+        return super().has_column(match, column)
+
+
+_BASE_ONLY_DAC = toy_dac(
+    h1={_CONN: [0, 0, 0]},
+    h2={"toyfmt_other_key": [3, 1, 2], "toyfmt_other_val": [300, 100, 200]},
+)
+
+
+class TestAKeyReadAsAWholeNameIsNotRescuedByItsBase:
+    """A key column that resolves whole is probed by its full name only, even when the group declares parts."""
+
+    def test_a_link_key_the_source_lacks_is_in_none_of_the_sources(self) -> None:
+        link = Link.inner(
+            left=JoinSpec(_AnyPartsOpenFG, Index((f"{_CONN}~s",))),
+            right=JoinSpec(_OtherKeyedFG, Index(("toyfmt_other_key",))),
+            **_LINK_DISCRIMINATORS,
+        )
+
+        with pytest.raises(ValueError, match="is in none of the sources"):
+            mloda.prepare(
+                [Feature("toyfmt_joined_base", feature_group=_JoinedBaseFG)],
+                compute_frameworks=[PyArrowTable],
+                plugin_collector=PluginCollector.enabled_feature_groups(
+                    {_AnyPartsOpenFG, _OtherKeyedFG, _JoinedBaseFG}
+                ),
+                data_access_collection=_BASE_ONLY_DAC,
+                links={link},
+            )
+
+    def test_a_kept_key_the_source_lacks_is_refused_without_asking_for_its_base(self) -> None:
+        feature = Feature(_CONN, index=Index((f"{_CONN}~s",)), keep_index=True, feature_group=_ColumnAskingOpenFG)
+        _ColumnAskingOpenFG.asked = []
+
+        with pytest.raises(ValueError, match="keeps index column"):
+            mloda.prepare(
+                [feature],
+                compute_frameworks=[PyArrowTable],
+                plugin_collector=PluginCollector.enabled_feature_groups({_ColumnAskingOpenFG}),
+                data_access_collection=toy_dac(h1={_CONN: [1]}),
+            )
+
+        assert _ColumnAskingOpenFG.asked == [f"{_CONN}~s"]
 
 
 def _load_whole(group: type[_RecordingMixin], request: str, pointed: bool) -> list[tuple[str, frozenset[str]]]:

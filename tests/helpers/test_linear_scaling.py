@@ -46,6 +46,19 @@ def test_quadratic_operation_fails(monkeypatch: pytest.MonkeyPatch) -> None:
         assert_runs_linearly(operation, _build, 4000, "fake op")
 
 
+def test_first_call_cost_does_not_hide_a_quadratic_operation(monkeypatch: pytest.MonkeyPatch) -> None:
+    advance = _fake_clock(monkeypatch)
+    calls = [0]
+
+    def operation(text: str) -> str:
+        calls[0] += 1
+        advance(len(text) ** 2 * 1e-8 + (0.1 if calls[0] == 1 else 0.0))
+        return text
+
+    with pytest.raises(AssertionError, match="operation scales super-linearly on fake op"):
+        assert_runs_linearly(operation, _build, 4000, "fake op")
+
+
 def test_linear_but_slow_operation_fails(monkeypatch: pytest.MonkeyPatch) -> None:
     advance = _fake_clock(monkeypatch)
 

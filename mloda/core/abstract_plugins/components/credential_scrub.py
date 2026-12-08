@@ -7,8 +7,30 @@ import re
 from collections.abc import Iterable, Iterator, Mapping
 from copy import copy
 from contextvars import ContextVar, Token
-from typing import Any
+from typing import Any, cast
 from urllib.parse import unquote
+
+
+class _LazyPattern:
+    """A regex compiled on first attribute access, so importing the module compiles nothing."""
+
+    __slots__ = ("_args", "_compiled")
+
+    def __init__(self, pattern: str, flags: int = 0) -> None:
+        self._args = (pattern, flags)
+        self._compiled: re.Pattern[str] | None = None
+
+    def __getattr__(self, name: str) -> Any:
+        if name.startswith("_"):
+            raise AttributeError(name)
+        if self._compiled is None:
+            self._compiled = re.compile(*self._args)
+        return getattr(self._compiled, name)
+
+
+def _lazy(pattern: str, flags: int = 0) -> re.Pattern[str]:
+    return cast("re.Pattern[str]", _LazyPattern(pattern, flags))
+
 
 _OBJECT_STORE_SCHEMES = frozenset({"s3", "s3a", "s3n", "gs", "gcs", "abfs", "abfss", "wasb", "wasbs", "az", "adl"})
 _PWD_ROOTS = frozenset(
@@ -31,7 +53,7 @@ _PWD_ROOTS = frozenset(
     }
 )
 _AZURE_CONTAINER_SCHEMES = frozenset({"abfs", "abfss", "wasb", "wasbs"})
-_AZURE_CONTAINER_PATTERN = re.compile(r"[a-z0-9-]{3,63}|\$(?:root|web|logs)")
+_AZURE_CONTAINER_PATTERN = _lazy(r"[a-z0-9-]{3,63}|\$(?:root|web|logs)")
 
 # The lookbehind (not a bare \b) avoids quadratic backtracking on long alphanumeric runs; the jdbc
 # subprotocol group is bounded (up to four words after `jdbc:`, e.g. `jdbc:h2:tcp`) for the same reason.
@@ -41,7 +63,7 @@ _CHAIN_COLONS = r"::(?=[A-Za-z][A-Za-z0-9+.-]*://|[a-z][a-z0-9+.-]*::)"
 # A `::` after a value continues a chain only when its protocol run reaches a `scheme://`; the run is bounded so the
 # lookahead is constant work, and a longer run reads as a value tail and is cut.
 _CHAIN_AFTER_VALUE = r"::(?=(?:[a-z][a-z0-9+.-]{0,31}::){0,3}[A-Za-z][A-Za-z0-9+.-]*://)"
-_FREE_TEXT_URI_PATTERN = re.compile(
+_FREE_TEXT_URI_PATTERN = _lazy(
     _SCHEME + r"://"
     r"(?:(?P<userinfo>[^/?#\s]*)@)?"
     r"(?P<host>(?:\[[0-9A-Fa-f:.]+\]|[\w.~=-]*)(?::\d+)?)"
@@ -56,10 +78,10 @@ _FREE_TEXT_URI_PATTERN = re.compile(
 _USERINFO_HEAD = _SCHEME + r"://[^\s/?#@:]*:(?!\d+(?:[?#\s]|$|"
 _USERINFO_TAIL = r"))(?:(?!://)[^\s@])*@"
 # strip_uri_userinfo feeds a data-access identity, which must name the host a client contacts: `host:port/path` is a host.
-_USERINFO_FALLBACK_PATTERN = re.compile(_USERINFO_HEAD + r"/" + _USERINFO_TAIL)
+_USERINFO_FALLBACK_PATTERN = _lazy(_USERINFO_HEAD + r"/" + _USERINFO_TAIL)
 # scrub_credentials reads `name:123/x@host/` as `user:pwd@` (a password), since free text has no such constraint;
 # that includes `https://host:443/user@example.com/profile`, kept on purpose (fail closed).
-_FREE_TEXT_USERINFO_PATTERN = re.compile(_USERINFO_HEAD + r"/(?![^\s/?#@]+@[\w.~-]+(?::\d+)?/)" + _USERINFO_TAIL)
+_FREE_TEXT_USERINFO_PATTERN = _lazy(_USERINFO_HEAD + r"/(?![^\s/?#@]+@[\w.~-]+(?::\d+)?/)" + _USERINFO_TAIL)
 _DB_SCHEMES = (
     "postgres|postgresql|mysql|mariadb|mongodb|redis|rediss|mssql|sqlserver|oracle|snowflake|redshift|"
     "clickhouse|cockroachdb|amqp|amqps"
@@ -67,7 +89,7 @@ _DB_SCHEMES = (
 _DB_CREDENTIAL = r"(?:(?!://)[^\s@?#;&=,'\"])*"
 _DB_HOST_TAIL = r"(?:[\w~-]+(?:\.[\w~-]+)+(?::\d+)?|[\w.~-]+:\d+)(?=[/?#\s\"')\]}>]|$)"
 # `host:port/path@handle` is a source handle, so only a non-port digit run or a host-shaped tail reads as a password.
-_DB_USERINFO_PATTERN = re.compile(
+_DB_USERINFO_PATTERN = _lazy(
     rf"(?<![A-Za-z0-9+.-])(?<!(?i:jdbc):)(?P<scheme>(?i:{_DB_SCHEMES})(?:\+[\w.-]+)?)://[^\s/?#@:]*:"
     rf"(?:\d{{1,3}}/{_DB_CREDENTIAL}@|\d+/{_DB_CREDENTIAL}@(?={_DB_HOST_TAIL}))"
 )
@@ -94,7 +116,7 @@ def _quoted_value(quote: str, extra: str) -> str:
 # Trailing `}` optional: an unterminated `{` masks to end of line instead of rescanning.
 def _keyword_pattern(plain: str, extra: str = "") -> re.Pattern[str]:
     single, double = _quoted_value("'", extra), _quoted_value('"', extra)
-    return re.compile(
+    return _lazy(
         rf"(?<![\w.-])(?P<keyword>[\w.-]*{_SECRET_NAME})(?P<sep>[ \t]*=[ \t]*)"
         rf"(?P<known>{_KNOWN_SCHEMES}[ \t]+)?"
         rf"(?P<value>(?P<quoted>{single}|{double})"
@@ -111,8 +133,8 @@ _KEYWORD_SEGMENT_PATTERN = _keyword_pattern(
     rf"(?:['\"]++(?=[^;&/\s'\"])(?:(?!{_CHAIN_AFTER_VALUE})(?:::(?:[a-z][a-z0-9+.-]{{0,31}}::)*+|[^;&/\s'\"]))+)*",
     "/",
 )
-_PATH_VALUE = re.compile(r"/[\w.-]+(?:/[\w.-]+)+/?")
-_COUNT_NAME = re.compile(r"(?:max|min|num|total)[_-]?token", re.IGNORECASE)
+_PATH_VALUE = _lazy(r"/[\w.-]+(?:/[\w.-]+)+/?")
+_COUNT_NAME = _lazy(r"(?:max|min|num|total)[_-]?token", re.IGNORECASE)
 
 
 def _container_body(closer: str, depth: int = 0) -> str:
@@ -142,7 +164,7 @@ _BARE_STRING = (
     rf"b?'(?:[^'\\\n]|\\++['\"]?+|'(?!{_BARE_DELIMITER}))*+(?:'(?={_BARE_DELIMITER})|(?=\r?\n|\Z))"
     rf"|b?\"(?:[^\"\\\n]|\\++['\"]?+|\"(?!{_BARE_DELIMITER}))*+(?:\"(?={_BARE_DELIMITER})|(?=\r?\n|\Z))"
 )
-_QUOTED_KEY_PATTERN = re.compile(
+_QUOTED_KEY_PATTERN = _lazy(
     r"(?P<lead>[{,](?:\s|\\+[nrt])*)(?P<quote>(?P<esc>\\+)?['\"])(?P<keyword>[\w.-]*"
     + _SECRET_NAME
     + r")(?P=quote)[ \t]*:[ \t]*"
@@ -153,9 +175,9 @@ _QUOTED_KEY_PATTERN = re.compile(
     re.IGNORECASE,
 )
 _STRING_LITERAL = r"b?(?:'(?:[^'\\\n]|\\.)*'|\"(?:[^\"\\\n]|\\.)*\")"
-_STRING_ONLY = re.compile(_STRING_LITERAL)
-_CONTAINER_HEAD = re.compile(r"(?:[A-Za-z_][\w.]*)?[\[{(]")
-_CONTINUATION_LINE = re.compile(
+_STRING_ONLY = _lazy(_STRING_LITERAL)
+_CONTAINER_HEAD = _lazy(r"(?:[A-Za-z_][\w.]*)?[\[{(]")
+_CONTINUATION_LINE = _lazy(
     rf"[ \t]*(?P<literal>{_STRING_LITERAL})[ \t,]*(?:(?P<closer>[\])}}])[\])}}, \t]*|(?=\r?\n|\Z))"
 )
 _ATOM = rf"(?:{_STRING_LITERAL}|[-+]?\.?\d[\w.+-]*|(?:true|false|null|True|False|None|NaN|-?Infinity)\b)"
@@ -165,18 +187,18 @@ _MEMBER = rf"(?:{_PAIR_OR_ATOM}|{_INLINE_CONTAINER})"
 _INLINE_CONTAINER2 = rf"[\[{{(][ \t]*(?:{_MEMBER}(?:[ \t]*,[ \t]*{_MEMBER})*[ \t,]*)?[\]}})]"
 _ITEM = rf"(?:{_ATOM}|{_INLINE_CONTAINER2})"
 # A whole bare-item line of a list body; text may follow once a closer was seen.
-_ITEM_LINE = re.compile(rf"[ \t]*,?[ \t]*{_ITEM}(?:[ \t]*,[ \t]*{_ITEM})*[ \t,]*(?:[\])}}].*|(?=\r?\n|\Z))")
+_ITEM_LINE = _lazy(rf"[ \t]*,?[ \t]*{_ITEM}(?:[ \t]*,[ \t]*{_ITEM})*[ \t,]*(?:[\])}}].*|(?=\r?\n|\Z))")
 _PAIR = rf"{_STRING_LITERAL}[ \t]*:[ \t]*{_ITEM}"
-_PAIR_LINE = re.compile(rf"[ \t]*,?[ \t]*{_PAIR}(?:[ \t]*,[ \t]*{_PAIR})*[ \t,]*(?:[\])}}}}].*|(?=\r?\n|\Z))")
+_PAIR_LINE = _lazy(rf"[ \t]*,?[ \t]*{_PAIR}(?:[ \t]*,[ \t]*{_PAIR})*[ \t,]*(?:[\])}}}}].*|(?=\r?\n|\Z))")
 # An item line ending in an open container head followed by comma-terminated items.
-_OPEN_HEAD_LINE = re.compile(
+_OPEN_HEAD_LINE = _lazy(
     rf"[ \t]*,?[ \t]*(?:{_ITEM}[ \t]*,[ \t]*)*[\[{{(][ \t]*(?:(?:{_PAIR}|{_ITEM})[ \t]*,[ \t]*)*(?=\r?\n|\Z)"
 )
-_COMMA_AHEAD = re.compile(r"[ \t\r\n]*,")
+_COMMA_AHEAD = _lazy(r"[ \t\r\n]*,")
 _ESCAPED_NEWLINE = r"(?:\\+r)?\\+n"
-_ESCAPED_CHUNK_HEAD = re.compile(rf"{_ESCAPED_NEWLINE}(?:[ \t]|\\+t)+(?=b?['\"]|b?\\+['\"])")
-_ESCAPED_CHUNK_TAIL = re.compile(rf"[ \t,]*(?:(?P<closer>[\])}}])[\])}}, \t]*|(?={_ESCAPED_NEWLINE}|['\"]|\Z))")
-_FLAT_BODY_LINE = re.compile(
+_ESCAPED_CHUNK_HEAD = _lazy(rf"{_ESCAPED_NEWLINE}(?:[ \t]|\\+t)+(?=b?['\"]|b?\\+['\"])")
+_ESCAPED_CHUNK_TAIL = _lazy(rf"[ \t,]*(?:(?P<closer>[\])}}])[\])}}, \t]*|(?={_ESCAPED_NEWLINE}|['\"]|\Z))")
+_FLAT_BODY_LINE = _lazy(
     r"""b?['"]|[-+.]?\d|[\])},]|(?:true|false|null|True|False|None|NaN|-?Infinity)\b|[\[{(][ \t]*(?:[\]})][ \t,]*)?(?=\r?\n|\Z)"""
 )
 _QUOTED_KEY_REPL = r"\g<lead>\g<quote>\g<keyword>\g<quote>: \g<quote>***\g<quote>"
@@ -417,11 +439,11 @@ def _sub_quoted_keys(text: str) -> str:
 # Token-shaped (not prose): has a digit or one of -_~+/, a `.` before a token char, or is 20+ chars long.
 _TOKEN68 = r"[A-Za-z0-9\-._~+/]"
 _TOKEN_SHAPE = rf"(?={_TOKEN68}{{20}}|{_TOKEN68}*(?:[0-9\-_~+/]|\.{_TOKEN68}))"
-_BEARER_PATTERN = re.compile(rf"(?<![\w-])(?P<scheme>(?i:bearer))[ \t]+{_TOKEN_SHAPE}{_TOKEN68}+=*")
+_BEARER_PATTERN = _lazy(rf"(?<![\w-])(?P<scheme>(?i:bearer))[ \t]+{_TOKEN_SHAPE}{_TOKEN68}+=*")
 
 # A scheme word is known or scheme-shaped (not all lowercase letters, so prose like `denied for` is skipped);
 # the rest of the value is masked up to the closing quote when the head opened one, else to end of line.
-_AUTHORIZATION_PATTERN = re.compile(
+_AUTHORIZATION_PATTERN = _lazy(
     r"(?P<head>(?<![\w-])(?i:(?:(?:x|http|proxy)[-_])*authorization(?:[-_]header)?)['\"]?[ \t]*[:=][ \t]*(?P<q>['\"])?)"
     rf"(?:(?P<scheme>{_KNOWN_SCHEMES}|(?![a-z]+(?![\w-]))[A-Za-z][\w-]*)[ \t]+"
     r"(?(q)(?:(?!(?P=q))[^\n])*|[^\n]*)"
@@ -431,12 +453,12 @@ _AUTHORIZATION_PATTERN = re.compile(
 # Oracle-style slash DSN: user/password@host, distinguished from a lookalike path by the trailing
 # host shape (EZConnect //, a descriptor (, or host:port) so `path/to/x@y` and `user@example.com` are left alone.
 # (?!\d+/) keeps a bare port like `8080/` from being read as the user.
-_SLASH_DSN_PATTERN = re.compile(
+_SLASH_DSN_PATTERN = _lazy(
     r"(?<![\w.$#/-])(?!\d+/)(?P<user>[\w.$#-]+)/[^\s/]+@"
     r"(?=//|\(|[\w.-]+:\d+(?!\w)|(?!\d+(?:\.\d+){1,2}/|\d+\.\d+\.\d+[-+][\w.]*/)[\w.-]+/\w)"
 )
 # Slash in userinfo right after `://`; the dotless user keeps `unpkg.com/react@18/` and `github.com/user@host` intact.
-_SCHEME_SLASH_DSN_PATTERN = re.compile(r"(?<=://)(?P<user>[\w$#~-]+)/[^\s/@]+@(?=[\w.-]+(?:[/:?#\s)\]'\"]|$))")
+_SCHEME_SLASH_DSN_PATTERN = _lazy(r"(?<=://)(?P<user>[\w$#~-]+)/[^\s/@]+@(?=[\w.-]+(?:[/:?#\s)\]'\"]|$))")
 
 _PLAIN_URI_SCHEMES = (
     "http|https|s3|s3a|s3n|gs|gcs|abfs|abfss|wasb|wasbs|az|adl|file|ftp|sftp|hdfs|"
@@ -449,7 +471,7 @@ _PLAIN_URI_SCHEMES = (
 _DELIM = "\\s\"'(\\[{<=,;"
 _LOG_LEVELS = "DEBUG|INFO|WARNING|WARN|ERROR|CRITICAL|FATAL|TRACE|NOTICE"
 _PLAIN_SCHEME_GUARD = rf"(?!(?i:{_PLAIN_URI_SCHEMES})(?:\+[\w.-]+)?://)"
-_PASSWORD_AS_SCHEME_PATTERN = re.compile(
+_PASSWORD_AS_SCHEME_PATTERN = _lazy(
     rf"(?<![^{_DELIM}/])(?!(?i:jdbc):)"
     # A log level before an extra word (`ERROR:Failed:x://`) is a prefix, not a user.
     rf"(?!(?i:{_LOG_LEVELS}):[^{_DELIM}:/]+:{_PLAIN_SCHEME_GUARD}[^{_DELIM}:/@]+://)"
@@ -460,15 +482,15 @@ _PASSWORD_AS_SCHEME_PATTERN = re.compile(
 
 # The jdbc tail (used by _uri_projection and the jdbc marker cut): non-whitespace text after a jdbc match, cut at the
 # next `://` so repeated URIs scan linearly.
-_JDBC_TAIL_PATTERN = re.compile(r"(?:(?!://)\S)*")
-_KEY_VALUE_REGION_PATTERN = re.compile(r":[^=;:]*=")
+_JDBC_TAIL_PATTERN = _lazy(r"(?:(?!://)\S)*")
+_KEY_VALUE_REGION_PATTERN = _lazy(r":[^=;:]*=")
 # Private-use marker appended by _scrub_uri_match after a dropped query, key=value path or hidden percent path;
 # _cut_marker_tail cuts the token tail that follows it.
 _JDBC_CUT = "\ue001"
 # The cut runs through the token, stopping only before a real chain `::` or a `,`/`;` starting a new `scheme://` item.
 # A non-chain `::` swallows its whole protocol run, so the bounded run fails closed instead of stopping mid-run.
-_CHAIN_AFTER_VALUE_PATTERN = re.compile(_CHAIN_AFTER_VALUE)
-_JDBC_CUT_PATTERN = re.compile(
+_CHAIN_AFTER_VALUE_PATTERN = _lazy(_CHAIN_AFTER_VALUE)
+_JDBC_CUT_PATTERN = _lazy(
     _JDBC_CUT + rf"(?:(?!{_CHAIN_AFTER_VALUE}|[,;][\"'(\[{{<]*[A-Za-z][A-Za-z0-9+.-]*://)"
     r"(?:::(?:[a-z][a-z0-9+.-]{0,31}::)*+|\S))*"
 )
@@ -485,11 +507,11 @@ _JDBC_QUOTED = (
 _JDBC_BRACED = r"\{(?:(?!://)[^}\n]|\}\})*+\}?"
 # Own marker for a hidden parameter region after a mid-token stop: the cut keeps the tail's clean head.
 _HIDDEN_CUT = "\ue003"
-_MARKER_PATTERN = re.compile(f"[{_JDBC_CUT}{_JDBC_PATH_CUT}{_HIDDEN_CUT}]")
+_MARKER_PATTERN = _lazy(f"[{_JDBC_CUT}{_JDBC_PATH_CUT}{_HIDDEN_CUT}]")
 
 
 def _value_cut_pattern(marker: str) -> re.Pattern[str]:
-    return re.compile(
+    return _lazy(
         marker + rf"(?:(?P<v>(?<=[= \t])(?:{_JDBC_QUOTED}|{_JDBC_BRACED})|(?<={marker}){_JDBC_BRACED})"
         rf"|[ \t]++(?==)|(?<==)[ \t]++|(?<=[= \t]){_KNOWN_SCHEMES}[ \t]++"
         r"|(?!://|[,;][\"'(\[{<]*(?:(?i:jdbc):)?[A-Za-z][A-Za-z0-9+.-]*://)\S)*"  # not `*+`: 3.11 misreports group spans
@@ -499,11 +521,11 @@ def _value_cut_pattern(marker: str) -> re.Pattern[str]:
 _JDBC_PATH_CUT_PATTERN = _value_cut_pattern(_JDBC_PATH_CUT)
 _HIDDEN_CUT_PATTERN = _value_cut_pattern(_HIDDEN_CUT)
 # Closers then sentence punctuation then whitespace or end: the match ended a value, nothing was cut off.
-_CLOSING_END_PATTERN = re.compile(r"[\"'<>)\]}]+[,:;.!?]*(?:\s|$)")
+_CLOSING_END_PATTERN = _lazy(r"[\"'<>)\]}]+[,:;.!?]*(?:\s|$)")
 # Closers then a separator and an opener: a following list or dict item, if the URL itself was opened.
-_CLOSING_NEXT_PATTERN = re.compile(r"[\"'<>)\]}]+[,:][\"'\[{(<]")
+_CLOSING_NEXT_PATTERN = _lazy(r"[\"'<>)\]}]+[,:][\"'\[{(<]")
 _OPENERS = "\"'([{<"
-_URI_LIST_ITEM_PATTERN = re.compile(r"[,;][\"'(\[{<]*(?:(?i:jdbc):)?[A-Za-z][A-Za-z0-9+.-]*://")
+_URI_LIST_ITEM_PATTERN = _lazy(r"[,;][\"'(\[{<]*(?:(?i:jdbc):)?[A-Za-z][A-Za-z0-9+.-]*://")
 # Closers kept after a cut so a later `, 'password': ...` still has its `,` lead.
 _CLOSERS = "\"'<>)]},"
 # Characters the free-text URI pattern refuses inside a query or fragment (a path refuses all but `)` too):
@@ -534,8 +556,8 @@ def _azure_container_prefix(match: re.Match[str]) -> str:
     return ""
 
 
-_SPACED_EQUALS_PATTERN = re.compile(r"[ \t]+=(?!=)")
-_KNOWN_SCHEME_END_PATTERN = re.compile(rf"={_KNOWN_SCHEMES}\Z")
+_SPACED_EQUALS_PATTERN = _lazy(r"[ \t]+=(?!=)")
+_KNOWN_SCHEME_END_PATTERN = _lazy(rf"={_KNOWN_SCHEMES}\Z")
 
 
 def _opens_brace_value(text: str) -> bool:
@@ -691,7 +713,7 @@ def _cut_marker_tail(marker: re.Match[str]) -> str:
     return tail[len(tail.rstrip(_CLOSERS)) :]
 
 
-_PUNCTUATED_CLOSERS = re.compile(r"[\"'<>)\]},]*[,:;.!?]*")
+_PUNCTUATED_CLOSERS = _lazy(r"[\"'<>)\]},]*[,:;.!?]*")
 
 
 def _cut_path_marker_tail(marker: re.Match[str]) -> str:
@@ -718,7 +740,7 @@ def _keyword_run(text: str, pos: int, end: int, limit: int) -> int | None:
 
 
 # Up to three following tokens (each capped, so the window is constant work): enough to hold a `= value` or `Bearer value` that follows a URI match.
-_STRADDLE_WINDOW = re.compile(r"(?:[ \t]*\S{1,64}){0,3}")
+_STRADDLE_WINDOW = _lazy(r"(?:[ \t]*\S{1,64}){0,3}")
 
 
 def _straddling_keyword(match: re.Match[str], start: int) -> str:
@@ -783,7 +805,7 @@ def _drop_free_text_userinfo(text: str, pattern: re.Pattern[str] = _FREE_TEXT_US
     return pattern.sub(r"\g<scheme>://", text)
 
 
-_USER_ONLY_PATTERN = re.compile(_SCHEME + r"://(?P<userinfo>[^/?#\s@]*)@")
+_USER_ONLY_PATTERN = _lazy(_SCHEME + r"://(?P<userinfo>[^/?#\s@]*)@")
 
 
 def _drop_user_only(match: re.Match[str]) -> str:
@@ -820,8 +842,8 @@ _MAX_DECODE_ROUNDS = 4
 # `::` separates parts only where an fsspec chain continues: before a new `<scheme>://`
 # element or a further lowercase `<protocol>::` element. Any other `::` (for example inside
 # a path parameter value) stays inside its part, so the region cut below removes it too.
-_PART_SPLIT = re.compile(rf"(/|{_CHAIN_COLONS})")
-_PARAMETER_REGION = re.compile(r"[;?#].", re.DOTALL)
+_PART_SPLIT = _lazy(rf"(/|{_CHAIN_COLONS})")
+_PARAMETER_REGION = _lazy(r"[;?#].", re.DOTALL)
 
 
 def _decode_to_fixpoint(part: str) -> str | None:
@@ -1136,12 +1158,12 @@ def _keyword_repl(m: re.Match[str]) -> str:
     return f"{keyword}{sep}***"
 
 
-_SOURCE_EXTENSION = re.compile(
+_SOURCE_EXTENSION = _lazy(
     r"\.(?:py|pyx|ipynb|js|ts|java|scala|kt|go|rs|rb|sql|yaml|yml|json|toml|cfg|ini|txt|csv|log|sh)$", re.IGNORECASE
 )
 
 
-_SCHEME_TOKEN = re.compile(r"[a-z][a-z0-9+.-]*")
+_SCHEME_TOKEN = _lazy(r"[a-z][a-z0-9+.-]*")
 
 
 def _password_scheme_repl(m: re.Match[str]) -> str:
@@ -1530,7 +1552,7 @@ def _redact_recursive(value: Any, ancestors: set[int]) -> Any:
     return value
 
 
-_SECRET_KEY = re.compile(r"[\w.-]*" + _SECRET_NAME, re.IGNORECASE)
+_SECRET_KEY = _lazy(r"[\w.-]*" + _SECRET_NAME, re.IGNORECASE)
 
 
 def _mask_secret_keys(value: Any, ancestors: frozenset[int] = frozenset()) -> Any:

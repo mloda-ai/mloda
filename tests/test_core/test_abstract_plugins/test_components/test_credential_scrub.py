@@ -12,11 +12,13 @@ from collections import OrderedDict, defaultdict
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from enum import Enum
+from pathlib import Path
 from typing import Any, NamedTuple
 from urllib.parse import quote
 
 import pytest
 
+from mloda.core.abstract_plugins.components import credential_scrub
 from mloda.core.abstract_plugins.components.credential import RegisteredCredential
 from mloda.core.abstract_plugins.components.credential_scrub import (
     _SECRET_KEY,
@@ -4522,3 +4524,52 @@ class TestRedactException:
         assert caught.__context__ is raised[0].__context__
         assert caught.__context__ is not raised[0]
         assert _LITERAL not in "".join(traceback.format_exception(caught))
+
+
+_IMPORT_PROBE = """\
+import json
+import re
+import sys
+
+compiled = []
+real_compile = re.compile
+
+
+def spy(*args, **kwargs):
+    compiled.append(sys._getframe(1).f_globals.get("__name__"))
+    return real_compile(*args, **kwargs)
+
+
+re.compile = spy
+import mloda.user, mloda.provider, mloda.steward  # noqa: E401
+re.compile = real_compile
+
+module = sys.modules["mloda.core.abstract_plugins.components.credential_scrub"]
+own = module.__name__
+eager = sorted(name for name, value in vars(module).items() if isinstance(value, re.Pattern))
+print(json.dumps({"compiled": str(compiled.count(own)), "eager": ",".join(eager)}))
+"""
+
+
+def test_importing_the_public_api_compiles_no_scrub_pattern(tmp_path: Path) -> None:
+    from tests.helpers.probe_runner import run_probes
+
+    probe = tmp_path / "probe.py"
+    probe.write_text(_IMPORT_PROBE)
+
+    result = run_probes(probe, 1)[0]
+
+    assert result["compiled"] == "0"
+    assert result["eager"] == ""
+
+
+def test_every_lazy_scrub_pattern_compiles() -> None:
+    lazy_type = getattr(credential_scrub, "_LazyPattern", None)
+    assert lazy_type is not None, "credential_scrub defines no _LazyPattern"
+
+    lazy = {name: value for name, value in vars(credential_scrub).items() if isinstance(value, lazy_type)}
+
+    assert lazy, "credential_scrub holds no lazy pattern"
+    for name, pattern in lazy.items():
+        assert isinstance(pattern.pattern, str), name
+        assert pattern.groups >= 0, name

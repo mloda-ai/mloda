@@ -19,6 +19,8 @@ def assert_runs_linearly(fn: Callable[[str], ResultT], build: Callable[[int], st
     ratio = float("inf")
     # process_time ticks at 15.6 ms on Windows, too coarse for the ratio.
     clock = time.perf_counter if sys.platform == "win32" else time.process_time
+    # A one-time first-call cost (a lazy compile) must not land in the small run and shrink the ratio.
+    fn(small)
     for _ in range(3):
         start = clock()
         fn(small)

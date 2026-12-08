@@ -1113,25 +1113,26 @@ def test_has_gap_plain_cells_skip_the_cell_scan(monkeypatch: pytest.MonkeyPatch)
     assert pd.NaT in calls
 
 
-_PLAIN_MODULES = {
+_SPY_MODULES = {
     "polars": "mloda_plugins.compute_framework.base_implementations.polars.dataframe",
     "sqlite": "mloda_plugins.compute_framework.base_implementations.sqlite.sqlite_relation",
 }
+
+_ALL_SCANS = ("check_time_column", "reject_time_cell_mix", "aware_zone", "has_gap")
+_SPY_NAMES = {"sqlite": _ALL_SCANS[:3]}
 
 
 def _scan_module(entry: str) -> Any:
     if entry == "polars":
         pytest.importorskip("polars")
-    if entry in _PLAIN_MODULES:
-        return importlib.import_module(_PLAIN_MODULES[entry])
+    if entry in _SPY_MODULES:
+        return importlib.import_module(_SPY_MODULES[entry])
     return _builders()
 
 
-def _spy_time_scans(monkeypatch: pytest.MonkeyPatch, module: Any) -> list[str]:
+def _spy_time_scans(monkeypatch: pytest.MonkeyPatch, module: Any, names: tuple[str, ...] = _ALL_SCANS) -> list[str]:
     calls: list[str] = []
-    for name in ("check_time_column", "reject_time_cell_mix", "aware_zone", "has_gap"):
-        if not hasattr(module, name):
-            continue
+    for name in names:
 
         def recording(*args: Any, _name: str = name, _real: Any = getattr(module, name), **kwargs: Any) -> Any:
             calls.append(_name)
@@ -1177,9 +1178,11 @@ ENTRY_POINTS = pytest.mark.parametrize("entry", ["table", "array", "polars", "sq
     ],
 )
 def test_plain_columns_skip_the_time_scans(monkeypatch: pytest.MonkeyPatch, entry: str, values: Any) -> None:
-    calls = _spy_time_scans(monkeypatch, _scan_module(entry))
+    calls = _spy_time_scans(monkeypatch, _scan_module(entry), _SPY_NAMES.get(entry, _ALL_SCANS))
     got = _build_via(entry, values)
     assert calls == []
+    if entry == "polars":
+        assert got == {}
     if entry in ("table", "array"):
         want = pa.array(values)
         assert got.type == want.type
@@ -1196,7 +1199,7 @@ def test_plain_columns_skip_the_time_scans(monkeypatch: pytest.MonkeyPatch, entr
     ],
 )
 def test_non_plain_columns_keep_the_time_scans(monkeypatch: pytest.MonkeyPatch, entry: str, values: Any) -> None:
-    calls = _spy_time_scans(monkeypatch, _scan_module(entry))
+    calls = _spy_time_scans(monkeypatch, _scan_module(entry), _SPY_NAMES.get(entry, _ALL_SCANS))
     _build_via(entry, values, lead=entry != "array")
     assert "check_time_column" in calls
     assert "reject_time_cell_mix" in calls

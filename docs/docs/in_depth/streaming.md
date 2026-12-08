@@ -1,6 +1,6 @@
 ## Streaming with `stream_all`
 
-`stream_all` lets you consume results incrementally instead of waiting for every feature group to finish.  Each time a feature group completes, its result is yielded immediately so you can begin processing it while the remaining groups are still computing.  It accepts the same parameters as `run_all` (see [mloda API](mloda-api.md)).
+`stream_all` lets you consume results incrementally instead of waiting for every compute step to finish.  Each time a step that produced requested output completes, its result is yielded immediately so you can begin processing it while the remaining steps are still computing.  It accepts the same parameters as `run_all` (see [mloda API](mloda-api.md)).
 
 ```python
 from mloda.user import mloda
@@ -16,7 +16,7 @@ def process(result):
 for result in mloda.stream_all(
     ["value", "value__mean_aggr"], compute_frameworks=["PandasDataFrame"], api_data=sensor_batch
 ):
-    # each result arrives as its feature group finishes
+    # each result arrives as its compute step finishes
     process(result)
 ```
 
@@ -24,7 +24,7 @@ for result in mloda.stream_all(
 
 ## Comparison with `run_all`
 
-`run_all` returns all results at once after every feature group has finished:
+`run_all` returns all results at once after every compute step has finished:
 
 ```python
 from mloda.user import mloda
@@ -32,24 +32,24 @@ from mloda.user import mloda
 results = mloda.run_all(
     ["value", "value__mean_aggr"], compute_frameworks=["PandasDataFrame"], api_data=sensor_batch
 )
-# results is a list, all groups are already complete
+# results is a list, all steps are already complete
 ```
 
 Both produce the same elements, but `stream_all` yields in completion order while `run_all` returns plan order with [twins](mloda-api.md#twins) in request order, so the orders can differ even in SYNC.
 
 ## What "streaming" means here
 
-Streaming operates at **feature-group granularity**.  Each yielded value is a **complete** result table for one feature group (e.g. a `pa.Table`).  There is no partial or incremental data within a single group; you always receive the full result, never single rows or partial chunks of a group's result.
+Streaming operates at **step granularity**.  Each yielded value is a **complete** result table for one compute step that produced requested output (e.g. a `pa.Table`).  One feature group can run as several steps: [twins](mloda-api.md#twins) (one name under two option sets) are separate steps and yield separate results.  There is no partial or incremental data within a single step; you always receive the full result, never single rows or partial chunks of a step's result.
 
 ## When to use `stream_all`
 
-`stream_all` is most useful when you request **many independent feature groups** and want to start processing early results while the rest are still running.  Typical scenarios:
+`stream_all` is most useful when your request runs as **many independent steps** and you want to start processing early results while the rest are still running.  Typical scenarios:
 
 - Displaying partial dashboards or reports as data becomes available.
-- Feeding completed features into a downstream pipeline without waiting for all groups.
+- Feeding completed features into a downstream pipeline without waiting for all steps.
 - Reducing peak memory when results can be consumed and released one at a time.
 
-If you only request a single feature group, `stream_all` behaves like `run_all` since there is only one result to yield.
+If your request runs as a single step, `stream_all` behaves like `run_all` since there is only one result to yield.
 
 ## Continuous data processing
 
@@ -87,7 +87,7 @@ This works with any iterable source.
 
 ## Pattern 2: Micro-batch loop with `prepare()` / `stream_run()`
 
-Combines plan reuse with per-group streaming. Call `prepare()` once, then `stream_run()` for each micro-batch. Each feature group's result is yielded as soon as it completes, while the execution plan is reused across calls.
+Combines plan reuse with per-step streaming. Call `prepare()` once, then `stream_run()` for each micro-batch. Each step's result is yielded as soon as it completes, while the execution plan is reused across calls.
 
 ```python
 from mloda.user import mloda
@@ -102,7 +102,7 @@ def sensor_source():
         }
     }
 
-# One name per Feature Group, so each completed group yields its own result
+# Each name runs in its own feature group, so each completed step yields its own result
 features = ["temperature", "temperature__mean_aggr", "pressure__mean_imputed"]
 
 session = mloda.prepare(
@@ -113,7 +113,7 @@ session = mloda.prepare(
 
 for batch in sensor_source():
     for result in session.stream_run(api_data=batch):
-        # Each panel updates as its feature group completes
+        # Each panel updates as its compute step completes
         process(result)
 ```
 
@@ -130,7 +130,7 @@ When you don't need plan reuse and want a single-call streaming API, use `mloda.
 | | Pattern 1: `prepare()` / `run()` | Pattern 2: `prepare()` / `stream_run()` | Pattern 3: `stream_all()` |
 |---|---|---|---|
 | **Plan reuse** | Yes | Yes | No |
-| **Result delivery** | All at once | Per feature group | Per feature group |
+| **Result delivery** | All at once | Per step | Per step |
 | **Best for** | High-throughput pipelines | Multi-feature dashboards | Quick one-shot streaming |
 
 ## Capabilities and limitations

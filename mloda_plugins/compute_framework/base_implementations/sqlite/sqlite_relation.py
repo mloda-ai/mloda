@@ -135,7 +135,7 @@ def _assert_arrow_storable_temporal(arrow_table: pa.Table) -> None:
             raise _time_of_day_error(column)
 
 
-def _checked_time_columns(data: dict[str, list[Any]]) -> set[str]:
+def _time_column_names(data: dict[str, list[Any]]) -> set[str]:
     """Reject mixed or sub-microsecond time columns; return the time column names."""
     time_columns: set[str] = set()
     for column, values in data.items():
@@ -959,7 +959,7 @@ class SqliteRelation(SqlBaseRelation):
             raise ValueError("Cannot create relation from empty dictionary")
         ensure_distinct_identifiers(cols, "from_dict")
         _assert_dict_storable_temporal(data)
-        time_columns = _checked_time_columns(data)
+        time_columns = _time_column_names(data)
         data = {c: _numpy_cells_as_python(c, _gaps_as_none(c, data[c], time_columns)) for c in cols}
 
         types = [_infer_arrow_type_from_values(data[column], column) for column in cols]

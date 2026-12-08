@@ -657,7 +657,7 @@ class TestSqliteRelation(SqlRelationWindowSuite):
         ],
         ids=["int64", "int32", "bool", "float32", "pd_na_int", "pd_na_text"],
     )
-    def test_from_dict_numpy_scalar_cells_store_as_python_values(
+    def test_from_dict_scalar_cells_store_as_python_values(
         self,
         connection: sqlite3.Connection,
         cells: list[Any],

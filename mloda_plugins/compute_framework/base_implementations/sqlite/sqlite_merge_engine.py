@@ -46,12 +46,13 @@ class SqliteMergeEngine(SqlBaseMergeEngine):
     def _merge_relations(self, left_data: Any, right_data: Any, union_all: bool) -> Any:
         if self.framework_connection is None:
             raise ValueError("Framework connection is not set. Please set the framework connection before merging.")
-        left_hints, right_hints = left_data.type_hints, right_data.type_hints
-        hinted = not (left_hints is None or right_hints is None or None in left_hints or None in right_hints)
+        left_known = right_known = None
+        if left_data.type_hints is not None and right_data.type_hints is not None:
+            left_known, right_known = left_data._types_for_current_columns(), right_data._types_for_current_columns()
         right_exprs: dict[str, str] = {}
-        if hinted:
-            left_types = dict(zip(left_data.columns, left_hints, strict=True))
-            for c, rv in zip(right_data.columns, right_hints, strict=True):
+        if left_known is not None and right_known is not None:
+            left_types = dict(zip(left_data.columns, left_known, strict=True))
+            for c, rv in zip(right_data.columns, right_known, strict=True):
                 lv = left_types.get(c)
                 if lv is not None and self._is_zone_mismatch(lv, rv):
                     right_exprs[c] = f"{IN_ZONE_FN}({quote_ident(c)}, {quote_value(lv.tz)}) AS {quote_ident(c)}"
@@ -78,9 +79,9 @@ class SqliteMergeEngine(SqlBaseMergeEngine):
             ]
 
         fallback = merged(left_data._affinity_types(), right_data._affinity_types())
-        if not hinted:
+        if left_known is None or right_known is None:
             return self._execute_sql(sql, fallback_types=fallback)
-        return self._execute_sql(sql, types=merged(left_hints, right_hints, True), fallback_types=fallback)
+        return self._execute_sql(sql, types=merged(left_known, right_known, True), fallback_types=fallback)
 
     @staticmethod
     def _is_zone_mismatch(left: pa.DataType | None, right: pa.DataType | None) -> bool:
@@ -92,17 +93,19 @@ class SqliteMergeEngine(SqlBaseMergeEngine):
             and left.tz is not None
             and right.tz is not None
             and left.tz != right.tz
-            and left.unit == right.unit
         )
 
     @staticmethod
     def _union_column_type(left: pa.DataType | None, right: pa.DataType | None) -> pa.DataType | None:
-        """Equal types keep the type, an int/float mix widens, two tz-aware timestamps of different zones keep
-        the left type (side-order dependent), any other mix is string."""
+        """Equal types keep the type, an int/float mix widens, timestamps of one tz-ness take the finer unit (left
+        zone), date32/date64 give date32, any other mix is string."""
         if left is None or right is None or left == right:
             return _compatible_arrow_type(left, right)
-        if SqliteMergeEngine._is_zone_mismatch(left, right):
-            return left
+        if pa.types.is_timestamp(left) and pa.types.is_timestamp(right) and (left.tz is None) == (right.tz is None):
+            units = ("s", "ms", "us", "ns")
+            return pa.timestamp(max(left.unit, right.unit, key=units.index), left.tz)
+        if pa.types.is_date(left) and pa.types.is_date(right):
+            return pa.date32()
         numeric = (pa.types.is_integer, pa.types.is_floating)
         if any(f(left) for f in numeric) and any(f(right) for f in numeric):
             return _compatible_arrow_type(left, right)

@@ -10,9 +10,11 @@ from mloda._testing.framework_adapter import SqliteAdapter
 from mloda.provider import Cause
 from mloda.user import JoinType
 from mloda.user import Index
+from mloda.user import Feature, FilterType, SingleFilter
 from mloda.core.abstract_plugins.components.link import AsOfJoinConfig
 from mloda_plugins.compute_framework.base_implementations.sql.sql_utils import quote_ident
 from mloda_plugins.compute_framework.base_implementations.sqlite import sqlite_instant
+from mloda_plugins.compute_framework.base_implementations.sqlite.sqlite_filter_engine import SqliteFilterEngine
 from mloda_plugins.compute_framework.base_implementations.sqlite.sqlite_merge_engine import SqliteMergeEngine
 from mloda_plugins.compute_framework.base_implementations.sqlite.sqlite_relation import SqliteRelation
 
@@ -484,6 +486,98 @@ class TestSqliteUnionResultTypes:
             (2, 5),
         ]
 
+    @pytest.mark.parametrize("method", ["merge_union", "merge_append"])
+    @pytest.mark.parametrize("with_rows", [True, False], ids=["rows", "zero_rows"])
+    @pytest.mark.parametrize(
+        ("left_type", "right_type", "expected"),
+        [
+            (pa.timestamp("us"), pa.timestamp("ms"), pa.timestamp("us")),
+            (pa.timestamp("ms"), pa.timestamp("us"), pa.timestamp("us")),
+            (pa.timestamp("s"), pa.timestamp("us"), pa.timestamp("us")),
+            (pa.timestamp("us"), pa.timestamp("s"), pa.timestamp("us")),
+            (pa.timestamp("ms", tz="UTC"), pa.timestamp("us", tz="UTC"), pa.timestamp("us", tz="UTC")),
+            (pa.timestamp("us", tz="UTC"), pa.timestamp("ms", tz="UTC"), pa.timestamp("us", tz="UTC")),
+            (pa.date32(), pa.date64(), pa.date32()),
+            (pa.date64(), pa.date32(), pa.date32()),
+            (pa.date32(), pa.timestamp("us"), pa.string()),
+            (pa.timestamp("ms"), pa.timestamp("us", tz="UTC"), pa.string()),
+        ],
+        ids=[
+            "naive_us_ms",
+            "naive_ms_us",
+            "naive_s_us",
+            "naive_us_s",
+            "utc_ms_us",
+            "utc_us_ms",
+            "date32_date64",
+            "date64_date32",
+            "date_vs_timestamp",
+            "naive_vs_aware",
+        ],
+    )
+    def test_union_of_temporal_units_and_widths(
+        self,
+        connection: sqlite3.Connection,
+        method: str,
+        with_rows: bool,
+        left_type: pa.DataType,
+        right_type: pa.DataType,
+        expected: pa.DataType,
+    ) -> None:
+        def sample(typ: pa.DataType, shared: bool) -> list[Any]:
+            day = 1 if shared else 2
+            if pa.types.is_date(typ):
+                return [datetime.date(2025, 6, day)]
+            tz = datetime.UTC if getattr(typ, "tz", None) else None
+            return [datetime.datetime(2025, 6, day, 8, tzinfo=tz)]
+
+        left_values = sample(left_type, True) + sample(left_type, False) if with_rows else []
+        left = _zone_rel(connection, left_type, left_values)
+        right = _zone_rel(connection, right_type, sample(right_type, True) if with_rows else [])
+        index = Index(("t",))
+        result = getattr(SqliteMergeEngine(connection), method)(left, right, index, index)
+        assert dict(zip(result.columns, result.types, strict=True)) == {"t": expected}
+        arrow = result.to_arrow_table()
+        assert arrow.schema.field("t").type == expected
+        if not with_rows:
+            assert arrow.num_rows == 0
+        elif expected != pa.string():
+            values = arrow.column("t").to_pylist()
+            assert len(values) == (2 if method == "merge_union" else 3)
+            assert set(values) == set(sample(expected, True) + sample(expected, False))
+
+    @pytest.mark.parametrize("with_rows", [True, False], ids=["rows", "zero_rows"])
+    def test_union_with_star_raw_projection_keeps_known_types(
+        self, connection: sqlite3.Connection, index_obj: Index, with_rows: bool
+    ) -> None:
+        stamp = datetime.datetime(2024, 1, 1, 12, 0, 0)
+        schema = pa.schema([("idx", pa.int64()), ("ts", pa.timestamp("us")), ("flag", pa.bool_()), ("x", pa.int64())])
+        rows: dict[str, list[Any]] = {"idx": [], "ts": [], "flag": [], "x": []}
+        if with_rows:
+            rows = {"idx": [1, 2], "ts": [stamp, stamp], "flag": [True, False], "x": [1, None]}
+        typed = SqliteRelation.from_arrow(connection, pa.Table.from_pydict(rows, schema=schema))
+        raw = typed.select(_raw_sql="*, x + 1 AS y")
+        result = SqliteMergeEngine(connection).merge_union(typed, raw, index_obj, index_obj)
+        by_name = dict(zip(result.columns, result.types, strict=True))
+        assert by_name["ts"] == pa.timestamp("us")
+        assert by_name["flag"] == pa.bool_()
+        assert by_name["y"] == pa.int64()
+        arrow = result.to_arrow_table()
+        assert [arrow.schema.field(n).type for n in result.columns] == list(result.types)
+        bound = SingleFilter(Feature("ts"), FilterType.MIN, {"value": datetime.datetime(2024, 1, 1)})
+        filtered = SqliteFilterEngine.do_min_filter(result, bound)
+        assert filtered.to_arrow_table().num_rows == arrow.num_rows
+
+    def test_union_with_non_star_raw_projection_keeps_text_column_as_string(
+        self, connection: sqlite3.Connection, index_obj: Index
+    ) -> None:
+        schema = pa.schema([("idx", pa.int64()), ("ts", pa.timestamp("us"))])
+        typed = SqliteRelation.from_arrow(connection, pa.Table.from_pydict({"idx": [], "ts": []}, schema=schema))
+        raw = typed.select(_raw_sql="idx, ts")
+        result = SqliteMergeEngine(connection).merge_union(raw, typed, index_obj, index_obj)
+        assert dict(zip(result.columns, result.types, strict=True))["ts"] == pa.string()
+        assert result.to_arrow_table().schema.field("ts").type == pa.string()
+
 
 _S = datetime.datetime(2025, 6, 1, 8, 0, tzinfo=datetime.UTC)
 _L = datetime.datetime(2025, 6, 2, 8, 0, tzinfo=datetime.UTC)
@@ -688,17 +782,25 @@ class TestSqliteCrossZoneUnion:
             assert result.to_arrow_table().num_rows == rows
 
     @pytest.mark.parametrize("method", ["merge_union", "merge_append"])
-    def test_cross_zone_with_different_units_stays_string_without_precision_loss(
-        self, connection: sqlite3.Connection, method: str
+    @pytest.mark.parametrize("seconds_first", [True, False], ids=["s_left", "us_left"])
+    @pytest.mark.parametrize("with_rows", [True, False], ids=["rows", "zero_rows"])
+    def test_cross_zone_with_different_units_keeps_the_finer_unit(
+        self, connection: sqlite3.Connection, method: str, seconds_first: bool, with_rows: bool
     ) -> None:
-        fine = datetime.datetime(2025, 6, 1, 8, 0, 0, 123456, tzinfo=datetime.UTC)
-        left = _zone_rel(connection, pa.timestamp("s", tz="+02:00"), [_S])
-        right = _zone_rel(connection, _ZONE_UTC, [fine])
+        fine = datetime.datetime(2025, 6, 1, 9, 0, 0, 123456, tzinfo=datetime.UTC)
+        seconds = _zone_rel(connection, pa.timestamp("s", tz="+02:00"), [_S] if with_rows else [])
+        micros = _zone_rel(connection, _ZONE_UTC, [fine] if with_rows else [])
+        left, right = (seconds, micros) if seconds_first else (micros, seconds)
+        expected_type = _ZONE_PLUS2 if seconds_first else _ZONE_UTC
         index = Index(("t",))
         result = getattr(SqliteMergeEngine(connection), method)(left, right, index, index)
-        assert dict(zip(result.columns, result.types, strict=True)) == {"t": pa.string()}
-        values = result.to_arrow_table().column("t").to_pylist()
-        assert any(".123456" in v for v in values)
+        assert dict(zip(result.columns, result.types, strict=True)) == {"t": expected_type}
+        arrow = result.to_arrow_table()
+        assert arrow.schema.field("t").type == expected_type
+        if with_rows:
+            assert sorted(arrow.column("t").to_pylist()) == [_S, fine]
+        else:
+            assert arrow.num_rows == 0
 
     def test_one_sided_columns_are_null_on_the_other_side(self, connection: sqlite3.Connection) -> None:
         only_utc = datetime.datetime(2025, 6, 3, 8, tzinfo=datetime.UTC)

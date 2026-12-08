@@ -39,6 +39,7 @@ from mloda.core.prepare.frame_map import (
     direct_ancestors as _direct_ancestors,
     edge_parents,
     own_frame_blind as _shared_own_frame_blind,
+    build_frame_map,
     parents_on_one_hop,
     root_frames_of,
     same_framework_lineage,
@@ -292,6 +293,10 @@ class ExecutionPlan:
 
     def _resolve_column_collisions(self, steps: Sequence[Step], graph: Graph) -> None:
         """Fork or refuse twin steps that would write one column into one frame (before add_tfs reads own_frame)."""
+        consumers_by_token = {r.token: r.consumers for r in self.planned_records}
+        for step in steps:
+            if isinstance(step, JoinStep):
+                step.consumers = consumers_by_token.get(step.uuid, frozenset())
         resolve_column_collisions(steps, graph)
 
     def _connection_for(
@@ -1682,6 +1687,10 @@ Available join types:
             for j in group
         }
 
+        # A join whose consumers read the destination side through one own-frame step merges into that frame.
+        join_frames = build_frame_map(execution_plan, graph)
+        own_join_owner = {j.uuid: owner for j in planned_joins if (owner := join_frames.own_join_frame(j)) is not None}
+
         twin_count: dict[tuple[UUID, frozenset[UUID], frozenset[UUID]], int] = defaultdict(int)
         for j in planned_joins:
             twin_count[
@@ -1925,7 +1934,20 @@ Available join types:
                         ):
                             ep.required_uuids.add(token)
 
-                    if ep.carriers or ep.shared_destination:
+                    joined_on = own_join_owner.get(ep.uuid)
+                    if joined_on is not None:
+                        ep.destination_hop_uuid = joined_on.uuid
+                        ep.required_uuids |= joined_on.get_uuids()
+                        need_to_upload_collector.update(joined_on.get_uuids())
+                        for consumer in execution_plan:
+                            if (
+                                isinstance(consumer, FeatureGroupStep)
+                                and consumer.get_uuids() & consumers_by_token[ep.uuid]
+                            ):
+                                consumer.tfs_ids = {joined_on.uuid}
+                                consumer.features.any_uuid = joined_on.uuid
+                                consumer.required_uuids.add(ep.uuid)
+                    elif ep.carriers or ep.shared_destination:
                         destination_hop = self._destination_hop(
                             ep, graph, owning_step_of, not ep.carriers or ep.split_consumers is not None
                         )
@@ -2266,10 +2288,16 @@ Available join types:
                     )
                     # Own-frame splits additionally require both join sides to remain visible.
                     serving = serving_joins(ep)
+                    own_served = [
+                        js
+                        for js in planned_joins
+                        if js.uuid in own_join_owner and consumers_by_token[js.uuid] & ep.get_uuids()
+                    ]
                     serving_frame_uuids: set[UUID] = set()
-                    for js in serving:
+                    for js in serving + own_served:
                         serving_frame_uuids |= js.destination_framework_uuids | js.source_framework_uuids | js.carriers
                     serving_owners = {owning_step_of.get(u, u) for u in serving_frame_uuids}
+                    serving_owners |= {own_join_owner[js.uuid].uuid for js in own_served}
                     joined_key = frozenset({ep.uuid})
                     split_parents: list[tuple[UUID, type, frozenset[UUID]]] = []
 
@@ -2324,7 +2352,10 @@ Available join types:
                             key=lambda item: (item[0], item[1].get_class_name()),
                         )
                         rep_a, rep_b = reps_by_frame[0][1], reps_by_frame[1][1]
-                        linked = (joined_key in frame_parents and bool(serving)) or any(
+                        linked = (
+                            (joined_key in frame_parents and bool(serving or own_served))
+                            or any(consumers_by_token[js.uuid] & ep.get_uuids() for js in planned_joins)
+                        ) or any(
                             (
                                 is_nominal_subclass(rep_a, js.link.left_feature_group)
                                 and is_nominal_subclass(rep_b, js.link.right_feature_group)

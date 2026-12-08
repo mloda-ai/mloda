@@ -1105,3 +1105,65 @@ class FilterJoinConsumer(_FilterBase):
     @classmethod
     def combine(cls, name: str, columns: list[list[Any]]) -> list[Any]:
         return [a + b for a, b in zip(*columns)]
+
+
+class TwinKeyedReplace(_FilterBase):
+    """replaces_rows group over 'twin_lsrc': 'twin_rk' is 100 times it; declares the link key 'idx' and returns it."""
+
+    INPUTS = ("twin_lsrc",)
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"twin_rk"}
+
+    @classmethod
+    def replaces_rows(cls) -> bool:
+        return True
+
+    @classmethod
+    def index_columns(cls) -> list[Index] | None:
+        return [Index(("idx",))]
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        return {"idx": [0, 0, 0], "twin_rk": [v * 100 for v in read_column(data, "twin_lsrc")]}
+
+
+class TwinKeyedReplaceJoin(_FilterBase):
+    """'twin_rkj' is 'twin_rk' plus 'twin_rother'; needs a Link between the sources."""
+
+    INPUTS = ("twin_rk", "twin_rother")
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"twin_rkj"}
+
+    @classmethod
+    def combine(cls, name: str, columns: list[list[Any]]) -> list[Any]:
+        return [a + b for a, b in zip(*columns)]
+
+
+class TwinKeylessReplace(TwinKeyedReplace):
+    """Like TwinKeyedReplace but neither declares nor returns the link key."""
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"twin_rn"}
+
+    @classmethod
+    def index_columns(cls) -> list[Index] | None:
+        return None
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        return {"twin_rn": [v * 100 for v in read_column(data, "twin_lsrc")]}
+
+
+class TwinKeylessReplaceJoin(TwinKeyedReplaceJoin):
+    """'twin_rnj' is 'twin_rn' plus 'twin_rother'; needs a Link between the sources."""
+
+    INPUTS = ("twin_rn", "twin_rother")
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"twin_rnj"}

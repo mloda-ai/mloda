@@ -137,8 +137,12 @@ def _request(
 SHAPES: dict[str, Callable[[], dict[str, Any]]] = {
     "one_consumer_of_both": lambda: _request([Feature("twin_both")], [PyArrowTable]),
     "one_consumer_of_both_context": lambda: _request([Feature("twin_both_ctx")], [PyArrowTable]),
-    "join_consumer": lambda: _request([twin("twin_j", "a"), twin("twin_lx", "b")], [PyArrowTable], _inner_link),
-    "asof_join_consumer": lambda: _request([twin("twin_j", "a"), twin("twin_lx", "b")], [PyArrowTable], _asof_link),
+    "two_join_consumers_on_the_ancestor": lambda: _request(
+        [twin("twin_j", "a"), twin("twin_j", "b")], [PyArrowTable], _inner_link
+    ),
+    "own_frame_and_root_frame_need_one_join": lambda: _request(
+        [twin("twin_j", "a"), Feature("twin_jx"), twin("twin_lx", "b")], [PyArrowTable], _inner_link
+    ),
     "join_over_twins_with_a_framework_change": lambda: _request(
         [
             Feature("twin_j", Options(group={"mode": "a"}), compute_framework="PandasDataFrame"),
@@ -257,13 +261,11 @@ def test_twins_spanning_a_seeded_and_an_unseeded_framework_are_refused_in_both_o
     assert groups.CALLS == []
 
 
-@pytest.mark.parametrize("shape", ["join_consumer", "asof_join_consumer"])
-def test_a_link_on_the_source_group_is_refused_naming_the_twin_group(shape: str) -> None:
+@pytest.mark.parametrize("shape", ["two_join_consumers_on_the_ancestor", "own_frame_and_root_frame_need_one_join"])
+def test_a_join_that_one_own_frame_cannot_serve_alone_stays_refused(shape: str) -> None:
     with pytest.raises(ColumnCollisionError) as raised:
         mloda.prepare(**SHAPES[shape]())
 
-    assert "Link" in str(raised.value)
-    assert "TwinLeftAppend" in str(raised.value)
     assert raised.value.reason == "options"
     assert groups.CALLS == []
 

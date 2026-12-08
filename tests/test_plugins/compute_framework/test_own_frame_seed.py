@@ -65,6 +65,10 @@ from tests.helpers.column_twin_groups import (
     TwinHopFedJoinReaderConsumer,
     TwinJoinConsumer,
     TwinJoinedInput,
+    TwinKeyedReplace,
+    TwinKeyedReplaceJoin,
+    TwinKeylessReplace,
+    TwinKeylessReplaceJoin,
     TwinLeft,
     TwinLeftAppend,
     TwinMixConsumer,
@@ -760,12 +764,14 @@ _JOIN_SHAPES: dict[str, list[tuple[str, str]]] = {
 }
 
 
-def _join_link(kind: str) -> Link:
+def _join_link(kind: str, on: str = "twin_group") -> Link:
+    """The Link names the twin group TwinLeftAppend or, with on="ancestor", the group TwinLeft it is seeded from."""
     index = Index(("idx",))
+    left = TwinLeftAppend if on == "twin_group" else TwinLeft
     if kind == "inner":
-        return Link.inner(JoinSpec(TwinLeftAppend, index), JoinSpec(TwinRight, index))
+        return Link.inner(JoinSpec(left, index), JoinSpec(TwinRight, index))
     return Link.asof(
-        JoinSpec(TwinLeftAppend, index),
+        JoinSpec(left, index),
         JoinSpec(TwinRight, index),
         left_time_column="t",
         right_time_column="t",
@@ -774,16 +780,21 @@ def _join_link(kind: str) -> Link:
 
 
 def _run_join(
-    framework: type[ComputeFramework], shape: str, kind: str, modes: set[ParallelizationMode], flight_server: Any = None
+    framework: type[ComputeFramework],
+    shape: str,
+    kind: str,
+    modes: set[ParallelizationMode],
+    flight_server: Any = None,
+    on: str = "twin_group",
 ) -> list[dict[str, list[Any]]]:
-    """Run the shape with the Link on the twin group; return the columns of each request's frame."""
+    """Run the shape with the Link on the twin group or its ancestor; return the columns of each request's frame."""
     features = _requests(_JOIN_SHAPES, shape)
     with _access(framework) as dac:
         results = mloda.run_all(
             features,
             compute_frameworks=[framework],
             plugin_collector=PluginCollector.enabled_feature_groups(_JOIN_GROUPS),
-            links={_join_link(kind)},
+            links={_join_link(kind, on)},
             data_access_collection=dac,
             parallelization_modes=modes,
             flight_server=flight_server,
@@ -797,12 +808,13 @@ def _assert_join_frames(shape: str, frames: list[dict[str, list[Any]]]) -> None:
 
 
 class TestForkedJoinConsumers:
+    @pytest.mark.parametrize("on", ["twin_group", "ancestor"])
     @pytest.mark.parametrize("kind", ["inner", "asof"])
     @pytest.mark.parametrize(("framework", "mode"), _JOIN_CASES)
     def test_a_join_consumer_of_one_twin_next_to_a_direct_twin(
-        self, framework: type[ComputeFramework], mode: ParallelizationMode, kind: str
+        self, framework: type[ComputeFramework], mode: ParallelizationMode, kind: str, on: str
     ) -> None:
-        frames = _run_join(framework, "j4", kind, {mode})
+        frames = _run_join(framework, "j4", kind, {mode}, on=on)
 
         _assert_join_frames("j4", frames)
         assert sorted(twins.CALLS) == ["twin_lsrc", "twin_rother"]
@@ -818,18 +830,19 @@ class TestForkedJoinConsumers:
         _assert_join_frames(shape, frames)
         assert sorted(twins.CALLS) == ["twin_lsrc", "twin_rother"]
 
+    @pytest.mark.parametrize("on", ["twin_group", "ancestor"])
     @pytest.mark.parametrize(
         ("kind", "framework"),
         [("inner", PyArrowTable), ("inner", PythonDictFramework), ("asof", PyArrowTable)],
         ids=lambda value: value if isinstance(value, str) else value.__name__,
     )
     def test_forced_failing_order_keeps_the_values_under_multiprocessing(
-        self, kind: str, framework: type[ComputeFramework], flight_server: Any, monkeypatch: pytest.MonkeyPatch
+        self, kind: str, framework: type[ComputeFramework], on: str, flight_server: Any, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         modes = {ParallelizationMode.MULTIPROCESSING}
 
         with force_step_order(monkeypatch, _mode_step("b", "twin_lx"), _mode_step("a", "twin_lx")):
-            frames = _run_join(framework, "j4", kind, modes, flight_server)
+            frames = _run_join(framework, "j4", kind, modes, flight_server, on=on)
 
         _assert_join_frames("j4", frames)
         MlodaTestRunner.assert_flight_server_clean(modes, flight_server)
@@ -1307,3 +1320,69 @@ class TestFilteredStepOwnsItsFrame:
 
         assert set(read_column(results.frame_for(features[0]), "fj")) == {12, 22, 32}
         assert set(read_column(results.frame_for(features[1]), "fl2")) == {1, 2, 3}
+
+    @pytest.mark.parametrize("framework", [PyArrowTable, PandasDataFrame], ids=lambda f: f.__name__)
+    def test_a_link_on_the_ancestor_joins_the_filtered_own_frame_and_the_sibling_keeps_all_rows(
+        self, framework: type[ComputeFramework]
+    ) -> None:
+        index = Index(("idx",))
+        features = [Feature("fj"), Feature("fl2")]
+
+        results = mloda.run_all(
+            features,
+            compute_frameworks=[framework],
+            plugin_collector=PluginCollector.enabled_feature_groups(
+                {TwinLeft, TwinRight, FilterLeftA, FilterLeftB, FilterJoinConsumer}
+            ),
+            links={Link.inner(JoinSpec(TwinLeft, index), JoinSpec(TwinRight, index))},
+            global_filter=_global_filter({"fl": 2}),
+            parallelization_modes={_SYNC},
+        )
+
+        assert sorted(read_column(results.frame_for(features[0]), "fj")) == [12, 22, 32]
+        assert read_column(results.frame_for(features[1]), "fl2") == [1, 2, 3]
+
+
+_REPLACE_JOIN_GROUPS: set[type[FeatureGroup]] = {
+    TwinLeft,
+    TwinRight,
+    TwinKeyedReplace,
+    TwinKeyedReplaceJoin,
+    TwinKeylessReplace,
+    TwinKeylessReplaceJoin,
+}
+
+
+class TestReplacesRowsJoinOnTheOwnFrame:
+    @pytest.mark.parametrize("framework", [PyArrowTable, PandasDataFrame], ids=lambda f: f.__name__)
+    def test_a_replaces_rows_step_that_provides_the_key_joins_on_its_own_frame(
+        self, framework: type[ComputeFramework]
+    ) -> None:
+        index = Index(("idx",))
+        feature = Feature("twin_rkj")
+
+        results = mloda.run_all(
+            [feature],
+            compute_frameworks=[framework],
+            plugin_collector=PluginCollector.enabled_feature_groups(_REPLACE_JOIN_GROUPS),
+            links={Link.inner(JoinSpec(TwinLeft, index), JoinSpec(TwinRight, index))},
+            parallelization_modes={_SYNC},
+        )
+
+        expected = [rk + other for rk in (100, 200, 300) for other in (10, 20, 30)]
+        assert sorted(read_column(results.frame_for(feature), "twin_rkj")) == sorted(expected)
+
+    @pytest.mark.parametrize("entry", ["prepare", "explain"])
+    def test_a_replaces_rows_step_without_the_key_is_refused_before_any_read(self, entry: str) -> None:
+        index = Index(("idx",))
+        call = mloda.prepare if entry == "prepare" else mloda.explain
+
+        with pytest.raises(ValueError, match="lacks the link key"):
+            call(
+                [Feature("twin_rnj")],
+                compute_frameworks=[PyArrowTable],
+                plugin_collector=PluginCollector.enabled_feature_groups(_REPLACE_JOIN_GROUPS),
+                links={Link.inner(JoinSpec(TwinLeft, index), JoinSpec(TwinRight, index))},
+            )
+
+        assert twins.CALLS == []

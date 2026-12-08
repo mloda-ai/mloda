@@ -212,19 +212,23 @@ def _shape(twins: Sequence[FeatureGroupStep], steps: Sequence[Any], graph: Graph
         if foreign and not joined_in and any(owner_of.get(p) is reader.compute_framework for p in foreign):
             return f"The feature '{_names(reader)}' reads a column from outside the twins' frame. {remedy}"
     hop_only = all(f[0] == "hop" for f in frames)
+    own_joined = False
     for join in joins:
         if (join.source_framework_uuids | join.carriers) & own:
             return cannot
         if hop_only:
             continue
         if not join.destination_framework_uuids & own and any(join.reads_join_frame(visible[r.uuid]) for r in readers):
+            if fmap.own_join_frame(join, forking) is not None:
+                own_joined = True
+                continue
             if not join.destination_framework_uuids & lineage:
                 return cannot
             if any(join.reads_join_frame(fmap.visible_uuids(t)) for t in twins):
                 return cannot
             group = twins[0].feature_group.get_class_name()
             return f"The join over the twins' consumer needs the Link to name {group} so the join runs on each twin's frame."
-    joined = any(j.destination_framework_uuids & own for j in joins)
+    joined = own_joined or any(j.destination_framework_uuids & own for j in joins)
     framework = twins[0].compute_framework
     across = len({t.compute_framework for t in twins}) > 1 or any(r.compute_framework is not framework for r in readers)
     if joined:

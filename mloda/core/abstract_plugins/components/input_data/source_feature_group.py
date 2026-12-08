@@ -170,7 +170,9 @@ _source_group_cache: (
 ) = None
 
 
-def _source_group_entry() -> tuple[tuple[int, int], frozenset[str], weakref.WeakValueDictionary[str, Any]]:
+def _source_group_entry() -> tuple[
+    tuple[int, int], frozenset[str], weakref.WeakValueDictionary[str, type["SourceFeatureGroup"]]
+]:
     global _source_group_cache
     # Generation is read before the walk so a change during it forces a rewalk; skipping unregistered
     # classes keeps the result a function of the generation.
@@ -179,7 +181,7 @@ def _source_group_entry() -> tuple[tuple[int, int], frozenset[str], weakref.Weak
     if cached is not None and cached[0] == generation:
         return cached
     registered = feature_group_subclasses()
-    found: weakref.WeakValueDictionary[str, Any] = weakref.WeakValueDictionary()
+    found: weakref.WeakValueDictionary[str, type["SourceFeatureGroup"]] = weakref.WeakValueDictionary()
     stack: list[Any] = list(SourceFeatureGroup.__subclasses__())
     while stack:
         current = stack.pop()
@@ -192,8 +194,8 @@ def _source_group_entry() -> tuple[tuple[int, int], frozenset[str], weakref.Weak
 
 
 def concrete_source_groups() -> dict[str, type["SourceFeatureGroup"]]:
-    """Loaded concrete source groups by class name, including ones a run's filters dropped."""
-    return dict(_source_group_entry()[2])
+    """Registered concrete source groups by class name, including ones a run's filters dropped."""
+    return dict(_source_group_entry()[2].items())
 
 
 def concrete_source_group_names() -> frozenset[str]:

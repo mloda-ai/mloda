@@ -416,7 +416,7 @@ class TestFeatureGroupSubclassRegistry:
         assert name not in names
 
     @pytest.mark.parametrize("reader", [feature_group_subclasses, compute_framework_subclasses, concrete_source_groups])
-    def test_mutating_a_returned_set_does_not_change_the_next_read(self, reader: Callable[[], Any]) -> None:
+    def test_mutating_a_returned_collection_does_not_change_the_next_read(self, reader: Callable[[], Any]) -> None:
         PluginLoader.all()
         before = reader()
         expected = before.copy()
@@ -533,16 +533,16 @@ class TestFeatureGroupSubclassRegistry:
         assert collected
 
     def test_collected_source_group_drops_out_of_both_readers_and_is_not_kept_alive(self) -> None:
-        def make() -> weakref.ref[type[FeatureGroup]]:
+        def make() -> tuple[bool, bool, weakref.ref[type[FeatureGroup]]]:
             group = type("ZzCsgCollectedSourceFG", (ToySourceBase,), {})
             listed = "ZzCsgCollectedSourceFG" in concrete_source_group_names()
             listed_groups = "ZzCsgCollectedSourceFG" in concrete_source_groups()
-            assert listed
-            assert listed_groups
-            return weakref.ref(group)
+            return listed, listed_groups, weakref.ref(group)
 
-        ref = make()
+        listed, listed_groups, ref = make()
 
+        assert listed
+        assert listed_groups
         assert collect_until_dead(ref)
         assert "ZzCsgCollectedSourceFG" not in concrete_source_group_names()
         assert "ZzCsgCollectedSourceFG" not in concrete_source_groups()

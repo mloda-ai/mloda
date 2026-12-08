@@ -176,27 +176,19 @@ def test_every_shipped_backend_module_is_covered_by_the_policy() -> None:
 
 
 def _to_pandas_calls(tree: ast.AST, exempt_helper: bool) -> list[int]:
-    lines: list[int] = []
-
-    def visit(node: ast.AST, inside_helper: bool) -> None:
-        if (
-            exempt_helper
-            and isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
-            and node.name == "arrow_to_pandas"
-        ):
-            inside_helper = True
-        if (
-            not inside_helper
-            and isinstance(node, ast.Call)
-            and isinstance(node.func, ast.Attribute)
-            and node.func.attr == "to_pandas"
-        ):
-            lines.append(node.lineno)
-        for child in ast.iter_child_nodes(node):
-            visit(child, inside_helper)
-
-    visit(tree, False)
-    return lines
+    exempt: set[int] = set()
+    if exempt_helper:
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == "arrow_to_pandas":
+                exempt.update(id(inner) for inner in ast.walk(node))
+    return [
+        node.lineno
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "to_pandas"
+        and id(node) not in exempt
+    ]
 
 
 def test_no_to_pandas_call_outside_arrow_to_pandas() -> None:
@@ -210,9 +202,11 @@ def test_no_to_pandas_call_outside_arrow_to_pandas() -> None:
     for root in roots:
         for source in sorted(root.rglob("*.py")):
             visited.append(source)
+            text = source.read_text(encoding="utf-8")
+            if "to_pandas(" not in text:
+                continue
             is_helper_home = source.parts[-2:] == ("pyarrow", "arrow_build.py")
-            tree = ast.parse(source.read_text(encoding="utf-8"))
-            offenders.extend(f"{source}:{line}" for line in _to_pandas_calls(tree, is_helper_home))
+            offenders.extend(f"{source}:{line}" for line in _to_pandas_calls(ast.parse(text), is_helper_home))
 
     for expected in (("pyarrow", "arrow_build.py"), ("_testing", "framework_adapter.py")):
         assert any(path.parts[-2:] == expected for path in visited), f"scan never visited {'/'.join(expected)}"

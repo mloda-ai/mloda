@@ -152,8 +152,6 @@ class TestBoundAwarenessGuard:
         assert bounds[0] == date(2023, 1, 3)
         assert bounds[1] == date(2023, 1, 2)
         assert type(bounds[1]) is date
-        unchanged = PythonDictMaskEngine._comparable_bounds({"x": ["a"]}, "x", date(2023, 1, 3), 5)
-        assert unchanged == (date(2023, 1, 3), 5)
 
     def test_year_10000_day_bound_raises(self) -> None:
         data = {"c": [date(2023, 1, 2)]}

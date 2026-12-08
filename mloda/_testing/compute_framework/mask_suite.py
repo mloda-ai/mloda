@@ -359,14 +359,61 @@ class MaskEngineSuite(ComputeFrameworkSuite, suite_base=True):
         [
             pytest.param("greater_equal", [False, True, True], id="greater_equal"),
             pytest.param("equal", [False, True, False], id="equal"),
+            pytest.param("is_in", [False, True, False], id="is_in"),
         ],
     )
     def test_date_bound(
         self, engine: Any, adapter: FrameworkAdapter, date_data: Any, op: str, expected: list[bool]
     ) -> None:
-        mask = getattr(engine, op)(date_data, "d", date(2023, 1, 2))
+        bound = date(2023, 1, 2)
+        mask = getattr(engine, op)(date_data, "d", [bound] if op == "is_in" else bound)
         assert self.is_boolean_mask(adapter, mask, date_data)
         assert self.evaluate_mask(adapter, mask, date_data) == expected
+
+    @pytest.mark.parametrize(
+        "op", ["equal", "greater_equal", "greater_than", "less_equal", "less_than", "is_in", "is_in_mixed"]
+    )
+    @pytest.mark.parametrize(
+        ("column_kind", "match"),
+        [
+            pytest.param("date_naive_datetime", "date with a timestamp", id="date_column_naive_datetime_bound"),
+            pytest.param("naive_ts_date", "date with a timestamp", id="naive_timestamp_column_date_bound"),
+            pytest.param("date_aware_datetime", "'d'", id="date_column_aware_datetime_bound"),
+            pytest.param("utc_ts_date", "'ts'", id="utc_timestamp_column_date_bound"),
+        ],
+    )
+    def test_date_vs_timestamp_bound_raises(
+        self,
+        engine: Any,
+        adapter: FrameworkAdapter,
+        date_data: Any,
+        op: str,
+        column_kind: str,
+        match: str,
+    ) -> None:
+        """A date column never compares with a datetime bound, nor a timestamp column with a date bound."""
+        pa = require("pyarrow", "building timestamp mask columns")
+        naive = datetime(2023, 1, 2, 12)
+        aware = datetime(2023, 1, 2, 12, tzinfo=UTC)
+        frame: Any
+        if column_kind.startswith("date_"):
+            frame, name, valid = date_data, "d", date(2023, 1, 2)
+            bad: Any = naive if column_kind == "date_naive_datetime" else aware
+        else:
+            tz = "UTC" if column_kind == "utc_ts_date" else None
+            valid = aware if tz else naive
+            frame = adapter.from_arrow(pa.table({"ts": pa.array([valid, None], pa.timestamp("us", tz=tz))}))
+            name, bad = "ts", date(2023, 1, 2)
+        bound: Any
+        if op == "is_in_mixed":
+            bound = [valid, bad]
+        elif op == "is_in":
+            bound = [bad]
+        else:
+            bound = bad
+
+        with pytest.raises(TimeValueError, match=match):
+            getattr(engine, "is_in" if op == "is_in_mixed" else op)(frame, name, bound)
 
     @pytest.mark.parametrize(
         ("op", "expected"),

@@ -4,14 +4,16 @@ Per-framework mask engine tests live in the framework-specific test directories 
 use the shared suites in mloda._testing.compute_framework.mask_suite.
 """
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Any
 
+import numpy as np
 import pyarrow as pa
 import pyarrow.compute as pc
 import pandas as pd
 import pytest
 
+from mloda.core.abstract_plugins.components.contract.comparison_contract import TimeValueError
 from mloda.provider import ComputeFramework, FeatureSet, DataCreatorFeatureGroup
 from mloda.user import Feature, Features, ParallelizationMode
 from mloda_plugins.compute_framework.base_implementations.pyarrow.pyarrow_mask_engine import (
@@ -118,6 +120,19 @@ class TestBoundAwarenessGuard:
     def test_nat_bound_is_ignored(self) -> None:
         data = {"ts": [datetime(2023, 1, 2, 12, tzinfo=UTC)]}
         PythonDictMaskEngine._require_bound_awareness(data, "ts", pd.NaT)
+
+    @pytest.mark.parametrize(
+        "data",
+        [{"c": [date(2023, 1, 2)]}, {"c": [datetime(2023, 1, 2, 12)]}],
+        ids=["date_column", "naive_datetime_column"],
+    )
+    def test_day_unit_numpy_bound_passes(self, data: dict[str, list[Any]]) -> None:
+        PythonDictMaskEngine._require_bound_awareness(data, "c", np.datetime64("2023-01-02", "D"))
+
+    def test_microsecond_numpy_bound_on_date_column_raises(self) -> None:
+        data = {"d": [date(2023, 1, 2)]}
+        with pytest.raises(TimeValueError, match="date with a timestamp"):
+            PythonDictMaskEngine._require_bound_awareness(data, "d", np.datetime64("2023-01-02T12:00:00", "us"))
 
 
 # ---------------------------------------------------------------------------

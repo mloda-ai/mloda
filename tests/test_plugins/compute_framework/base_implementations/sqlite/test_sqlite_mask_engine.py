@@ -59,7 +59,6 @@ _DATES = (
     [datetime.date(2025, 5, 31), datetime.date(2025, 6, 1), datetime.date(2025, 6, 2), datetime.date(2025, 6, 3)],
 )
 _NAIVE_9 = datetime.datetime(2025, 6, 1, 9)
-_DAY2 = datetime.datetime(2025, 6, 2)
 
 
 def _temporal(connection: sqlite3.Connection, kind: tuple[pa.DataType, list[Any]]) -> SqliteRelation:
@@ -78,8 +77,6 @@ class TestSqliteTemporalMasks:
             (_BERLIN, "less_than", _utc(6, 1, 9), [1, 2]),
             (_BERLIN, "equal", _utc(6, 1, 9), [4]),
             (_PLUS2, "greater_equal", _utc(6, 1, 9), [2]),
-            (_DATES, "equal", _DAY2, [3]),
-            (_DATES, "greater_equal", _DAY2, [3, 4]),
         ],
         ids=[
             "berlin_ge",
@@ -88,8 +85,6 @@ class TestSqliteTemporalMasks:
             "berlin_lt",
             "berlin_eq",
             "plus2_ge_utc",
-            "date_eq_datetime",
-            "date_ge_datetime",
         ],
     )
     def test_comparison_selects_by_instant(

@@ -34,7 +34,7 @@ def iso8601_text_awareness(values: Iterable[Any], sample_size: int = 100) -> boo
 
 
 def iso8601_text_kind(values: Iterable[Any], sample_size: int = 100) -> ColumnKind | None:
-    """INSTANT if all aware, DATE if all date-only, else WALL_TIME; None if empty, non-ISO or aware mixed."""
+    """Kind of ISO-8601 strings; OTHER when dates mix with datetimes, None if empty, non-ISO or aware mixed."""
     parsed: list[date | datetime] = []
     for value in values:
         if value is None:
@@ -56,8 +56,11 @@ def iso8601_text_kind(values: Iterable[Any], sample_size: int = 100) -> ColumnKi
         return None
     if all(aware):
         return ColumnKind.INSTANT
-    if all(not isinstance(p, datetime) for p in parsed):
+    dates = [not isinstance(p, datetime) for p in parsed]
+    if all(dates):
         return ColumnKind.DATE
+    if any(dates):
+        return ColumnKind.OTHER
     return ColumnKind.WALL_TIME
 
 

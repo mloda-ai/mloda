@@ -233,21 +233,17 @@ class BaseFilterEngine(ABC):
         param = filter_feature.parameter
         return [param.value, param.min_value, param.max_value, *(param.values or [])]
 
-    @staticmethod
-    def _datetime_bounds(filter_feature: SingleFilter) -> list[Any]:
-        return datetime_bounds(BaseFilterEngine._bound_candidates(filter_feature))
-
     @classmethod
     def _validate_temporal_filter_bounds(cls, data: Any, filter_feature: SingleFilter) -> None:
         """Guard that instant and wall-time filter bounds match the column's tz-awareness; needs a column_classifier."""
-        datetime_bounds = cls._datetime_bounds(filter_feature)
         candidates = cls._bound_candidates(filter_feature)
+        bounds = datetime_bounds(candidates)
         date_bounds = [b for b in candidates if _is_date_bound(b) and b == b]
         if cls.column_classifier is None:
-            datetime_bounds = [b for b in datetime_bounds if not _is_date_bound(b)]
+            bounds = [b for b in bounds if not _is_date_bound(b)]
         else:
-            datetime_bounds = [b for b in datetime_bounds if not _is_date_bound(b)] + date_bounds
-        if not datetime_bounds:
+            bounds = [b for b in bounds if not _is_date_bound(b)] + date_bounds
+        if not bounds:
             return
 
         column = filter_feature.name
@@ -255,7 +251,7 @@ class BaseFilterEngine(ABC):
         if col_sem is None:
             return
         contract = ComparisonContract(required=frozenset())
-        for bound in datetime_bounds:
+        for bound in bounds:
             contract.require_compatible(col_sem, bound_semantics(bound, col_sem.kind), column, "filter bound")
 
     @classmethod

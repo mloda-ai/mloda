@@ -3,8 +3,10 @@
 from typing import Any
 
 from mloda.core.abstract_plugins.components.contract.comparison_contract import (
+    ColumnKind,
     ColumnSemantics,
     ComparisonContract,
+    TimeValueError,
 )
 from mloda.core.abstract_plugins.components.contract.time_value import TimeKind, bound_semantics, time_kind
 from mloda.core.abstract_plugins.components.contract.value_inspection import iso8601_text_kind
@@ -22,6 +24,11 @@ def require_text_bound_awareness(data: Any, column: str, bounds: list[Any], labe
     kind = iso8601_text_kind(sample_string_values(data, column))
     if kind is None:
         return
+    if kind is ColumnKind.OTHER:
+        raise TimeValueError(
+            f"Column {column!r} mixes ISO-8601 dates and datetimes, so a {label} cannot compare with it; "
+            "make them all dates or all datetimes."
+        )
     column_sem = ColumnSemantics(kind)
     contract = ComparisonContract(required=frozenset())
     for bound in selected:

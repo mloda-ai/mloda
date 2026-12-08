@@ -492,13 +492,14 @@ class MaskEngineSuite(ComputeFrameworkSuite, suite_base=True):
     ) -> None:
         """A naive bound (or a day-unit numpy bound, as midnight) compares against a naive column."""
         pa = require("pyarrow", "building naive mask columns")
-        base = datetime(2023, 1, 2)
-        values = [base - timedelta(hours=1), base, base + timedelta(hours=1), None]
-        frame = adapter.from_arrow(pa.table({"ts": pa.array(values, pa.timestamp("us"))}))
-        bound: Any = base
+        bound: Any = datetime(2023, 1, 2, 12)
+        base = bound
         if bound_kind == "numpy_day":
             np = pytest.importorskip("numpy")
+            base = datetime(2023, 1, 2)
             bound = np.datetime64("2023-01-02", "D")
+        values = [base - timedelta(hours=1), base, base + timedelta(hours=1), None]
+        frame = adapter.from_arrow(pa.table({"ts": pa.array(values, pa.timestamp("us"))}))
 
         mask = getattr(engine, op)(frame, "ts", [bound] if op == "is_in" else bound)
 

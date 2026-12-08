@@ -144,8 +144,16 @@ class TestSqliteIsoTextFilterGuard:
             (["2024-01-01", "2024-06-01"], datetime(2024, 3, 1)),
             (NAIVE, date(2024, 3, 1)),
             (["2024-01-01", "2024-06-01"], np.datetime64("2024-03-01", "D")),
+            (["2024-06-02", "2024-06-01T09:00:00"], datetime(2024, 3, 1)),
+            (["2024-06-02", "2024-06-01T09:00:00"], date(2024, 3, 1)),
         ],
-        ids=["date_text_datetime_bound", "datetime_text_date_bound", "date_text_numpy_day_bound"],
+        ids=[
+            "date_text_datetime_bound",
+            "datetime_text_date_bound",
+            "date_text_numpy_day_bound",
+            "mixed_text_datetime_bound",
+            "mixed_text_date_bound",
+        ],
     )
     def test_date_datetime_mismatch_raises(self, connection: sqlite3.Connection, values: list[str], bound: Any) -> None:
         rel = SqliteRelation.from_dict(connection, {"ts": values})

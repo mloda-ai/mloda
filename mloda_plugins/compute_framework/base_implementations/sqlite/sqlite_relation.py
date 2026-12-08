@@ -20,6 +20,7 @@ from mloda_plugins.compute_framework.base_implementations.pyarrow.arrow_build im
     assert_arrow_microsecond_precision,
     aware_zone,
     is_gap,
+    reject_time_cell_mix,
     sub_microsecond_error,
 )
 from mloda_plugins.compute_framework.base_implementations.sql.sql_base_relation import SqlBaseRelation
@@ -132,10 +133,13 @@ def _assert_arrow_storable_temporal(arrow_table: pa.Table) -> None:
             raise _time_of_day_error(column)
 
 
-def _assert_dict_microsecond_precision(data: dict[str, list[Any]]) -> None:
-    """Reject time columns whose cells need digits below the microsecond."""
+def _assert_dict_time_columns(data: dict[str, list[Any]]) -> None:
+    """Reject time columns mixing time and non-time cells or needing digits below the microsecond."""
     for column, values in data.items():
-        if check_time_column(list(values), column) is TimeUnit.NANOSECOND:
+        cells = list(values)
+        unit = check_time_column(cells, column)
+        reject_time_cell_mix(cells, column)
+        if unit is TimeUnit.NANOSECOND:
             raise sub_microsecond_error(column, "SQLite")
 
 
@@ -941,8 +945,8 @@ class SqliteRelation(SqlBaseRelation):
         if not cols:
             raise ValueError("Cannot create relation from empty dictionary")
         ensure_distinct_identifiers(cols, "from_dict")
-        _assert_dict_microsecond_precision(data)
         _assert_dict_storable_temporal(data)
+        _assert_dict_time_columns(data)
         data = {c: _numpy_cells_as_python(c, data[c]) for c in cols}
 
         types = [_infer_arrow_type_from_values(data[column], column) for column in cols]

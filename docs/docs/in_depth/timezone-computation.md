@@ -191,17 +191,17 @@ a sub-hour one such as `+05:30`, naming the column, the field (for struct fields
 
 Every framework's dict entry and appended columns raise a `TimeValueError` naming the column for a naive/aware, a
 two-zone or a date/datetime mix, whatever the container (list, tuple, NumPy array, pandas Series; typed containers are
-trusted). The Arrow-based builders and Polars also raise a `TimeValueError` naming the column (and field) for a time and
-non-time cell mix, flat or nested, in any order; an explicit Arrow type skips this check. Sub-microsecond digits are kept
-where the frame holds nanoseconds (pandas, python_dict, pyarrow, polars, duckdb, iceberg's Arrow frame), also in nested
-leaves, and raise on SQLite and Spark. DuckDB 1.x keeps them for naive columns only and raises for aware ones. Day,
-week, month and year `np.datetime64` cells, also nested ones, become naive datetimes (the first of the month or year for
-M and Y), and raise if the conversion would drop digits; typed `datetime64[D]` containers keep their dtype. Explicit
-Arrow types are checked per leaf, also inside lists, structs and maps, and errors name the column and field. A column or
-leaf built at nanoseconds from the values raises outside years 1677 to 2262; an explicit `timestamp[ns]` type is left to
-Arrow. An explicit date type rejects any datetime cell, and a second, millisecond or microsecond Arrow type raises if it
-would drop digits. An Arrow filter value with digits finer than the column's unit is compared exactly, so it matches no
-row instead of being truncated; a datetime filter value against a date column matches no row.
+trusted). The Arrow-based builders, Polars and SQLite also raise a `TimeValueError` naming the column (and field) for a
+time and non-time cell mix, flat or nested, in any order; an explicit Arrow type skips this check. Sub-microsecond
+digits are kept where the frame holds nanoseconds (pandas, python_dict, pyarrow, polars, duckdb, iceberg's Arrow frame),
+also in nested leaves, and raise on SQLite and Spark. DuckDB 1.x keeps them for naive columns only and raises for aware
+ones. Day, week, month and year `np.datetime64` cells, also nested ones, become naive datetimes (the first of the month
+or year for M and Y), and raise if the conversion would drop digits; typed `datetime64[D]` containers keep their dtype.
+Explicit Arrow types are checked per leaf, also inside lists, structs and maps, and errors name the column and field. A
+column or leaf built at nanoseconds from the values raises outside years 1677 to 2262; an explicit `timestamp[ns]` type
+is left to Arrow. An explicit date type rejects any datetime cell, and a second, millisecond or microsecond Arrow type
+raises if it would drop digits. An Arrow filter value with digits finer than the column's unit is compared exactly, so
+it matches no row instead of being truncated; a datetime filter value against a date column matches no row.
 
 `DataTypeValidatorSuite` checks this with a DST zone and a sub-hour offset. `AppendColumnsSuite` has one outcome per
 case: an appended DST-zone column keeps instants and zone, mixed columns raise naming the column, sub-microsecond digits

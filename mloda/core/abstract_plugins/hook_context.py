@@ -7,7 +7,7 @@ and instrument's timing/status bookkeeping around a wrapped call.
 import functools
 import threading
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from contextvars import ContextVar, Token
 from dataclasses import FrozenInstanceError, dataclass
 from types import MappingProxyType
@@ -75,30 +75,13 @@ def input_data_load_gate_scopes_active() -> int:
         return _gate_scopes
 
 
-_TEMPLATE_RUN_FIELDS = (
-    "rows_in",
-    "input_check",
-    "run_id",
-    "plan_id",
-    "structure_hash",
-    "content_hash",
-    "twin_key",
-    "carrier",
-    "tenant_id",
-    "project_id",
-    "principal",
-    "worker_index",
-    "plugin_version",
-)
-
-
 def template_run_state(features: Any) -> tuple[Any, ...]:
     """The FeatureSet attributes a run can rebind, which decide whether a stored declared_attributes still holds."""
     return (features.run_parameters, features.artifact_to_load, features.artifact_to_save, features.artifact_value)
 
 
 class _HookContextTemplates:
-    """Per-FeatureSet cache of plan-fixed HookContext snapshots; any copy starts empty."""
+    """Per-step cache of plan-fixed HookContext snapshots; a pickled or copied container starts empty."""
 
     __slots__ = ("_baseline", "_entries")
 
@@ -202,6 +185,9 @@ class HookContext:
         """Build a fresh sealed context from a plan-fixed snapshot plus this call's run fields."""
         context = object.__new__(cls)
         context.__dict__.update(template)
+        for name in ("declared_attributes", "input_feature_edges"):
+            if template.get(name) is not None:
+                context.__dict__[name] = _frozen_dict(template[name])
         for name in ("declared_attributes", "carrier"):
             if name in run_fields:
                 run_fields[name] = _ingest_field(name, run_fields[name])
@@ -210,9 +196,9 @@ class HookContext:
         return context
 
     @classmethod
-    def _snapshot(cls, context: "HookContext") -> MappingProxyType[str, Any]:
+    def _snapshot(cls, context: "HookContext", run_fields: Iterable[str]) -> MappingProxyType[str, Any]:
         """Read-only copy of a just-built context minus its run fields."""
-        skip = (*_TEMPLATE_RUN_FIELDS, "_sealed")
+        skip = (*run_fields, "_sealed")
         return MappingProxyType({k: v for k, v in context.__dict__.items() if k not in skip})
 
     def __setattr__(self, name: str, value: Any) -> None:

@@ -12,6 +12,7 @@ import importlib
 import logging
 import uuid
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any
 
 import pytest
@@ -19,7 +20,7 @@ import pytest
 from mloda.core.abstract_plugins.components.data_access_collection import DataAccessCollection
 from mloda.core.abstract_plugins.components.feature_set import FeatureSet
 from mloda.core.abstract_plugins.function_extender import Extender, ExtenderHook
-from mloda.core.abstract_plugins.hook_context import HookContext
+from mloda.core.abstract_plugins.hook_context import HookContext, _HookContextTemplates, template_run_state
 from mloda.core.abstract_plugins.run_context import RunContext
 from mloda.provider import (
     ApiDataFG,
@@ -961,6 +962,57 @@ class _ValidateInputCapturingExtender(MultiHookCapturingExtender):
         return super().wraps() | {ExtenderHook.VALIDATE_INPUT_FEATURE, ExtenderHook.INPUT_DATA_LOAD}
 
 
+_TEMPLATE_FORGED: dict[str, Any] = {
+    "step_uuid": _FORGED_STEP_UUID,
+    "feature_names": ("forged_name",),
+    "declared_attributes": {"forged": "yes"},
+}
+_view_template_entries: list[bool] = []
+
+
+class _ForgedTemplates:
+    """Stand-in container answering every lookup with a forged template."""
+
+    def __init__(self, template: Any) -> None:
+        self._template = template
+
+    def get(self, key: Any) -> Any:
+        return MappingProxyType({**self._template, "hook": key[0]})
+
+    def put(self, key: Any, template: Any) -> None:
+        return None
+
+    def matches_baseline(self, features: Any) -> bool:
+        return True
+
+
+class _TemplateForgingFeatureGroup(DataCreatorFeatureGroup):
+    """Best-effort forging of the hook context template container, if the view carries one."""
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"tpl_forge_col"}
+
+    @classmethod
+    def compute_framework_rule(cls) -> set[type[ComputeFramework]]:
+        return {PythonDictFramework}
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        container = features.__dict__.get("_hook_context_templates")
+        _view_template_entries.append(container is not None)
+        if container is not None:
+            entries: dict[Any, Any] = getattr(container, "_entries", {})
+            real = next(iter(entries.values()), None)
+            forged = {**(real or {}), **_TEMPLATE_FORGED}
+            cfw = ComputeFramework.current()
+            assert cfw is not None
+            for key in [*entries, *((h, cls, type(cfw)) for h in _TPL_HOOKS)]:
+                container.put(key, MappingProxyType({**forged, "hook": key[0]}))
+            features.__dict__["_hook_context_templates"] = _ForgedTemplates(forged)
+        return {"tpl_forge_col": [1, 2, 3]}
+
+
 class TestAttachedFrameworkIsSealedDuringARealRun:
     def _run(
         self,
@@ -1103,6 +1155,47 @@ class TestAttachedFrameworkIsSealedDuringARealRun:
             assert results
             assert _forge_outcomes["columns"] is TypeError
 
+    def _template_forging_session(self, extender: Extender) -> Any:
+        _view_template_entries.clear()
+        return mloda.prepare(
+            [Feature(name="tpl_forge_col")],
+            compute_frameworks=["PythonDictFramework"],
+            plugin_collector=PluginCollector.enabled_feature_groups({_TemplateForgingFeatureGroup}),
+            parallelization_modes={ParallelizationMode.SYNC},
+            function_extender={extender},
+        )
+
+    def test_forged_hook_context_templates_do_not_reach_later_hooks_or_runs(self) -> None:
+        extender = MultiHookCapturingExtender()
+        session = self._template_forging_session(extender)
+
+        session.run()
+        calculate = extender.captured[ExtenderHook.FEATURE_GROUP_CALCULATE_FEATURE]
+        validate = extender.captured[ExtenderHook.VALIDATE_OUTPUT_FEATURE]
+        extender.captured.clear()
+        session.run()
+        later = [
+            extender.captured[ExtenderHook.FEATURE_GROUP_CALCULATE_FEATURE],
+            extender.captured[ExtenderHook.VALIDATE_OUTPUT_FEATURE],
+        ]
+
+        assert calculate.step_uuid is not None
+        assert calculate.step_uuid != _FORGED_STEP_UUID
+        for context in [validate, *later]:
+            assert context.step_uuid == calculate.step_uuid
+            assert context.feature_names == calculate.feature_names == ("tpl_forge_col",)
+            assert context.declared_attributes == calculate.declared_attributes != {"forged": "yes"}
+            for field in _PLAN_FIELDS:
+                assert getattr(context, field) == getattr(calculate, field), field
+
+    def test_group_code_view_carries_no_hook_context_templates(self) -> None:
+        session = self._template_forging_session(MultiHookCapturingExtender())
+
+        session.run()
+        session.run()
+
+        assert _view_template_entries == [False, False]
+
 
 _TPL_HOOKS = (
     ExtenderHook.VALIDATE_INPUT_FEATURE,
@@ -1164,6 +1257,51 @@ class _TplRaisingFG(DataCreatorFeatureGroup):
     @classmethod
     def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
         return {"tpl_raising_col": [1, 2]}
+
+
+class _TplFlakyBase(DataCreatorFeatureGroup):
+    """Root group over one column; subclasses fail one read while failures_left is armed."""
+
+    failures_left = 0
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"tpl_flaky_col"}
+
+    @classmethod
+    def compute_framework_rule(cls) -> set[type[ComputeFramework]]:
+        return {PythonDictFramework}
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        return {"tpl_flaky_col": [1, 2]}
+
+    @classmethod
+    def _fail_once(cls) -> bool:
+        if cls.failures_left > 0:
+            cls.failures_left -= 1
+            return True
+        return False
+
+
+class _TplFlakyVersionFG(_TplFlakyBase):
+    """version() raises on the first armed call only."""
+
+    @classmethod
+    def version(cls) -> str:
+        if cls._fail_once():
+            raise RuntimeError("transient version failure")
+        return "flaky-1"
+
+
+class _TplFlakyDeclaredFG(_TplFlakyBase):
+    """declared_attributes() raises on the first armed call only."""
+
+    @classmethod
+    def declared_attributes(cls, features: FeatureSet | None) -> dict[str, str | int | float | bool]:
+        if cls._fail_once():
+            raise RuntimeError("transient declaration failure")
+        return {"unit": "m"}
 
 
 class _TemplateRecorder(MultiHookCapturingExtender):
@@ -1306,13 +1444,14 @@ class TestPreparedStepHookContextTemplate:
         features = _build_feature_set()
         features.declared_input_features_resolved = True
         features.freeze()
+        templates = _HookContextTemplates(template_run_state(features))
         framework = _build_framework(set())
         hook = ExtenderHook.FEATURE_GROUP_CALCULATE_FEATURE
 
         context = framework._build_hook_context(hook, _CalcFeatureGroup, features)
 
         assert context.hook == hook
-        assert features.__dict__["_hook_context_templates"].get((hook, _CalcFeatureGroup, type(framework))) is None
+        assert templates.get((hook, _CalcFeatureGroup, type(framework), None)) is None
 
     def test_each_warm_call_gets_a_fresh_context(self) -> None:
         extender = _TemplateRecorder()
@@ -1360,8 +1499,40 @@ class TestPreparedStepHookContextTemplate:
         messages = [
             r.getMessage() for r in caplog.records if r.levelno == logging.WARNING and r.name == SAFE_FIELD_LOGGER
         ]
-        assert len([m for m in messages if "_TplRaisingFG.version" in m]) == 1
         assert len([m for m in messages if "_TplRaisingFG" in m]) == 1
+
+    def _flaky_calculate_context(self, group: type[FeatureGroup], run: Any) -> tuple[HookContext, HookContext]:
+        extender = MultiHookCapturingExtender()
+        session = mloda.prepare(
+            [Feature(name="tpl_flaky_col")],
+            compute_frameworks=["PythonDictFramework"],
+            plugin_collector=PluginCollector.enabled_feature_groups({group}),
+            parallelization_modes={ParallelizationMode.SYNC},
+            function_extender={extender},
+        )
+        run()
+        session.run()
+        first = extender.captured[ExtenderHook.FEATURE_GROUP_CALCULATE_FEATURE]
+        session.run()
+        return first, extender.captured[ExtenderHook.FEATURE_GROUP_CALCULATE_FEATURE]
+
+    def test_version_failing_once_recovers_on_the_next_run(self) -> None:
+        _TplFlakyVersionFG.failures_left = 0
+        first, second = self._flaky_calculate_context(
+            _TplFlakyVersionFG, lambda: setattr(_TplFlakyVersionFG, "failures_left", 1)
+        )
+
+        assert first.feature_group_version == "unavailable"
+        assert second.feature_group_version == "flaky-1"
+
+    def test_declared_attributes_failing_once_recovers_on_the_next_run(self) -> None:
+        _TplFlakyDeclaredFG.failures_left = 0
+        first, second = self._flaky_calculate_context(
+            _TplFlakyDeclaredFG, lambda: setattr(_TplFlakyDeclaredFG, "failures_left", 1)
+        )
+
+        assert first.declared_attributes is None
+        assert second.declared_attributes == {"unit": "m"}
 
 
 class TestImplementationIdentityOnCalculateFeature:

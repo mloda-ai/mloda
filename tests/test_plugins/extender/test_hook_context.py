@@ -11,6 +11,7 @@ import json
 import pickle  # nosec B403
 import threading
 from collections.abc import Callable
+from types import MappingProxyType
 from typing import Any
 from uuid import uuid4
 
@@ -24,7 +25,7 @@ from mloda.core.abstract_plugins.components.credential_access import (
 from mloda.core.abstract_plugins.components.input_data.source_feature_group import SourceFeatureGroup
 from mloda.core.abstract_plugins.function_extender import ExtenderHook
 from mloda.core.abstract_plugins.components.feature_set import FeatureSet
-from mloda.core.abstract_plugins.hook_context import HookContext, instrument
+from mloda.core.abstract_plugins.hook_context import HookContext, _HookContextTemplates, instrument, template_run_state
 from mloda.user import Feature
 
 
@@ -1113,14 +1114,12 @@ class TestHookContextSpecializedFromField:
 
 
 _TEMPLATE_BASELINE: tuple[Any, ...] = (None, None, None, None)
-_TEMPLATE_KEY = (ExtenderHook.FEATURE_GROUP_CALCULATE_FEATURE, "group", "framework")
+_TEMPLATE_KEY = (ExtenderHook.FEATURE_GROUP_CALCULATE_FEATURE, "group", "framework", None)
 
 
 def _filled_templates() -> Any:
-    from mloda.core.abstract_plugins.hook_context import _HookContextTemplates
-
     templates = _HookContextTemplates(_TEMPLATE_BASELINE)
-    templates.put(_TEMPLATE_KEY, {"feature_group_class": "x"})  # type: ignore[arg-type]
+    templates.put(_TEMPLATE_KEY, MappingProxyType({"feature_group_class": "x"}))
     assert templates.get(_TEMPLATE_KEY) is not None
     return templates
 
@@ -1131,6 +1130,10 @@ def _frozen_feature_set() -> FeatureSet:
     return features
 
 
+def _frozen_templates(features: FeatureSet) -> _HookContextTemplates:
+    return _HookContextTemplates(template_run_state(features))
+
+
 class TestHookContextTemplatesMatchBaseline:
     """matches_baseline holds for a for_run view of the frozen set and fails once one run slot is rebound."""
 
@@ -1139,7 +1142,7 @@ class TestHookContextTemplatesMatchBaseline:
     def test_a_for_run_view_matches_the_baseline(self) -> None:
         features = _frozen_feature_set()
 
-        assert features.__dict__["_hook_context_templates"].matches_baseline(features.for_run(None))
+        assert _frozen_templates(features).matches_baseline(features.for_run(None))
 
     @pytest.mark.parametrize("slot", _SLOTS)
     def test_rebinding_one_slot_breaks_the_match(self, slot: str) -> None:
@@ -1147,7 +1150,7 @@ class TestHookContextTemplatesMatchBaseline:
         view = features.for_run(None)
         setattr(view, slot, object())
 
-        assert not features.__dict__["_hook_context_templates"].matches_baseline(view)
+        assert not _frozen_templates(features).matches_baseline(view)
 
 
 class TestHookContextTemplatesCarryNoEntriesAcrossCopies:
@@ -1177,13 +1180,11 @@ class TestHookContextTemplatesCarryNoEntriesAcrossCopies:
         ids=["pickle", "deepcopy"],
     )
     def test_frozen_feature_set_container_comes_back_empty(self, clone: Callable[[Any], Any]) -> None:
-        features = _frozen_feature_set()
-        container = features.__dict__["_hook_context_templates"]
-        container.put(_TEMPLATE_KEY, {"feature_group_class": "x"})
+        container = _frozen_templates(_frozen_feature_set())
+        container.put(_TEMPLATE_KEY, MappingProxyType({"feature_group_class": "x"}))
 
-        cloned = clone(features)
+        cloned_container = clone(container)
 
-        cloned_container = cloned.__dict__["_hook_context_templates"]
         assert type(cloned_container) is type(container)
         assert cloned_container is not container
         assert cloned_container.get(_TEMPLATE_KEY) is None

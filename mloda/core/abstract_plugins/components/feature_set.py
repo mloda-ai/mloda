@@ -5,7 +5,6 @@ from typing import TYPE_CHECKING, Any, Iterable, Mapping
 from uuid import UUID
 
 from mloda.core.abstract_plugins.components.divergence import Divergence
-from mloda.core.abstract_plugins.hook_context import _HookContextTemplates, template_run_state
 
 from mloda.core.abstract_plugins.components.feature_name import FeatureName
 from mloda.core.abstract_plugins.components.feature import Feature
@@ -130,7 +129,6 @@ class FeatureSet:
             self.declared_input_columns = _frozen_dict(self.declared_input_columns)
         self.run_parameters = _frozen_dict(dict(self.run_parameters))
         self.prepared = True
-        self.__dict__["_hook_context_templates"] = _HookContextTemplates(template_run_state(self))
         self.__dict__["_frozen"] = True
 
     def filters_reapplied(self, feature_group: type["FeatureGroup"] | None = None) -> bool:

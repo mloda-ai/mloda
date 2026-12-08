@@ -1032,6 +1032,7 @@ class TestImplementationPin:
 
         with caplog.at_level("WARNING"):
             result = mloda.run_all(features, compute_frameworks=frameworks, plugin_collector=collector)
+            messages = [r.getMessage() for r in caplog.records if "without an implementation pin" in r.getMessage()]
         steps = mloda.explain(features, compute_frameworks=frameworks, plugin_collector=collector)
 
         compute = [s for s in steps if s.step_kind == "compute" and toy.OPTOY_FEATURE in s.requested_feature_names]
@@ -1040,27 +1041,50 @@ class TestImplementationPin:
         assert "pinned" in (compute[0].compute_framework_reason or "")
         assert column_values(result, toy.OPTOY_FEATURE) == [mark]
         assert result.frame_for(pinned) is result.frame_for(unpinned)
-        messages = [r.getMessage() for r in caplog.records if "without an implementation pin" in r.getMessage()]
-        assert any(toy.OPTOY_FEATURE in m and pin in m for m in messages)
+        assert len(messages) == 1
+        assert toy.OPTOY_FEATURE in messages[0] and pin in messages[0]
 
-    @pytest.mark.parametrize("pinned_outer", [False, True], ids=["inner_pinned", "outer_pinned"])
-    def test_a_pin_answering_an_unpinned_use_warns_and_runs(
-        self, pinned_outer: bool, caplog: pytest.LogCaptureFixture
-    ) -> None:
+    @pytest.mark.parametrize(
+        "case",
+        ["inner_pinned", "outer_pinned", "both_pinned"],
+    )
+    def test_a_pin_answering_an_unpinned_use_warns_and_runs(self, case: str, caplog: pytest.LogCaptureFixture) -> None:
         toy = _toy_operation()
-        if pinned_outer:
-            features = [Feature(OUTER, implementation="OpToyChainPyArrow"), Feature(INNER)]
-            expected = [(INNER, "OpToyChainPyArrow"), (OUTER, "OpToyChainPyArrow")]
+        pin = "OpToyChainPyArrow"
+        if case == "inner_pinned":
+            features = [Feature(INNER, implementation=pin), Feature(OUTER)]
+        elif case == "outer_pinned":
+            features = [Feature(OUTER, implementation=pin), Feature(INNER)]
         else:
-            features = [Feature(INNER, implementation="OpToyChainPyArrow"), Feature(OUTER)]
-            expected = [(INNER, "OpToyChainPyArrow"), (OUTER, "OpToyChainPyArrow")]
+            features = [Feature(OUTER, implementation=pin), Feature(INNER, implementation=pin)]
+        expected = [(INNER, pin), (OUTER, pin)]
 
         with caplog.at_level("WARNING"):
             _run_chain(features)
 
         assert sorted(toy.CHAIN_LOG) == sorted(expected)
         messages = [r.getMessage() for r in caplog.records if "without an implementation pin" in r.getMessage()]
-        assert any(INNER in m and "OpToyChainPyArrow" in m for m in messages)
+        if case == "both_pinned":
+            assert messages == []
+        else:
+            assert len(messages) == 1
+            assert INNER in messages[0] and pin in messages[0]
+
+    def test_a_pinned_request_is_not_joined_with_an_unpinned_one_restricted_to_another_framework(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        toy = _toy_operation()
+        pinned = _op_feature("OpToyPandas")
+        other = _op_feature(None, compute_framework="PyArrowTable")
+
+        with caplog.at_level("WARNING"):
+            result: Any = _run_pinned([pinned, other])
+
+        marks = {
+            step.compute_framework_name: column_values([frame], toy.OPTOY_FEATURE) for step, frame in result.frames()
+        }
+        assert marks == {"PandasDataFrame": [1], "PyArrowTable": [2]}
+        assert not [r for r in caplog.records if "without an implementation pin" in r.getMessage()]
 
     def test_a_pinned_request_is_not_joined_with_an_unpinned_one_of_other_options(
         self, caplog: pytest.LogCaptureFixture

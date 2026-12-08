@@ -34,13 +34,11 @@ def _qualified(cls: type) -> str:
 
 def _warn_unpinned_use(feature: str, request: str, impl: type) -> None:
     logger.warning(
-        "Feature '%s' is used without an implementation pin (requested, or as an input) and request '%s' pins it "
-        "to %s; the pinned implementation answers both. Pin every request of '%s' to one implementation, "
-        "or request them in separate runs.",
+        "Feature '%s' is used without an implementation pin (requested, or as an input); request '%s' pins it to %s, "
+        "which answers both. Pin every use to one implementation, or request them in separate runs.",
         feature,
         request,
         impl.__name__,
-        feature,
     )
 
 
@@ -77,7 +75,6 @@ class ResolveImplementationPins:
         """The allowed frameworks per pinned step uuid, and the pinned uuids."""
         pinned_class: dict[UUID, type[Implementation[Any]]] = {}
         seen: list[tuple[UUID, type[Implementation[Any]], str]] = []
-        warned: set[UUID] = set()
         for uuid, node in self.graph.nodes.items():
             pin = node.feature.implementation_pin
             if pin is None:
@@ -99,7 +96,6 @@ class ResolveImplementationPins:
                 seen.append((step, impl, str(node.feature.name)))
                 pinned_class[step] = impl
                 if step != uuid and feature.initial_requested_data and feature.implementation_pin is None:
-                    warned.add(step)
                     _warn_unpinned_use(str(feature.name), str(node.feature.name), impl)
         allowed = {uuid: self._allowed(uuid, impl) for uuid, impl in pinned_class.items()}
         requests = {step: request for step, _, request in seen}
@@ -118,8 +114,7 @@ class ResolveImplementationPins:
                     and allowed[step] <= frozenset(free.feature.compute_frameworks or ())
                 ):
                     allowed[uuid] = allowed[step]
-                    if uuid not in warned:
-                        _warn_unpinned_use(str(free.feature.name), requests[step], pinned_class[step])
+                    _warn_unpinned_use(str(free.feature.name), requests[step], pinned_class[step])
                     break
         return allowed, set(allowed)
 

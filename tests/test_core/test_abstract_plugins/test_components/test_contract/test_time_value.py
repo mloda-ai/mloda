@@ -12,6 +12,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from mloda.core.abstract_plugins.components.contract import comparison_contract, time_value
+from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnKind
 from mloda.core.abstract_plugins.components.contract.time_rule import TimeRule
 from mloda.core.abstract_plugins.components.contract.time_value import (
     EPOCH_DATE,
@@ -22,6 +23,7 @@ from mloda.core.abstract_plugins.components.contract.time_value import (
     TimeKind,
     TimeUnit,
     TimeValueError,
+    bound_semantics,
     check_time_column,
     date_from_epoch_days,
     duration_from_micros,
@@ -31,6 +33,7 @@ from mloda.core.abstract_plugins.components.contract.time_value import (
     format_iso,
     instant_from_micros,
     instant_micros,
+    is_numpy_day,
     localize,
     normalize_time_value,
     parse_iso,
@@ -253,6 +256,36 @@ _KINDS: list[tuple[str, Callable[[], object], TimeKind | None]] = [
 @pytest.mark.parametrize(("make", "expected"), [(m, e) for _, m, e in _KINDS], ids=[i for i, _, _ in _KINDS])
 def test_time_kind(make: Callable[[], object], expected: TimeKind | None) -> None:
     assert time_kind(make()) is expected
+
+
+_DAY_CASES: list[tuple[str, Callable[[], object], bool]] = [
+    ("np-D", lambda: _np().datetime64("2025-06-01", "D"), True),
+    ("np-us", lambda: _np().datetime64("2025-06-01T09:30:15", "us"), False),
+    ("date", lambda: date(2025, 6, 1), False),
+    ("datetime", lambda: datetime(2025, 6, 1), False),
+]
+
+
+@pytest.mark.parametrize(("make", "expected"), [(m, e) for _, m, e in _DAY_CASES], ids=[i for i, _, _ in _DAY_CASES])
+def test_is_numpy_day(make: Callable[[], object], expected: bool) -> None:
+    assert is_numpy_day(make()) is expected
+
+
+_SEMANTICS_CASES: list[tuple[str, Callable[[], object], ColumnKind | None, ColumnKind]] = [
+    ("np-D-on-date", lambda: _np().datetime64("2025-06-01", "D"), ColumnKind.DATE, ColumnKind.DATE),
+    ("np-D-on-wall", lambda: _np().datetime64("2025-06-01", "D"), ColumnKind.WALL_TIME, ColumnKind.WALL_TIME),
+    ("np-D-no-column", lambda: _np().datetime64("2025-06-01", "D"), None, ColumnKind.WALL_TIME),
+    ("date", lambda: date(2025, 6, 1), None, ColumnKind.DATE),
+]
+
+
+@pytest.mark.parametrize(
+    ("make", "column_kind", "expected"),
+    [(m, c, e) for _, m, c, e in _SEMANTICS_CASES],
+    ids=[i for i, _, _, _ in _SEMANTICS_CASES],
+)
+def test_bound_semantics(make: Callable[[], object], column_kind: ColumnKind | None, expected: ColumnKind) -> None:
+    assert bound_semantics(make(), column_kind).kind is expected
 
 
 def test_time_enums_have_one_definition() -> None:

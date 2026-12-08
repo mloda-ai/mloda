@@ -136,13 +136,23 @@ class TestSqliteTemporalMasks:
         assert "'t'" in str(error.value)
 
     @pytest.mark.parametrize("op", ["greater_equal", "is_in"])
-    @pytest.mark.parametrize("kind", [_BERLIN, _NAIVE, _DATES], ids=["berlin", "naive", "date"])
-    @pytest.mark.parametrize("bound_kind", ["np_datetime64", "pd_timestamp_sub_microsecond"])
+    @pytest.mark.parametrize(
+        ("kind", "bound_kind"),
+        [
+            pytest.param(_BERLIN, "np_datetime64", id="berlin-np"),
+            pytest.param(_BERLIN, "pd_timestamp_sub_microsecond", id="berlin-pd"),
+            pytest.param(_NAIVE, "np_datetime64", id="naive-np"),
+            pytest.param(_NAIVE, "pd_timestamp_sub_microsecond", id="naive-pd"),
+            pytest.param(_DATES, "np_datetime64_day", id="date-np-day"),
+        ],
+    )
     def test_numpy_and_sub_microsecond_pandas_bounds_raise(
         self, connection: sqlite3.Connection, op: str, kind: tuple[pa.DataType, list[Any]], bound_kind: str
     ) -> None:
         if bound_kind == "np_datetime64":
             bound: Any = pytest.importorskip("numpy").datetime64("2025-06-01T09:00:00", "us")
+        elif bound_kind == "np_datetime64_day":
+            bound = pytest.importorskip("numpy").datetime64("2025-06-01", "D")
         else:
             bound = pytest.importorskip("pandas").Timestamp("2025-06-01 09:00:00.000000001", tz="UTC")
         rel = _temporal(connection, kind)

@@ -114,8 +114,9 @@ class TestBoundAwarenessGuard:
         NoClassifierEngine._require_bound_awareness(data, "ts", datetime(2023, 1, 2, 12))
 
     @pytest.mark.parametrize("data", [{"x": ["a"]}, {"x": [1]}], ids=["string", "int"])
-    def test_non_temporal_column_is_untouched(self, data: dict[str, list[Any]]) -> None:
-        PythonDictMaskEngine._require_bound_awareness(data, "x", datetime(2023, 1, 2, 12, tzinfo=UTC))
+    @pytest.mark.parametrize("bound", [datetime(2023, 1, 2, 12, tzinfo=UTC), date(2023, 1, 2)], ids=["aware", "date"])
+    def test_non_temporal_column_is_untouched(self, data: dict[str, list[Any]], bound: Any) -> None:
+        PythonDictMaskEngine._require_bound_awareness(data, "x", bound)
 
     def test_nat_bound_is_ignored(self) -> None:
         data = {"ts": [datetime(2023, 1, 2, 12, tzinfo=UTC)]}

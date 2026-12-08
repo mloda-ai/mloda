@@ -3,9 +3,9 @@ from typing import Any
 from unittest.mock import patch, Mock
 import pytest
 
-from mloda.provider import ComputeFramework, FeatureSet, DataCreatorFeatureGroup
+from mloda.provider import ComputeFramework, FeatureGroup, FeatureSet, DataCreatorFeatureGroup, property_spec
 from mloda.user import Features
-from mloda.user import DataAccessCollection, Feature, Options, ParallelizationMode, PluginCollector, mloda
+from mloda.user import DataAccessCollection, Feature, FeatureName, Options, ParallelizationMode, PluginCollector, mloda
 from mloda_plugins.compute_framework.base_implementations.sqlite.sqlite_framework import SqliteFramework
 from mloda.user import mlodaAPI
 from mloda.core.api.request import SetupConfigurationError
@@ -362,3 +362,270 @@ class TestFrameForConnectionFeature:
         finally:
             first.close()
             second.close()
+
+
+_CONN_FRAMEWORK_NAMES = ["sqlite", "duckdb"]
+_CONN_ROOT_CALLS: list[str] = []
+_TAG_SQL = "SELECT v FROM tag"
+_CONN_DIRECTIVES = (
+    "forward_group_false",
+    "forward_group_exclude",
+    "forward_to_inputs_false",
+    "forward_group_allowlist",
+    "forward_group_allowlist_with_key",
+    "explicit_handle",
+)
+
+
+def _framework(name: str) -> type[ComputeFramework]:
+    if name == "sqlite":
+        return SqliteFramework
+    pytest.importorskip("duckdb")
+    from mloda_plugins.compute_framework.base_implementations.duckdb.duckdb_framework import DuckDBFramework
+
+    return DuckDBFramework
+
+
+def _new_conn(framework: str, tag: int) -> Any:
+    if framework == "sqlite":
+        conn = sqlite3.connect(":memory:")
+    else:
+        conn = pytest.importorskip("duckdb").connect()
+    conn.execute("CREATE TABLE tag (v INTEGER)")
+    conn.execute("INSERT INTO tag VALUES (?)", [tag])
+    return conn
+
+
+def _conn_input(directive: str, options: Options) -> Feature:
+    if directive == "forward_group_false":
+        return Feature("conn_root", forward_group=False)
+    if directive == "forward_group_exclude":
+        return Feature("conn_root", forward_group_exclude={"connection_handle"})
+    if directive == "forward_to_inputs_false":
+        return Feature("conn_root")
+    if directive == "forward_group_allowlist":
+        return Feature("conn_root", forward_group=frozenset({"other"}))
+    if directive == "forward_group_allowlist_with_key":
+        return Feature("conn_root", forward_group=frozenset({"connection_handle"}))
+    return Feature(
+        "conn_root", Options(group={"connection_handle": options.get("connection_handle")}), forward_group=False
+    )
+
+
+def _conn_root(framework_name: str) -> type[FeatureGroup]:
+
+    def calculate_feature(cls: Any, data: Any, features: FeatureSet) -> Any:
+        _CONN_ROOT_CALLS.append("conn_root")
+        return {"conn_root": [1, 2]}
+
+    return type(
+        f"ConnRoot{framework_name}",
+        (DataCreatorFeatureGroup,),
+        {
+            "feature_names_supported": classmethod(lambda cls: {"conn_root"}),
+            "compute_framework_rule": classmethod(lambda cls: {_framework(framework_name)}),
+            "calculate_feature": classmethod(calculate_feature),
+        },
+    )
+
+
+def _conn_consumer_class(framework_name: str, replaces: bool, directive: str) -> type[FeatureGroup]:
+
+    def calculate_feature(cls: Any, data: Any, features: FeatureSet) -> Any:
+        tag = data.connection.execute(_TAG_SQL).fetchall()[0][0]
+        if replaces:
+            return {"conn_app": [tag, tag]}
+        return data.append_columns({"conn_app": [tag, tag]})
+
+    def input_features(self: Any, options: Options, feature_name: FeatureName) -> set[Feature] | None:
+        return {_conn_input(directive, options)}
+
+    members: dict[str, Any] = {
+        "feature_names_supported": classmethod(lambda cls: {"conn_app"}),
+        "compute_framework_rule": classmethod(lambda cls: {_framework(framework_name)}),
+        "replaces_rows": classmethod(lambda cls: replaces),
+        "calculate_feature": classmethod(calculate_feature),
+        "input_features": input_features,
+    }
+    if directive == "forward_to_inputs_false":
+        members["PROPERTY_MAPPING"] = {
+            "connection_handle": property_spec(
+                "consumer-local handle", context=False, forward_to_inputs=False, default=None
+            )
+        }
+    kind = "Replace" if replaces else "Append"
+    return type(f"ConnApp{framework_name}{kind}{directive}", (FeatureGroup,), members)
+
+
+_CONN_ROOTS = {name: _conn_root(name) for name in _CONN_FRAMEWORK_NAMES}
+_CONN_CONSUMERS = {
+    (name, replaces, directive): _conn_consumer_class(name, replaces, directive)
+    for name in _CONN_FRAMEWORK_NAMES
+    for replaces in (False, True)
+    for directive in _CONN_DIRECTIVES
+}
+_DIRECTIVE_TEXT = {
+    "forward_group_false": "forward_group=False",
+    "forward_group_exclude": "forward_group_exclude",
+    "forward_to_inputs_false": "forward_to_inputs=False",
+    "forward_group_allowlist": "a forward_group allowlist without it",
+}
+_CONN_KINDS = pytest.mark.parametrize("replaces", [False, True], ids=["append", "replace"])
+_CONN_FW = pytest.mark.parametrize("framework", _CONN_FRAMEWORK_NAMES)
+
+
+def _conn_arguments(framework: str, replaces: bool, directive: str) -> dict[str, Any]:
+    groups = {_CONN_ROOTS[framework], _CONN_CONSUMERS[(framework, replaces, directive)]}
+    return {
+        "compute_frameworks": [_framework(framework)],
+        "plugin_collector": PluginCollector.enabled_feature_groups(groups),
+        "parallelization_modes": {ParallelizationMode.SYNC},
+    }
+
+
+class _ChainBase:
+    @classmethod
+    def compute_framework_rule(cls) -> set[type[ComputeFramework]]:
+        return {SqliteFramework}
+
+
+class ChainRoot(_ChainBase, DataCreatorFeatureGroup):
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"chain_a"}
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        _CONN_ROOT_CALLS.append("chain_a")
+        return {"chain_a": [1, 2]}
+
+
+class ChainMiddle(_ChainBase, FeatureGroup):
+    handle_on_input = False
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"chain_b"}
+
+    def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
+        if self.handle_on_input:
+            return {Feature("chain_a", Options(group={"connection_handle": "h1"}), forward_group=False)}
+        return {Feature("chain_a")}
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        tag = data.connection.execute(_TAG_SQL).fetchall()[0][0]
+        return data.append_columns({"chain_b": [tag, tag]})
+
+
+class ChainMiddleWithHandle(ChainMiddle):
+    handle_on_input = True
+
+
+class ChainConsumer(_ChainBase, FeatureGroup):
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"chain_c"}
+
+    def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
+        return {Feature("chain_b", forward_group=False)}
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        return data.append_columns({"chain_c": [7, 7]})
+
+
+class TestForwardingDirectivesAndConnectionHandle:
+    @pytest.fixture(autouse=True)
+    def _reset(self) -> None:
+        _CONN_ROOT_CALLS.clear()
+
+    @pytest.fixture
+    def new_conn(self) -> Any:
+        opened: list[Any] = []
+
+        def make(framework: str, tag: int) -> Any:
+            opened.append(_new_conn(framework, tag))
+            return opened[-1]
+
+        yield make
+        for conn in opened:
+            conn.close()
+
+    @_CONN_FW
+    @_CONN_KINDS
+    @pytest.mark.parametrize("directive", list(_DIRECTIVE_TEXT))
+    def test_twins_on_two_connections_are_refused_at_plan_time_naming_the_directive(
+        self, new_conn: Any, framework: str, replaces: bool, directive: str
+    ) -> None:
+        first, second = new_conn(framework, 11), new_conn(framework, 22)
+        features = [Feature("conn_app", connection=first), Feature("conn_app", connection=second)]
+        consumer = _CONN_CONSUMERS[(framework, replaces, directive)]
+
+        with pytest.raises(ValueError) as raised:
+            mloda.prepare(features, **_conn_arguments(framework, replaces, directive))
+
+        message = str(raised.value)
+        assert "conn_root" in message
+        assert consumer.__name__ in message
+        assert _DIRECTIVE_TEXT[directive] in message
+        assert "connection_handle" in message
+        assert _CONN_ROOT_CALLS == []
+
+    @_CONN_FW
+    @_CONN_KINDS
+    @pytest.mark.parametrize("directive", ["explicit_handle", "forward_group_allowlist_with_key"])
+    def test_twins_work_when_the_input_carries_the_handle(
+        self, new_conn: Any, framework: str, replaces: bool, directive: str
+    ) -> None:
+        first, second = new_conn(framework, 11), new_conn(framework, 22)
+        f1, f2 = Feature("conn_app", connection=first), Feature("conn_app", connection=second)
+
+        result = mloda.run_all([f1, f2], **_conn_arguments(framework, replaces, directive))
+
+        assert len(result) == 2
+        assert result.frame_for(f1).column("conn_app").to_pylist() == [11, 11]
+        assert result.frame_for(f2).column("conn_app").to_pylist() == [22, 22]
+
+    @_CONN_FW
+    @_CONN_KINDS
+    def test_one_request_on_one_connection_with_forward_group_false_still_works(
+        self, new_conn: Any, framework: str, replaces: bool
+    ) -> None:
+        feature = Feature("conn_app", connection=new_conn(framework, 11))
+
+        result = mloda.run_all([feature], **_conn_arguments(framework, replaces, "forward_group_false"))
+
+        assert result.frame_for(feature).column("conn_app").to_pylist() == [11, 11]
+
+    def test_a_non_root_input_kept_off_the_handle_adopts_the_handle_its_own_input_sets(self, new_conn: Any) -> None:
+        h1, h2 = new_conn("sqlite", 11), new_conn("sqlite", 22)
+
+        result = mloda.run_all(
+            [Feature("chain_c", Options(group={"connection_handle": "h1"}))],
+            compute_frameworks=[SqliteFramework],
+            plugin_collector=PluginCollector.enabled_feature_groups({ChainRoot, ChainMiddleWithHandle, ChainConsumer}),
+            parallelization_modes={ParallelizationMode.SYNC},
+            data_access_collection=DataAccessCollection(connections={"h1": h1, "h2": h2}),
+        )
+
+        assert result[0].column("chain_c").to_pylist() == [7, 7]
+
+    def test_a_chain_is_refused_at_its_root_naming_the_root_input_and_the_directive(self, new_conn: Any) -> None:
+        first, second = new_conn("sqlite", 11), new_conn("sqlite", 22)
+        features = [Feature("chain_c", connection=first), Feature("chain_c", connection=second)]
+
+        with pytest.raises(ValueError) as raised:
+            mloda.prepare(
+                features,
+                compute_frameworks=[SqliteFramework],
+                plugin_collector=PluginCollector.enabled_feature_groups({ChainRoot, ChainMiddle, ChainConsumer}),
+                parallelization_modes={ParallelizationMode.SYNC},
+            )
+
+        message = str(raised.value)
+        assert "chain_a" in message
+        assert ChainConsumer.__name__ in message
+        assert "forward_group=False" in message
+        assert "connection_handle" in message
+        assert _CONN_ROOT_CALLS == []

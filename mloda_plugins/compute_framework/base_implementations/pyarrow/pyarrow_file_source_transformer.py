@@ -1,8 +1,11 @@
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from typing import Any
 
 from mloda.core.optional_dependency import require
 from mloda.provider import BaseTransformer
+from mloda_plugins.compute_framework.base_implementations.python_dict.python_dict_file_source_transformer import (
+    formatted_number_column,
+)
 
 try:
     import pyarrow as pa
@@ -18,6 +21,11 @@ def unsupported_format_error(transformer: str, file_format: str) -> ValueError:
         "Fix: override file_format() if the suffix is a supported format under another name, "
         "add an Implementation for the framework, or override load_neutral."
     )
+
+
+def _chunked_cells(column: Any) -> Iterator[str | None]:
+    for chunk in column.chunks:
+        yield from chunk.to_pylist()
 
 
 def pyarrow_file_loader(file_format: str) -> Callable[[Any, Any, Any], Any]:
@@ -61,10 +69,22 @@ class FileSourcePyArrowTransformer(BaseTransformer):
         if data.format == "csv":
             from pyarrow import csv as pyarrow_csv
 
-            return pyarrow_csv.read_csv(
+            table = pyarrow_csv.read_csv(
                 data.path,
                 convert_options=pyarrow_csv.ConvertOptions(include_columns=columns),
             )
+            from pyarrow import compute as pc
+
+            for index, field in enumerate(table.schema):
+                if pa.types.is_string(field.type):
+                    column = table.column(index)
+                    # Necessary condition of the anchor: keeps text columns out of the Python pass.
+                    if not pc.any(pc.match_substring_regex(column, r"[0-9],[0-9]{3}(?:,[0-9]{3}|\.[0-9])")).as_py():
+                        continue
+                    values = formatted_number_column(_chunked_cells(column))
+                    if values is not None:
+                        table = table.set_column(index, field.name, pa.array(values))
+            return table
         if data.format == "parquet":
             pyarrow_parquet = require("pyarrow.parquet", "reading Parquet files")
             return pyarrow_parquet.read_table(data.path, columns=columns)

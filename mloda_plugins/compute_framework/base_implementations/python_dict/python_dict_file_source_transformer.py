@@ -1,5 +1,6 @@
 import csv
 import re
+from collections.abc import Iterable
 from typing import Any
 
 from mloda.provider import BaseTransformer
@@ -65,7 +66,8 @@ def _infer_column(cells: list[str | None]) -> list[Any]:
     tokens become ``None`` in an int/float/bool column; in a string column an empty cell stays ``""``
     and a null token stays literal text (``strings_can_be_null=False``). A column of only empty cells
     and/or null tokens is all-``None``. An int column with a value outside int64 range degrades
-    entirely to float (``inf`` beyond float64 range).
+    entirely to float (``inf`` beyond float64 range). A text column of formatted numbers is typed by
+    ``formatted_number_column``.
     """
     typed = [c for c in cells if c is not None and c not in _NULL_TOKENS]
 
@@ -96,7 +98,49 @@ def _infer_column(cells: list[str | None]) -> list[Any]:
     if all(c in _BOOL_MAP for c in typed):
         return [None if c is None or c in _NULL_TOKENS else _BOOL_MAP[c] for c in cells]
 
+    formatted = formatted_number_column(cells)
+    if formatted is not None:
+        return formatted
+
     return ["" if c is None else c for c in cells]
+
+
+_MARK = r"\$|€|£|¥|[A-Z]{3}"
+_FORMATTED_RE = re.compile(
+    rf"(?P<paren>\()?(?P<neg1>-)?(?:(?P<lead>{_MARK}) ?)?(?P<neg2>-)?"
+    r"(?P<num>(?:[1-9][0-9]{0,2}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]+)?)"
+    rf"(?: ?(?P<trail>{_MARK}))?(?(paren)\))"
+)
+
+
+def formatted_number_column(cells: Iterable[str | None]) -> list[Any] | None:
+    """Type a column of grouped, marked or parenthesised numbers, or ``None`` if it is not one."""
+    normalised: list[str | None] = []
+    marker: tuple[str, str] | None = None
+    anchored = seen = False
+    for cell in cells:
+        if cell is None or cell == "" or cell in _NULL_TOKENS:
+            normalised.append(None)
+            continue
+        match = _FORMATTED_RE.fullmatch(cell)
+        if match is None:
+            return None
+        lead, trail = match["lead"], match["trail"]
+        negatives = sum(match[name] is not None for name in ("paren", "neg1", "neg2"))
+        if (lead and trail) or negatives > 1:
+            return None
+        cell_marker = ("lead", lead) if lead else ("trail", trail) if trail else None
+        if seen and marker != cell_marker:
+            return None
+        marker, seen = cell_marker, True
+        number = match["num"]
+        commas = number.count(",")
+        anchored = anchored or commas >= 2 or (commas == 1 and "." in number)
+        normalised.append(("-" if negatives else "") + number.replace(",", ""))
+    if not anchored:
+        return None
+    # Normalised cells are plain int or float text, so _infer_column types them in its int or float branch.
+    return _infer_column(normalised)
 
 
 class FileSourceDictTransformer(BaseTransformer):

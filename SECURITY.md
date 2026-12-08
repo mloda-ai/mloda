@@ -63,10 +63,10 @@ comes first. If a fix needs longer, we agree on a date with you.
 
 ## Safe Harbor
 
-We consider good-faith security research under this policy authorized and
-will not take legal action against it. Good faith means you test only
-installations and data that are yours, do not harm other people's data or
-systems, and follow the disclosure terms above. If you are unsure whether
+We will not pursue legal action against security research done in good faith
+under this policy; we cannot speak for third parties. Good faith means you
+test only installations and data that are yours, do not harm other people's
+data or systems, and follow the disclosure terms above. If you are unsure whether
 something is covered, ask us first at **security@mloda.ai**.
 
 ## Scope
@@ -77,19 +77,19 @@ rights; we run no hosted service for it.
 In scope:
 
 - The code in this repository and the packages released from it.
-- Input from outside your program (data, feature names, options, files) that
-  makes mloda run code, read or write files, or reach the network beyond what
-  the calling code asked for.
+- Data that mloda reads or receives making it run code, read or write files,
+  or reach the network beyond what the calling code asked for. Feature names,
+  options and plugin configuration are trusted, like the code that sets them.
 - mloda passing data to somewhere the calling code did not send it, such as
   logs or error messages.
 - The release pipeline: GitHub workflows and published artifacts.
 
 Out of scope:
 
-- Plugins (FeatureGroups, ComputeFrameworks, Extenders) are Python code.
-  Installing or importing one trusts it with your process, like any Python
-  package. A malicious plugin is not a vulnerability in mloda; a flaw in a
-  plugin that ships in this repository is.
+- Malicious plugins. Plugins (FeatureGroups, ComputeFrameworks, Extenders)
+  are Python code: installing or importing one trusts it with your process,
+  like any Python package. A flaw in a plugin that ships in this repository is
+  in scope.
 - Attacks that require control of your Python environment, your
   configuration, or the code that calls mloda.
 - Vulnerabilities in dependencies that mloda's use does not expose. Please

@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from mloda.provider import ComputeFramework, FeatureSet, Implementation
+from mloda.provider import ColumnKind, ColumnSemantics, ComputeFramework, FeatureSet, Implementation
 from mloda.user.polars import PolarsLazyDataFrame
 from mloda_plugins.feature_group.experimental.aggregated_feature_group.base import AggregatedFeatureGroup
 
@@ -37,8 +37,15 @@ class PolarsLazyAggregation(Implementation[AggregatedFeatureGroup]):
             perform=cls._perform_aggregation,
             add_column=cls._add_result_to_data,
             columns=cls.compute_framework.extract_column_names,
-            column_semantics=cls.compute_framework.column_semantics,
+            column_semantics=cls._value_semantics,
         )
+
+    @classmethod
+    def _value_semantics(cls, data: Any, column: str) -> ColumnSemantics | None:
+        """Classify a Categorical or Enum column as text."""
+        if data.collect_schema()[column] in (pl.Categorical, pl.Enum):
+            return ColumnSemantics(ColumnKind.TEXT)
+        return cls.compute_framework.column_semantics(data, column)
 
     @classmethod
     def _add_result_to_data(cls, data: Any, feature_name: str, result: Any) -> Any:

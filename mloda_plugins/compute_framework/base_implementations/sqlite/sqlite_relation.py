@@ -11,12 +11,14 @@ from typing import Any
 from mloda.core.abstract_plugins.components.contract.comparison_contract import TimeValueError
 from mloda.core.abstract_plugins.components.contract.time_value import (
     TimeUnit,
+    _is_foreign,
     check_time_column,
     normalize_time_value,
     parse_iso,
     time_kind,
 )
 from mloda_plugins.compute_framework.base_implementations.pyarrow.arrow_build import (
+    _gaps_to_none,
     assert_arrow_microsecond_precision,
     aware_zone,
     is_gap,
@@ -133,14 +135,25 @@ def _assert_arrow_storable_temporal(arrow_table: pa.Table) -> None:
             raise _time_of_day_error(column)
 
 
-def _assert_dict_time_columns(data: dict[str, list[Any]]) -> None:
-    """Reject time columns mixing time and non-time cells or needing digits below the microsecond."""
+def _checked_time_columns(data: dict[str, list[Any]]) -> set[str]:
+    """Reject mixed or sub-microsecond time columns; return the time column names."""
+    time_columns: set[str] = set()
     for column, values in data.items():
         cells = list(values)
         unit = check_time_column(cells, column)
         reject_time_cell_mix(cells, column)
         if unit is TimeUnit.NANOSECOND:
             raise sub_microsecond_error(column, "SQLite")
+        if unit is not None:
+            time_columns.add(column)
+    return time_columns
+
+
+def _gaps_as_none(column: str, values: list[Any], time_columns: set[str]) -> list[Any]:
+    """Time columns turn every gap into None; other columns only pd.NA."""
+    if column in time_columns:
+        return _gaps_to_none(values)
+    return [None if _is_foreign(v, "pandas", "NAType") else v for v in values]
 
 
 def _assert_dict_storable_temporal(data: dict[str, list[Any]]) -> None:
@@ -946,8 +959,8 @@ class SqliteRelation(SqlBaseRelation):
             raise ValueError("Cannot create relation from empty dictionary")
         ensure_distinct_identifiers(cols, "from_dict")
         _assert_dict_storable_temporal(data)
-        _assert_dict_time_columns(data)
-        data = {c: _numpy_cells_as_python(c, data[c]) for c in cols}
+        time_columns = _checked_time_columns(data)
+        data = {c: _numpy_cells_as_python(c, _gaps_as_none(c, data[c], time_columns)) for c in cols}
 
         types = [_infer_arrow_type_from_values(data[column], column) for column in cols]
         sqlite_types = {column: _infer_sqlite_type_from_values(data[column]) for column in cols}

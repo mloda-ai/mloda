@@ -652,8 +652,10 @@ class TestSqliteRelation(SqlRelationWindowSuite):
             ([np.int32(1), np.int32(2), None], pa.int64(), "integer", [1, 2, None]),
             ([np.bool_(True), None, np.bool_(False)], pa.bool_(), "integer", [True, None, False]),
             ([np.float32(1.5), None, np.float32(2.5)], pa.float64(), "real", [1.5, None, 2.5]),
+            ([1, pd.NA, 3], pa.int64(), "integer", [1, None, 3]),
+            ([pd.NA, "a"], pa.string(), "text", [None, "a"]),
         ],
-        ids=["int64", "int32", "bool", "float32"],
+        ids=["int64", "int32", "bool", "float32", "pd_na_int", "pd_na_text"],
     )
     def test_from_dict_numpy_scalar_cells_store_as_python_values(
         self,
@@ -1139,6 +1141,17 @@ class TestSqliteDatetimeAdapter:
         assert "ts" in str(error.value)
         assert "sub-microsecond" in str(error.value)
         assert connection.execute("SELECT name FROM sqlite_temp_master WHERE type = 'table'").fetchall() == []
+
+    @pytest.mark.parametrize("gap", [np.nan, pd.NA], ids=["nan", "pd_na"])
+    @pytest.mark.parametrize("order", ["gap_last", "gap_first"])
+    def test_from_dict_date_column_with_gap_stores_date32_null(
+        self, connection: sqlite3.Connection, gap: Any, order: str
+    ) -> None:
+        day = datetime.date(2024, 1, 1)
+        cells = [day, gap] if order == "gap_last" else [gap, day]
+        rel = SqliteRelation.from_dict(connection, {"d": cells})
+        assert rel.types == [pa.date32()]
+        assert rel.to_arrow_table().column("d").to_pylist() == ([day, None] if order == "gap_last" else [None, day])
 
     def test_from_dict_numpy_datetime64_cells_store_as_timestamps(self, connection: sqlite3.Connection) -> None:
         rel = SqliteRelation.from_dict(

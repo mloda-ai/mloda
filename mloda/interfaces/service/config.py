@@ -35,6 +35,7 @@ _MCP_KEYS = frozenset(
 )
 _SOURCE_KEYS = frozenset({"files", "folders"})
 _AUTO_PREFIX = "_auto_"
+RESERVED_NAME_PREFIX = "@"
 DATABASE_LINEAGE_LABEL = "@database"
 _ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _ENV_PREFIX = "MLODA_MCP_"
@@ -99,11 +100,11 @@ class Settings:
             raise ConfigError(f"'mode' must be one of {list(MODES)}, got {self.mode!r}")
         if self.max_preview_rows <= 0:
             raise ConfigError("'max_preview_rows' must be a positive integer")
-        if DATABASE_LINEAGE_LABEL in self.sources:
-            raise ConfigError(
-                f"[mcp.sources.{DATABASE_LINEAGE_LABEL}]: "
-                f"the name '{DATABASE_LINEAGE_LABEL}' is reserved for database lineage"
-            )
+        for alias in self.sources:
+            if alias.startswith(RESERVED_NAME_PREFIX):
+                raise ConfigError(
+                    f"[mcp.sources.{alias}]: names starting with '{RESERVED_NAME_PREFIX}' are reserved for database lineage"
+                )
         shared = sorted(set(self.credentials) & set(self.sources))
         if shared:
             raise ConfigError(f"Handles are unique across kinds; {shared} is both a source and a credential")

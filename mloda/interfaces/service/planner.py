@@ -30,7 +30,13 @@ from mloda.core.api.request import _plan_origin
 from mloda.core.filter.global_filter import GlobalFilter
 from mloda.core.prepare.resolution_types import EvaluationResult
 from mloda.interfaces.service.catalog import MAX_DESCRIPTION_LENGTH, Catalog, plugin_collector_for, sanitize_text
-from mloda.interfaces.service.config import DATABASE_LINEAGE_LABEL, ConfigError, Settings, SourceConfig
+from mloda.interfaces.service.config import (
+    DATABASE_LINEAGE_LABEL,
+    RESERVED_NAME_PREFIX,
+    ConfigError,
+    Settings,
+    SourceConfig,
+)
 from mloda.interfaces.service.errors import error_result, failure_result, problems_to_details
 from mloda.interfaces.service.lock import MLODA_LOCK
 from mloda.interfaces.service.request import (
@@ -482,19 +488,14 @@ class Planner:
             {
                 "path": _pointer("data", name),
                 "problem": "invalid",
-                "message": "An inline set may not reuse a source alias.",
+                "message": (
+                    "An inline set may not reuse a source alias."
+                    if name in self._settings.sources
+                    else f"Names starting with '{RESERVED_NAME_PREFIX}' are reserved for database lineage."
+                ),
             }
             for name in request["data"]
-            if name in self._settings.sources
-        ]
-        details += [
-            {
-                "path": _pointer("data", name),
-                "problem": "invalid",
-                "message": "An inline set may not use a name reserved for database lineage.",
-            }
-            for name in request["data"]
-            if name == DATABASE_LINEAGE_LABEL
+            if name in self._settings.sources or name.startswith(RESERVED_NAME_PREFIX)
         ]
         if not details:
             return None

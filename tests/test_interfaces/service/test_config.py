@@ -532,16 +532,17 @@ def test_credential_handle_equal_to_a_source_alias_is_config_error() -> None:
         Settings(sources={"db": SourceConfig(alias="db")}, credentials={"db": {"token": "VAR"}})
 
 
-def test_source_alias_at_database_is_reserved(tmp_path: Path) -> None:
-    path = _write(tmp_path, '[mcp.sources."@database"]\nfiles = ["a.csv"]\n')
+@pytest.mark.parametrize("alias", ["@database", "@database.x"])
+def test_source_alias_starting_with_at_is_reserved(tmp_path: Path, alias: str) -> None:
+    path = _write(tmp_path, f'[mcp.sources."{alias}"]\nfiles = ["a.csv"]\n')
 
     with pytest.raises(ConfigError) as raised:
         load_settings(path, env={})
     with pytest.raises(ConfigError) as direct:
-        Settings(sources={"@database": SourceConfig(alias="@database")})
+        Settings(sources={alias: SourceConfig(alias=alias)})
 
     for error in (raised, direct):
-        assert "@database" in str(error.value)
+        assert alias in str(error.value)
         assert "reserved" in str(error.value)
 
 

@@ -2117,7 +2117,10 @@ class TestInlineData:
         assert _has_detail(error, source="Tokens", reason="over_limit", rows=3, max_rows=2)
         assert '"007"' not in json.dumps(result)
 
-    @pytest.mark.parametrize(("name", "fragment"), [("sales", "reuse a source alias"), ("@database", "reserved")])
+    @pytest.mark.parametrize(
+        ("name", "fragment"),
+        [("sales", "reuse a source alias"), ("@database", "reserved"), ("@database.x", "reserved")],
+    )
     def test_set_with_a_taken_or_reserved_name_is_validation_failed(
         self, tmp_path: Path, name: str, fragment: str
     ) -> None:

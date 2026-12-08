@@ -566,6 +566,26 @@ class TestToxConfig:
         hardcoded = [s for s in steps if "PYTEST_WORKERS" in (s.get("env") or {})]
         assert not hardcoded, "no build step may hardcode PYTEST_WORKERS in env"
 
+    def test_ci_tox_step_gives_spawn_envs_a_longer_timeout(self) -> None:
+        """Envs defaulting to the spawn start method start every worker cold, so they need more than 10 minutes."""
+        parser = self._tox_parser()
+        spawn_envs = [
+            name.replace(" ", "").removeprefix("testenv:")
+            for name in parser.sections()
+            if name.replace(" ", "").startswith("testenv:")
+            and self._env_setenv_defaults(name.replace(" ", "").removeprefix("testenv:"))[1].get(
+                "MLODA_MP_START_METHOD"
+            )
+            == "spawn"
+        ]
+        assert spawn_envs, "tox.ini names no env defaulting MLODA_MP_START_METHOD to spawn"
+        steps = self._workflow_jobs("ci.yaml")["build"]["steps"]
+        (tox_step,) = [s for s in steps if str(s.get("run", "")).startswith("tox ")]
+        timeout = str(tox_step.get("timeout-minutes"))
+        assert timeout != "10", "the tox step needs a longer timeout for the spawn envs"
+        missing = [env for env in spawn_envs if f"'-e {env}'" not in timeout]
+        assert not missing, f"timeout-minutes must name every spawn env: {missing} not in {timeout}"
+
     def test_release_license_write_runs_lint_env(self) -> None:
         steps = [s for job in self._workflow_jobs("release.yaml").values() for s in job.get("steps", [])]
         writers = [s for s in steps if "TOX_WRITE_THIRD_PARTY_LICENSES" in (s.get("env") or {})]

@@ -46,6 +46,7 @@ from mloda.core.prepare.graph.build_graph import BuildGraph
 from mloda.core.prepare.resolve_graph import ResolveGraph
 from mloda.core.abstract_plugins.implementation import (
     accessible_implementations,
+    applying_divergences,
     current_implementations,
     serving_implementation,
 )
@@ -1282,6 +1283,10 @@ class Engine:
             )
         )
         live = {f.uuid: f for collection in self.feature_group_collection.values() for f in collection}
+        owners = {f.uuid: group for group, collection in self.feature_group_collection.items() for f in collection}
+        planned = {
+            fold_feature.uuid for _, fold_host, fold_survivor in folds for fold_feature in (fold_host, fold_survivor)
+        }
         applied: dict[UUID, UUID] = {}
 
         def final(uid: UUID) -> UUID:
@@ -1298,8 +1303,11 @@ class Engine:
             ) or (host.data_type is None and not host.initial_requested_data)
             if host.data_type != survivor.data_type and not untyped_free:
                 continue
-            if not self._fold_consumers_fit(group_class, host, survivor, live):
+            narrow = self._fold_consumers_fit(group_class, host, survivor, live, owners, planned)
+            if narrow is None:
                 continue
+            for consumer in narrow:
+                self._narrow_consumer(owners[consumer.uuid], consumer, survivor)
             collection = self.feature_group_collection[group_class]
             if survivor.data_type is None and host.data_type is not None:
                 promoted = copy(survivor)
@@ -1376,9 +1384,15 @@ class Engine:
         return folded
 
     def _fold_consumers_fit(
-        self, group_class: type[FeatureGroup], host: Feature, survivor: Feature, live: Mapping[UUID, Feature]
-    ) -> bool:
-        """No forced conversion for host consumers of a restricted producer; whole/part folds need fixed consumers."""
+        self,
+        group_class: type[FeatureGroup],
+        host: Feature,
+        survivor: Feature,
+        live: Mapping[UUID, Feature],
+        owners: Mapping[UUID, type[FeatureGroup]],
+        planned: set[UUID],
+    ) -> list[Feature] | None:
+        """The consumers to narrow onto the survivor's framework for the fold (none if fixed), None to refuse."""
         # Judged on live state at fold time; a consumer also listing the survivor's framework is not guarded.
         survivor_cfs = survivor.compute_frameworks or set()
         host_cfs = host.compute_frameworks or set()
@@ -1390,19 +1404,78 @@ class Engine:
                 if consumer_cfs & survivor_cfs or not consumer_cfs & host_cfs:
                     continue
             if self._producer_restricts(group_class, host):
-                return False
+                return None
             break
         if (host.parts_only and survivor.parts_only) or not (host.requested_parts or survivor.requested_parts):
-            return True
+            return []
         frameworks = survivor.compute_frameworks
         if not frameworks:
-            return False
+            return None
         folded = {host.uuid, survivor.uuid}
-        return all(
-            len(frameworks) == 1 and consumer in live and live[consumer].compute_frameworks == frameworks
-            for consumer, parents in self.feature_link_parents.items()
-            if parents & folded
-        )
+        narrow: list[Feature] = []
+        probes: list[Feature] = []
+        for consumer, parents in self.feature_link_parents.items():
+            if not parents & folded:
+                continue
+            if len(frameworks) != 1 or consumer not in live:
+                return None
+            if live[consumer].compute_frameworks == frameworks:
+                continue
+            probe = self._narrowed_probe(live[consumer], frameworks, folded, owners, planned, probes)
+            if probe is None:
+                return None
+            narrow.append(live[consumer])
+            probes.append(probe)
+        return narrow
+
+    def _narrowed_probe(
+        self,
+        consumer: Feature,
+        frameworks: set[type[ComputeFramework]],
+        folded: set[UUID],
+        owners: Mapping[UUID, type[FeatureGroup]],
+        planned: set[UUID],
+        taken: list[Feature],
+    ) -> Feature | None:
+        """The consumer as it would be narrowed to the single framework, or None when it must keep its choice."""
+        (framework,) = frameworks
+        uid = consumer.uuid
+        group_class = owners.get(uid)
+        if (
+            group_class is None
+            or consumer.framework_pinned
+            or consumer.implementation_pin is not None
+            or framework not in (consumer.compute_frameworks or set())
+            or not self.feature_link_parents.get(uid, set()) <= folded
+            or any(uid in parents for parents in self.feature_link_parents.values())
+            or uid in planned
+            or uid in self.connection_dropped
+            or any(uid in tie for tie in self.filter_ties)
+        ):
+            return None
+        # The chooser only penalises a declared divergence; narrowing refuses on it.
+        if applying_divergences(group_class, framework, [consumer], self.implementations):
+            return None
+        probe = copy(consumer)
+        probe.compute_frameworks = set(frameworks)
+        others = [f for f in self.feature_group_collection[group_class] if f is not consumer]
+        if self._find_existing_feature(probe, [*others, *taken]) is not None:
+            return None
+        return probe
+
+    def _narrow_consumer(self, group_class: type[FeatureGroup], consumer: Feature, survivor: Feature) -> None:
+        """Moves a consumer onto the survivor's framework and records why it left the others."""
+        (framework,) = survivor.compute_frameworks or set()
+        left = (consumer.compute_frameworks or set()) - {framework}
+        collection = self.feature_group_collection[group_class]
+        collection.discard(consumer)
+        consumer.compute_frameworks = {framework}
+        collection.add(consumer)
+        for cfw in left:
+            self.connection_reasons.setdefault(consumer.uuid, {})[cfw] = (
+                f"{cfw.get_class_name()}: narrowed to {framework.get_class_name()} "
+                f"to share the computation of '{survivor.name}'"
+            )
 
     @staticmethod
     def _producer_restricts(group_class: type[FeatureGroup], host: Feature) -> bool:

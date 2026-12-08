@@ -29,6 +29,7 @@ from mloda.core.abstract_plugins.components.subclass_registry import SubclassReg
 from mloda.core.abstract_plugins.compute_framework import ComputeFramework
 from mloda.core.abstract_plugins.feature_group import FeatureGroup
 from mloda.core.abstract_plugins.components.input_data.source_feature_group import SourceFeatureGroup
+from mloda.core.abstract_plugins.components.feature import Feature
 from mloda.core.abstract_plugins.components.feature_set import FeatureSet
 from mloda.core.abstract_plugins.components.options import Options
 from mloda.core.abstract_plugins.operation_feature_group import OperationFeatureGroup
@@ -229,6 +230,27 @@ def step_divergences(
             parts = feature.requested_parts if feature.parts_only else None
             found.update(r for r in records if r.applies_to(subtype, parts))
     return tuple(sorted(found, key=divergence_order))
+
+
+def applying_divergences(
+    group: type[FeatureGroup],
+    framework: type[ComputeFramework],
+    features: Iterable[Feature],
+    implementations: Iterable[type[Implementation[Any]]],
+) -> tuple[str, ...]:
+    """Sorted descriptions of the non-GAP divergences of the serving implementation that apply to the features."""
+    if not is_nominal_subclass(group, OperationFeatureGroup):
+        return ()
+    impl = serving_implementation(group, framework, implementations)
+    if impl is None:
+        return ()
+    records = [r for r in impl.divergence_records() if r.kind is not DivergenceKind.GAP]
+    found: set[str] = set()
+    for f in features:
+        subtype = impl.canonical_subtype(group, str(f.name), f.options)
+        parts = f.requested_parts if f.parts_only else None
+        found.update(r.describe() for r in records if r.applies_to(subtype, parts))
+    return tuple(sorted(found))
 
 
 def step_allowed_variants(features: FeatureSet) -> tuple[str, ...]:

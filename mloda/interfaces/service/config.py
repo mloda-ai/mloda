@@ -101,7 +101,8 @@ class Settings:
             raise ConfigError("'max_preview_rows' must be a positive integer")
         if DATABASE_LINEAGE_LABEL in self.sources:
             raise ConfigError(
-                f"[mcp.sources.{DATABASE_LINEAGE_LABEL}]: the name '{DATABASE_LINEAGE_LABEL}' is reserved for database lineage"
+                f"[mcp.sources.{DATABASE_LINEAGE_LABEL}]: "
+                f"the name '{DATABASE_LINEAGE_LABEL}' is reserved for database lineage"
             )
         shared = sorted(set(self.credentials) & set(self.sources))
         if shared:

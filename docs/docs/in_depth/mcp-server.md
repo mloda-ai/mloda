@@ -225,8 +225,8 @@ mloda run income segment -o model=small -c timeout:=30
 
 The explain result (JSON output and `mloda_explain_request`) has a `lineage` map from each requested feature and kept
 index column to the sorted `alias.column` entries it comes from (`set.column` for inline data, `@database.column` for
-a database source, a fixed label without handle or connection detail; `@database` is reserved, so no source alias or inline set can produce that entry), following derived features back to their
-inputs:
+a database source, a fixed label without handle or connection detail; `@database` is reserved, so no source alias or
+inline set can produce that entry), following derived features back to their inputs:
 
 ```json
 {"lineage": {"customer_id": ["sales.customer_id"], "income_band": ["sales.income"], "scored": []}}

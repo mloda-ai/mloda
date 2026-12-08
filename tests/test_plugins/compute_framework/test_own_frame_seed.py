@@ -6,7 +6,7 @@ sit on own frames, appending twins whose input does not take the option are fork
 
 import sqlite3
 from collections.abc import Iterator
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, suppress
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any
@@ -15,7 +15,17 @@ import pytest
 
 from mloda.core.core.step.feature_group_step import FeatureGroupStep
 from mloda.provider import ComputeFramework, DataCreatorFeatureGroup, FeatureGroup, FeatureSet
-from mloda.user import DataAccessCollection, Feature, FeatureName, Features, Index, JoinSpec, Link, Options
+from mloda.user import (
+    DataAccessCollection,
+    Feature,
+    FeatureName,
+    Features,
+    GlobalFilter,
+    Index,
+    JoinSpec,
+    Link,
+    Options,
+)
 from mloda.user import ParallelizationMode
 from mloda.user import PluginCollector, mloda
 from mloda_plugins.compute_framework.base_implementations.duckdb.duckdb_framework import DuckDBFramework
@@ -28,6 +38,22 @@ from mloda_plugins.compute_framework.base_implementations.python_dict.python_dic
 from mloda_plugins.compute_framework.base_implementations.sqlite.sqlite_framework import SqliteFramework, _regexp
 from tests.helpers import column_twin_groups as twins
 from tests.helpers.column_twin_groups import (
+    FilterA,
+    FilterB,
+    FilterCofA,
+    FilterCofB,
+    FilterDofAB,
+    FilterEofSrcA,
+    FilterGofAO,
+    FilterHopConsumer,
+    FilterHopConsumerAside,
+    FilterInline,
+    FilterJoinConsumer,
+    FilterLeftA,
+    FilterLeftB,
+    FilterOfReplace,
+    FilterReplace,
+    FilterSource,
     TwinAppend,
     TwinAppendExclude,
     TwinAppendSpec,
@@ -41,6 +67,7 @@ from tests.helpers.column_twin_groups import (
     TwinJoinedInput,
     TwinLeft,
     TwinLeftAppend,
+    TwinMixConsumer,
     TwinPandasHop,
     TwinPandasHopConsumer,
     TwinPandasSource,
@@ -268,6 +295,12 @@ class TestBareColumnOwnFrame:
 
         assert [_values(frame, "seed_lazy_out") for frame in result] == [[10, 20, 30]]
 
+    def test_a_replaces_rows_step_seeded_from_a_filter_owned_frame_reads_the_filtered_rows(self) -> None:
+        frames = _run_filtered(PyArrowTable, ["fr", "fb"], {"fa": 2}, {ParallelizationMode.SYNC})
+
+        assert frames[0]["fr"] == [200]
+        assert frames[1]["fb"] == [1, 2, 3]
+
 
 _TWIN_GROUPS: set[type[FeatureGroup]] = {
     TwinSource,
@@ -279,6 +312,7 @@ _TWIN_GROUPS: set[type[FeatureGroup]] = {
     TwinReplaceSpec,
     TwinPartsGroup,
     TwinConsumer,
+    TwinMixConsumer,
 }
 _SYNC = ParallelizationMode.SYNC
 # forward_group=False refuses pushed twins, so those names run as group twins only.
@@ -448,6 +482,7 @@ class TestForkedTwins:
 
         assert len(steps) == 2
         assert all(step.own_frame for step in steps)
+        assert all(step.own_frame_reason == "twin" for step in steps)
 
     @_KINDS
     @pytest.mark.parametrize(
@@ -615,7 +650,7 @@ def _doubled(mode: str) -> list[str]:
     return [f"{mode}{v}" for v in twin_values(mode)]
 
 
-_CONSUMER_NAMES = {"twin_c", "twin_c2", "twin_zc", "twin_j", "twin_hc", "twin_phc"}
+_CONSUMER_NAMES = {"twin_c", "twin_c2", "twin_zc", "twin_j", "twin_hc", "twin_phc", "twin_mix"}
 
 
 def _wanted(name: str, mode: str) -> list[str]:
@@ -628,6 +663,7 @@ _CONSUMER_SHAPES: dict[str, list[tuple[str, str]]] = {
     "c4": [("twin_c", "a"), ("twin_c2", "b")],
     "c4t": [("twin_c", "a"), ("twin_c", "b")],
     "c6": [("twin_x", "a"), ("twin_x", "b"), ("twin_c", "a")],
+    "mix": [("twin_mix", "a"), ("twin_x", "b")],
 }
 
 
@@ -973,3 +1009,301 @@ class TestForkedTwinsOfAHopFedJoinReader:
 
         assert len(steps) == 2
         assert all(step.own_frame for step in steps)
+
+
+class NoFilterEnginePyArrowTable(PyArrowTable):
+    """PyArrow framework without a filter engine."""
+
+    @classmethod
+    def filter_engine(cls) -> type[Any]:
+        raise NotImplementedError
+
+
+_FILTER_GROUPS: set[type[FeatureGroup]] = {
+    FilterSource,
+    FilterA,
+    FilterB,
+    FilterInline,
+    FilterCofA,
+    FilterCofB,
+    FilterDofAB,
+    FilterEofSrcA,
+    FilterReplace,
+    FilterOfReplace,
+    FilterGofAO,
+    FilterHopConsumer,
+    FilterHopConsumerAside,
+}
+# Iceberg keeps final_filters() False, so it does not fork by filter.
+_FILTER_CASES = [case for case in _FORK_CASES if case.values[0] is not IcebergFramework]
+_BASIC_FILTER_CASES = [case for case in _FILTER_CASES if case.values[0] in (PyArrowTable, PandasDataFrame)]
+# shape -> (requested names, equal-filters by column, expected rows per requested name)
+_FILTER_SHAPES: dict[str, tuple[list[str], dict[str, int], list[list[int]]]] = {
+    "s1a": (["fa", "fb"], {"fa": 2}, [[2], [1, 2, 3]]),
+    "s1b": (["fa", "fb"], {"fb": 2}, [[1, 2, 3], [2]]),
+    "s1c": (["fb", "fa"], {"fa": 2}, [[1, 2, 3], [2]]),
+    "s1a_with_root": (["fa", "fb", "fsrc"], {"fa": 2}, [[2], [1, 2, 3], [1, 2, 3]]),
+    "s2": (["fa", "fc_b"], {"fa": 2}, [[2], [10, 20, 30]]),
+    "s3": (["fc_a"], {"fa": 2}, [[20]]),
+    "s3_with_sibling": (["fc_a", "fb"], {"fa": 2}, [[20], [1, 2, 3]]),
+    "s5": (["fa", "fb"], {"fsrc": 2}, [[2], [2]]),
+    "root_filter_consumer_of_both": (["fd_ab"], {"fsrc": 2}, [[4]]),
+    "s7": (["fe", "fb"], {"fa": 2}, [[202], [1, 2, 3]]),
+    "s8": (["fa", "fb"], {"fa": 2, "fb": 3}, [[2], [3]]),
+    "consumer_of_consumer": (["fc_a", "fa"], {"fc_a": 20}, [[20], [1, 2, 3]]),
+    "chain": (["fc_a", "fb"], {"fa": 2, "fc_a": 20}, [[20], [1, 2, 3]]),
+    "consumer_filter": (["fd_ab"], {"fd_ab": 4}, [[4]]),
+    "two_features_one_filtered": (["fa", "fa2", "fb"], {"fa": 2}, [[2], [4], [1, 2, 3]]),
+}
+_FULL_FILTER_SHAPES = ["s1a", "s1b", "s7", "s8", "chain"]
+_BASIC_FILTER_SHAPES = [shape for shape in _FILTER_SHAPES if shape not in _FULL_FILTER_SHAPES]
+
+
+def _global_filter(filters: dict[str, int]) -> GlobalFilter:
+    global_filter = GlobalFilter()
+    for column, value in filters.items():
+        global_filter.add_filter(column, "equal", {"value": value})
+    return global_filter
+
+
+def _filter_features(names: list[str]) -> list[Feature]:
+    return [Feature(name) for name in names]
+
+
+def _run_filtered(
+    framework: type[ComputeFramework],
+    names: list[str],
+    filters: dict[str, int],
+    modes: set[ParallelizationMode],
+    flight_server: Any = None,
+) -> list[dict[str, list[Any]]]:
+    """Run the names under equal-filters; return the columns of each request's frame."""
+    features = _filter_features(names)
+    with _access(framework) as dac:
+        results = mloda.run_all(
+            features,
+            compute_frameworks=[framework],
+            plugin_collector=PluginCollector.enabled_feature_groups(_FILTER_GROUPS),
+            data_access_collection=dac,
+            parallelization_modes=modes,
+            global_filter=_global_filter(filters),
+            flight_server=flight_server,
+        )
+        return [_columns(results.frame_for(feature)) for feature in features]
+
+
+def _filter_steps(
+    names: list[str],
+    filters: dict[str, int],
+    framework: type[ComputeFramework] = PyArrowTable,
+    group: type[FeatureGroup] = FeatureGroup,
+) -> list[FeatureGroupStep]:
+    return twin_steps(
+        _filter_features(names),
+        group,
+        compute_frameworks=[framework],
+        plugin_collector=PluginCollector.enabled_feature_groups(_FILTER_GROUPS),
+        global_filter=_global_filter(filters),
+        parallelization_modes={_SYNC},
+    )
+
+
+def _step_of(steps: list[FeatureGroupStep], group: type[FeatureGroup]) -> FeatureGroupStep:
+    (found,) = [step for step in steps if step.feature_group is group]
+    return found
+
+
+def _assert_shape(shape: str, frames: list[dict[str, list[Any]]]) -> None:
+    names, _, expected = _FILTER_SHAPES[shape]
+    for name, frame, rows in zip(names, frames, expected):
+        assert frame[name] == rows, name
+    assert len(twins.CALLS) == 1
+
+
+class TestFilteredStepOwnsItsFrame:
+    @pytest.mark.parametrize("shape", _FULL_FILTER_SHAPES)
+    @pytest.mark.parametrize(("framework", "mode"), _FILTER_CASES)
+    def test_rows_per_request_on_every_framework(
+        self, shape: str, framework: type[ComputeFramework], mode: ParallelizationMode
+    ) -> None:
+        frames = _run_filtered(framework, _FILTER_SHAPES[shape][0], _FILTER_SHAPES[shape][1], {mode})
+
+        _assert_shape(shape, frames)
+
+    @pytest.mark.parametrize("shape", _BASIC_FILTER_SHAPES)
+    @pytest.mark.parametrize(("framework", "mode"), _BASIC_FILTER_CASES)
+    def test_rows_per_request_on_pyarrow_and_pandas(
+        self, shape: str, framework: type[ComputeFramework], mode: ParallelizationMode
+    ) -> None:
+        frames = _run_filtered(framework, _FILTER_SHAPES[shape][0], _FILTER_SHAPES[shape][1], {mode})
+
+        _assert_shape(shape, frames)
+
+    def test_a_filtered_step_owns_its_frame_and_its_sibling_does_not(self) -> None:
+        steps = _filter_steps(["fa", "fb"], {"fa": 2})
+
+        filtered, sibling = _step_of(steps, FilterA), _step_of(steps, FilterB)
+        assert filtered.own_frame
+        assert filtered.own_frame_reason == "filter"
+        assert not sibling.own_frame
+        assert sibling.own_frame_reason is None
+
+    @pytest.mark.parametrize(
+        ("names", "filters"),
+        [
+            pytest.param(["fa", "fb"], {"fsrc": 2}, id="filter_on_the_root"),
+            pytest.param(["fa", "fb"], {"fc_b": 20}, id="filter_on_an_unrequested_step"),
+            pytest.param(["fa"], {"fb": 2}, id="filter_on_a_step_not_in_the_plan"),
+        ],
+    )
+    def test_a_filter_that_does_not_cut_a_derived_step_forks_nothing(
+        self, names: list[str], filters: dict[str, int]
+    ) -> None:
+        steps = _filter_steps(names, filters)
+
+        assert steps
+        assert not any(step.own_frame for step in steps)
+
+    def test_a_group_declaring_final_filters_false_keeps_sharing_the_frame_and_all_rows(self) -> None:
+        steps = _filter_steps(["fi", "fb"], {"fi": 2})
+        assert not any(step.own_frame for step in steps)
+
+        frames = _run_filtered(PyArrowTable, ["fi", "fb"], {"fi": 2}, {_SYNC})
+
+        assert frames[0]["fi"] == [1, 2, 3]
+        assert frames[1]["fb"] == [1, 2, 3]
+
+    def test_a_framework_without_a_filter_engine_plans_without_a_fork(self) -> None:
+        steps = _filter_steps(["fa", "fb"], {"fa": 2}, NoFilterEnginePyArrowTable)
+
+        assert steps
+        assert not any(step.own_frame for step in steps)
+
+    def test_replaces_rows_wins_over_filter_as_the_reason(self) -> None:
+        steps = _filter_steps(["fr"], {"fr": 200})
+
+        assert _step_of(steps, FilterReplace).own_frame_reason == "replaces_rows"
+
+    def test_a_replaces_rows_step_without_a_filter_has_its_own_reason(self) -> None:
+        steps = _filter_steps(["fr"], {})
+
+        assert _step_of(steps, FilterReplace).own_frame_reason == "replaces_rows"
+
+    def test_a_filtered_twin_keeps_the_filter_reason(self) -> None:
+        features = [twin("twin_x", "a"), twin("twin_x", "b")]
+        global_filter = GlobalFilter()
+        global_filter.add_filter("twin_x", "equal", {"value": "a2"})
+
+        steps = twin_steps(
+            features,
+            TwinAppend,
+            compute_frameworks=[PyArrowTable],
+            plugin_collector=PluginCollector.enabled_feature_groups(_TWIN_GROUPS),
+            global_filter=global_filter,
+            parallelization_modes={_SYNC},
+        )
+
+        assert len(steps) == 2
+        assert all(step.own_frame_reason == "filter" for step in steps)
+
+    def test_the_consumer_of_a_filtered_step_and_the_root_is_planned_on_the_filtered_frame(self) -> None:
+        steps = _filter_steps(["fe", "fb"], {"fa": 2})
+
+        assert _step_of(steps, FilterEofSrcA).planned_frame == _step_of(steps, FilterA).uuid
+
+    @pytest.mark.parametrize("entry", ["prepare", "explain"])
+    @pytest.mark.parametrize("names", [["fd_ab", "fa"], ["fa", "fd_ab"]], ids=["consumer_first", "filtered_first"])
+    def test_a_consumer_of_a_filtered_step_and_its_sibling_is_refused_before_any_read(
+        self, entry: str, names: list[str]
+    ) -> None:
+        call = mloda.prepare if entry == "prepare" else mloda.explain
+
+        with pytest.raises(ValueError) as raised:
+            call(
+                _filter_features(names),
+                compute_frameworks=[PyArrowTable],
+                plugin_collector=PluginCollector.enabled_feature_groups(_FILTER_GROUPS),
+                global_filter=_global_filter({"fa": 2}),
+            )
+
+        message = str(raised.value)
+        assert "a filter on 'fa' eliminates rows" in message
+        assert "computed on its own frame" in message
+        assert "replaces_rows" not in message
+        assert "root column" in message
+        assert "consumer" in message
+        assert "Link" in message
+        assert twins.CALLS == []
+
+    def test_a_consumer_behind_a_replaces_rows_step_stays_refused(self) -> None:
+        with pytest.raises(ValueError, match="different frames"):
+            mloda.prepare(
+                _filter_features(["fg"]),
+                compute_frameworks=[PyArrowTable],
+                plugin_collector=PluginCollector.enabled_feature_groups(_FILTER_GROUPS),
+                global_filter=_global_filter({"fo": 201}),
+            )
+
+        assert twins.CALLS == []
+
+    def test_a_filter_cutting_a_derived_step_to_zero_rows_leaves_the_sibling_whole(self) -> None:
+        frames = _run_filtered(PyArrowTable, ["fa", "fb"], {"fa": 99}, {_SYNC})
+
+        assert frames[0].get("fa", []) == []
+        assert frames[1].get("fb") == [1, 2, 3]
+
+    @pytest.mark.parametrize("mode", [_SYNC, ParallelizationMode.THREADING], ids=lambda m: m.name)
+    def test_a_consumer_across_a_hop_reads_the_filtered_rows_and_the_sibling_keeps_all(
+        self, mode: ParallelizationMode
+    ) -> None:
+        features = [Feature("fh"), Feature("fb", compute_framework="PyArrowTable")]
+
+        results = mloda.run_all(
+            features,
+            compute_frameworks=[PyArrowTable, PandasDataFrame],
+            plugin_collector=PluginCollector.enabled_feature_groups(_FILTER_GROUPS),
+            global_filter=_global_filter({"fa": 2}),
+            parallelization_modes={mode},
+        )
+
+        assert read_column(results.frame_for(features[0]), "fh") == [202]
+        assert read_column(results.frame_for(features[1]), "fb") == [1, 2, 3]
+
+    def test_a_consumer_reading_a_hopped_filtered_step_and_the_root_never_returns_wrong_rows(self) -> None:
+        features = [Feature("fh2")]
+        results = None
+
+        with suppress(ValueError):
+            results = mloda.run_all(
+                features,
+                compute_frameworks=[PyArrowTable, PandasDataFrame],
+                plugin_collector=PluginCollector.enabled_feature_groups(_FILTER_GROUPS),
+                global_filter=_global_filter({"fa": 2}),
+                parallelization_modes={_SYNC},
+            )
+
+        if results is not None:
+            assert read_column(results.frame_for(features[0]), "fh2") == [202]
+        else:
+            assert twins.CALLS == []
+
+    @pytest.mark.parametrize("framework", [PyArrowTable, PandasDataFrame], ids=lambda f: f.__name__)
+    def test_a_filtered_step_on_a_link_side_feeds_the_join_consumer_filtered_rows(
+        self, framework: type[ComputeFramework]
+    ) -> None:
+        index = Index(("idx",))
+        features = [Feature("fj"), Feature("fl2")]
+
+        results = mloda.run_all(
+            features,
+            compute_frameworks=[framework],
+            plugin_collector=PluginCollector.enabled_feature_groups(
+                {TwinLeft, TwinRight, FilterLeftA, FilterLeftB, FilterJoinConsumer}
+            ),
+            links={Link.inner(JoinSpec(FilterLeftA, index), JoinSpec(TwinRight, index))},
+            global_filter=_global_filter({"fl": 2}),
+            parallelization_modes={_SYNC},
+        )
+
+        assert set(read_column(results.frame_for(features[0]), "fj")) == {12, 22, 32}
+        assert set(read_column(results.frame_for(features[1]), "fl2")) == {1, 2, 3}

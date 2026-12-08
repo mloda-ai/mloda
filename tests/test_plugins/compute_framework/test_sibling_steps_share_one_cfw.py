@@ -21,6 +21,14 @@ from mloda.user import PluginCollector
 from mloda.user import mloda
 from mloda_plugins.compute_framework.base_implementations.pandas.dataframe import PandasDataFrame
 from mloda_plugins.compute_framework.base_implementations.pyarrow.table import PyArrowTable
+from tests.helpers.column_twin_groups import (
+    FilterA,
+    FilterB,
+    FilterCofA,
+    FilterEofSrcA,
+    FilterSource,
+    read_column,
+)
 from tests.test_core.test_runtime.forced_step_order import by_feature_name, force_step_order
 from tests.test_core.test_tooling.mloda_test_runner import MlodaTestRunner
 
@@ -199,4 +207,44 @@ class TestForcedFinishOrderUnderMultiprocessing:
         assert actual[name_b] == [2, 3]
         assert forced.held_x_passes > 0
         assert forced.released_without_y
+        MlodaTestRunner.assert_flight_server_clean(modes, flight_server)
+
+
+# shape -> (requested names, equal-filters by column, expected rows per requested name)
+_FILTER_ORDER_SHAPES: dict[str, tuple[list[str], dict[str, int], list[list[int]]]] = {
+    "s1a": (["fa", "fb"], {"fa": 2}, [[2], [1, 2, 3]]),
+    "s7": (["fe", "fb"], {"fa": 2}, [[202], [1, 2, 3]]),
+    "chain": (["fc_a", "fb"], {"fa": 2, "fc_a": 20}, [[20], [1, 2, 3]]),
+}
+
+
+class TestFilteredStepForcedFinishOrderUnderMultiprocessing:
+    @pytest.mark.parametrize("shape", list(_FILTER_ORDER_SHAPES))
+    def test_holding_the_filtered_step_keeps_the_sync_rows(
+        self, shape: str, flight_server: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # Only fa-held is forceable: the own-frame fa occupies its source frame, so fb is dispatched after fa finishes.
+        held, released = "fa", "fb"
+        names, filters, expected = _FILTER_ORDER_SHAPES[shape]
+        global_filter = GlobalFilter()
+        for column, value in filters.items():
+            global_filter.add_filter(column, "equal", {"value": value})
+        features = [Feature(name=name) for name in names]
+        modes = {ParallelizationMode.MULTIPROCESSING}
+
+        with force_step_order(monkeypatch, by_feature_name(held), by_feature_name(released)) as forced:
+            results = mloda.run_all(
+                features,
+                compute_frameworks=["PyArrowTable"],
+                plugin_collector=PluginCollector.enabled_feature_groups(
+                    {FilterSource, FilterA, FilterB, FilterCofA, FilterEofSrcA}
+                ),
+                global_filter=global_filter,
+                flight_server=flight_server,
+                parallelization_modes=modes,
+            )
+
+        for feature, name, rows in zip(features, names, expected):
+            assert read_column(results.frame_for(feature), name) == rows
+        assert forced.held_x_passes > 0
         MlodaTestRunner.assert_flight_server_clean(modes, flight_server)

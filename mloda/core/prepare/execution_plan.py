@@ -1,7 +1,7 @@
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from copy import copy, deepcopy
 from dataclasses import replace
-from typing import TYPE_CHECKING, Any, Generator, NamedTuple
+from typing import TYPE_CHECKING, Any, Generator, NamedTuple, cast
 from uuid import UUID, uuid4
 
 from mloda.core.abstract_plugins.components.connection_requirement import ConnectionRequirement
@@ -41,6 +41,8 @@ from mloda.core.prepare.frame_map import (
     own_frame_blind as _shared_own_frame_blind,
     parents_on_one_hop,
     root_frames_of,
+    same_framework_lineage,
+    seeds_frame,
 )
 from mloda.core.prepare.graph.graph import Graph
 from mloda.core.prepare.graph.properties import NodeProperties
@@ -72,6 +74,7 @@ from mloda.core.abstract_plugins.feature_group import FeatureGroup, format_featu
 from mloda.core.abstract_plugins.components.feature import Feature
 from mloda.core.abstract_plugins.components.feature_set import (
     FeatureSet,
+    eliminates_rows,
     merge_input_feature_edges,
     option_split_paragraph,
 )
@@ -819,34 +822,8 @@ class ExecutionPlan:
         """`uuid` plus its ancestors reachable without crossing a compute-framework change."""
         if memo is not None and uuid in memo.lineages:
             return memo.lineages[uuid]
-        nodes = graph.get_nodes()
-
-        def framework(node: UUID) -> Any:
-            props = nodes.get(node)
-            return props.feature.get_compute_framework() if props is not None else None
-
-        ancestors = graph.parent_to_children_mapping
         local_memo = memo if memo is not None else _LineageMemo()
-        edge_parents = local_memo.edge_parents(graph)
-
-        def direct_parents(node: UUID) -> set[UUID]:
-            cached = local_memo.direct_parents.get(node)
-            if cached is None:
-                above = ancestors.get(node, set())
-                cached = edge_parents.get(node, set()) | (
-                    above - set().union(*(ancestors.get(a, set()) for a in above))
-                )
-                local_memo.direct_parents[node] = cached
-            return cached
-
-        own_framework = framework(uuid)
-        lineage = {uuid}
-        stack = [uuid]
-        while stack:
-            for parent in direct_parents(stack.pop()) - lineage:
-                if framework(parent) == own_framework:
-                    lineage.add(parent)
-                    stack.append(parent)
+        lineage = same_framework_lineage(uuid, graph, local_memo.edge_parents(graph), local_memo.direct_parents)
         if memo is not None:
             memo.lineages[uuid] = lineage
         return lineage
@@ -982,13 +959,30 @@ class ExecutionPlan:
         )
 
     @staticmethod
+    def _filtered_name(step: FeatureGroupStep) -> str:
+        """The step's feature a filter names, else its first feature."""
+        names = sorted(str(f.name) for f in step.features.features)
+        filter_names = {f.name for f in step.features.filters or ()}
+        return next((n for n in names if n in filter_names), names[0])
+
+    @staticmethod
     def _split_frame_error(
         ep: FeatureGroupStep,
         first: tuple[str, type[FeatureGroup]],
         second: tuple[str, type[FeatureGroup]],
         linked: bool = False,
+        filtered: str | None = None,
     ) -> str:
         """Error for a consumer reading inputs from two different frames."""
+        if filtered is not None:
+            return (
+                f"'{format_feature_group_class(ep.feature_group)}' reads '{first[0]}' "
+                f"('{format_feature_group_class(first[1])}') and '{second[0]}' "
+                f"('{format_feature_group_class(second[1])}'), which are on different frames: "
+                f"a filter on '{filtered}' eliminates rows, so '{filtered}' is computed on its own frame.\n"
+                "Filter the root column instead, filter the consumer instead of its input, "
+                "or join the two with a Link."
+            )
         head = (
             f"'{format_feature_group_class(ep.feature_group)}' reads '{first[0]}' "
             f"('{format_feature_group_class(first[1])}') and '{second[0]}' "
@@ -2277,6 +2271,12 @@ Available join types:
                         serving_frame_uuids |= js.destination_framework_uuids | js.source_framework_uuids | js.carriers
                     serving_owners = {owning_step_of.get(u, u) for u in serving_frame_uuids}
                     joined_key = frozenset({ep.uuid})
+                    split_parents: list[tuple[UUID, type, frozenset[UUID]]] = []
+
+                    def step_lineage(step_uuid: UUID) -> set[UUID]:
+                        member = next(iter(cast(FeatureGroupStep, steps_by_uuid[step_uuid]).get_uuids()))
+                        return {owning_step_of.get(u, u) for u in self._same_framework_lineage(member, graph, memo)}
+
                     for parent_uuid in set().union(*(edge_parents.get(m, set()) for m in ep.get_uuids())):
                         parent_framework = nodes[parent_uuid].feature.get_compute_framework()
                         if parent_framework == ep.compute_framework and any(
@@ -2292,7 +2292,24 @@ Available join types:
                         if lineage & serving_frame_uuids and frame_key <= serving_owners:
                             frames_by_framework[parent_framework][joined_key].append(parent_uuid)
                             continue
-                        frames_by_framework[parent_framework][frame_key].append(parent_uuid)
+                        split_parents.append((parent_uuid, parent_framework, frame_key))
+                    for parent_uuid, parent_framework, frame_key in split_parents:
+                        seeded = [
+                            other_key
+                            for other_uuid, other_framework, other_key in split_parents
+                            if other_framework == parent_framework
+                            and seeds_frame(
+                                owning_step_of[parent_uuid],
+                                owning_step_of[other_uuid],
+                                step_lineage,
+                                lambda s: s in own_frame_steps,
+                                lambda s: not cast(FeatureGroupStep, steps_by_uuid[s]).feature_group.replaces_rows(),
+                            )
+                        ]
+                        widest = max(seeded, key=len, default=frame_key)
+                        if any(not key <= widest for key in seeded):
+                            widest = frame_key
+                        frames_by_framework[parent_framework][widest].append(parent_uuid)
                     for frame_parents in frames_by_framework.values():
                         if len(frame_parents) < 2:
                             continue
@@ -2318,7 +2335,20 @@ Available join types:
                             )
                             for js in left_join_frameworks
                         )
-                        raise ValueError(self._split_frame_error(ep, reps_by_frame[0], reps_by_frame[1], linked))
+                        owners = [
+                            cast(FeatureGroupStep, steps_by_uuid[o]) for key in frame_parents for o in sorted(key)
+                        ]
+                        filtered = sorted(self._filtered_name(o) for o in owners if o.own_frame_reason == "filter")
+                        replaced = any(o.feature_group.replaces_rows() for o in owners)
+                        raise ValueError(
+                            self._split_frame_error(
+                                ep,
+                                reps_by_frame[0],
+                                reps_by_frame[1],
+                                linked,
+                                filtered[0] if filtered and not replaced else None,
+                            )
+                        )
             else:
                 raise ValueError(f"Element {ep} is not a valid element.")
             new_execution_plan.append(ep)
@@ -4025,9 +4055,12 @@ Available join types:
                     children_if_root,
                 )
 
-                feature_group_step.own_frame = feature_group.replaces_rows() and any(
-                    parent_to_children_mapping.get(f.uuid) for f in sub_features
-                )
+                if any(parent_to_children_mapping.get(f.uuid) for f in sub_features):
+                    if feature_group.replaces_rows():
+                        feature_group_step.own_frame_reason = "replaces_rows"
+                    elif eliminates_rows(feature_group, cf.filter_engine, feature_set):
+                        feature_group_step.own_frame_reason = "filter"
+                    feature_group_step.own_frame = feature_group_step.own_frame_reason is not None
 
                 fg_steps[(f_hash, bucket_idx, level_idx)] = feature_group_step
         return fg_steps

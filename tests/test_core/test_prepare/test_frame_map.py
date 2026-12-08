@@ -13,7 +13,17 @@ from mloda.core.core.step.feature_group_step import FeatureGroupStep
 from mloda.core.prepare.execution_plan import ExecutionPlan
 from mloda.core.prepare.frame_map import FrameMap, build_frame_map, own_frame_blind
 from mloda.provider import ComputeFramework, FeatureGroup
-from mloda.user import ColumnCollisionError, Feature, Index, JoinSpec, Link, Options, PluginCollector, mloda
+from mloda.user import (
+    ColumnCollisionError,
+    Feature,
+    GlobalFilter,
+    Index,
+    JoinSpec,
+    Link,
+    Options,
+    PluginCollector,
+    mloda,
+)
 from mloda_plugins.compute_framework.base_implementations.pandas.dataframe import PandasDataFrame
 from mloda_plugins.compute_framework.base_implementations.pyarrow.table import PyArrowTable
 from tests.test_core.test_prepare.link_side_paths_probe import (
@@ -32,6 +42,12 @@ from tests.test_core.test_prepare.link_side_paths_probe import (
     XpX,
 )
 from tests.helpers.column_twin_groups import (
+    FilterA,
+    FilterB,
+    FilterCofA,
+    FilterDofAB,
+    FilterEofSrcA,
+    FilterSource,
     TwinAppend,
     TwinArrowSource,
     TwinConsumer,
@@ -91,13 +107,15 @@ def planned(monkeypatch: pytest.MonkeyPatch) -> Planned:
         frameworks: list[type[ComputeFramework]] | None = None,
         links: set[Link] | None = None,
         groups: set[type[FeatureGroup]] = _ALL,
+        global_filter: GlobalFilter | None = None,
     ) -> tuple[list[Any], FrameMap]:
-        with suppress(ColumnCollisionError):
+        with suppress(ColumnCollisionError, ValueError):
             mloda.prepare(
                 features,
                 compute_frameworks=frameworks or [PyArrowTable],
                 plugin_collector=PluginCollector.enabled_feature_groups(groups),
                 links=links,
+                global_filter=global_filter,
             )
         steps, graph = seen[-1]
         return steps, build_frame_map(steps, graph)
@@ -249,6 +267,47 @@ class TestFrames:
         assert len(_steps(steps, TwinReadA)) == 1
         assert len(_steps(steps, TwinReadB)) == 1
         assert len(_steps(steps, TwinDiamond)) == 1
+
+
+_FILTER_GROUPS = {
+    FilterSource,
+    FilterA,
+    FilterB,
+    FilterCofA,
+    FilterDofAB,
+    FilterEofSrcA,
+}
+
+
+def _equal(column: str, value: int) -> GlobalFilter:
+    global_filter = GlobalFilter()
+    global_filter.add_filter(column, "equal", {"value": value})
+    return global_filter
+
+
+class TestSeedAncestorFrames:
+    def test_a_consumer_of_a_filtered_step_is_on_the_filtered_frame(self, planned: Planned) -> None:
+        steps, frame_map = planned([Feature("fc_a")], groups=_FILTER_GROUPS, global_filter=_equal("fa", 2))
+
+        root, filtered, consumer = _one(steps, FilterSource), _one(steps, FilterA), _one(steps, FilterCofA)
+
+        assert filtered.own_frame
+        assert frame_map.frames_of(filtered) == frame_map.frames_of(root)
+        assert frame_map.frames_of(consumer) == frozenset({("step", filtered.uuid)})
+
+    def test_a_reader_of_a_filtered_step_and_the_root_is_on_one_frame(self, planned: Planned) -> None:
+        steps, frame_map = planned([Feature("fe")], groups=_FILTER_GROUPS, global_filter=_equal("fa", 2))
+
+        filtered, reader = _one(steps, FilterA), _one(steps, FilterEofSrcA)
+
+        assert frame_map.frames_of(reader) == frozenset({("step", filtered.uuid)})
+
+    def test_a_reader_of_a_filtered_step_and_a_sibling_stays_on_two_frames(self, planned: Planned) -> None:
+        steps, frame_map = planned([Feature("fd_ab")], groups=_FILTER_GROUPS, global_filter=_equal("fa", 2))
+
+        filtered, root, reader = _one(steps, FilterA), _one(steps, FilterSource), _one(steps, FilterDofAB)
+
+        assert frame_map.frames_of(reader) == frozenset({("step", filtered.uuid), *frame_map.frames_of(root)})
 
 
 class TestCollisions:

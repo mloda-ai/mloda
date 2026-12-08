@@ -26,6 +26,7 @@ class FeatureGroupStep(Step):
     reads_join_result: bool = True
     join_tokens: frozenset[UUID] = frozenset()
     own_frame: bool = False
+    own_frame_reason: str | None = None
     planned_frame: UUID | None = None
     hook_context_templates: _HookContextTemplates | None = None
 

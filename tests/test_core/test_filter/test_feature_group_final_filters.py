@@ -29,6 +29,7 @@ import pyarrow.compute as pc
 
 from mloda.provider import BaseFilterEngine, ComputeFramework, FeatureGroup, FeatureSet, DataCreatorFeatureGroup
 from mloda_plugins.compute_framework.base_implementations.pyarrow.pyarrow_filter_engine import PyArrowFilterEngine
+from mloda.core.filter.single_filter import SingleFilter
 from mloda.user import Feature, Features, GlobalFilter, ParallelizationMode
 from mloda_plugins.compute_framework.base_implementations.pyarrow.table import PyArrowTable
 from tests.test_core.test_tooling import MlodaTestRunner, PARALLELIZATION_MODES_SYNC_THREADING
@@ -719,3 +720,91 @@ class TestFeatureGroupFinalFilters:
                 flight_server=flight_server,
                 global_filter=global_filter,
             )
+
+
+class _GroupFinalTrue:
+    @classmethod
+    def final_filters(cls) -> bool:
+        return True
+
+
+class _GroupFinalFalse:
+    @classmethod
+    def final_filters(cls) -> bool:
+        return False
+
+
+class _GroupFinalNone:
+    @classmethod
+    def final_filters(cls) -> bool | None:
+        return None
+
+
+class _EngineFinalTrue(BaseFilterEngine):
+    @classmethod
+    def final_filters(cls) -> bool:
+        return True
+
+
+class _EngineRaises(BaseFilterEngine):
+    @classmethod
+    def final_filters(cls) -> bool:
+        raise NotImplementedError
+
+
+def _engine_getter(engine: Any) -> Any:
+    return lambda: engine
+
+
+def _raising_engine_getter() -> Any:
+    raise NotImplementedError
+
+
+def _feature_set(filter_name: str | None) -> FeatureSet:
+    feature_set = FeatureSet([Feature("fg_col")])
+    if filter_name is not None:
+        feature_set.filters = {SingleFilter(Feature(filter_name), "min", {"value": 2})}
+    return feature_set
+
+
+# group, engine, filter column, expected
+_ELIMINATION_CASES = [
+    pytest.param(_GroupFinalTrue, InlineFilterEngine, "fg_col", True, id="group_true_beats_engine_false"),
+    pytest.param(_GroupFinalFalse, _EngineFinalTrue, "fg_col", False, id="group_false_beats_engine_true"),
+    pytest.param(_GroupFinalNone, _EngineFinalTrue, "fg_col", True, id="group_none_engine_true"),
+    pytest.param(_GroupFinalNone, InlineFilterEngine, "fg_col", False, id="group_none_engine_false"),
+    pytest.param(_GroupFinalNone, _EngineRaises, "fg_col", False, id="group_none_engine_final_filters_raises"),
+    pytest.param(_GroupFinalTrue, _EngineFinalTrue, "other_col", False, id="filter_not_applicable"),
+    pytest.param(_GroupFinalTrue, _EngineFinalTrue, None, False, id="no_filters"),
+]
+
+
+class TestEliminatesRows:
+    @pytest.mark.parametrize(("group", "engine", "filter_name", "expected"), _ELIMINATION_CASES)
+    def test_helper_answers_from_group_engine_and_applicable_filters(
+        self, group: Any, engine: Any, filter_name: str | None, expected: bool
+    ) -> None:
+        from mloda.core.abstract_plugins.components.feature_set import eliminates_rows
+
+        assert eliminates_rows(group, _engine_getter(engine), _feature_set(filter_name)) is expected
+
+    def test_helper_is_false_when_the_engine_getter_raises(self) -> None:
+        from mloda.core.abstract_plugins.components.feature_set import eliminates_rows
+
+        assert eliminates_rows(_GroupFinalNone, _raising_engine_getter, _feature_set("fg_col")) is False
+
+    @pytest.mark.parametrize(
+        ("group", "engine", "expected"),
+        [
+            (_GroupFinalTrue, InlineFilterEngine, True),
+            (_GroupFinalFalse, _EngineFinalTrue, False),
+            (_GroupFinalNone, _EngineFinalTrue, True),
+            (_GroupFinalNone, InlineFilterEngine, False),
+            (_GroupFinalNone, _EngineRaises, False),
+        ],
+    )
+    def test_filters_reapplied_keeps_its_answers(self, group: Any, engine: Any, expected: bool) -> None:
+        feature_set = _feature_set("fg_col")
+        feature_set.filter_engine = engine
+
+        assert feature_set.filters_reapplied(group) is expected

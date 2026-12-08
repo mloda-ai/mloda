@@ -53,6 +53,37 @@ def edge_parents(graph: Graph) -> dict[UUID, set[UUID]]:
     return parents
 
 
+def same_framework_lineage(
+    uuid: UUID, graph: Graph, edge_parents_of: dict[UUID, set[UUID]], direct_cache: dict[UUID, set[UUID]]
+) -> set[UUID]:
+    """`uuid` plus its ancestors reachable without crossing a compute-framework change."""
+    nodes = graph.get_nodes()
+
+    def framework(node: UUID) -> Any:
+        props = nodes.get(node)
+        return props.feature.get_compute_framework() if props is not None else None
+
+    ancestors = graph.parent_to_children_mapping
+
+    def direct_parents(node: UUID) -> set[UUID]:
+        cached = direct_cache.get(node)
+        if cached is None:
+            above = ancestors.get(node, set())
+            cached = edge_parents_of.get(node, set()) | (above - set().union(*(ancestors.get(a, set()) for a in above)))
+            direct_cache[node] = cached
+        return cached
+
+    own_framework = framework(uuid)
+    lineage = {uuid}
+    stack = [uuid]
+    while stack:
+        for parent in direct_parents(stack.pop()) - lineage:
+            if framework(parent) == own_framework:
+                lineage.add(parent)
+                stack.append(parent)
+    return lineage
+
+
 def own_frame_blind(
     uuids: Iterable[UUID], parents_of: dict[UUID, set[UUID]], behind_own_frame: Callable[[UUID], bool]
 ) -> set[UUID]:
@@ -70,6 +101,22 @@ def own_frame_blind(
         through = behind or behind_own_frame(node)
         todo.extend((p, through) for p in parents_of.get(node, ()))
     return hidden - direct
+
+
+def seeds_frame(
+    parent: UUID,
+    step: UUID,
+    lineage_of: Callable[[UUID], set[UUID]],
+    is_own: Callable[[UUID], bool],
+    appending: Callable[[UUID], bool],
+) -> bool:
+    """Whether step's frame is a seeded copy holding the columns of the parent step, through appending own frames only."""
+    lineage = lineage_of(step)
+    if parent == step or parent not in lineage:
+        return False
+    key_parent = {s for s in lineage_of(parent) if is_own(s)}
+    key_step = {s for s in lineage if is_own(s)}
+    return key_parent < key_step and all(appending(s) for s in key_step - key_parent)
 
 
 def parents_on_one_hop(
@@ -117,6 +164,9 @@ class FrameMap:
         self._joins = [s for s in steps if isinstance(s, JoinStep)]
         self._ancestors = graph.parent_to_children_mapping
         self._owner = {uuid: step for step in self._steps for uuid in step.get_uuids()}
+        self._by_uuid = {step.uuid: step for step in self._steps}
+        self._lineages: dict[UUID, set[UUID]] = {}
+        self._direct_cache: dict[UUID, set[UUID]] = {}
         self._frames: dict[UUID, frozenset[Frame]] = {}
         self._graph = graph
         self._parents_of: dict[UUID, set[UUID]] | None = None
@@ -130,6 +180,32 @@ class FrameMap:
         owner = self._owner
         blind = own_frame_blind(step.get_uuids(), self._parents_of, lambda n: n in owner and owner[n].own_frame)
         return step.required_uuids - blind
+
+    def lineage_steps(self, step_uuid: UUID) -> set[UUID]:
+        """The owning steps of the step's same-framework lineage (shared with add_tfs)."""
+        cached = self._lineages.get(step_uuid)
+        if cached is not None:
+            return cached
+        if self._parents_of is None:
+            self._parents_of = edge_parents(self._graph)
+        found: set[UUID] = {step_uuid}
+        for member in self._by_uuid[step_uuid].get_uuids():
+            for uuid in same_framework_lineage(member, self._graph, self._parents_of, self._direct_cache):
+                found.add(self._owner[uuid].uuid if uuid in self._owner else uuid)
+        self._lineages[step_uuid] = found
+        return found
+
+    def seeds_frame(
+        self, parent: FeatureGroupStep, step: FeatureGroupStep, also_own: frozenset[UUID] = frozenset()
+    ) -> bool:
+        """seeds_frame over this map's steps; also_own names steps about to fork."""
+        return seeds_frame(
+            parent.uuid,
+            step.uuid,
+            self.lineage_steps,
+            lambda s: s in also_own or self._by_uuid[s].own_frame,
+            lambda s: not self._by_uuid[s].feature_group.replaces_rows(),
+        )
 
     def direct_parents(self, uuid: UUID) -> set[UUID]:
         return direct_ancestors(uuid, self._ancestors)
@@ -189,7 +265,11 @@ class FrameMap:
 
     def _parent_frames(self, step: FeatureGroupStep, parents: set[UUID]) -> set[Frame]:
         frames: set[Frame] = set()
-        for parent in {self._owner[p] for p in parents if p in self._owner} - {step}:
+        owners = {self._owner[p] for p in parents if p in self._owner} - {step}
+        seeded = {
+            p for p in owners for q in owners if p.compute_framework is q.compute_framework and self.seeds_frame(p, q)
+        }
+        for parent in owners - seeded:
             inner = {("step", parent.uuid)} if parent.own_frame else self.frames_of(parent)
             if parent.compute_framework is step.compute_framework:
                 frames |= inner

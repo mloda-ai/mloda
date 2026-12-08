@@ -195,12 +195,19 @@ def _shape(twins: Sequence[FeatureGroupStep], steps: Sequence[Any], graph: Graph
     joins = [j for j in steps if isinstance(j, JoinStep)]
     lineage = set().union(*(ancestors.get(u, set()) for u in own))
     owner_of = {u: st.compute_framework for st in steps if isinstance(st, FeatureGroupStep) for u in st.get_uuids()}
+    step_of = {u: st for st in steps if isinstance(st, FeatureGroupStep) for u in st.get_uuids()}
+    forking = frozenset(t.uuid for t in twins)
     reader_uuids = {u for r in readers for u in r.get_uuids()}
     visible = {r.uuid: fmap.visible_uuids(r) for r in readers}
     for reader in readers:
         joined_in = any(j.reads_join_frame(visible[reader.uuid]) for j in joins)
         foreign = {
-            p for u in reader.get_uuids() for p in fmap.direct_parents(u) if p not in own and p not in reader_uuids
+            p
+            for u in reader.get_uuids()
+            for p in fmap.direct_parents(u)
+            if p not in own
+            and p not in reader_uuids
+            and not any(p in step_of and fmap.seeds_frame(step_of[p], t, forking) for t in twins)
         }
         if foreign and not joined_in and any(owner_of.get(p) is reader.compute_framework for p in foreign):
             return f"The feature '{_names(reader)}' reads a column from outside the twins' frame. {remedy}"
@@ -271,6 +278,7 @@ def _resolve_twins(
     else:
         for twin in twins:
             twin.own_frame = True
+            twin.own_frame_reason = twin.own_frame_reason or "twin"
         return
     raise _error(twins, collision.feature, collision.name, graph, fmap, "options", detail)
 

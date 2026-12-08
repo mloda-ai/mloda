@@ -44,6 +44,7 @@ from tests.helpers.column_twin_groups import (
     TwinReadB,
     TwinReplace,
     TwinRight,
+    TwinSiblingMix,
     TwinSource,
     context_twin,
     pushed_twin,
@@ -73,6 +74,7 @@ _ALL = {
     TwinConsumerBothContext,
     TwinDiamond,
     TwinMixConsumer,
+    TwinSiblingMix,
     TwinReadA,
     TwinReadB,
     TwinArrowSource,
@@ -145,8 +147,8 @@ SHAPES: dict[str, Callable[[], dict[str, Any]]] = {
         [PyArrowTable, PandasDataFrame],
         _left_append_link,
     ),
-    "consumer_of_a_twin_and_a_source_column": lambda: _request(
-        [twin("twin_mix", "a"), twin("twin_x", "b")], [PyArrowTable]
+    "consumer_of_a_twin_and_a_sibling_column": lambda: _request(
+        [twin("twin_sm", "a"), twin("twin_x", "b")], [PyArrowTable]
     ),
     "diamond": lambda: _request([Feature("twin_dia")], [PyArrowTable]),
     "twin_on_the_source_side_of_a_join": lambda: _request(
@@ -219,14 +221,6 @@ def test_a_step_reading_two_twin_frames_names_the_reader_and_the_option_key(
     if remedy is not None:
         assert remedy in str(raised.value)
     assert raised.value.reason == "options"
-    assert groups.CALLS == []
-
-
-def test_a_consumer_of_a_twin_and_a_source_column_names_the_consumer() -> None:
-    with pytest.raises(ColumnCollisionError) as raised:
-        mloda.prepare(**SHAPES["consumer_of_a_twin_and_a_source_column"]())
-
-    assert "twin_mix" in str(raised.value)
     assert groups.CALLS == []
 
 

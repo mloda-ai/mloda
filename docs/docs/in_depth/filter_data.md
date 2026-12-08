@@ -271,6 +271,10 @@ rename makes them distinct predicates and both attach. A filter feature declared
 `feature_group=` attaches only within that feature group family. To scope a filter, make the deciding
 option a **group** option: differing group options split the features into separate `FeatureSet`s.
 
+Row elimination follows the same scope. A filter that cuts a derived step writes that step's own frame:
+the step and its consumers see the cut rows, its siblings keep theirs. To cut the whole run, filter a
+root column.
+
 `GlobalFilter.probes` records what every probe matched, empty results included, for debugging.
 
 ### Two independent concerns

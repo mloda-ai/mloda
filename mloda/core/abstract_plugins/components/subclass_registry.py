@@ -14,12 +14,19 @@ class SubclassRegistry(Generic[T]):
         self._lock = threading.Lock()
         self._snapshot: frozenset[T] | None = None
         self._gc_epoch = 0
+        self._adds = 0
         gc.callbacks.append(self._on_gc)
 
     def add(self, cls: T) -> None:
         with self._lock:
             self._members.add(cls)
+            self._adds += 1
             self._snapshot = None
+
+    def generation(self) -> tuple[int, int]:
+        """Add count and live member count; changes when a class is added or collected."""
+        with self._lock:
+            return (self._adds, len(self._members))
 
     def members(self) -> set[T]:
         with self._lock:

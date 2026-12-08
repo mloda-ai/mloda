@@ -3,11 +3,13 @@
 from abc import ABC, ABCMeta
 import gc
 import weakref
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from typing import Any
 
 import pytest
 
+from mloda.core.abstract_plugins.components import credential_handle
 from mloda.core.abstract_plugins.plugin_registry.plugin_registry import _PLUGIN_BASE_TYPES
 
 
@@ -22,6 +24,31 @@ def count_root_walks(monkeypatch: pytest.MonkeyPatch, root: type[Any]) -> list[i
 
     monkeypatch.setattr(root, "__subclasses__", classmethod(spy))
     return walks
+
+
+def count_public_key_walks(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """Wrap the public credential key walk; the returned list gains one entry per walk."""
+    walks: list[int] = []
+    real_walk = credential_handle._walk_public_credential_keys
+
+    def counting_walk() -> frozenset[str]:
+        walks.append(1)
+        return real_walk()
+
+    monkeypatch.setattr(credential_handle, "_walk_public_credential_keys", counting_walk)
+    return walks
+
+
+@contextmanager
+def gc_paused() -> Iterator[None]:
+    """Disable gc for the block and re-enable it afterwards only if it was enabled."""
+    was_enabled = gc.isenabled()
+    gc.disable()
+    try:
+        yield
+    finally:
+        if was_enabled:
+            gc.enable()
 
 
 def collect_until(done: Callable[[], bool]) -> bool:

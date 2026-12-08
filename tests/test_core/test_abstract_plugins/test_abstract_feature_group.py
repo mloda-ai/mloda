@@ -13,7 +13,7 @@ from mloda.provider import FeatureGroup
 from mloda.user import PluginLoader
 from mloda.user import Feature
 from mloda.user import Options
-from mloda.core.abstract_plugins.components.credential_handle import public_credential_keys
+from mloda.core.abstract_plugins.components.credential_handle import _walk_public_credential_keys
 from mloda.core.abstract_plugins.components.feature_chainer.feature_chain_parser_mixin import FeatureChainParserMixin
 from mloda.core.abstract_plugins.components.property_spec import property_spec
 from mloda.core.abstract_plugins.components.subclass_registry import SubclassRegistry
@@ -431,6 +431,36 @@ class TestFeatureGroupSubclassRegistry:
         assert registry.members() == {first, second}
         assert counter.iterations == 2
 
+    def test_generation_changes_on_add_and_on_a_member_death_not_on_members_or_an_empty_gc_pass(
+        self, counting_registry: _RegistryFactory
+    ) -> None:
+        registry, _ = counting_registry(False)
+        first, second = type("A", (), {}), type("B", (), {})
+        empty = registry.generation()
+
+        registry.add(first)
+        one = registry.generation()
+        registry.add(second)
+        two = registry.generation()
+        registry.members()
+        registry.add(second)
+        readd = registry.generation()
+        registry.members()
+        unchanged = registry.generation()
+        gc.collect()
+        after_empty_gc = registry.generation()
+        ref = weakref.ref(second)
+        del second
+        gc.collect()
+        after_death = registry.generation()
+
+        assert ref() is None
+        assert empty == (0, 0)
+        assert len({empty, one, two, readd}) == 4
+        assert unchanged == readd
+        assert after_empty_gc == readd
+        assert after_death == (readd[0], readd[1] - 1)
+
     def test_snapshot_overlapping_a_gc_pass_is_not_stored(self, counting_registry: _RegistryFactory) -> None:
         registry, counter = counting_registry(True)
         cls = type("A", (), {})
@@ -496,14 +526,14 @@ class TestFeatureGroupSubclassRegistry:
             lambda: plugin_collector_for(Settings()),
             lambda: caller_refused_option_keys(),
             lambda: get_feature_group_docs(name="zz_no_such_feature_group"),
-            lambda: public_credential_keys(),
+            lambda: _walk_public_credential_keys(),
         ],
         ids=[
             "prefilter_featuregroup_subclasses",
             "plugin_collector_for",
             "caller_refused_option_keys",
             "docs",
-            "public_credential_keys",
+            "public_credential_keys_walk",
         ],
     )
     def test_readers_of_all_feature_groups_never_walk_the_tree(

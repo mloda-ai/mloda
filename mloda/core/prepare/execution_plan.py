@@ -846,7 +846,7 @@ class ExecutionPlan:
             memoized = direct_parents_memo.get(feature.uuid)
             if memoized is None:
                 direct = ExecutionPlan.direct_ancestors(feature.uuid, parent_to_children_mapping)
-                # A root or replaces_rows scope's split keys cover plain copies too, whichever copy declared them.
+                # A twin-split root or replaces_rows scope's split keys cover plain copies too, whichever copy declared them.
                 split_roots = {
                     uuid
                     for uuid in parent_to_children_mapping.get(feature.uuid, ())

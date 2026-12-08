@@ -861,26 +861,29 @@ class WrittenFormConsumer(FeatureGroup):
         return {"written_form_consumer": _values(data, NB_NAME)}
 
 
+SKIP_KINDS = ["skip_check_mixin", "plain_group"]
+
+
+@pytest.mark.parametrize("group_kind", ["standard", *SKIP_KINDS])
 @pytest.mark.parametrize("direct_first", [True, False], ids=["direct_first", "consumer_first"])
 def test_a_consumer_input_contradicting_the_name_next_to_a_direct_request_is_refused(
-    direct_first: bool, monkeypatch: pytest.MonkeyPatch
+    direct_first: bool, group_kind: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("MLODA_ALLOW_FORWARDED_NAME_MISMATCH", "1")
-    monkeypatch.setattr(
-        WrittenFormConsumer,
-        "input_features",
-        lambda self, options, feature_name: {Feature(NB_NAME, Options(context={"w": "6"}))},
-    )
-    provider = make_name_bound_fg(
-        "SplitKeyWrittenConsumerMismatch",
-        __name__,
-        "splitkc",
-        ("w",),
-        converters={"w": int},
-        capture="[0-9]",
-        input_column=NB_SOURCE,
-    )
-    source = make_root_fg("SplitKeyWrittenConsumerMismatch", __name__, NB_SOURCE, [1, 2, 3])
+    _push_six(monkeypatch)
+    if group_kind == "standard":
+        provider = make_name_bound_fg(
+            "SplitKeyWrittenConsumerMismatch",
+            __name__,
+            "splitkc",
+            ("w",),
+            converters={"w": int},
+            capture="[0-9]",
+            input_column=NB_SOURCE,
+        )
+    else:
+        provider = _skip_check_group(group_kind, False, [])
+    source = make_root_fg(f"SplitKeyWrittenConsumerMismatch{group_kind}", __name__, NB_SOURCE, [1, 2, 3])
     requests: list[Feature | str] = [Feature(NB_NAME), Feature("written_form_consumer")]
     if not direct_first:
         requests.reverse()
@@ -895,14 +898,13 @@ def test_a_consumer_input_contradicting_the_name_next_to_a_direct_request_is_ref
 NB_OTHER = f"{NB_SOURCE}__splitkc_7"
 SKIP_FRAMEWORKS = [(PythonDictFramework, False), (PyArrowTable, True)]
 SKIP_FRAMEWORK_IDS = ["python_dict", "pyarrow_appending"]
-SKIP_KINDS = ["skip_check_mixin", "plain_group"]
 
 
 def _skip_check_group(kind: str, append: bool, calls: list[list[str]]) -> type[FeatureGroup]:
     """A group whose match accepts a value contradicting the name, from the mixin or a plain FeatureGroup."""
-    if kind == "skip_check_mixin":
+    if kind in ("skip_check_mixin", "replaces_rows"):
         return make_name_bound_fg(
-            f"SkipCheck{append}",
+            f"SkipCheck{kind}{append}",
             __name__,
             "splitkc",
             ("w",),
@@ -911,8 +913,27 @@ def _skip_check_group(kind: str, append: bool, calls: list[list[str]]) -> type[F
             input_column=NB_SOURCE,
             calls=calls,
             append_columns=append,
+            replaces_rows=kind == "replaces_rows",
             skip_agreement_check=True,
         )
+
+    if kind == "root":
+
+        def root_calculate(cls: Any, data: Any, features: FeatureSet) -> Any:
+            names = [str(feature.name) for feature in features.features]
+            calls.append(names)
+            if append:
+                return pa.table({name: [1, 2, 3] for name in dict.fromkeys(names)})
+            return {name: [1, 2, 3] for name in names}
+
+        root_namespace = {
+            "__module__": __name__,
+            "PREFIX_PATTERN": r".*__splitkc_(?P<w>[0-9])$",
+            "PROPERTY_MAPPING": {"w": PropertySpec("Declared key.", context=True, name_converter=int)},
+            "feature_names_supported": classmethod(lambda cls: {NB_NAME}),
+            "calculate_feature": classmethod(root_calculate),
+        }
+        return type(f"RootSkipCheck{append}", (DataCreatorFeatureGroup,), root_namespace)
 
     def calculate_feature(cls: Any, data: Any, features: FeatureSet) -> Any:
         calls.append([str(feature.name) for feature in features.features])
@@ -958,7 +979,7 @@ def _push_six(monkeypatch: pytest.MonkeyPatch) -> None:
     )
 
 
-@pytest.mark.parametrize("kind", SKIP_KINDS)
+@pytest.mark.parametrize("kind", [*SKIP_KINDS, "replaces_rows", "root"])
 @pytest.mark.parametrize("framework, append", SKIP_FRAMEWORKS, ids=SKIP_FRAMEWORK_IDS)
 @pytest.mark.parametrize("shape", ["direct_first", "consumer_first", "two_consumers"])
 def test_a_skip_check_group_computes_copies_contradicting_the_name_in_separate_calls(
@@ -967,8 +988,9 @@ def test_a_skip_check_group_computes_copies_contradicting_the_name_in_separate_c
     monkeypatch.delenv("MLODA_ALLOW_FORWARDED_NAME_MISMATCH", raising=False)
     calls: list[list[str]] = []
     provider = _skip_check_group(kind, append, calls)
-    source = make_root_fg(f"SkipCheck{kind}", __name__, NB_SOURCE, [1, 2, 3], append_columns=append)
-    groups: set[type[FeatureGroup]] = {provider, source}
+    groups: set[type[FeatureGroup]] = {provider}
+    if kind != "root":
+        groups.add(make_root_fg(f"SkipCheck{kind}", __name__, NB_SOURCE, [1, 2, 3], append_columns=append))
     if shape == "two_consumers":
         groups |= {_pushing_consumer("skip_c6", "6"), _pushing_consumer("skip_c7", "7")}
         requests: list[Feature | str] = ["skip_c6", "skip_c7"]

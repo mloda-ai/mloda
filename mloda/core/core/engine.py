@@ -366,6 +366,7 @@ class Engine:
 
         planned_queue = resolver.resolve_links()
         self._split_root_twins_by_context()
+        self._split_twins_contradicting_the_name()
         self._reject_twins_sharing_a_frame()
         resolver.resolver_links.warn_on_unjoined_links()
 
@@ -1077,12 +1078,13 @@ class Engine:
         """Marks name-bound keys contradicting the name as split keys of same-named copies, unless all are direct."""
         if FeatureChainParserMixin._name_mismatch_allowed():
             return
+        linked = {parent for parents in self.feature_link_parents.values() for parent in parents}
         for group_class, collection in self.feature_group_collection.items():
             if is_nominal_subclass(group_class, SourceFeatureGroup):
                 continue
             buckets: dict[str, list[Feature]] = defaultdict(list)
             for member in collection:
-                if self.feature_link_parents.get(member.uuid) or member.initial_requested_data:
+                if self.feature_link_parents.get(member.uuid) or member.initial_requested_data or member.uuid in linked:
                     buckets[str(member.name)].append(member)
             for name, members in buckets.items():
                 if len(members) < 2 or all(m.initial_requested_data for m in members):
@@ -1101,7 +1103,6 @@ class Engine:
 
     def _reject_twins_sharing_a_frame(self) -> None:
         """Rejects same-named plain context copies sharing one frame; split-key differences go to the planner."""
-        self._split_twins_contradicting_the_name()
         for group_class, collection in sorted(
             self.feature_group_collection.items(), key=lambda item: format_feature_group_class(item[0])
         ):

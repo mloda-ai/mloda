@@ -333,7 +333,7 @@ class Options:
 
     @property
     def split_context_keys(self) -> frozenset[str]:
-        """Context keys that split frames: inherited, root-twin and explicitly declared keys."""
+        """Context keys that split frames: inherited, twin (root, read or name-contradicting copies) and explicitly declared keys."""
         return self.inherited_context_keys | self.twin_split_keys | self.explicit_split_context_keys
 
     def __hash__(self) -> int:

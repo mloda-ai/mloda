@@ -264,7 +264,7 @@ _NON_USER_EXTRAS = {"all", "test", "docs", "nopyarrow_test"}
 
 
 def _table_rows(text: str, header_match: str) -> list[list[str]]:
-    """Body rows (cells) of the first markdown table whose header row contains header_match."""
+    """Body rows of the first markdown table whose header contains header_match."""
     lines = text.splitlines()
     for i, line in enumerate(lines):
         if line.startswith("|") and header_match in line:

@@ -18,9 +18,8 @@ Windows only). Backends and integrations are optional extras; the supported plat
 | `text_cleaning` | NLTK text cleaning | nltk 3.8+ |
 | `mcp` | Model Context Protocol (MCP) server | mcp 2.3+, below 3 |
 
-Spark 3.x is not supported. Extras that install pyarrow require `pyarrow>=14.0.1` (CVE-2023-47248); use that version
-or newer if you supply your own. The minimums are the bounds the extras declare; CI runs the locked versions, plus
-pandas 2.x and DuckDB 1.x.
+Spark 3.x is not supported. If you supply your own pyarrow, use 14.0.1 or newer (CVE-2023-47248). The minimums are the
+bounds the extras declare; CI runs the locked versions, plus pandas 2.x and DuckDB 1.x.
 
 ## 1. Install mloda via pip
 You can install mloda using either pip or by cloning the repository from Git.

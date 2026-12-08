@@ -233,20 +233,28 @@ def test_a_consumer_of_a_twin_and_a_source_column_names_the_consumer() -> None:
 
 @pytest.mark.parametrize("seeded_first", [True, False], ids=["seeded_first", "unseeded_first"])
 @pytest.mark.parametrize("entry", ["prepare", "explain"])
+@pytest.mark.parametrize("kind", ["group", "plain_context", "identical"])
 def test_twins_spanning_a_seeded_and_an_unseeded_framework_are_refused_in_both_orders(
-    seeded_first: bool, entry: str
+    seeded_first: bool, entry: str, kind: str
 ) -> None:
-    seeded = Feature("twin_h", Options(group={"mode": "a"}), compute_framework="PyArrowTable")
-    unseeded = Feature("twin_h", Options(group={"mode": "b"}), compute_framework="NoSeedPandasDataFrame")
+    def options(mode: str) -> Options:
+        return Options(context={"mode": mode}) if kind == "plain_context" else Options(group={"mode": mode})
+
+    seeded = Feature("twin_h", options("a"), compute_framework="PyArrowTable")
+    unseeded = Feature(
+        "twin_h", options("a" if kind == "identical" else "b"), compute_framework="NoSeedPandasDataFrame"
+    )
     request = _request(
         [seeded, unseeded] if seeded_first else [unseeded, seeded], [PyArrowTable, NoSeedPandasDataFrame]
     )
     request["plugin_collector"] = PluginCollector.enabled_feature_groups({TwinArrowSource, TwinNoSeedHop})
     call = mloda.prepare if entry == "prepare" else mloda.explain
 
-    with pytest.raises(ColumnCollisionError, match=r"seed_frame"):
+    with pytest.raises(ColumnCollisionError, match=r"seed_frame") as raised:
         call(**request)
 
+    if kind == "identical":
+        assert "two compute frameworks" in str(raised.value)
     assert groups.CALLS == []
 
 

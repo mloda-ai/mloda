@@ -212,11 +212,16 @@ def test_datetime_bound_with_unknown_semantics_skips_the_guard(bound: Any) -> No
     assert _CLASSIFIED == ["ts"]
 
 
+@pytest.mark.parametrize("via_mixin", [False, True], ids=["own_body", "mixin"])
 @pytest.mark.parametrize("hook", ["_column_semantics", "_schema_maybe_temporal", "provides_column_semantics"])
-def test_leftover_hook_raises_type_error_naming_column_classifier(hook: str) -> None:
+def test_leftover_hook_raises_type_error_naming_column_classifier(hook: str, via_mixin: bool) -> None:
     value: Any = True if hook == "provides_column_semantics" else (lambda self, *a: None)
     with pytest.raises(TypeError, match=r"column_classifier"):
-        type("LeftoverFilterEngine", (BaseFilterEngine,), {hook: value})
+        if via_mixin:
+            mixin = type("LeftoverMixin", (), {hook: value})
+            type("LeftoverFilterEngine", (mixin, BaseFilterEngine), {})
+        else:
+            type("LeftoverFilterEngine", (BaseFilterEngine,), {hook: value})
 
 
 @pytest.mark.parametrize("via_mixin", [False, True], ids=["own_body", "mixin"])

@@ -482,11 +482,16 @@ class TestBaseMergeEngine:
         with pytest.raises(ValueError, match=r"(?i)time[ -]?zone"):
             engine.merge("left", "right", link)
 
+    @pytest.mark.parametrize("via_mixin", [False, True], ids=["own_body", "mixin"])
     @pytest.mark.parametrize("hook", ["_column_semantics", "_schema_maybe_temporal", "provides_column_semantics"])
-    def test_leftover_hook_raises_type_error_naming_column_classifier(self, hook: str) -> None:
+    def test_leftover_hook_raises_type_error_naming_column_classifier(self, hook: str, via_mixin: bool) -> None:
         value: Any = True if hook == "provides_column_semantics" else (lambda self, *a: None)
         with pytest.raises(TypeError, match=r"column_classifier"):
-            type("LeftoverEngine", (BaseMergeEngine,), {hook: value})
+            if via_mixin:
+                mixin = type("LeftoverMixin", (), {hook: value})
+                type("LeftoverEngine", (mixin, BaseMergeEngine), {})
+            else:
+                type("LeftoverEngine", (BaseMergeEngine,), {hook: value})
 
     def test_dependent_append_multiple_features_v3(self) -> None:
         feature = Feature(

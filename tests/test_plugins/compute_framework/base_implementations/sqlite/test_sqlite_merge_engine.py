@@ -789,7 +789,7 @@ class TestSqliteCrossZoneUnion:
     ) -> None:
         fine = datetime.datetime(2025, 6, 1, 9, 0, 0, 123456, tzinfo=datetime.UTC)
         seconds = _zone_rel(connection, pa.timestamp("s", tz="+02:00"), [_S] if with_rows else [])
-        micros = _zone_rel(connection, _ZONE_UTC, [fine] if with_rows else [])
+        micros = _zone_rel(connection, _ZONE_UTC, [_S, fine] if with_rows else [])
         left, right = (seconds, micros) if seconds_first else (micros, seconds)
         expected_type = _ZONE_PLUS2 if seconds_first else _ZONE_UTC
         index = Index(("t",))
@@ -798,7 +798,8 @@ class TestSqliteCrossZoneUnion:
         arrow = result.to_arrow_table()
         assert arrow.schema.field("t").type == expected_type
         if with_rows:
-            assert sorted(arrow.column("t").to_pylist()) == [_S, fine]
+            expected = [_S, fine] if method == "merge_union" else [_S, _S, fine]
+            assert sorted(arrow.column("t").to_pylist()) == expected
         else:
             assert arrow.num_rows == 0
 

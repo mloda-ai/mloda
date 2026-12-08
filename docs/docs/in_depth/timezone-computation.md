@@ -180,7 +180,7 @@ without a recorded zone is an instant in an unknown zone (aware), so a naive bou
 against it is reported as aware against naive. mloda builds `TimestampNTZType` for naive data, so this only
 concerns Spark-native frames.
 
-SQLite stores date and timestamp columns as ISO text with their Arrow type hint and compares them by instant. A column without that hint (a table column declared `DATETIME` or `DATE`, a raw SQL projection, or a union of timestamp columns of different units) is text, and a date or datetime bound or join key against it raises `TimeValueError`.
+SQLite stores date and timestamp columns as ISO text with their Arrow type hint and compares them by instant. A column without that hint (a table column declared `DATETIME` or `DATE`, or one a raw SQL projection computes) is text, and a date or datetime bound or join key against it raises `TimeValueError`. A union of timestamp columns of different units keeps the finer unit (and the left zone), and a `date32`/`date64` union gives `date32`.
 
 mloda's Arrow-based builders, Polars and Spark raise a `TimeValueError` (a `ValueError`) naming the column and zones
 when a column mixes zones or has a zone that is neither a ZoneInfo zone nor a whole-minute fixed offset. They also

@@ -1203,6 +1203,8 @@ def test_non_plain_columns_keep_the_time_scans(monkeypatch: pytest.MonkeyPatch, 
     _build_via(entry, values, lead=entry != "array")
     assert "check_time_column" in calls
     assert "reject_time_cell_mix" in calls
+    if entry == "sqlite":
+        assert "_is_duration" in calls
 
 
 @pytest.mark.parametrize(

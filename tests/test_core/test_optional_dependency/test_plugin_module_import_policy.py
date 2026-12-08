@@ -82,7 +82,6 @@ MODULE_EXTRA: dict[str, str] = {
     f"{_BACKENDS}.sqlite.sqlite_merge_engine": "sqlite",
     f"{_BACKENDS}.sqlite.sqlite_pyarrow_transformer": "sqlite",
     f"{_BACKENDS}.sqlite.sqlite_relation": "sqlite",
-    f"{_BACKENDS}.sqlite.sqlite_text_awareness": "sqlite",
     f"{_EXPERIMENTAL}.aggregated_feature_group.pandas": "pandas",
     f"{_EXPERIMENTAL}.aggregated_feature_group.polars_lazy": "polars",
     f"{_EXPERIMENTAL}.aggregated_feature_group.pyarrow": "pyarrow",

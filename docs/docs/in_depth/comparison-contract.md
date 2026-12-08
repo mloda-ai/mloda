@@ -15,7 +15,7 @@ These raise `TimeValueError`, a `ValueError` subclass exported from `mloda.provi
 
 - zone naming and the builders' zone checks
 - the comparison contract (a column that must be temporal, mixed timezone awareness)
-- SQLite date/timestamp bounds and SQLite duration cells
+- SQLite date/timestamp bounds, SQLite duration cells, and SQLite text against a date or datetime bound or key
 - Spark aware datetimes in nested columns
 - DuckDB zones it cannot keep, and `with_time_zone` on a column without a zone
 - the time rule's `gap`, `repeated` and `month_end` set to `raise`
@@ -55,10 +55,9 @@ These raise `TimeValueError`, a `ValueError` subclass exported from `mloda.provi
   read it from there.
 - Text is never ordered, also when every value parses as ISO-8601. It does not promise that the
   engine's as-of join accepts every ordered column. SQLite stores date and timestamp columns as
-  text; its classifier reads the Arrow type hint, and ISO-8601 text is `text`. SQLite's merge, filter
-  and mask engines additionally sample the values of text columns to apply the timezone check; filters
-  and masks also apply the date versus datetime check, and text mixing dates and datetimes rejects a
-  date or datetime bound. Filters, masks, joins, as-of joins and unions compare date and timestamp columns by instant, as does
+  text; its classifier reads the Arrow type hint, so a column without that hint is `text` even when its values are
+  ISO-8601. A date or datetime bound or join key against such a column raises `TimeValueError`; two text keys
+  join as text. Filters, masks, joins, as-of joins and unions compare date and timestamp columns by instant, as does
   ordering (`order`, window `order_by` and `partition_by`). A RANGE frame with a numeric offset counts
   days on a date key and is rejected on a timestamp key. Columns without a date or timestamp type hint
   (such as raw SQL projection outputs) still order as text, as do aggregates written as raw SQL
@@ -73,9 +72,9 @@ These raise `TimeValueError`, a `ValueError` subclass exported from `mloda.provi
 | Operation | Check |
 |-----------|-------|
 | As-of joins | time columns must be as-of keys (opt-in `coerce_time_columns` parses ISO `text` into a date, wall time or instant and keeps the text); the two time columns must be of one kind and timezone-compatible |
-| Equi-joins (inner/left/right/outer) | when **both** join keys are temporal, they must be timezone-compatible and a date key never meets a timestamp key; string / numeric / id keys are never affected |
-| Range / min / max / equal / categorical-inclusion filters | when a bound (or any categorical value) is a native `datetime`, its timezone-awareness must match the filtered column; a `datetime` bound on a date column and a `date` bound on a timestamp column raise (with a `column_classifier`); a day-unit `numpy.datetime64` bound fits both; an ISO-8601 text bound (`value`, `values`, `min`, `max`) on a date or timestamp column is parsed with `parse_iso` by its own shape and then checked like the matching native bound, so date text on a timestamp column, datetime text on a date column, an awareness mismatch or text outside the ISO profile raises `TimeValueError`; a `date` or `datetime` bound on a text column raises `TimeValueError` (parse the column first, for CSV files with the `date_format` option; SQLite compares it with ISO text of the same kind instead), while an ISO text bound on a text column stays a text comparison |
-| Masks (`equal`, comparisons, `is_in`) | a native `datetime` bound's timezone-awareness must match the column, and a `date` bound needs a date column and a `datetime` bound a timestamp column, as for filters; a `numpy.datetime64` bound counts as naive, except a day-unit one, which compares as a date on a date column and as a naive midnight on a naive timestamp column (an aware column still raises) |
+| Equi-joins (inner/left/right/outer) | when **both** join keys are temporal, they must be timezone-compatible and a date key never meets a timestamp key; string / numeric / id keys are never affected, except that a SQLite text key against a date or timestamp key raises |
+| Range / min / max / equal / categorical-inclusion filters | when a bound (or any categorical value) is a native `datetime`, its timezone-awareness must match the filtered column; a `datetime` bound on a date column and a `date` bound on a timestamp column raise (with a `column_classifier`); a day-unit `numpy.datetime64` bound fits both; an ISO-8601 text bound (`value`, `values`, `min`, `max`) on a date or timestamp column is parsed with `parse_iso` by its own shape and then checked like the matching native bound, so date text on a timestamp column, datetime text on a date column, an awareness mismatch or text outside the ISO profile raises `TimeValueError`; a `date` or `datetime` bound on a text column raises `TimeValueError` (parse the column first, for CSV files with the `date_format` option), while an ISO text bound on a text column stays a text comparison |
+| Masks (`equal`, comparisons, `is_in`) | a native `datetime` bound's timezone-awareness must match the column, and a `date` bound needs a date column and a `datetime` bound a timestamp column, as for filters; a `numpy.datetime64` bound counts as naive, except a day-unit one, which compares as a date on a date column and as a naive midnight on a naive timestamp column (an aware column still raises); on SQLite a date or datetime bound on a text column raises |
 | Time-window / forecasting | the reference time column must be a point in time (instant, wall time or date); forecasting additionally rejects a date |
 
 The timezone check only fires when both sides are genuinely temporal, so ordinary non-temporal
@@ -95,6 +94,6 @@ backends below have one.
 | polars | yes | yes | native |
 | pyarrow | yes | yes | native |
 | duckdb | yes | yes (`TIMESTAMP WITH TIME ZONE`) | recorded zone, else unknown |
-| sqlite | from the Arrow type hint | native timestamp columns, and ISO-8601 text from a value sample (sqlite guards only) | native (Arrow type), unknown for ISO-8601 text |
+| sqlite | from the Arrow type hint | native timestamp columns only | native (Arrow type) |
 | spark | `TimestampType` is `instant`, `TimestampNTZType` is `wall time` | `TimestampType` is aware | recorded zone from the transfer, else unknown |
 | python_dict | from all values (a mix of types, or of naive and aware datetimes, is `other`; aware means `utcoffset()` is not None; `pd.NaT` is skipped; ISO-8601 text is `text`) | from the values | tzinfo of the first non-null value |

@@ -8,22 +8,19 @@ from mloda_plugins.compute_framework.base_implementations.sqlite.sqlite_instant 
     INSTANT_FN,
     is_date_or_timestamp,
     register_instant_function,
+    reject_text_time_bounds,
     require_instant_bounds,
-)
-from mloda_plugins.compute_framework.base_implementations.sqlite.sqlite_text_awareness import (
-    require_text_bound_awareness,
 )
 
 
 class SqliteFilterEngine(SqlBaseFilterEngine):
     column_classifier = sql_type_semantics.column_semantics
-    text_rejects_temporal_bounds = False
 
     @classmethod
     def _validate_temporal_filter_bounds(cls, data: Any, filter_feature: SingleFilter) -> None:
-        """Also check a datetime bound against the awareness of an ISO-8601 text column."""
+        """Also reject a date or datetime bound on a text column."""
         super()._validate_temporal_filter_bounds(data, filter_feature)
-        require_text_bound_awareness(data, filter_feature.name, cls._bound_candidates(filter_feature), "filter bound")
+        reject_text_time_bounds(data, filter_feature.name, cls._bound_candidates(filter_feature), "filter bound")
 
     @classmethod
     def _comparison_operands(cls, data: Any, column: str, *bounds: Any) -> tuple[str, str]:

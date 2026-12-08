@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 import sqlite3
+from collections.abc import Iterable
 from datetime import UTC, date, datetime, time, timedelta, timezone
 from functools import cache
 from typing import Any
@@ -17,6 +18,7 @@ from mloda.core.abstract_plugins.components.contract.time_value import (
     zone_info,
 )
 from mloda_plugins.compute_framework.base_implementations.pyarrow.arrow_build import is_gap
+from mloda_plugins.compute_framework.base_implementations.sql import sql_type_semantics
 
 try:
     import pyarrow as pa
@@ -115,3 +117,27 @@ def require_instant_bounds(column: str, bounds: tuple[Any, ...], inline: bool = 
                 f"Column {column!r} is a date or timestamp column; "
                 f"the bound {bound!r} must be a date, a datetime or ISO-8601 text."
             )
+
+
+def is_text_type(arrow_type: Any) -> bool:
+    """True for a string-like Arrow type or a dictionary of one."""
+    if pa.types.is_dictionary(arrow_type):
+        arrow_type = arrow_type.value_type
+    return bool(sql_type_semantics.is_string_like_arrow_type(arrow_type))
+
+
+def _is_time_bound(bound: Any) -> bool:
+    if time_kind(bound) in (TimeKind.INSTANT, TimeKind.WALL_TIME, TimeKind.DATE):
+        return True
+    return is_gap(bound) and (_is_numpy_nat(bound) or type(bound).__name__ == "NaTType")
+
+
+def reject_text_time_bounds(data: Any, column: str, bounds: Iterable[Any], label: str) -> None:
+    """Raise TimeValueError when a date or datetime bound meets an untyped text column."""
+    if column not in data.columns or not any(_is_time_bound(b) for b in bounds):
+        return
+    if is_text_type(data.types[data.columns.index(column)]):
+        raise TimeValueError(
+            f"Column {column!r} holds text, which does not compare with a date or datetime {label}. "
+            "Give it a date or timestamp type, or parse it to one first."
+        )

@@ -2117,17 +2117,18 @@ class TestInlineData:
         assert _has_detail(error, source="Tokens", reason="over_limit", rows=3, max_rows=2)
         assert '"007"' not in json.dumps(result)
 
-    @pytest.mark.parametrize("name", ["sales", "@database"])
-    def test_set_with_a_taken_or_reserved_name_is_validation_failed(self, tmp_path: Path, name: str) -> None:
+    @pytest.mark.parametrize(("name", "fragment"), [("sales", "reuse a source alias"), ("@database", "reserved")])
+    def test_set_with_a_taken_or_reserved_name_is_validation_failed(
+        self, tmp_path: Path, name: str, fragment: str
+    ) -> None:
         request = {"features": ["token"], "data": {name: {"token": ["a"]}}}
 
         result = _explain(tmp_path, request, inline_data=True)
 
         error = _error(result, "validation_failed")
-        assert _has_detail(error, path=f"/data/{name}")
-        if name == "@database":
-            details = [d for d in error["details"] if d.get("path") == "/data/@database"]
-            assert any("reserved" in d.get("message", "") for d in details)
+        assert error["message"] == "An inline set uses a source alias or a reserved name."
+        details = [d for d in error["details"] if d.get("path") == f"/data/{name}"]
+        assert any(fragment in d.get("message", "") for d in details)
 
     def test_inline_column_shadowing_a_source_column_is_refused(self, tmp_path: Path) -> None:
         # An inline column cannot shadow a source column.

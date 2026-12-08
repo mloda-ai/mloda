@@ -32,6 +32,11 @@ _DAYS = {"day": 1, "week": 7}
 _FIXED_DAYS = {"day": 1, "week": 7, "month": 30, "year": 365}
 _MIN_ZONE_DAY = date.min + timedelta(days=1)
 _MAX_ZONE_DAY = date.max - timedelta(days=1)
+_MIN_TARGET_DAY = date.min + timedelta(days=2)
+_MAX_TARGET_DAY = date.max - timedelta(days=2)
+_MICRO = timedelta(microseconds=1)
+_MIN_MICROS = (datetime.min.replace(tzinfo=UTC) - datetime(1970, 1, 1, tzinfo=UTC)) // _MICRO
+_MAX_MICROS = (datetime.max.replace(tzinfo=UTC) - datetime(1970, 1, 1, tzinfo=UTC)) // _MICRO
 _MIN_ZONE_MICROS = (
     datetime.min.replace(tzinfo=UTC) - datetime(1970, 1, 1, tzinfo=UTC) + timedelta(days=1)
 ) // timedelta(microseconds=1)
@@ -44,8 +49,10 @@ def _is_fixed_zone(zone: tzinfo | None) -> bool:
     return zone is None or zone.utcoffset(None) is not None
 
 
-def _zone_range_error(value: object) -> TimeValueError:
-    return TimeValueError(f"{value!r} is outside the supported range for zone computation (0001-01-02 to 9999-12-30).")
+def _zone_range_error(value: datetime) -> TimeValueError:
+    return TimeValueError(
+        f"{value.isoformat()} is outside the supported range for zone computation (0001-01-02 to 9999-12-30)."
+    )
 
 
 def _month_length(year: int, month: int) -> int:
@@ -149,13 +156,21 @@ class TimeRule:
             return date_from_epoch_days(self._step_days(epoch_days(value), amount, unit))
         if self.clock(unit) == "elapsed":
             delta = timedelta(seconds=amount * _SECONDS[unit])
-            base = value if value.utcoffset() is None else value.astimezone(UTC)
-            floor, ceiling = datetime.min.replace(tzinfo=base.tzinfo), datetime.max.replace(tzinfo=base.tzinfo)
-            if not floor - base <= delta <= ceiling - base:
+            offset = value.utcoffset()
+            if offset is None:
+                floor, ceiling = datetime.min, datetime.max
+                if not floor - value <= delta <= ceiling - value:
+                    raise _zone_range_error(value)
+                return value + delta
+            micros = instant_micros(value) + delta // _MICRO
+            if _is_fixed_zone(value.tzinfo):
+                local = micros + offset // _MICRO
+                inside = _MIN_MICROS <= min(micros, local) and max(micros, local) <= _MAX_MICROS
+            else:
+                inside = _MIN_ZONE_MICROS <= micros <= _MAX_ZONE_MICROS
+            if not inside:
                 raise _zone_range_error(value)
-            if value.utcoffset() is None:
-                return base + delta
-            return (base + delta).astimezone(value.tzinfo)
+            return instant_from_micros(micros).astimezone(value.tzinfo)
         wall = value.replace(tzinfo=None)
         target = date_from_epoch_days(self._step_days(epoch_days(wall.date()), amount, unit))
         wall = datetime.combine(target, wall.time())
@@ -164,23 +179,25 @@ class TimeRule:
             return wall.replace(tzinfo=zone)
         if _is_fixed_zone(zone):
             return wall.replace(tzinfo=zone)
-        for day in (value.date(), target):
-            if not _MIN_ZONE_DAY <= day <= _MAX_ZONE_DAY:
-                raise _zone_range_error(value)
+        if not _MIN_ZONE_DAY <= value.date() <= _MAX_ZONE_DAY or not _MIN_TARGET_DAY <= target <= _MAX_TARGET_DAY:
+            raise _zone_range_error(value)
         return localize(wall, zone, self, source_offset=offset)
 
     def shift_count(self, count: int, amount: int, unit: str, zone: tzinfo | None, resolution: TimeUnit) -> int:
-        """shift on integer counts of resolution since the epoch; UTC instants for a zone, wall clock for None."""
+        """shift on integer counts of resolution since the epoch; UTC instants for a zone, wall clock for None.
+
+        Only named-zone results are range-checked; naive and fixed-offset results are not.
+        """
         per = resolution.per_second
         if self.clock(unit) == "elapsed":
             return count + amount * _SECONDS[unit] * per
-        if zone is None or zone.utcoffset(None) is not None:
+        if _is_fixed_zone(zone):
             offset = 0 if zone is None else int((zone.utcoffset(None) or timedelta()).total_seconds()) * per
             days, rest = divmod(count + offset, 86_400 * per)
             return self._step_days(days, amount, unit) * 86_400 * per + rest - offset
         micros, remainder = divmod(count * MICROS_PER_SECOND, per)
         if not _MIN_ZONE_MICROS <= micros <= _MAX_ZONE_MICROS:
-            raise _zone_range_error(micros)
+            raise _zone_range_error(instant_from_micros(micros))
         shifted = instant_micros(self.shift(instant_from_micros(micros).astimezone(zone), amount, unit))
         return (shifted * per + remainder) // MICROS_PER_SECOND
 

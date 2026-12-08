@@ -13,7 +13,7 @@ import pandas as pd
 import pyarrow as pa
 import pytest
 
-from mloda.core.abstract_plugins.components.contract.comparison_contract import TimeUnit
+from mloda.core.abstract_plugins.components.contract.comparison_contract import TimeUnit, TimeValueError
 from mloda.core.abstract_plugins.components.contract.time_rule import TimeRule
 from mloda_plugins.feature_group.experimental.time_window.base import WindowSpan
 
@@ -257,7 +257,7 @@ def _outcome(
         if use_reference:
             return _reference(counts, span, zone, resolution)
         return PandasTimeWindow._lower_bounds(counts, span, zone, resolution)
-    except (ValueError, OverflowError) as exc:
+    except TimeValueError as exc:
         return (type(exc), str(exc))
 
 
@@ -294,6 +294,7 @@ class TestPandasCalendarBounds:
             "0001-01-01 12:00",
             "0001-03-10 12:00",
             "0001-12-31 23:00",
+            "0001-01-03 08:00",
             "1677-09-20 12:00",
             "2099-12-31 12:00",
             "2100-03-14 12:00",

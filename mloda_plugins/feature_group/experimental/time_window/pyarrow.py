@@ -9,10 +9,9 @@ import pyarrow as pa
 import pyarrow.compute as pc
 
 from mloda.core.optional_dependency import require
-from mloda.provider import ComputeFramework, FeatureSet, Implementation
+from mloda.provider import ComputeFramework, FeatureSet, Implementation, TimeUnit
 
 from mloda.user.pyarrow import PyArrowTable, arrow_array
-from mloda.provider import TimeUnit
 from mloda_plugins.feature_group.experimental.time_reference_mixin import raise_null_reference_time
 from mloda_plugins.feature_group.experimental.time_window.base import TimeWindowFeatureGroup, WindowSpan
 from mloda_plugins.feature_group.experimental.nan_safe_reduction import (

@@ -227,5 +227,7 @@ Override `AsofMergeEngineSuite.coerced_time` where the backend coerces an ISO st
 | `ForecastingFeatureGroup` | Horizon steps follow rule 3, and the time features of each step are read on the wall clock of the reference column's zone (rule 2). The reference column may be an instant, wall time or date in years 0001 to 9999; a date column needs a day-or-longer unit. |
 
 Both groups take the `time_rule` option (see [Choosing another rule for a feature](#choosing-another-rule-for-a-feature)).
+A reference column in a named zone refuses (`TimeValueError`) rows within two days of 0001-01-01 or 9999-12-31;
+naive and fixed-offset columns cover the whole range.
 
 An Implementation that cannot follow the rule declares a [divergence record](divergence-records.md).

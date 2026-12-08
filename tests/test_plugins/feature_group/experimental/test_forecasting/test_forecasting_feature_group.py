@@ -9,6 +9,7 @@ import pandas as pd
 import numpy as np
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
+from zoneinfo import ZoneInfo
 from unittest.mock import Mock
 import pytest
 
@@ -462,6 +463,37 @@ class TestForecastingFeatureGroup:
         ]
         assert steps[0].utcoffset() == timedelta(hours=-4)
         assert all(s.tzinfo is not None and s.tzinfo is steps[0].tzinfo for s in steps)
+
+    @pytest.mark.parametrize("confidence", [False, True])
+    def test_a_named_zone_history_ending_in_a_repeated_hour_forecasts(self, confidence: bool) -> None:
+        times = pd.date_range(
+            end=pd.Timestamp(datetime(2023, 11, 5, 1, 30, tzinfo=ZoneInfo("America/New_York"), fold=0)),
+            periods=30,
+            freq="h",
+        )
+        assert times[-1].utcoffset() == timedelta(hours=-4)
+
+        result, artifact = _forecast_once(_history(times), "hour", confidence)
+
+        assert len(result) == 37
+        assert artifact is not None
+
+    @pytest.mark.parametrize(
+        ("zone", "local", "expected_hour"),
+        [
+            ("America/New_York", datetime(2150, 7, 1, 12), 12),
+            ("Europe/Berlin", datetime(1500, 6, 1, 12), 12),
+        ],
+    )
+    def test_future_time_features_read_the_zoneinfo_wall_hour(
+        self, zone: str, local: datetime, expected_hour: int
+    ) -> None:
+        step = local.replace(tzinfo=ZoneInfo(zone))
+        df = _history(pd.Series([datetime(2025, 1, 1)], dtype="datetime64[us]"))
+
+        features = PandasForecasting._create_future_features(df, [step], "sales", "time_filter", [1])
+
+        assert features["hour"].tolist() == [expected_hour]
 
     def test_a_nanosecond_column_with_sub_microsecond_digits_forecasts(self, monkeypatch: pytest.MonkeyPatch) -> None:
         recorded = _spy_horizon(monkeypatch)

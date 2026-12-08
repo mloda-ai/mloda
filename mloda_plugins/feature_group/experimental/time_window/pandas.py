@@ -161,7 +161,7 @@ class PandasTimeWindow(Implementation[TimeWindowFeatureGroup]):
     def _lower_bounds(
         cls, counts: np.ndarray, span: WindowSpan, zone: tzinfo | None, resolution: TimeUnit
     ) -> np.ndarray:
-        """Window start per sorted count of resolution; calendar spans are vectorized (mirrors TimeRule._resolve)."""
+        """Window start per sorted count of resolution; calendar spans are vectorized (mirrors TimeRule.shift_count)."""
         per = resolution.per_second
         day_len = 86_400 * per
         edge = 3 * day_len  # margin for the +-1 day probes plus slack near the int64 limits

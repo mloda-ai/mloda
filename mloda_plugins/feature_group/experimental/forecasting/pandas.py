@@ -189,7 +189,7 @@ class PandasForecasting(Implementation[ForecastingFeatureGroup]):
         """The latest reference value as a Python value in the column's own zone; a date stays a date."""
         last = column.max()
         if isinstance(last, pd.Timestamp):
-            return cast(datetime, last.floor("us").to_pydatetime())
+            return cast(datetime, last.to_pydatetime(warn=False))
         return cast("datetime | date", last)
 
     @overload
@@ -311,6 +311,16 @@ class PandasForecasting(Implementation[ForecastingFeatureGroup]):
         return X, y
 
     @classmethod
+    def _wall_clock(cls, times: pd.Series) -> pd.Series:
+        """Naive wall clock of a column; a named zone reads Python zoneinfo, as pandas is wrong beyond 1678-2100."""
+        zone = getattr(times.dt, "tz", None)
+        if zone is None or zone.utcoffset(None) is not None:
+            return times
+        instants = times.dt.tz_convert("UTC")
+        walls = [t.to_pydatetime(warn=False).astimezone(zone).replace(tzinfo=None) for t in instants]
+        return pd.Series(walls, index=times.index, dtype="datetime64[us]")
+
+    @classmethod
     def _create_time_features(cls, df: pd.DataFrame, time_filter_feature: str) -> pd.DataFrame:
         """
         Create time-based features from the datetime column.
@@ -324,7 +334,7 @@ class PandasForecasting(Implementation[ForecastingFeatureGroup]):
         """
         df = df.copy()
 
-        times = pd.to_datetime(df[time_filter_feature])
+        times = cls._wall_clock(pd.to_datetime(df[time_filter_feature]))
         df["hour"] = times.dt.hour
         df["dayofweek"] = times.dt.dayofweek
         df["quarter"] = times.dt.quarter

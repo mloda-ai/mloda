@@ -209,11 +209,6 @@ def test_a_day_is_constant_only_without_daylight_saving_time(zone: tzinfo | None
     assert (DEFAULT_TIME_RULE.fixed_ns(1, "day", zone) is not None) is expected
 
 
-def _ns(text: str) -> int:
-    seconds = int(datetime.fromisoformat(text).replace(tzinfo=UTC).timestamp())
-    return seconds * 1_000_000_000
-
-
 def test_the_ns_shorthands_equal_the_count_methods_at_nanosecond() -> None:
     ns = TimeUnit.NANOSECOND
     start = _count("2023-03-11T17:00:00", ns) + 1
@@ -328,6 +323,12 @@ def test_shift_count_named_zone_outside_the_range_raises(
         DEFAULT_TIME_RULE.shift_count(_count(text, resolution), amount, unit, NY, resolution)
 
 
+@pytest.mark.parametrize("resolution", RESOLUTIONS)
+def test_shift_count_localize_probe_overflow_raises_a_time_value_error(resolution: TimeUnit) -> None:
+    with pytest.raises(TimeValueError):
+        DEFAULT_TIME_RULE.shift_count(_count("0001-01-03T08:00:00", resolution), -1, "day", NY, resolution)
+
+
 @pytest.mark.parametrize(
     ("value", "amount", "unit"),
     [
@@ -347,6 +348,11 @@ def test_shift_count_named_zone_outside_the_range_raises(
         (datetime(1, 1, 1, 12, tzinfo=NY), -1, "year"),
         (datetime(9999, 12, 31, 23, tzinfo=UTC), 1, "hour"),
         (datetime(9999, 12, 31, 23), 1, "hour"),
+        (datetime(1, 1, 1, 2, tzinfo=timezone(timedelta(hours=-5))), -3, "hour"),
+        (datetime(9999, 12, 31, 23, tzinfo=timezone(timedelta(hours=5))), 1, "hour"),
+        (datetime(1, 1, 1, 2, tzinfo=timezone(timedelta(hours=5))), -1, "hour"),
+        (datetime(9999, 12, 31, 14, 30, tzinfo=timezone(timedelta(hours=9))), 10, "hour"),
+        (datetime(9999, 12, 29, 22, tzinfo=ZoneInfo("Asia/Tokyo")), 1, "day"),
     ],
 )
 def test_shift_outside_0001_to_9999_raises_a_time_value_error(value: datetime, amount: int, unit: str) -> None:

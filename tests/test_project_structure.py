@@ -567,7 +567,7 @@ class TestToxConfig:
         assert not hardcoded, "no build step may hardcode PYTEST_WORKERS in env"
 
     def test_ci_tox_step_gives_spawn_envs_a_longer_timeout(self) -> None:
-        """Envs defaulting to the spawn start method start every worker cold, so they need more than 10 minutes."""
+        """Envs defaulting to the spawn start method start every worker cold, so they need a longer step timeout."""
         parser = self._tox_parser()
         spawn_envs = [
             name.replace(" ", "").removeprefix("testenv:")

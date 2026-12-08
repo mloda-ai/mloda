@@ -42,7 +42,7 @@ from mloda.provider import (
     SourceMatch,
 )
 from mloda.provider import FeatureGroup, FeatureSet
-from mloda.user import Feature, FeatureName, Index, JoinSpec, Link, Options, PluginCollector, mloda
+from mloda.user import DataType, Feature, FeatureName, Index, JoinSpec, Link, Options, PluginCollector, mloda
 from mloda_plugins.compute_framework.base_implementations.pyarrow.table import PyArrowTable
 from mloda_plugins.feature_group.experimental.aggregated_feature_group.base import AggregatedFeatureGroup
 from mloda_plugins.feature_group.experimental.aggregated_feature_group.pyarrow import PyArrowAggregation
@@ -2477,6 +2477,50 @@ class TestDeclaredPartsOnADeclaredRoute:
     @pytest.mark.parametrize("group", GROUPS)
     def test_two_parts_load_one_merged_base(self, group: type[_RecordingDeclaredFG], pointed: bool) -> None:
         assert _load_seen(group, [f"{_CONN}~s", f"{_CONN}~o"], pointed) == [(_CONN, frozenset({"s", "o"}))]
+
+    @pytest.mark.parametrize("pointed", [True, False], ids=["pointed", "searched"])
+    def test_differently_typed_parts_load_once_into_one_partition(self, pointed: bool) -> None:
+        group = _AnyPartsDeclaredFG
+        group.seen = []
+        group_arg = group if pointed else None
+        features = [
+            Feature.int64_of(f"{_CONN}~s", feature_group=group_arg),
+            Feature.str_of(f"{_CONN}~o", feature_group=group_arg),
+        ]
+
+        result = mloda.run_all(
+            features,
+            compute_frameworks=[PyArrowTable],
+            plugin_collector=PluginCollector.enabled_feature_groups({group}),
+            data_access_collection=toy_dac(h1=_PART_COLUMNS | {f"{_CONN}~o": ["a"]}),
+        )
+
+        assert len(result) == 1
+        assert {f"{_CONN}~s", f"{_CONN}~o"} <= set(result[0].column_names)
+        assert sorted(group.seen, key=lambda seen: sorted(seen[1])) == [
+            (_CONN, frozenset({"o"})),
+            (_CONN, frozenset({"s"})),
+        ]
+
+    @pytest.mark.parametrize("ints_first", [True, False], ids=["int_first", "str_first"])
+    def test_differently_typed_parts_keep_both_key_columns(self, ints_first: bool) -> None:
+        ints = Feature(f"{_CONN}~s", data_type=DataType.INT64, index=Index(("toyfmt_pre_id",)), keep_index=True)
+        strs = Feature(f"{_CONN}~o", data_type=DataType.STRING, index=Index(("toyfmt_pre_key",)), keep_index=True)
+        columns: dict[str, list[Any]] = _PART_COLUMNS | {
+            f"{_CONN}~o": ["a"],
+            "toyfmt_pre_id": [10],
+            "toyfmt_pre_key": [20],
+        }
+
+        result = mloda.run_all(
+            [ints, strs] if ints_first else [strs, ints],
+            compute_frameworks=[PyArrowTable],
+            plugin_collector=PluginCollector.enabled_feature_groups({_AnyPartsDeclaredFG}),
+            data_access_collection=toy_dac(h1=columns),
+        )
+
+        assert len(result) == 1
+        assert {f"{_CONN}~s", f"{_CONN}~o", "toyfmt_pre_id", "toyfmt_pre_key"} <= set(result[0].column_names)
 
     @pytest.mark.parametrize("pointed", [True, False], ids=["pointed", "searched"])
     def test_a_part_with_spaces_loads_the_base_with_the_part(self, pointed: bool) -> None:

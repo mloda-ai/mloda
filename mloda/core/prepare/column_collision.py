@@ -137,10 +137,25 @@ def _raise_on_artifact_twins(steps: Sequence[FeatureGroupStep], graph: Graph, fm
             raise _error(twins, name, name, graph, fmap, "artifact", detail)
 
 
+def _writers(twins: Sequence[FeatureGroupStep], collision: Collision) -> list[Feature]:
+    """The features named collision.feature that write the colliding column."""
+    return [
+        f
+        for t in twins
+        for f in t.features.get_sorted_features()
+        if str(f.name) == collision.feature
+        and (
+            collision.name == collision.feature
+            or not f.parts_only
+            or any(collision.name == f"{collision.feature}~{p}" for p in f.requested_parts)
+        )
+    ]
+
+
 def _data_types_error(
     collision: Collision, twins: Sequence[FeatureGroupStep], graph: Graph, fmap: FrameMap
 ) -> ColumnCollisionError | None:
-    types = sorted({str(f.data_type) for f in _twin_features(twins, collision.feature) if f.data_type is not None})
+    types = sorted({str(f.data_type) for f in _writers(twins, collision) if f.data_type is not None})
     if len(types) < 2:
         return None
     detail = f"is requested as two data types {types}; request one type."

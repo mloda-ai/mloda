@@ -12,6 +12,7 @@ import itertools
 import pytest
 
 from mloda.core.abstract_plugins.components.feature import Feature
+from mloda.user import DataType
 from mloda.core.abstract_plugins.components.feature_name import FeatureName
 from mloda.core.abstract_plugins.components.feature_set import FeatureSet
 from mloda.core.abstract_plugins.components.plan_freeze import FrozenPlanError
@@ -73,6 +74,37 @@ class TestGetSortedFeatures:
 
         assert isinstance(sorted_features, tuple)
         assert all(isinstance(feature, Feature) for feature in sorted_features)
+
+
+class TestGetSortedFeaturesTiebreak:
+    SPECS = [
+        (DataType.STRING, "a"),
+        (DataType.INT64, "b"),
+        (DataType.BOOLEAN, "c"),
+        (DataType.DOUBLE, "d"),
+    ]
+    EXPECTED = [
+        (DataType.BOOLEAN, "c"),
+        (DataType.DOUBLE, "d"),
+        (DataType.INT64, "b"),
+        (DataType.STRING, "a"),
+    ]
+
+    @staticmethod
+    def _feature(data_type: DataType, part: str) -> Feature:
+        feature = Feature("x", data_type=data_type)
+        feature.record_part(part)
+        return feature
+
+    def test_same_named_features_sort_by_data_type_whatever_the_insertion_order(self) -> None:
+        for ordering in itertools.permutations(self.SPECS):
+            features = FeatureSet()
+            for data_type, part in ordering:
+                features.add(self._feature(data_type, part))
+
+            ordered = [(f.data_type, sorted(f.requested_parts)) for f in features.get_sorted_features()]
+
+            assert ordered == [(data_type, [part]) for data_type, part in self.EXPECTED]
 
 
 class TestNameOfOneFeatureDeterministic:

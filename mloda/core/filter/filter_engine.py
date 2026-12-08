@@ -59,6 +59,7 @@ def _parse_text(value: Any, column: str) -> Any:
 
 class BaseFilterEngine(ABC):
     column_classifier: ClassVar[ColumnClassifier | None] = None
+    text_rejects_temporal_bounds: ClassVar[bool] = True
 
     def __init_subclass__(cls, **kwargs: Any) -> None:
         super().__init_subclass__(**kwargs)
@@ -250,6 +251,11 @@ class BaseFilterEngine(ABC):
         col_sem = cls._classify(data, column)
         if col_sem is None:
             return
+        if col_sem.kind is ColumnKind.TEXT and cls.text_rejects_temporal_bounds:
+            raise TimeValueError(
+                f"Filter column {column!r} holds text, which does not compare with a date or datetime bound. "
+                "Parse the column to a date or datetime first (for a CSV file, set the date_format option)."
+            )
         contract = ComparisonContract(required=frozenset())
         for bound in bounds:
             contract.require_compatible(col_sem, bound_semantics(bound, col_sem.kind), column, "filter bound")

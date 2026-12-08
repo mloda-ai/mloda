@@ -13,14 +13,14 @@ They use the shared session-scoped SparkSession fixture to avoid Java gateway co
 """
 
 from collections.abc import Iterator
-from datetime import datetime
 from types import SimpleNamespace
 from typing import Any
-from zoneinfo import ZoneInfo
 import pytest
 
 from mloda._testing.compute_framework.merge_suite import AsofMergeEngineSuite, make_merge_link
 from mloda._testing.framework_adapter import FrameworkAdapter, SparkAdapter
+from mloda._testing.typed_data import TypedTestData
+from mloda.core.abstract_plugins.components.data_types import DataType
 from mloda.provider import Cause
 from mloda.user import Index
 from mloda.core.abstract_plugins.components.link import AsOfJoinConfig, JoinType
@@ -37,6 +37,8 @@ from tests.test_plugins.compute_framework.base_implementations.spark.conftest im
 import logging
 
 logger = logging.getLogger(__name__)
+
+_I, _S, _D = DataType.INT64, DataType.STRING, DataType.DOUBLE
 
 
 @pytest.mark.skipif(not PYSPARK_AVAILABLE, reason=SKIP_REASON or "PySpark is not available")
@@ -196,18 +198,52 @@ class TestSparkAsofMergeEngineSuite(AsofMergeEngineSuite):
     adapter_class = SparkAdapter
     switched_off = {"test_timedelta_tolerance_duration": Cause.NOT_IMPLEMENTED}
 
-    @classmethod
-    def coerced_time(cls, iso: str) -> Any:
-        """Spark coerces naive ISO text in the session time zone to an instant, read back as an aware datetime."""
-        from pyspark.sql import SparkSession
-
-        session = SparkSession.getActiveSession()
-        assert session is not None
-        zone = str(session.conf.get("spark.sql.session.timeZone"))
-        return datetime.fromisoformat(iso).replace(tzinfo=ZoneInfo(zone))
-
     @pytest.mark.skip(reason="Spark does not treat a day-time interval column as an ordered as-of time column")
     def test_timedelta_tolerance_duration(self, adapter: FrameworkAdapter, merge_engine: Any) -> None: ...
+
+    @pytest.mark.parametrize(
+        ("left_t", "right_t"),
+        [
+            pytest.param(
+                ["2025-03-09T02:30:00", "2025-03-09T04:00:00"],
+                ["2025-03-09T01:30:00", "2025-03-09T03:30:00"],
+                id="wall_across_the_new_york_gap",
+            ),
+            pytest.param(["2025-03-09", "2025-03-11"], ["2025-03-08", "2025-03-10"], id="date"),
+            pytest.param(
+                ["2025-03-09T12:00:00+02:00", "2025-03-09T13:00:00+02:00"],
+                ["2025-03-09T09:30:00Z", "2025-03-09T10:30:00Z"],
+                id="instant_offsets",
+            ),
+        ],
+    )
+    def test_coerce_under_a_non_utc_session_zone_keeps_the_text_and_the_order(
+        self,
+        adapter: FrameworkAdapter,
+        merge_engine: Any,
+        spark_non_utc_timezone: Any,
+        left_t: list[str],
+        right_t: list[str],
+    ) -> None:
+        """The session zone changes neither the parsed order nor the text kept in the result."""
+        left = self.frame(
+            adapter, "zone_left", TypedTestData({"k": (_S, ["a", "a"]), "t": (_S, left_t), "lv": (_I, [1, 2])})
+        )
+        right = self.frame(
+            adapter, "zone_right", TypedTestData({"k": (_S, ["a", "a"]), "t": (_S, right_t), "rv": (_D, [1.0, 2.0])})
+        )
+        cfg = AsOfJoinConfig(
+            left_time_column="t", right_time_column="t", direction="backward", coerce_time_columns=True
+        )
+
+        rows = self.rows(
+            adapter, merge_engine.merge(left, right, make_merge_link(JoinType.ASOF, Index(("k",)), Index(("k",)), cfg))
+        )
+        rows.sort(key=lambda r: r["lv"])
+
+        assert [r["rv"] for r in rows] == [1.0, 2.0]
+        assert [r["t"] for r in rows] == left_t
+        assert set(rows[0]) == {"k", "t", "lv", "rv"}
 
     @pytest.fixture
     def adapter(self, spark_session: Any) -> Iterator[FrameworkAdapter]:

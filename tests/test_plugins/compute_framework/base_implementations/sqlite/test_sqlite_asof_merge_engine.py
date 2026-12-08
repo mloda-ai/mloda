@@ -5,8 +5,6 @@ Consumes the shared AsofMergeEngineSuite. SQLite native ASOF cannot express
 'nearest', so a negative test pins that 'nearest' raises a ValueError.
 """
 
-import contextlib
-import sqlite3
 from datetime import date, datetime, timedelta, UTC
 from typing import Any
 
@@ -43,48 +41,10 @@ class TestSqliteAsofMergeEngine(AsofMergeEngineSuite):
     adapter_class = SqliteAdapter
     switched_off = {
         "test_timedelta_tolerance_duration": Cause.BACKEND,
-        "test_coerce_time_columns_with_timedelta_tolerance": Cause.BACKEND,
     }
-
-    @classmethod
-    def coerced_time(cls, iso: str) -> Any:
-        """SQLite coerces ISO text to the julianday day number."""
-        with contextlib.closing(sqlite3.connect(":memory:")) as connection:
-            return connection.execute("SELECT julianday(?)", (iso,)).fetchone()[0]
 
     @pytest.mark.skip(reason="SQLite cannot hold a duration column")
     def test_timedelta_tolerance_duration(self, adapter: FrameworkAdapter, merge_engine: Any) -> None: ...
-
-    @pytest.mark.skip(reason="SQLite coerces ISO text to julianday day numbers, so the tolerance is a number of days")
-    def test_coerce_time_columns_with_timedelta_tolerance(
-        self, adapter: FrameworkAdapter, merge_engine: Any
-    ) -> None: ...
-
-    def test_coerce_one_sided_string_vs_numeric_raises(self, adapter: FrameworkAdapter, merge_engine: Any) -> None:
-        """sqlite coercion turns ISO TEXT into julianday() day numbers. If only ONE side is a
-        string column and the other side is already numeric (unknown unit, e.g. epoch seconds),
-        the join would silently compare julian day numbers against epoch values. With
-        coerce_time_columns=True, when exactly one side's time column needs coercion and the
-        other is already ordered, the engine must raise ValueError naming the coerced column
-        and advising to cast manually."""
-        cfg = AsOfJoinConfig(
-            left_time_column="t",
-            right_time_column="t",
-            direction="backward",
-            coerce_time_columns=True,
-        )
-        engine = merge_engine
-
-        left_string = _frame(adapter, [{"k": "a", "t": "2025-06-03T00:00:00", "lv": 1}])
-        right_numeric = _frame(adapter, [{"k": "a", "t": 1.0, "rv": 1.0}, {"k": "a", "t": 2.0, "rv": 2.0}])
-        with pytest.raises(ValueError, match=r"'t'.*cast"):
-            engine.merge(left_string, right_numeric, make_merge_link(JoinType.ASOF, Index(("k",)), Index(("k",)), cfg))
-
-        # Symmetric case: left numeric, right string must raise as well.
-        left_numeric = _frame(adapter, [{"k": "a", "t": 1.0, "lv": 1}, {"k": "a", "t": 2.0, "lv": 2}])
-        right_string = _frame(adapter, [{"k": "a", "t": "2025-06-03T00:00:00", "rv": 1.0}])
-        with pytest.raises(ValueError, match=r"'t'.*cast"):
-            engine.merge(left_numeric, right_string, make_merge_link(JoinType.ASOF, Index(("k",)), Index(("k",)), cfg))
 
     def test_nearest_raises_value_error(self, adapter: FrameworkAdapter, merge_engine: Any) -> None:
         """Vector F: SQLite native ASOF cannot express 'nearest' in v1 -> ValueError."""
@@ -451,21 +411,6 @@ class TestSqliteAsofMergeEngine(AsofMergeEngineSuite):
         assert chained_table.schema.field("t").type == t_type
         chained = sorted(chained_table.to_pylist(), key=lambda r: r["k"])
         assert [r["tv"] for r in chained] == [99, None]
-
-    def test_coerced_iso_text_is_julianday_so_number_tolerance_is_days(
-        self, adapter: FrameworkAdapter, merge_engine: Any
-    ) -> None:
-        """Coerced ISO text becomes julianday numbers: tolerance=1 matches a gap of 1 day, not 2 days."""
-        left = _frame(adapter, [{"k": "a", "t": "2025-06-03", "lv": 1}, {"k": "a", "t": "2025-06-04", "lv": 2}])
-        right = _frame(adapter, [{"k": "a", "t": "2025-06-02", "rv": 7}])
-        cfg = AsOfJoinConfig(
-            left_time_column="t", right_time_column="t", direction="backward", tolerance=1, coerce_time_columns=True
-        )
-        by = Index(("k",))
-
-        rows = merge_engine.merge(left, right, make_merge_link(JoinType.ASOF, by, by, cfg)).to_arrow_table().to_pylist()
-
-        assert [r["rv"] for r in sorted(rows, key=lambda r: r["lv"])] == [7, None]
 
     def test_coerce_on_unhinted_views_keeps_value_inferred_types(
         self, adapter: FrameworkAdapter, merge_engine: Any

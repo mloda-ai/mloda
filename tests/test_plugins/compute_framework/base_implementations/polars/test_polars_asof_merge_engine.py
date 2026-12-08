@@ -101,18 +101,8 @@ class TestPolarsAsofMergeEngine(_PolarsAsofTzChecks, AsofMergeEngineSuite):
 
     adapter_class = PolarsAdapter
 
-    @classmethod
-    def coercion_error_types(cls) -> tuple[type[BaseException], ...]:
-        """Polars raises its own exception types on strict str.to_datetime failures."""
-        return (pl.exceptions.ComputeError, pl.exceptions.InvalidOperationError, ValueError)
-
 
 class TestPolarsLazyAsofMergeEngine(_PolarsAsofTzChecks, AsofMergeEngineSuite):
     """Unit tests for the lazy PolarsLazyMergeEngine.merge_asof."""
 
     adapter_class = PolarsLazyAdapter
-
-    @classmethod
-    def coercion_error_types(cls) -> tuple[type[BaseException], ...]:
-        """Lazy polars surfaces strict str.to_datetime failures at collect time."""
-        return (pl.exceptions.ComputeError, pl.exceptions.InvalidOperationError, ValueError)

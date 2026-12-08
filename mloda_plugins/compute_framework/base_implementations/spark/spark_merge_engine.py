@@ -1,13 +1,20 @@
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import timedelta
 from functools import reduce
 from typing import Any
 
 from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnKind
+from mloda.core.abstract_plugins.components.contract.time_value import (
+    ISO_OFFSET_PATTERN,
+    ISO_RANGE_PATTERN,
+    mixed_time_text_error,
+    time_text_error,
+)
 from mloda.core.abstract_plugins.components.link import AsOfJoinConfig
 from mloda.user import Index
 from mloda.provider import BaseMergeEngine
 from mloda_plugins.compute_framework.base_implementations.spark import spark_type_semantics
+from mloda_plugins.compute_framework.base_implementations.spark.spark_type_semantics import TIME_ZONE_METADATA_KEY
 from mloda_plugins.compute_framework.base_implementations.sql.sql_utils import (
     ensure_distinct_identifiers,
     pick_helper_column_name,
@@ -21,6 +28,14 @@ except ImportError:
     DataFrame = None
     Window = None
     F = None
+
+
+_SQL_TYPES = {ColumnKind.DATE: "DATE", ColumnKind.INSTANT: "TIMESTAMP"}
+_RANGE_PATTERN = ISO_RANGE_PATTERN.removesuffix("$") + r"\z"  # rlike is a Java find: $ matches before a final newline
+
+
+def _quoted(name: str) -> str:
+    return "`" + name.replace("`", "``") + "`"
 
 
 def spark_name_fold(data: Any) -> Callable[[str], str]:
@@ -140,21 +155,42 @@ class SparkMergeEngine(BaseMergeEngine):
         select_list += [F.col(f"{prefix}{c}").alias(c) for c in right_keep]
         return ranked.select(*select_list)
 
-    def _coerce_asof_time_column(self, data: Any, column: str) -> Any:
-        """Coerce an ISO-8601 string time column to timestamp, failing hard on null introduction.
+    def _coerce_asof_time_column(self, data: Any, column: str, empty_kind: ColumnKind | None = None) -> Any:
+        """Parse ISO text with the try variants of the casts, so a bad cell is counted instead of raising."""
+        raw = F.col(_quoted(column))
+        col = F.when(raw != "", raw)
+        valid = col.rlike(_RANGE_PATTERN)
+        unread = col.isNotNull() & ~valid
+        stats = data.agg(
+            F.count(col).alias("present"),
+            F.count(F.when(unread, 1)).alias("invalid"),
+            F.first(F.when(unread, col), ignorenulls=True).alias("bad"),
+            F.count(F.when(valid & (F.length(col) == 10), 1)).alias("dates"),
+            F.count(F.when(valid & col.rlike(ISO_OFFSET_PATTERN), 1)).alias("aware"),
+        ).first()
+        if stats["invalid"]:
+            raise time_text_error(column, stats["bad"])
+        wall = stats["present"] - stats["dates"] - stats["aware"]
+        if sum(bool(n) for n in (stats["dates"], stats["aware"], wall)) > 1:
+            raise mixed_time_text_error(column)
+        if not stats["present"] and empty_kind is None:
+            return data
+        if not stats["present"]:
+            kind = empty_kind
+        else:
+            kind = ColumnKind.DATE if stats["dates"] else ColumnKind.INSTANT if stats["aware"] else None
+        sql_type = _SQL_TYPES.get(kind, "TIMESTAMP_NTZ") if kind is not None else "TIMESTAMP_NTZ"
+        parsed = F.expr(f"try_cast(nullif({_quoted(column)}, '') AS {sql_type})")
+        unparsed = data.filter(col.isNotNull() & parsed.isNull()).select(col).limit(1).collect()
+        if unparsed:
+            raise time_text_error(column, unparsed[0][0])
+        result = data.withColumn(column, parsed)
+        if sql_type == "TIMESTAMP":
+            result = result.withMetadata(column, {TIME_ZONE_METADATA_KEY: "UTC"})
+        return result
 
-        try_to_timestamp yields NULL for unparseable values (to_timestamp raises under ANSI mode), so an
-        eager count guards first.
-        """
-        helper = pick_helper_column_name(taken=set(data.columns), prefix="_mloda_coerced")
-        coerced = data.withColumn(helper, F.try_to_timestamp(F.col(column)))
-        bad_count = coerced.filter(F.col(column).isNotNull() & F.col(helper).isNull()).count()
-        if bad_count > 0:
-            raise ValueError(
-                f"As-of time column '{column}' contains {bad_count} value(s) that are not ISO-8601 "
-                f"and cannot be coerced to timestamp."
-            )
-        return data.withColumn(column, F.to_timestamp(F.col(column)))
+    def _project_columns(self, data: Any, columns: Sequence[tuple[str, str]]) -> Any:
+        return data.select(*[F.col(_quoted(source)).alias(target) for target, source in columns])
 
     def get_column_names(self, data: Any) -> list[str] | None:
         return list(data.columns)

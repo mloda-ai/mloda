@@ -84,7 +84,12 @@ class ReadFileFG(_FileSourceFG):
 
     @classmethod
     def load_neutral(cls, match: SourceMatch, features: Any) -> Any:
-        return FileSource(path=match.access, format=cls.file_format(), columns=tuple(sorted(features.get_all_names())))
+        return cls.file_source(match.access, cls.file_format(), features)
+
+    @classmethod
+    def file_source(cls, path: str, file_format: str, features: Any) -> FileSource:
+        """The FileSource of a read."""
+        return FileSource(path=path, format=file_format, columns=tuple(sorted(features.get_all_names())))
 
     @classmethod
     def overrides_load_neutral(cls, base: type) -> bool:

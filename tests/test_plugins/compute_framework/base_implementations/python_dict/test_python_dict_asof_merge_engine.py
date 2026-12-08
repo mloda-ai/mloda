@@ -14,13 +14,9 @@ from mloda._testing.compute_framework.merge_suite import AsofMergeEngineSuite, m
 from mloda._testing.framework_adapter import PythonDictAdapter
 from mloda.user import Index
 from mloda.core.abstract_plugins.components.link import AsOfJoinConfig, JoinType
-from mloda.core.abstract_plugins.components.contract.comparison_contract import TimeValueError
-from mloda.core.abstract_plugins.components.contract.time_value import parse_iso as real_parse_iso
-from mloda_plugins.compute_framework.base_implementations.python_dict import python_dict_merge_engine as engine_module
 from mloda_plugins.compute_framework.base_implementations.python_dict.python_dict_merge_engine import (
     PythonDictMergeEngine,
 )
-from tests.helpers.time_zones import NoOffsetZone
 
 import logging
 
@@ -164,121 +160,3 @@ class TestPythonDictAsofMergeEngine(AsofMergeEngineSuite):
         )
         assert len(result_b["rv"]) == 1
         assert result_b["rv"][0] == 2
-
-    def test_coerce_z_suffix_utc_strings_join(self) -> None:
-        """Z-suffixed UTC strings coerce as tz-aware and join."""
-        left = {"k": ["a"], "t": ["2025-06-03T00:00:00Z"], "lv": [1]}
-        right = {
-            "k": ["a", "a"],
-            "t": ["2025-06-01T00:00:00Z", "2025-06-04T00:00:00Z"],
-            "rv": [1.0, 2.0],
-        }
-
-        engine = PythonDictMergeEngine()
-        cfg = AsOfJoinConfig(
-            left_time_column="t",
-            right_time_column="t",
-            direction="backward",
-            coerce_time_columns=True,
-        )
-        result = engine.merge(left, right, make_merge_link(JoinType.ASOF, Index(("k",)), Index(("k",)), cfg))
-
-        assert len(result["rv"]) == 1
-        assert result["rv"][0] == 1.0
-
-    def test_coerce_date_only_z_value_raises(self) -> None:
-        """A date-only 'Z' value must raise ValueError, not be read as naive midnight."""
-        left = {"k": ["a"], "t": ["2025-06-03Z"], "lv": [1]}
-        right = {"k": ["a"], "t": ["2025-06-01Z"], "rv": [1.0]}
-
-        engine = PythonDictMergeEngine()
-        cfg = AsOfJoinConfig(
-            left_time_column="t",
-            right_time_column="t",
-            direction="backward",
-            coerce_time_columns=True,
-        )
-        with pytest.raises(TimeValueError, match="2025-06-03Z"):
-            engine.merge(left, right, make_merge_link(JoinType.ASOF, Index(("k",)), Index(("k",)), cfg))
-
-    def test_coerce_basic_form_value_raises(self) -> None:
-        """A basic-form ISO value is outside the strict profile and must raise TimeValueError."""
-        left = {"k": ["a"], "t": ["20250603T000000+0000"], "lv": [1]}
-        right = {"k": ["a"], "t": ["2025-06-01T00:00:00+00:00"], "rv": [1.0]}
-
-        cfg = AsOfJoinConfig(
-            left_time_column="t",
-            right_time_column="t",
-            direction="backward",
-            coerce_time_columns=True,
-        )
-        with pytest.raises(TimeValueError, match="20250603T000000"):
-            PythonDictMergeEngine().merge(
-                left, right, make_merge_link(JoinType.ASOF, Index(("k",)), Index(("k",)), cfg)
-            )
-
-    def test_coerce_date_only_values_join_as_midnight(self) -> None:
-        """Date-only text coerces to midnight wall time and still joins."""
-        left = {"k": ["a"], "t": ["2025-06-03"], "lv": [1]}
-        right = {"k": ["a", "a"], "t": ["2025-06-01", "2025-06-04"], "rv": [1.0, 2.0]}
-
-        cfg = AsOfJoinConfig(
-            left_time_column="t",
-            right_time_column="t",
-            direction="backward",
-            coerce_time_columns=True,
-        )
-        result = PythonDictMergeEngine().merge(
-            left, right, make_merge_link(JoinType.ASOF, Index(("k",)), Index(("k",)), cfg)
-        )
-
-        assert result["rv"] == [1.0]
-
-    def test_coerce_no_offset_tz_counts_as_naive(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """A parsed value whose tzinfo has no utcoffset is naive, so it mixes with plain naive text."""
-        no_offset_text = "2025-06-01T02:00:00"
-
-        def parse_iso(text: str) -> Any:
-            parsed = real_parse_iso(text)
-            return (
-                parsed.replace(tzinfo=NoOffsetZone())
-                if isinstance(parsed, datetime) and text == no_offset_text
-                else parsed
-            )
-
-        monkeypatch.setattr(engine_module, "parse_iso", parse_iso)
-        left = {"k": ["a", "a"], "t": ["2025-06-01T00:00:00", no_offset_text], "lv": [1, 2]}
-        right = {"k": ["a", "a"], "t": ["2025-05-01T00:00:00", "2025-06-01T01:00:00"], "rv": [1.0, 2.0]}
-
-        cfg = AsOfJoinConfig(
-            left_time_column="t",
-            right_time_column="t",
-            direction="backward",
-            coerce_time_columns=True,
-        )
-        result = PythonDictMergeEngine().merge(
-            left, right, make_merge_link(JoinType.ASOF, Index(("k",)), Index(("k",)), cfg)
-        )
-
-        assert result["rv"] == [1.0, 2.0]
-
-    def test_coerce_mixed_tz_naive_and_aware_raises(self) -> None:
-        """Coercion of a column mixing tz-aware and tz-naive ISO strings must raise ValueError:
-        datetime.fromisoformat parses both, but naive and aware datetimes are not mutually
-        orderable, so the engine must reject the mix explicitly instead of failing later."""
-        left = {
-            "k": ["a", "a"],
-            "t": ["2025-06-01T00:00:00+00:00", "2025-06-01T01:00:00"],
-            "lv": [1, 2],
-        }
-        right = {"k": ["a"], "t": ["2025-05-01T00:00:00"], "rv": [1.0]}
-
-        engine = PythonDictMergeEngine()
-        cfg = AsOfJoinConfig(
-            left_time_column="t",
-            right_time_column="t",
-            direction="backward",
-            coerce_time_columns=True,
-        )
-        with pytest.raises(TimeValueError, match=r"(?i)mix.*'t'|'t'.*mix"):
-            engine.merge(left, right, make_merge_link(JoinType.ASOF, Index(("k",)), Index(("k",)), cfg))

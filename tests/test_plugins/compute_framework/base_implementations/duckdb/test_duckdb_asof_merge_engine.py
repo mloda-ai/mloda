@@ -38,35 +38,43 @@ class TestDuckDBAsofMergeEngine(AsofMergeEngineSuite):
 
     adapter_class = DuckDBAdapter
 
-    @classmethod
-    def coercion_error_types(cls) -> tuple[type[BaseException], ...]:
-        """DuckDB raises duckdb.Error subclasses on CAST AS TIMESTAMP failures (lazy, so
-        possibly at materialization)."""
-        return (duckdb.Error, ValueError)
-
-    def test_coerce_offset_string_raises(self, adapter: FrameworkAdapter, merge_engine: Any) -> None:
-        """DuckDB's CAST AS TIMESTAMP silently DROPS a UTC offset ('2025-06-01T05:00:00+02:00'
-        becomes 05:00 local wall time, true UTC is 03:00), which corrupts as-of ordering.
-        With coerce_time_columns=True, any time string carrying a UTC offset or a trailing 'Z'
-        must therefore raise ValueError eagerly (before the cast), naming the column 't' and
-        mentioning the offset/timezone problem."""
-        cfg = AsOfJoinConfig(
-            left_time_column="t",
-            right_time_column="t",
-            direction="backward",
-            coerce_time_columns=True,
+    @pytest.mark.skipif(duckdb is None, reason="DuckDB is not installed")
+    @pytest.mark.parametrize(
+        ("left_t", "right_t"),
+        [
+            pytest.param(
+                ["2025-03-09T02:30:00", "2025-03-09T04:00:00"],
+                ["2025-03-09T01:30:00", "2025-03-09T03:30:00"],
+                id="wall_across_the_new_york_gap",
+            ),
+            pytest.param(["2025-03-09", "2025-03-11"], ["2025-03-08", "2025-03-10"], id="date"),
+            pytest.param(
+                ["2025-03-09T12:00:00+02:00", "2025-03-09T13:00:00+02:00"],
+                ["2025-03-09T09:30:00Z", "2025-03-09T10:30:00Z"],
+                id="instant_offsets",
+            ),
+        ],
+    )
+    def test_coerce_under_a_non_utc_session_zone_keeps_the_text_and_the_order(
+        self, non_utc_connection: Any, left_t: list[str], right_t: list[str]
+    ) -> None:
+        """The session zone changes neither the parsed order nor the text kept in the result."""
+        left = DuckdbRelation.from_arrow(non_utc_connection, pa.table({"k": ["a", "a"], "t": left_t, "lv": [1, 2]}))
+        right = DuckdbRelation.from_arrow(
+            non_utc_connection, pa.table({"k": ["a", "a"], "t": right_t, "rv": [1.0, 2.0]})
         )
-        engine = merge_engine
+        cfg = AsOfJoinConfig(
+            left_time_column="t", right_time_column="t", direction="backward", coerce_time_columns=True
+        )
 
-        left_offset = _frame(adapter, [{"k": "a", "t": "2025-06-03T00:00:00+02:00", "lv": 1}])
-        right_offset = _frame(adapter, [{"k": "a", "t": "2025-06-01T00:00:00+02:00", "rv": 1.0}])
-        with pytest.raises(ValueError, match=r"'t'.*(offset|timezone|tz)"):
-            engine.merge(left_offset, right_offset, make_merge_link(JoinType.ASOF, Index(("k",)), Index(("k",)), cfg))
+        result = DuckDBMergeEngine(non_utc_connection).merge(
+            left, right, make_merge_link(JoinType.ASOF, Index(("k",)), Index(("k",)), cfg)
+        )
+        rows = sorted(result.to_arrow_table().to_pylist(), key=lambda r: r["lv"])
 
-        left_z = _frame(adapter, [{"k": "a", "t": "2025-06-03T00:00:00Z", "lv": 1}])
-        right_z = _frame(adapter, [{"k": "a", "t": "2025-06-01T00:00:00Z", "rv": 1.0}])
-        with pytest.raises(ValueError, match=r"'t'.*(offset|timezone|tz)"):
-            engine.merge(left_z, right_z, make_merge_link(JoinType.ASOF, Index(("k",)), Index(("k",)), cfg))
+        assert [r["rv"] for r in rows] == [1.0, 2.0]
+        assert [r["t"] for r in rows] == left_t
+        assert set(rows[0]) == {"k", "t", "lv", "rv"}
 
     @pytest.mark.skipif(duckdb is None, reason="DuckDB is not installed")
     def test_nearest_raises_value_error(self) -> None:

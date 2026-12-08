@@ -1,6 +1,8 @@
 import dataclasses
 import math
+import string
 from abc import ABC
+from collections.abc import Sequence
 from datetime import timedelta
 from typing import Any, ClassVar, final
 
@@ -20,6 +22,22 @@ from mloda.core.abstract_plugins.components.link import AsOfJoinConfig, JoinType
 _MAX_INT64 = 2**63 - 1
 _MAX_TOLERANCE = timedelta(microseconds=_MAX_INT64)
 _INSTANT_WALL = {ColumnKind.INSTANT, ColumnKind.WALL_TIME}
+_PARSED_KINDS = (ColumnKind.DATE, ColumnKind.WALL_TIME, ColumnKind.INSTANT)
+_ASCII_FOLD = str.maketrans(string.ascii_uppercase, string.ascii_lowercase)
+
+
+def pick_helper_column_name(taken: set[str], prefix: str = "__mloda_rn") -> str:
+    """Return the lowest ``{prefix}{n}__`` name not present in ``taken`` (ASCII case-insensitive).
+
+    The ``prefix`` is ASCII-lowercased, so a mixed-case ``prefix`` cannot return a name
+    that collides with an entry in ``taken``.
+    """
+    prefix_cf = prefix.translate(_ASCII_FOLD)
+    taken_cf = {t.translate(_ASCII_FOLD) for t in taken}
+    n = 0
+    while f"{prefix_cf}{n}__" in taken_cf:
+        n += 1
+    return f"{prefix_cf}{n}__"
 
 
 class BaseMergeEngine(ABC):
@@ -189,6 +207,7 @@ class BaseMergeEngine(ABC):
             raise TimeValueError(
                 f"{type(self).__name__} has no column_classifier; as-of joins need one to check the time columns."
             )
+        left_data, right_data, stashes = self._stash_asof_text(left_data, right_data, asof_config)
         left_data, right_data, asof_config = self.validate_asof_time_columns(left_data, right_data, asof_config)
         if isinstance(asof_config.tolerance, timedelta) and asof_config.tolerance > _MAX_TOLERANCE:
             # No gap the backends can express is that large.
@@ -198,7 +217,47 @@ class BaseMergeEngine(ABC):
         pairs = [(asof_config.left_time_column, asof_config.right_time_column)]
         pairs += list(zip(left_index.index, right_index.index))
         left_data, right_data = self._align_pairs(left_data, right_data, pairs)
-        return self._merge_asof(left_data, right_data, left_index, right_index, asof_config)
+        result = self._merge_asof(left_data, right_data, left_index, right_index, asof_config)
+        return self._restore_asof_text(result, stashes) if stashes else result
+
+    def _stash_asof_text(
+        self, left_data: Any, right_data: Any, asof_config: AsOfJoinConfig
+    ) -> tuple[Any, Any, dict[str, tuple[str, str]]]:
+        """Copy each text time column to a helper column before coercion; returns {side: (column, helper)}."""
+        stashes: dict[str, tuple[str, str]] = {}
+        if not asof_config.coerce_time_columns:
+            return left_data, right_data, stashes
+        left_col, right_col = asof_config.left_time_column, asof_config.right_time_column
+        left_names = self.get_column_names(left_data)
+        right_names = self.get_column_names(right_data)
+        taken = {*(left_names or ()), *(right_names or ())}
+        sides = [("left", left_data, left_col, left_names)]
+        if right_col != left_col and right_col not in (left_names or ()):
+            sides.append(("right", right_data, right_col, right_names))
+        data = {"left": left_data, "right": right_data}
+        for side, side_data, column, names in sides:
+            sem = self._classify(side_data, column)
+            if names is None or sem is None or sem.kind is not ColumnKind.TEXT:
+                continue
+            helper = pick_helper_column_name(taken, "__mloda_asof_text")
+            taken.add(helper)
+            data[side] = self._project_columns(side_data, [*((n, n) for n in names), (helper, column)])
+            stashes[side] = (column, helper)
+        return data["left"], data["right"], stashes
+
+    def _restore_asof_text(self, result: Any, stashes: dict[str, tuple[str, str]]) -> Any:
+        """Put the stashed text back under the time columns' names and drop the helpers."""
+        names = self.get_column_names(result)
+        assert names is not None
+        helpers = {helper for _, helper in stashes.values()}
+        restore = {column: helper for column, helper in stashes.values()}
+        return self._project_columns(result, [(n, restore.get(n, n)) for n in names if n not in helpers])
+
+    def _project_columns(self, data: Any, columns: Sequence[tuple[str, str]]) -> Any:
+        """Engine hook: the data with one column per (target, source) pair, in the given order."""
+        raise NotImplementedError(
+            f"{type(self).__name__} does not implement _project_columns, which as-of coercion of text time columns needs."
+        )
 
     @staticmethod
     def _check_index_lengths(left_index: Index, right_index: Index) -> None:
@@ -215,13 +274,12 @@ class BaseMergeEngine(ABC):
         """Check that as-of time columns are as-of keys (coercing text if configured); returns both sides and config."""
         sides = {"left": left_data, "right": right_data}
         cols = {"left": asof_config.left_time_column, "right": asof_config.right_time_column}
+        if asof_config.coerce_time_columns:
+            self._coerce_asof_sides(sides, cols)
         sems: dict[str, ColumnSemantics | None] = {}
         for side in ("left", "right"):
             column = cols[side]
             sem = self._classify(sides[side], column)
-            if sem is not None and sem.kind is ColumnKind.TEXT and asof_config.coerce_time_columns:
-                sides[side] = self._coerce_asof_time_column(sides[side], column)
-                sem = self._classify(sides[side], column)
             if sem is not None and not sem.is_asof_key:
                 hint = " Set coerce_time_columns=True for ISO-8601 text." if sem.kind is ColumnKind.TEXT else ""
                 raise TimeValueError(
@@ -252,6 +310,20 @@ class BaseMergeEngine(ABC):
         ):
             asof_config = dataclasses.replace(asof_config, tolerance=min(math.floor(tolerance), _MAX_INT64))
         return sides["left"], sides["right"], asof_config
+
+    def _coerce_asof_sides(self, sides: dict[str, Any], cols: dict[str, str]) -> None:
+        """Coerce the text sides; a side without a value then takes the other side's parsed kind."""
+        for side in ("left", "right"):
+            sem = self._classify(sides[side], cols[side])
+            if sem is not None and sem.kind is ColumnKind.TEXT:
+                sides[side] = self._coerce_asof_time_column(sides[side], cols[side])
+        for side, other in (("left", "right"), ("right", "left")):
+            sem = self._classify(sides[side], cols[side])
+            if sem is None or sem.kind is not ColumnKind.TEXT:
+                continue
+            other_sem = self._classify(sides[other], cols[other])
+            kind = other_sem.kind if other_sem is not None and other_sem.kind in _PARSED_KINDS else ColumnKind.WALL_TIME
+            sides[side] = self._coerce_asof_time_column(sides[side], cols[side], kind)
 
     @staticmethod
     def _validate_asof_tolerance(
@@ -284,12 +356,12 @@ class BaseMergeEngine(ABC):
             if names is not None and column not in names:
                 raise ValueError(f"As-of {side} time column '{column}' is missing; available columns: {sorted(names)}")
 
-    def _coerce_asof_time_column(self, data: Any, column: str) -> Any:
-        """Coerce an ISO-8601 string as-of time column to a temporal/numeric dtype.
+    def _coerce_asof_time_column(self, data: Any, column: str, empty_kind: ColumnKind | None = None) -> Any:
+        """Parse an ISO-8601 text as-of time column into a DATE, WALL_TIME or INSTANT column.
 
-        Engines override this with framework-native coercion that fails hard on
-        unparseable values. The base implementation raises so engines without
-        coercion support fail loudly.
+        Engines override this; it raises TimeValueError naming the column on a cell outside the strict ISO
+        profile or a mix of kinds. A column without a value stays as it is, or becomes an all-null column of
+        empty_kind. The base implementation raises so engines without coercion support fail loudly.
         """
         raise ValueError(
             f"{self.__class__.__name__} does not support coerce_time_columns; "

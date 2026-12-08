@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import sqlite3
 from collections.abc import Sequence
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
 from mloda.core.abstract_plugins.components.contract.comparison_contract import (
@@ -11,7 +11,7 @@ from mloda.core.abstract_plugins.components.contract.comparison_contract import 
     ColumnSemantics,
     ComparisonContract,
 )
-from mloda.core.abstract_plugins.components.contract.time_value import duration_micros
+from mloda.core.abstract_plugins.components.contract.time_value import duration_micros, parse_time_column
 from mloda.core.abstract_plugins.components.contract.value_inspection import iso8601_text_awareness
 from mloda.core.abstract_plugins.components.index.index import Index
 from mloda.core.abstract_plugins.components.link import AsOfJoinConfig
@@ -286,25 +286,6 @@ class SqliteMergeEngine(SqlBaseMergeEngine):
             fallback = [left_types[c] for c in left_cols] + [right_types[c] for c in right_extra]
         return self._execute_sql(sql, types=types, fallback_types=fallback)
 
-    def validate_asof_time_columns(
-        self, left_data: Any, right_data: Any, asof_config: AsOfJoinConfig
-    ) -> tuple[Any, Any, AsOfJoinConfig]:
-        # One-sided coercion is unsafe: julianday day numbers cannot be assumed compatible
-        # with an already-numeric column of unknown unit (e.g. epoch seconds).
-        if asof_config.coerce_time_columns:
-            left_sem = self._classify(left_data, asof_config.left_time_column)
-            right_sem = self._classify(right_data, asof_config.right_time_column)
-            if left_sem is not None and right_sem is not None:
-                left_text = left_sem.kind is ColumnKind.TEXT
-                if left_text != (right_sem.kind is ColumnKind.TEXT):
-                    column = asof_config.left_time_column if left_text else asof_config.right_time_column
-                    raise ValueError(
-                        f"Cannot coerce as-of time column '{column}': sqlite coercion yields julianday day "
-                        f"numbers, which cannot be assumed compatible with the other side's existing numeric "
-                        f"column; cast the column manually before joining."
-                    )
-        return super().validate_asof_time_columns(left_data, right_data, asof_config)
-
     def _validate_equi_join_time_columns(
         self, left_data: Any, right_data: Any, left_index: Index, right_index: Index
     ) -> None:
@@ -344,25 +325,38 @@ class SqliteMergeEngine(SqlBaseMergeEngine):
         sem = self._classify(data, column)
         return None if sem is None or not sem.is_temporal else sem.is_tz_aware
 
-    def _coerce_asof_time_column(self, data: Any, column: str) -> Any:
-        """Coerce an ISO-8601 TEXT time column to julianday NUMERIC (days since epoch origin).
-
-        julianday silently yields NULL for non-ISO values, so an eager check fails hard first.
-        """
-        qc = quote_ident(column)
-        table_ref = quote_ident(data.table_name)
-        check_sql = f"SELECT COUNT(*) FROM {table_ref} WHERE {qc} IS NOT NULL AND julianday({qc}) IS NULL"  # nosec
-        bad_count: int = data.connection.execute(check_sql).fetchone()[0]
-        if bad_count > 0:
-            raise ValueError(
-                f"As-of time column '{column}' contains {bad_count} non-ISO-8601 value(s) that "
-                f"cannot be coerced via julianday."
-            )
+    def _coerce_asof_time_column(self, data: Any, column: str, empty_kind: ColumnKind | None = None) -> Any:
+        """Check the ISO text of a time column and retype it; empty cells become null."""
+        cells = data.connection.execute(
+            f"SELECT {quote_ident(column)} FROM {quote_ident(data.table_name)}"  # nosec
+        ).fetchall()
+        parsed = [cell for cell in parse_time_column([row[0] for row in cells], column) if cell is not None]
+        if not parsed:
+            kind = empty_kind
+        elif not isinstance(parsed[0], datetime):
+            kind = ColumnKind.DATE
+        else:
+            kind = ColumnKind.WALL_TIME if parsed[0].utcoffset() is None else ColumnKind.INSTANT
+        if kind is None:
+            return data
+        arrow_type = {
+            ColumnKind.DATE: pa.date32(),
+            ColumnKind.WALL_TIME: pa.timestamp("us"),
+            ColumnKind.INSTANT: pa.timestamp("us", "UTC"),
+        }[kind]
+        types = [arrow_type if c == column else t for c, t in zip(data.columns, data.types)]
         projection = ", ".join(
-            f"julianday({quote_ident(c)}) AS {quote_ident(c)}" if c == column else quote_ident(c) for c in data.columns
+            f"NULLIF({quote_ident(c)}, '') AS {quote_ident(c)}" if c == column else quote_ident(c) for c in data.columns
         )
-        types = [pa.float64() if c == column else t for c, t in zip(data.columns, data.types)]
-        sql = f"SELECT {projection} FROM {table_ref}"  # nosec
+        return self._retyped_view(data, types, projection)
+
+    def _project_columns(self, data: Any, columns: Sequence[tuple[str, str]]) -> Any:
+        source_types = dict(zip(data.columns, data.types))
+        projection = ", ".join(f"{quote_ident(source)} AS {quote_ident(target)}" for target, source in columns)
+        return self._retyped_view(data, [source_types[s] for _, s in columns], projection)
+
+    def _retyped_view(self, data: Any, types: list[pa.DataType], projection: str = "*") -> Any:
+        sql = f"SELECT {projection} FROM {quote_ident(data.table_name)}"  # nosec
         if data.type_hints is not None:
             return self._execute_sql(sql, types=types)
         return self._execute_sql(sql, fallback_types=types)

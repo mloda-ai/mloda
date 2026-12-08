@@ -39,7 +39,7 @@ from mloda.core.abstract_plugins.components.input_data.input_data_descriptor imp
 from mloda.core.abstract_plugins.implementation import loaded_implementations
 from mloda.core.prepare.identify_feature_group import IdentifyFeatureGroupClass, resolve_or_raise
 from mloda.provider import FeatureSet
-from mloda.user import DataAccessCollection, Feature, Options
+from mloda.user import DataAccessCollection, Feature, GlobalFilter, Options, mloda
 from mloda_plugins.compute_framework.base_implementations.pandas.dataframe import PandasDataFrame
 from mloda_plugins.compute_framework.base_implementations.pyarrow.table import PyArrowTable
 from mloda_plugins.compute_framework.base_implementations.python_dict.python_dict_framework import (
@@ -99,6 +99,48 @@ class TestCsvLoadNeutralResolvesFileSource:
         assert isinstance(result.columns, tuple)
         assert result.columns == tuple(sorted(features.get_all_names()))
         assert set(result.columns) == {"A", "B"}
+
+    def test_date_format_option_reaches_the_file_source(self, csv_path: str) -> None:
+        features = FeatureSet()
+        features.add(Feature("A", options={"date_format": "%m/%d/%Y"}))
+        result = _csv_fg().load_neutral(_match(csv_path), features)
+
+        assert result.date_format == "%m/%d/%Y"
+
+    def test_date_format_defaults_to_none(self, csv_path: str) -> None:
+        result = _csv_fg().load_neutral(_match(csv_path), _feature_set(["A"]))
+
+        assert result.date_format is None
+
+    @pytest.mark.parametrize(
+        "bad",
+        [
+            *(f"%Y-%m-%d {d}" for d in ("%H", "%I", "%M", "%S", "%f", "%p", "%z", "%Z", "%c", "%x", "%X")),
+            "%%",
+            "%%-%%",
+            *(f"%Y-%m-%d {d}" for d in ("%T", "%R", "%D", "%F", "%s", "%-d")),
+            "",
+            5,
+            "no directive",
+        ],
+    )
+    def test_invalid_date_format_is_rejected(self, csv_path: str, bad: Any) -> None:
+        with pytest.raises(Exception, match="date_format"):
+            mloda.run_all(
+                [Feature("A", options={"date_format": bad})],
+                compute_frameworks=[PythonDictFramework],
+                data_access_collection=DataAccessCollection(files={csv_path}),
+            )
+
+    @pytest.mark.parametrize("good", ["%%H-%Y-%m-%d", "%Y/%m/%d"])
+    def test_valid_date_format_is_accepted(self, csv_path: str, good: str) -> None:
+        result = mloda.run_all(
+            [Feature("A", options={"date_format": good})],
+            compute_frameworks=[PythonDictFramework],
+            data_access_collection=DataAccessCollection(files={csv_path}),
+        )
+
+        assert len(result) == 1
 
 
 class TestFileSourceIsImmutableDescriptor:
@@ -300,6 +342,60 @@ class TestCsvFGCountRows:
         match = _match(csv_path_with_blanks_and_embedded_newline)
         assert _CsvCountRowsLoaderProbeFG.count_rows(match, PythonDictFramework) is None
         assert base.count_rows(match, PythonDictFramework) is not None
+
+
+def _framework(name: str) -> Any:
+    import importlib
+
+    modules = {
+        "PythonDictFramework": ("python_dict.python_dict_framework", None),
+        "PyArrowTable": ("pyarrow.table", None),
+        "PandasDataFrame": ("pandas.dataframe", "pandas"),
+        "PolarsDataFrame": ("polars.dataframe", "polars"),
+        "DuckDBFramework": ("duckdb.duckdb_framework", "duckdb"),
+    }
+    module, dependency = modules[name]
+    if dependency is not None:
+        pytest.importorskip(dependency)
+    return getattr(importlib.import_module(f"mloda_plugins.compute_framework.base_implementations.{module}"), name)
+
+
+class TestCsvDateFormatEndToEnd:
+    """Issue reproduction: US-style text dates read with ``date_format`` filter as dates on every framework."""
+
+    @pytest.mark.parametrize(
+        "framework_name",
+        ["PythonDictFramework", "PyArrowTable", "PandasDataFrame", "PolarsDataFrame", "DuckDBFramework"],
+    )
+    def test_date_range_filter_on_declared_date_format_column(self, tmp_path: Path, framework_name: str) -> None:
+        from datetime import date
+
+        from tests.helpers.frame_records import records_from_frame
+        from tests.mixins.reader_feature_groups.format_file_writers import write_csv
+
+        framework = _framework(framework_name)
+        path = tmp_path / "orders.csv"
+        write_csv(path, {"Date": ["11/15/2025", "10/03/2026", "01/20/2027"], "Amount": [10, 20, 30]})
+        global_filter = GlobalFilter()
+        global_filter.add_filter(
+            "Date", "range", {"min": date(2026, 10, 1), "max": date(2026, 12, 31), "max_exclusive": False}
+        )
+        options = {"date_format": "%m/%d/%Y"}
+        connections: dict[str, Any] = {}
+        if framework_name == "DuckDBFramework":
+            import duckdb
+
+            connections["warehouse"] = duckdb.connect()
+
+        result = mloda.run_all(
+            [Feature("Date", options=options), Feature("Amount", options=options)],
+            compute_frameworks=[framework],
+            data_access_collection=DataAccessCollection(files={str(path)}, connections=connections or None),
+            global_filter=global_filter,
+        )
+
+        records = records_from_frame(result[0])
+        assert [int(r["Amount"]) for r in records] == [20]
 
 
 class TestCsvHeaderParseError:

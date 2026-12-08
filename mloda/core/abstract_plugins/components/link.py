@@ -52,8 +52,8 @@ class AsOfJoinConfig:
 
     The by-keys (the join Index) drive the equi match; the time columns drive the
     inequality match. ``direction``/``tolerance``/``allow_exact_matches`` follow
-    pandas ``merge_asof`` semantics. ``coerce_time_columns`` opts in to ISO-8601
-    string coercion; the default keeps the strict error.
+    pandas ``merge_asof`` semantics. ``coerce_time_columns`` opts in to parsing ISO-8601
+    text (date, wall time or instant) while the result keeps the text; the default keeps the strict error.
     """
 
     left_time_column: str

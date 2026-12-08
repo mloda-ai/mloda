@@ -33,6 +33,8 @@ __all__ = [
     "EPOCH_DATE",
     "EPOCH_UTC",
     "EPOCH_WALL",
+    "ISO_OFFSET_PATTERN",
+    "ISO_RANGE_PATTERN",
     "ISO_TIME_PATTERN",
     "MICROS_PER_SECOND",
     "TimeKind",
@@ -343,6 +345,25 @@ _ISO_BODY = (
 )
 ISO_TIME_PATTERN = f"^{_ISO_BODY}$"
 _ISO_RE = re.compile(_ISO_BODY, re.ASCII)
+_HOUR, _SIXTY = "(?:[01][0-9]|2[0-3])", "[0-5][0-9]"
+ISO_OFFSET_PATTERN = r"(?:Z|[+-][0-9]{2}:[0-9]{2})$"
+_YEAR = "(?:[0-9]{3}[1-9]|[0-9]{2}[1-9][0-9]|[0-9][1-9][0-9]{2}|[1-9][0-9]{3})"
+ISO_RANGE_PATTERN = (
+    rf"^{_YEAR}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])"
+    rf"(?:[T ]{_HOUR}:{_SIXTY}(?::{_SIXTY}(?:\.[0-9]{{1,6}}0{{0,3}})?)?(?:Z|[+-]{_HOUR}:{_SIXTY})?)?$"
+)
+
+
+def time_text_error(column: str, text: object) -> TimeValueError:
+    """The error for a cell of a text time column that is outside the strict ISO profile."""
+    return TimeValueError(
+        f"Column {column!r} holds {text!r}, which is not ISO-8601 time text; use YYYY-MM-DD[THH:MM[:SS[.f]][Z|+HH:MM]]."
+    )
+
+
+def mixed_time_text_error(column: str) -> TimeValueError:
+    """The error for a text time column that mixes dates, naive and offset time text."""
+    return TimeValueError(f"Column {column!r} mixes dates, naive and offset time text; make them all one kind.")
 
 
 def _iso_error(text: object, reason: str) -> TimeValueError:
@@ -392,6 +413,69 @@ def parse_iso_or_none(text: str) -> datetime | date | None:
     """parse_iso, or None when the text is outside the profile."""
     result = _read_iso(text)
     return None if isinstance(result, TimeValueError) else result
+
+
+_DATE_DIRECTIVES = frozenset("YymdbBjaAwuUWGV")
+_DIRECTIVE = re.compile(r"%(.)", re.DOTALL)
+
+
+def is_date_only_format(fmt: object) -> bool:
+    """A strptime format of date directives only (plus %%), with at least one directive."""
+    if not isinstance(fmt, str):
+        return False
+    directives = [m[1] for m in _DIRECTIVE.finditer(fmt) if m[1] != "%"]
+    return bool(directives) and _DATE_DIRECTIVES.issuperset(directives)
+
+
+def _read_time_text(text: object, fmt: str | None) -> datetime | date | TimeValueError:
+    if fmt is None:
+        return _read_iso(text)
+    if not is_date_only_format(fmt):
+        raise TimeValueError(f"The date format {fmt!r} must be a date-only strptime format such as '%m/%d/%Y'.")
+    if not isinstance(text, str):
+        return _iso_error(text, "not text")
+    try:
+        return datetime.strptime(text, fmt).date()
+    except ValueError:
+        return TimeValueError(f"Cannot read {text!r} with the date format {fmt!r}.")
+
+
+def parse_time_text(text: str, fmt: str | None = None) -> datetime | date:
+    """Parse ISO text (fmt None) or text in a date-only strptime format; raises TimeValueError otherwise."""
+    result = _read_time_text(text, fmt)
+    if isinstance(result, TimeValueError):
+        raise result
+    return result
+
+
+def try_parse_time_text(text: str, fmt: str) -> datetime | date | None:
+    """The value of text in a date-only strptime format, None when it does not match."""
+    result = _read_time_text(text, fmt)
+    return None if isinstance(result, TimeValueError) else result
+
+
+def parse_time_column(values: Iterable[object], column: str, fmt: str | None = None) -> list[Any]:
+    """Parse the cells of a text time column (None stays None); one kind only, instants in UTC."""
+    result: list[Any] = []
+    kinds: set[str] = set()
+    for cell in values:
+        if cell is None or cell == "":
+            result.append(None)
+            continue
+        parsed = _read_time_text(cell, fmt)
+        if isinstance(parsed, TimeValueError):
+            raise TimeValueError(f"Column {column!r}: {parsed}")
+        if not isinstance(parsed, datetime):
+            kinds.add("date")
+        elif parsed.utcoffset() is None:
+            kinds.add("naive")
+        else:
+            kinds.add("aware")
+            parsed = parsed.astimezone(UTC)
+        if len(kinds) > 1:
+            raise mixed_time_text_error(column)
+        result.append(parsed)
+    return result
 
 
 def format_iso(value: object) -> str:

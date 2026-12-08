@@ -19,6 +19,7 @@ class FileSource(InputDataDescriptor):
     path: str
     format: str
     columns: Sequence[str]
+    date_format: str | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "path", str(self.path))

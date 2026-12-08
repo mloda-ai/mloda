@@ -90,6 +90,7 @@ Other cross-backend caveats:
     by-keys/time columns, `pandas` keeps both with `_x`/`_y` suffixes, whereas `pyarrow` and the
     SQL/`polars`/`python_dict` backends keep the left column and drop the right one. Rename
     conflicting columns upstream if you need both.
+-   **`sqlite` text keys**: a text join key or as-of by-key against a date or timestamp key raises `TimeValueError`; two text keys join as text.
 -   **`sqlite` date/timestamp columns** (time column and `by` keys) match by instant (UTC offsets and DST respected).
     Naive timestamps and dates are read as UTC (a date is midnight).
 -   **Time-column dtype.** As-of time columns must be an instant, wall time, date, number or duration. Any

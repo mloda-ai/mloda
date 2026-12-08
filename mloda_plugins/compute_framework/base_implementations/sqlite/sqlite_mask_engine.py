@@ -1,23 +1,18 @@
 from typing import Any
 
-from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnKind
-from mloda.core.abstract_plugins.components.contract.value_inspection import iso8601_text_kind
 from mloda_plugins.compute_framework.base_implementations.sql import sql_type_semantics
 from mloda_plugins.compute_framework.base_implementations.sql.sql_utils import quote_ident
 from mloda_plugins.compute_framework.base_implementations.sqlite.sqlite_instant import (
     INSTANT_FN,
     is_date_or_timestamp,
     register_instant_function,
+    reject_text_time_bounds,
     require_instant_bounds,
 )
 from mloda_plugins.compute_framework.base_implementations.sqlite.sqlite_relation import SqliteRelation
-from mloda_plugins.compute_framework.base_implementations.sqlite.sqlite_text_awareness import (
-    require_text_bound_awareness,
-)
 from mloda_plugins.compute_framework.base_implementations.sql.sql_base_mask_engine import (
     SqlBaseMaskEngine,
 )
-from mloda_plugins.compute_framework.base_implementations.sqlite.sqlite_value_sample import sample_string_values
 
 
 class SqliteMaskEngine(SqlBaseMaskEngine):
@@ -25,17 +20,10 @@ class SqliteMaskEngine(SqlBaseMaskEngine):
 
     @classmethod
     def _require_bound_awareness(cls, data: Any, column: str, *bounds: Any) -> None:
-        """Also check a datetime bound against the awareness of an ISO-8601 text column."""
+        """Also reject a date or datetime bound on a text column."""
         super()._require_bound_awareness(data, column, *bounds)
         if data is not None:
-            require_text_bound_awareness(data, column, list(bounds), "mask bound")
-
-    @classmethod
-    def _bound_column_kind(cls, data: Any, column: str) -> ColumnKind | None:
-        """On ISO-8601 text, the kind of its sampled values."""
-        if sql_type_semantics.is_string_like_arrow_type(data.types[data.columns.index(column)]):
-            return iso8601_text_kind(sample_string_values(data, column))
-        return super()._bound_column_kind(data, column)
+            reject_text_time_bounds(data, column, bounds, "mask bound")
 
     @classmethod
     def supported_data_type(cls) -> type[Any]:

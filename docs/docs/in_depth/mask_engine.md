@@ -45,7 +45,7 @@ native API directly when that distinction matters. `data` is the frame or relati
 never `None`; the Polars lazy and DuckDB engines raise `TypeError` on `None` in the calls that
 read its column types. When `data` is given, SQL mask engines raise `ValueError` if `column` is not an exact entry of `data.columns` (the check is skipped for `None`).
 
-A native `datetime` bound whose timezone awareness differs from a timestamp column's (or an ISO-8601 text column's in SQLite) raises `TimeValueError` naming the column; on SQLite ISO-8601 text, a `date` bound on datetime text and a `datetime` (or numpy) bound on date-only text raise too, as does a `date` or `datetime` bound on text mixing dates and datetimes, while a day-unit numpy bound on naive datetime text compares as midnight; on date and timestamp typed columns, a `date` bound on a timestamp column or a `datetime` bound on a date column raises too, as for filters. A `numpy.datetime64` bound counts as naive, except a day-unit one, which compares as a date on a date column and as a naive midnight on a naive timestamp column (an aware column still raises).
+A native `datetime` bound whose timezone awareness differs from a timestamp column's raises `TimeValueError` naming the column; on SQLite, a `date` or `datetime` bound on a text column raises too; on date and timestamp typed columns, a `date` bound on a timestamp column or a `datetime` bound on a date column raises too, as for filters. A `numpy.datetime64` bound counts as naive, except a day-unit one, which compares as a date on a date column and as a naive midnight on a naive timestamp column (an aware column still raises).
 
 ### Convenience methods
 

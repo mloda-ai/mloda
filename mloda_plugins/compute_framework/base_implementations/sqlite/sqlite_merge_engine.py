@@ -8,11 +8,9 @@ from typing import Any
 
 from mloda.core.abstract_plugins.components.contract.comparison_contract import (
     ColumnKind,
-    ColumnSemantics,
-    ComparisonContract,
+    TimeValueError,
 )
 from mloda.core.abstract_plugins.components.contract.time_value import duration_micros, parse_time_column
-from mloda.core.abstract_plugins.components.contract.value_inspection import iso8601_text_awareness
 from mloda.core.abstract_plugins.components.index.index import Index
 from mloda.core.abstract_plugins.components.link import AsOfJoinConfig
 from mloda.user import JoinType
@@ -27,6 +25,7 @@ from mloda_plugins.compute_framework.base_implementations.sqlite.sqlite_instant 
     IN_ZONE_FN,
     INSTANT_FN,
     is_date_or_timestamp,
+    is_text_type,
     register_instant_function,
 )
 from mloda_plugins.compute_framework.base_implementations.sqlite.sqlite_relation import (
@@ -34,7 +33,6 @@ from mloda_plugins.compute_framework.base_implementations.sqlite.sqlite_relation
     _compatible_arrow_type,
     _next_table_name,
 )
-from mloda_plugins.compute_framework.base_implementations.sqlite.sqlite_value_sample import sample_string_values
 
 try:
     import pyarrow as pa
@@ -289,41 +287,30 @@ class SqliteMergeEngine(SqlBaseMergeEngine):
     def _validate_equi_join_time_columns(
         self, left_data: Any, right_data: Any, left_index: Index, right_index: Index
     ) -> None:
-        """Also check the awareness of ISO-8601 text keys, sampled lazily (left first)."""
+        """Also reject a text key joined against a date or timestamp key."""
         super()._validate_equi_join_time_columns(left_data, right_data, left_index, right_index)
         left_cols, right_cols = list(left_index.index), list(right_index.index)
         if len(left_cols) != len(right_cols):
             return
-        contract = ComparisonContract(required=frozenset())
         for left_col, right_col in zip(left_cols, right_cols):
             if left_col not in left_data.columns or right_col not in right_data.columns:
                 continue
-            left_type = left_data.types[left_data.columns.index(left_col)]
-            right_type = right_data.types[right_data.columns.index(right_col)]
-            left_text = sql_type_semantics.is_string_like_arrow_type(left_type)
-            right_text = sql_type_semantics.is_string_like_arrow_type(right_type)
-            if not (left_text or right_text) or not (left_text or pa.types.is_temporal(left_type)):
+            left_sem = self._classify(left_data, left_col)
+            right_sem = self._classify(right_data, right_col)
+            if left_sem is None or right_sem is None:
                 continue
-            if not (right_text or pa.types.is_temporal(right_type)):
-                continue
-            left_aware = self._key_awareness(left_data, left_col, left_text)
-            if left_aware is None:
-                continue
-            right_aware = self._key_awareness(right_data, right_col, right_text)
-            if right_aware is None:
-                continue
-            contract.require_compatible(
-                ColumnSemantics(ColumnKind.INSTANT if left_aware else ColumnKind.WALL_TIME),
-                ColumnSemantics(ColumnKind.INSTANT if right_aware else ColumnKind.WALL_TIME),
-                left_col,
-                right_col,
-            )
-
-    def _key_awareness(self, data: Any, column: str, is_text: bool) -> bool | None:
-        if is_text:
-            return iso8601_text_awareness(sample_string_values(data, column))
-        sem = self._classify(data, column)
-        return None if sem is None or not sem.is_temporal else sem.is_tz_aware
+            left_text = is_text_type(left_data.types[left_data.columns.index(left_col)])
+            right_text = is_text_type(right_data.types[right_data.columns.index(right_col)])
+            for text_col, is_text, other_sem in (
+                (left_col, left_text, right_sem),
+                (right_col, right_text, left_sem),
+            ):
+                if is_text and other_sem.is_point_in_time:
+                    raise TimeValueError(
+                        f"Join keys {left_col!r} and {right_col!r}: {text_col!r} holds text, which does not "
+                        "compare with a date or timestamp key. Give it a date or timestamp type, "
+                        "or parse it to one first."
+                    )
 
     def _coerce_asof_time_column(self, data: Any, column: str, empty_kind: ColumnKind | None = None) -> Any:
         """Check the ISO text of a time column and retype it; empty cells become null."""

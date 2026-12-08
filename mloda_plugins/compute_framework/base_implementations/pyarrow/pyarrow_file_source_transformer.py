@@ -5,6 +5,7 @@ from mloda.core.abstract_plugins.components.input_data.file_source import FileSo
 from mloda.core.optional_dependency import require
 from mloda.provider import BaseTransformer
 from mloda_plugins.compute_framework.base_implementations.python_dict.python_dict_file_source_transformer import (
+    MISSING_CELL_TOKENS,
     formatted_number_column,
 )
 
@@ -13,6 +14,10 @@ try:
 except ImportError:
     pa = None  # type: ignore[assignment, unused-ignore]
 
+_CELL_RE = (
+    r"^\(?-?(?:[$€£¥]|[A-Z]{3})? ?-?\(?(?:[1-9][0-9]{0,2}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]+)?\)?"
+    r" ?(?:[$€£¥]|[A-Z]{3})?\)?$"
+)
 SUPPORTED_FORMATS = ("csv", "parquet", "json", "feather", "orc")
 
 
@@ -81,8 +86,14 @@ class FileSourcePyArrowTransformer(BaseTransformer):
             for index, field in enumerate(table.schema):
                 if pa.types.is_string(field.type):
                     column = table.column(index)
-                    # Necessary condition of the anchor: keeps text columns out of the Python pass.
-                    if not pc.any(pc.match_substring_regex(column, r"[0-9],[0-9]{3}(?:,[0-9]{3}|\.[0-9])")).as_py():
+                    # Both are necessary conditions of the rule: they keep text columns out of the Python pass.
+                    if not pc.any(pc.match_substring_regex(column, r"[0-9]\.[0-9]|[0-9],[0-9]{3},[0-9]{3}")).as_py():
+                        continue
+                    fits = pc.or_(
+                        pc.is_in(column, value_set=pa.array(sorted(MISSING_CELL_TOKENS))),
+                        pc.match_substring_regex(column, _CELL_RE),
+                    )
+                    if not pc.all(fits).as_py():
                         continue
                     values = formatted_number_column(_chunked_cells(column))
                     if values is not None:

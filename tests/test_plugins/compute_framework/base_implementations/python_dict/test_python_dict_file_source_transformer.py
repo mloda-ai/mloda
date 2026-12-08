@@ -31,7 +31,8 @@ column semantics pyarrow's CSV reader gives, without pyarrow):
       Digit counts beyond 4300 are deliberate: CPython caps ``int(str)`` there (leading zeros count).
   (m) pyarrow's int64 parser rejects a leading ``+``, so a column containing ``+5`` is ``float``.
   (n) A text column of comma-grouped, marked or parenthesised numbers (``1,234.56``, ``$5.00``,
-      ``(1,234.56)``) reads as numbers when it has a group anchor; anything outside the grammar stays text.
+      ``(1,234.56)``) reads as numbers when it has an anchor (group comma with a decimal point, two group
+      commas, or a decimal point that is no thousands separator); anything outside the grammar stays text.
 """
 
 from __future__ import annotations
@@ -416,16 +417,43 @@ class TestCsvInferenceParityWithPyArrow:
         )
 
     @pytest.mark.parametrize(
+        ("cells", "expected"),
+        [
+            pytest.param(["$99.50", "$250.00"], [99.5, 250.0], id="leading-marker-decimals"),
+            pytest.param(["1234.56 USD", "99.50 USD"], [1234.56, 99.5], id="trailing-code-decimals"),
+            pytest.param(["(99.50)", "(12.5)"], [-99.5, -12.5], id="parenthesised-decimals"),
+            pytest.param(["1,234", "99.50"], [1234.0, 99.5], id="single-group-beside-decimal"),
+            pytest.param(["USD 0.1234", "USD 5"], [0.1234, 5.0], id="four-decimals-after-zero"),
+            pytest.param(["KWD 0.500", "KWD 12"], [0.5, 12.0], id="leading-zero-three-decimals"),
+            pytest.param(["1234.500 USD", "5 USD"], [1234.5, 5.0], id="four-digits-before-point"),
+            pytest.param(["$1.2345", "$5"], [1.2345, 5.0], id="four-decimals-after-one-digit"),
+            pytest.param(["$1.234", "$5.50"], [1.234, 5.5], id="lookalike-beside-anchor"),
+        ],
+    )
+    def test_decimal_point_anchor_reads_column_as_numbers(
+        self, tmp_path: Path, cells: list[str], expected: list[float]
+    ) -> None:
+        """(n) A decimal point that cannot be a thousands separator anchors the column."""
+        content = "a\n" + "".join(f'"{cell}"\n' for cell in cells)
+        _parity(tmp_path, content, ("a",), {"a": expected})
+
+    @pytest.mark.parametrize(
         "cells",
         [
             pytest.param(["1,234", "2,500"], id="only-single-group-ints"),
-            pytest.param(["$99.50", "$250.00"], id="only-leading-marker-decimals"),
-            pytest.param(["1234.56 USD", "99.50 USD"], id="only-trailing-code-decimals"),
             pytest.param(["(500)", "(20)"], id="only-parenthesised-ints"),
+            pytest.param(["$1,234", "$2,500"], id="only-marked-single-group-ints"),
+            pytest.param(["1.234 €", "5 €"], id="only-thousands-looking-point"),
+            pytest.param(["$250", "$500"], id="only-leading-marker-ints"),
+            pytest.param(["500 USD", "250 USD"], id="only-trailing-code-ints"),
+            pytest.param(["$3.459", "$3.519"], id="only-marked-thousands-looking-points"),
+            pytest.param(["$999.999", "$100.000"], id="only-marked-three-digit-lookalikes"),
+            pytest.param(["(1.234)", "(5)"], id="only-parenthesised-lookalike"),
+            pytest.param(["$(250)", "$(500)"], id="only-marked-parenthesised-ints"),
         ],
     )
     def test_column_without_anchor_stays_text(self, tmp_path: Path, cells: list[str]) -> None:
-        """(n) No anchor (group comma plus decimal point, or two group commas) keeps the column text."""
+        """(n) Without an anchor (see the anchor tests above) the column stays text."""
         content = "a\n" + "".join(f'"{cell}"\n' for cell in cells)
         _parity(tmp_path, content, ("a",), {"a": cells})
 
@@ -460,6 +488,7 @@ class TestCsvInferenceParityWithPyArrow:
             pytest.param("USD ", "", id="code-leading-space"),
             pytest.param("", "USD", id="code-trailing"),
             pytest.param("", " USD", id="code-trailing-space"),
+            pytest.param("", " DEM", id="withdrawn-code-trailing-space"),
             pytest.param("$ ", "", id="dollar-leading-space"),
         ],
     )
@@ -488,6 +517,19 @@ class TestCsvInferenceParityWithPyArrow:
         _parity(tmp_path, content, ("a",), {"a": cells})
 
     @pytest.mark.parametrize(
+        "cells",
+        [
+            pytest.param(["USB 2.0", "USB 3.1"], id="usb-not-a-currency"),
+            pytest.param(["1,234.56 KWH", "5 KWH"], id="kwh-not-a-currency"),
+            pytest.param(["INV 1,234,567", "INV 2,000,000"], id="inv-not-a-currency"),
+        ],
+    )
+    def test_letters_that_are_no_currency_code_keep_column_text(self, tmp_path: Path, cells: list[str]) -> None:
+        """(n) Three uppercase letters outside ISO 4217 are no marker, so the column stays text."""
+        content = "a\n" + "".join(f'"{cell}"\n' for cell in cells)
+        _parity(tmp_path, content, ("a",), {"a": cells})
+
+    @pytest.mark.parametrize(
         "cell",
         [
             pytest.param("-1,234.56", id="minus"),
@@ -498,6 +540,9 @@ class TestCsvInferenceParityWithPyArrow:
             pytest.param("-1,234.56 USD", id="minus-trailing-code"),
             pytest.param("USD -1,234.56", id="minus-leading-code"),
             pytest.param("(1,234.56 USD)", id="parentheses-trailing-code"),
+            pytest.param("$(1,234.56)", id="number-parentheses-leading-symbol"),
+            pytest.param("USD (1,234.56)", id="number-parentheses-leading-code"),
+            pytest.param("(1,234.56) USD", id="number-parentheses-trailing-code"),
         ],
     )
     def test_negative_forms_give_a_negative_number(self, tmp_path: Path, cell: str) -> None:
@@ -515,12 +560,19 @@ class TestCsvInferenceParityWithPyArrow:
             pytest.param("1,234.56", "12%", id="percent"),
             pytest.param("1,234.56", "1.234,56", id="european-format"),
             pytest.param("1,234.56", "1,234.56usd", id="lowercase-code"),
-            pytest.param("$1,234.56", "$(1,234.56)", id="marker-outside-parentheses"),
             pytest.param("$1,234.56", "$5 USD", id="two-markers"),
             pytest.param("1,234.56", ".5", id="bare-fraction"),
             pytest.param("1,234.56", "1e3", id="plain-exponent"),
             pytest.param("1,234.56", "(1,234.56", id="unclosed-parenthesis"),
             pytest.param("1,234.56", "1,234.56)", id="unopened-parenthesis"),
+            pytest.param("$1,234.56", "$(1,234.56", id="unclosed-number-parenthesis"),
+            pytest.param("$1,234.56", "$1,234.56)", id="unopened-number-parenthesis"),
+            pytest.param("$1,234.56", "-$(1,234.56)", id="minus-and-number-parentheses"),
+            pytest.param("$1,234.56", "($(1,234.56))", id="whole-and-number-parentheses"),
+            pytest.param("$1,234.56", "$-(1,234.56)", id="marker-minus-number-parentheses"),
+            pytest.param("1,234.56", "((1,234.56))", id="doubled-parentheses"),
+            pytest.param("1,234.56", "-(1,234.56)", id="minus-before-parentheses"),
+            pytest.param("1,234.56 USD", "(-1,234.56) USD", id="minus-inside-number-parentheses"),
         ],
     )
     def test_cell_outside_the_grammar_keeps_column_text(self, tmp_path: Path, anchor: str, bad: str) -> None:

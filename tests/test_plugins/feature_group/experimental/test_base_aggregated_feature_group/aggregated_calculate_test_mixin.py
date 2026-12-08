@@ -5,6 +5,7 @@ The missing-source check runs the core input check."""
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 import pytest
@@ -108,7 +109,7 @@ class AggregatedCalculateTestMixin(ZeroRowResultTypeTestMixin):
         ids=["scalar", "row_wise"],
     )
     def test_text_column_is_refused(self, agg: str, table: TypedTestData, source: str, text_column: str) -> None:
-        with pytest.raises(TypeError, match=rf"(?s)(?=.*{text_column})(?=.*text)"):
+        with pytest.raises(TypeError, match=rf"(?s)(?=.*{re.escape(text_column)})(?=.*text)"):
             self.calculate(table, Feature(f"{source}__{agg}_aggr"))
 
     @pytest.mark.parametrize(

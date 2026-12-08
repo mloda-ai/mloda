@@ -110,8 +110,6 @@ class PyArrowAggregation(Implementation[AggregatedFeatureGroup]):
 
             if aggregation_type == "sum":
                 result = zeroed.sum(axis=1)
-            elif aggregation_type == "count":
-                result = valid_counts
             elif aggregation_type in ["avg", "mean", "std", "var"]:
                 row_sums = zeroed.sum(axis=1)
                 means = np.full(row_sums.shape, np.nan)
@@ -135,7 +133,7 @@ class PyArrowAggregation(Implementation[AggregatedFeatureGroup]):
                 raise ValueError(f"Unsupported aggregation type: {aggregation_type}")
 
             # Rows with no values (std/var: fewer than 2) are masked, so they become null.
-            if aggregation_type in ["sum", "count"]:
+            if aggregation_type == "sum":
                 return result
             minimum = 2 if aggregation_type in ["std", "var"] else 1
             return np.ma.masked_array(result, mask=valid_counts < minimum)

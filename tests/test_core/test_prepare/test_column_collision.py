@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 
 from mloda.core.prepare.column_collision import _listing
+from mloda.core.abstract_plugins.components.feature_set import FeatureSet
 from mloda.provider import ComputeFramework, FeatureGroup
 from mloda.core.filter.global_filter import GlobalFilter
 from mloda.user import ColumnCollisionError, DataType, Feature, Index, JoinSpec, Link, Options, PluginCollector, mloda
@@ -317,16 +318,26 @@ def test_framework_without_a_seed_is_refused_before_any_read(entry: str, shape: 
 
 @pytest.mark.parametrize("entry", ["prepare", "explain"])
 @pytest.mark.parametrize("second_mode", ["a", "b"], ids=["same_options", "differing_options"])
-def test_two_explicit_data_types_are_refused_with_the_one_type_message(entry: str, second_mode: str) -> None:
+@pytest.mark.parametrize("untyped_first", [True, False], ids=["untyped_first", "untyped_last"])
+def test_two_explicit_data_types_are_refused_with_the_one_type_message(
+    entry: str, second_mode: str, untyped_first: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def ordered(self: FeatureSet) -> tuple[Feature, ...]:
+        sign = 1 if untyped_first else -1
+        return tuple(sorted(self.features, key=lambda f: (f.name, sign * (f.data_type is not None))))
+
+    monkeypatch.setattr(FeatureSet, "get_sorted_features", ordered)
     first = Feature("twin_x", Options(group={"mode": "a"}), data_type=DataType.INT64)
     second = Feature("twin_x", Options(group={"mode": second_mode}), data_type=DataType.DOUBLE)
-    request = _request([first, second], [PyArrowTable])
+    untyped = Feature("twin_x", Options(group={"mode": "a"}))
+    request = _request([first, second, untyped], [PyArrowTable])
     call = mloda.prepare if entry == "prepare" else mloda.explain
 
     with pytest.raises(ColumnCollisionError, match="request one type") as raised:
         call(**request)
 
     assert raised.value.reason == "data_types"
+    assert len(raised.value.resolving_paths) == 3
     assert groups.CALLS == []
 
 

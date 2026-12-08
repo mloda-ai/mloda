@@ -1018,6 +1018,64 @@ class TestImplementationPin:
 
         assert column_values(result, toy.OPTOY_FEATURE) == [mark]
 
+    @pytest.mark.parametrize("pinned_first", [True, False], ids=["pinned_first", "unpinned_first"])
+    @pytest.mark.parametrize(("pin", "mark"), [("OpToyPandas", 1), ("OpToyPyArrow", 2)])
+    def test_a_pinned_and_an_unpinned_request_of_one_name_answer_from_the_pin(
+        self, pin: str, mark: int, pinned_first: bool, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        toy = _toy_operation()
+        pinned = _op_feature(pin)
+        unpinned = _op_feature(None)
+        features = [pinned, unpinned] if pinned_first else [unpinned, pinned]
+        collector = PluginCollector.enabled_feature_groups({toy.OpToyFG})
+        frameworks = [PandasDataFrame, PyArrowTable]
+
+        with caplog.at_level("WARNING"):
+            result = mloda.run_all(features, compute_frameworks=frameworks, plugin_collector=collector)
+        steps = mloda.explain(features, compute_frameworks=frameworks, plugin_collector=collector)
+
+        compute = [s for s in steps if s.step_kind == "compute" and toy.OPTOY_FEATURE in s.requested_feature_names]
+        assert len(compute) == 1
+        assert compute[0].implementation is getattr(toy, pin)
+        assert "pinned" in (compute[0].compute_framework_reason or "")
+        assert column_values(result, toy.OPTOY_FEATURE) == [mark]
+        assert result.frame_for(pinned) is result.frame_for(unpinned)
+        messages = [r.getMessage() for r in caplog.records if "without an implementation pin" in r.getMessage()]
+        assert any(toy.OPTOY_FEATURE in m and pin in m for m in messages)
+
+    @pytest.mark.parametrize("pinned_outer", [False, True], ids=["inner_pinned", "outer_pinned"])
+    def test_a_pin_answering_an_unpinned_use_warns_and_runs(
+        self, pinned_outer: bool, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        toy = _toy_operation()
+        if pinned_outer:
+            features = [Feature(OUTER, implementation="OpToyChainPyArrow"), Feature(INNER)]
+            expected = [(INNER, "OpToyChainPyArrow"), (OUTER, "OpToyChainPyArrow")]
+        else:
+            features = [Feature(INNER, implementation="OpToyChainPyArrow"), Feature(OUTER)]
+            expected = [(INNER, "OpToyChainPyArrow"), (OUTER, "OpToyChainPyArrow")]
+
+        with caplog.at_level("WARNING"):
+            _run_chain(features)
+
+        assert sorted(toy.CHAIN_LOG) == sorted(expected)
+        messages = [r.getMessage() for r in caplog.records if "without an implementation pin" in r.getMessage()]
+        assert any(INNER in m and "OpToyChainPyArrow" in m for m in messages)
+
+    def test_a_pinned_request_is_not_joined_with_an_unpinned_one_of_other_options(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        toy = _toy_operation()
+        pinned = _op_feature("OpToyPandas")
+        other = Feature(toy.OPTOY_FEATURE, {toy.OPTOY_KEY: "median"})
+
+        with caplog.at_level("WARNING"):
+            result: Any = _run_pinned([pinned, other])
+
+        assert len(result) == 2
+        assert result.frame_for(pinned) is not result.frame_for(other)
+        assert not [r for r in caplog.records if "without an implementation pin" in r.getMessage()]
+
     def test_naming_a_parent_implementation_lets_a_subclass_implementation_serve(
         self, make_implementation: Any
     ) -> None:
@@ -1161,13 +1219,16 @@ class TestImplementationPin:
         assert column_values(result, toy.OPTOY_FEATURE) == [1]
         assert walks == []
 
-    def test_two_requests_pinning_a_shared_step_differently_raise_naming_both(self) -> None:
+    @pytest.mark.parametrize("unpinned_twin", [False, True], ids=["pins_only", "plus_unpinned_twin"])
+    def test_two_requests_pinning_a_shared_step_differently_raise_naming_both(self, unpinned_twin: bool) -> None:
         from mloda.provider import ImplementationPinError
 
         features = [
             Feature(OUTER, implementation="OpToyChainPandas"),
             Feature(INNER, implementation="OpToyChainPyArrow"),
         ]
+        if unpinned_twin:
+            features.append(Feature(INNER))
 
         with pytest.raises(ImplementationPinError) as caught:
             _run_chain(features)

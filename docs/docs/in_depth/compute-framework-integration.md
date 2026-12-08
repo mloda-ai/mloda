@@ -264,7 +264,7 @@ Feature("sales__sum_aggr", implementation=PandasAggregation)
 Feature("x__sum_aggr__max_aggr", implementation=["PandasAggregation", "PyArrowAggregation"])
 ```
 
-`implementation=` takes a class name (or `module:qualname`), an `Implementation` class, or a list of either. One entry pins every step of that group in the feature's chain; a list of N entries pins N steps of the same group in input order (inner step first). The pin is part of the feature's identity and is not passed to input features. In a feature config use the `implementation` key. Pinned steps get the reason `pinned`.
+`implementation=` takes a class name (or `module:qualname`), an `Implementation` class, or a list of either. One entry pins every step of that group in the feature's chain; a list of N entries pins N steps of the same group in input order (inner step first). An unpinned use of a feature with the same name and options (requested, or read as an input) runs on the pinned implementation, and a warning names it. In a feature config use the `implementation` key. Pinned steps get the reason `pinned`.
 
 An unknown name, a name shared by two loaded classes, an implementation that is disabled, denied or whose framework is unavailable, one that conflicts with `compute_framework=`, a wrong entry count, or two requests pinning one step differently raises `ImplementationPinError` (a `ValueError`) naming the feature and the class.
 

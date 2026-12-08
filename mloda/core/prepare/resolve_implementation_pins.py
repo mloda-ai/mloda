@@ -1,5 +1,6 @@
 """Plan-time pass turning Feature(implementation=...) pins into per-step allowed compute frameworks."""
 
+import logging
 from collections import defaultdict
 from collections.abc import Collection, Mapping
 from typing import Any
@@ -22,11 +23,25 @@ from mloda.core.abstract_plugins.feature_group import FeatureGroup
 from mloda.core.abstract_plugins.implementation_pin_error import ImplementationPinError, VariantBlockedPinError
 from mloda.core.prepare.graph.graph import Graph
 
+logger = logging.getLogger(__name__)
+
 Framework = type[ComputeFramework]
 
 
 def _qualified(cls: type) -> str:
     return f"{cls.__module__}:{cls.__qualname__}"
+
+
+def _warn_unpinned_use(feature: str, request: str, impl: type) -> None:
+    logger.warning(
+        "Feature '%s' is used without an implementation pin (requested, or as an input) and request '%s' pins it "
+        "to %s; the pinned implementation answers both. Pin every request of '%s' to one implementation, "
+        "or request them in separate runs.",
+        feature,
+        request,
+        impl.__name__,
+        feature,
+    )
 
 
 def _unregistered_hint(name: str) -> str:
@@ -62,6 +77,7 @@ class ResolveImplementationPins:
         """The allowed frameworks per pinned step uuid, and the pinned uuids."""
         pinned_class: dict[UUID, type[Implementation[Any]]] = {}
         seen: list[tuple[UUID, type[Implementation[Any]], str]] = []
+        warned: set[UUID] = set()
         for uuid, node in self.graph.nodes.items():
             pin = node.feature.implementation_pin
             if pin is None:
@@ -82,7 +98,29 @@ class ResolveImplementationPins:
                         )
                 seen.append((step, impl, str(node.feature.name)))
                 pinned_class[step] = impl
+                if step != uuid and feature.initial_requested_data and feature.implementation_pin is None:
+                    warned.add(step)
+                    _warn_unpinned_use(str(feature.name), str(node.feature.name), impl)
         allowed = {uuid: self._allowed(uuid, impl) for uuid, impl in pinned_class.items()}
+        requests = {step: request for step, _, request in seen}
+        for uuid in sorted(
+            (u for u in self.graph.nodes if u not in pinned_class),
+            key=lambda u: (str(self.graph.nodes[u].feature.name), str(u)),
+        ):
+            free = self.graph.nodes[uuid]
+            for step in sorted(pinned_class, key=lambda u: (str(self.graph.nodes[u].feature.name), str(u))):
+                pinned_node = self.graph.nodes[step]
+                if (
+                    pinned_node.feature.name == free.feature.name
+                    and pinned_node.feature.options == free.feature.options
+                    and pinned_node.feature.data_type == free.feature.data_type
+                    and pinned_node.feature_group_class is free.feature_group_class
+                    and allowed[step] <= frozenset(free.feature.compute_frameworks or ())
+                ):
+                    allowed[uuid] = allowed[step]
+                    if uuid not in warned:
+                        _warn_unpinned_use(str(free.feature.name), requests[step], pinned_class[step])
+                    break
         return allowed, set(allowed)
 
     def _chain(self, uuid: UUID) -> set[UUID]:

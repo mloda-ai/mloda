@@ -149,11 +149,12 @@ def _raise_on_artifact_twins(steps: Sequence[FeatureGroupStep], graph: Graph, fm
 def _data_types_error(
     collision: Collision, twins: Sequence[FeatureGroupStep], graph: Graph, fmap: FrameMap
 ) -> ColumnCollisionError | None:
-    types = sorted({str(f.data_type) for f in _twin_features(twins, collision.feature) if f.data_type is not None})
+    copies = [f for t in twins for f in t.features.get_sorted_features() if str(f.name) == collision.feature]
+    types = sorted({str(f.data_type) for f in copies if f.data_type is not None})
     if len(types) < 2:
         return None
     detail = f"is requested as two data types {types}; request one type."
-    return _error(twins, collision.feature, collision.name, graph, fmap, "data_types", detail)
+    return _error(twins, collision.feature, collision.name, graph, fmap, "data_types", detail, copies)
 
 
 def _twin_frames(twins: Sequence[FeatureGroupStep], fmap: FrameMap) -> set[Frame]:

@@ -23,6 +23,7 @@ _REMEDY = "Let the key forward to the input, or request the two option sets in s
 _CONTEXT_REMEDY = (
     "Push the key to the input with cascade_context_keys, or request the two option sets in separate runs."
 )
+_FRAMEWORK_REMEDY = "Request the feature on one compute framework, or in separate runs."
 
 
 def _twin_features(twins: Sequence[FeatureGroupStep], name: str) -> list[Feature]:
@@ -248,7 +249,8 @@ def _resolve_twins(
         )
         if not split.intersection(context_keys) and len({t.compute_framework for t in twins}) == 1:
             return  # the engine refuses same-framework plain context twins (_reject_twins_sharing_a_frame)
-    shape = _shape(twins, steps, graph, fmap, _REMEDY if group_keys else _CONTEXT_REMEDY)
+    remedy = _REMEDY if group_keys else _CONTEXT_REMEDY if context_keys else _FRAMEWORK_REMEDY
+    shape = _shape(twins, steps, graph, fmap, remedy)
     if shape not in _FORKABLE_SHAPES:
         detail = shape
     elif not all(_has_seed(t.compute_framework) for t in twins):

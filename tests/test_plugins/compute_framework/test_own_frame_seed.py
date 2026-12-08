@@ -799,7 +799,8 @@ _HOP_SHAPES: dict[str, list[tuple[str, str, str]]] = {
 
 
 _HOP_CONTEXT_SHAPES = ["h0", "h1", "h1r"]  # direct twins only; a consumer would need a pushed key
-_HOP_TWO_FRAMEWORK_SHAPES = ["h1", "h1r"]  # h0 puts both copies on one framework, which the engine refuses
+# h0 pins both copies to one framework: an engine refusal or a duplicate request
+_HOP_TWO_FRAMEWORK_SHAPES = ["h1", "h1r"]
 
 
 def _hop_features(spec: _HopSet, shape: str, kind: str = "group") -> list[Feature]:

@@ -14,7 +14,7 @@ Plugins are **small, template-like structures** - easy to test, easy to debug, a
 
 ## Key Benefits
 
-- **AI and agents:** a declarative API where agents describe WHAT, not HOW, with JSON feature requests for LLM tool functions and built-in lineage.
+- **AI and agents:** a declarative API where agents describe WHAT, not HOW, with JSON feature requests for LLM tool functions. `mloda explain` traces each feature to its configured sources; lineage extenders record each Python API run ([what ships](in_depth/lineage.md)).
 - **Data processing and management:** automated dependency resolution, rich metadata, and clear roles for providers, users, and stewards.
 - **Quality and security:** data quality definitions, unit and integration tests, secure queries.
 - **Scalability:** switch compute framework without changing feature logic; the same plugins work from notebook to production.

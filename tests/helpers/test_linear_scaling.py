@@ -86,11 +86,12 @@ def test_one_noisy_run_is_retried(monkeypatch: pytest.MonkeyPatch) -> None:
 
     def operation(text: str) -> str:
         calls[0] += 1
-        noise = 0.5 if calls[0] == 2 else 0.0
+        noise = 0.5 if calls[0] == 3 else 0.0
         advance(len(text) * 1e-5 + noise)
         return text
 
     assert assert_runs_linearly(operation, _build, 4000, "fake op") == _build(4000)
+    assert calls[0] == 5  # warm-up, noisy pair, retried pair
 
 
 def test_linear_operation_with_slow_large_run_passes(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -583,6 +583,8 @@ class TestToxConfig:
         (tox_step,) = [s for s in steps if str(s.get("run", "")).startswith("tox ")]
         timeout = str(tox_step.get("timeout-minutes"))
         assert timeout != "10", "the tox step needs a longer timeout for the spawn envs"
+        bare = re.sub(r"'[^']*'", "", timeout)
+        assert any(int(n) > 10 for n in re.findall(r"\d+", bare)), f"no timeout above 10 minutes in {timeout}"
         missing = [env for env in spawn_envs if f"'-e {env}'" not in timeout]
         assert not missing, f"timeout-minutes must name every spawn env: {missing} not in {timeout}"
 

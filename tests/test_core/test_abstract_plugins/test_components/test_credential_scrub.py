@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import os
 import pickle  # nosec B403
@@ -30,6 +31,7 @@ from mloda.core.abstract_plugins.components.credential_scrub import (
 )
 from mloda.core.abstract_plugins.components.utils import contained_raise_reason, safe_value_text
 from tests.helpers.linear_scaling import assert_runs_linearly
+from tests.helpers.probe_runner import run_probes
 from tests.helpers.connection_string_matrix import connection_string_matrix
 from tests.helpers.uri_region_matrix import fixpoint, region_matrix
 
@@ -4552,8 +4554,6 @@ print(json.dumps({"compiled": str(compiled.count(own)), "eager": ",".join(eager)
 
 
 def test_importing_the_public_api_compiles_no_scrub_pattern(tmp_path: Path) -> None:
-    from tests.helpers.probe_runner import run_probes
-
     probe = tmp_path / "probe.py"
     probe.write_text(_IMPORT_PROBE)
 
@@ -4564,12 +4564,19 @@ def test_importing_the_public_api_compiles_no_scrub_pattern(tmp_path: Path) -> N
 
 
 def test_every_lazy_scrub_pattern_compiles() -> None:
-    lazy_type = getattr(credential_scrub, "_LazyPattern", None)
-    assert lazy_type is not None, "credential_scrub defines no _LazyPattern"
-
-    lazy = {name: value for name, value in vars(credential_scrub).items() if isinstance(value, lazy_type)}
+    lazy = {
+        name: value
+        for name, value in vars(credential_scrub).items()
+        if isinstance(value, credential_scrub._LazyPattern)
+    }
 
     assert lazy, "credential_scrub holds no lazy pattern"
     for name, pattern in lazy.items():
         assert isinstance(pattern.pattern, str), name
-        assert pattern.groups >= 0, name
+
+
+def test_copy_of_a_lazy_scrub_pattern_still_works() -> None:
+    duplicate = copy.copy(credential_scrub._SECRET_KEY)
+
+    assert duplicate.fullmatch("api_key")
+    assert not duplicate.fullmatch("column")

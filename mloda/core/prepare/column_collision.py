@@ -53,6 +53,10 @@ def _does_not_forward(keys: list[str], inputs: list[str]) -> str:
     return f"{keys} {verb} not forward to the input(s) {inputs}"
 
 
+def _listing(names: list[str]) -> str:
+    return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
+
+
 def _error(
     twins: Sequence[FeatureGroupStep],
     name: str,
@@ -66,19 +70,22 @@ def _error(
     features = list(copies) if copies is not None else _twin_features(twins, name)
     group, context = _differing_keys(features)
     group_class = twins[0].feature_group.get_class_name()
-    framework = twins[0].compute_framework.get_class_name()
+    frameworks = sorted({t.compute_framework.get_class_name() for t in twins})
     nodes = graph.get_nodes()
     inputs = sorted({str(nodes[p].feature.name) for f in features for p in fmap.direct_parents(f.uuid) if p in nodes})
     if reason == "options" and not group and not context:
         message = (
-            f"Feature '{name}' of {group_class} is requested on two compute frameworks, and both steps would "
-            f"write the column '{column}' into one frame. {detail}"
+            f"Feature '{name}' of {group_class} is requested on the compute frameworks {_listing(frameworks)}, "
+            f"and the steps would write the column '{column}' into one frame. {detail}"
         )
     elif reason == "options":
+        where = (
+            f"on {frameworks[0]}" if len(frameworks) == 1 else f"across the compute frameworks {_listing(frameworks)}"
+        )
         message = (
             f"Feature '{name}' of {group_class} is requested under two option sets that differ in "
-            f"{_keys_text(group, context)}. Both steps would write the column '{column}' into one frame on "
-            f"{framework}, because {_does_not_forward(group + context, inputs)}. {detail}"
+            f"{_keys_text(group, context)}. Both steps would write the column '{column}' into one frame "
+            f"{where}, because {_does_not_forward(group + context, inputs)}. {detail}"
         )
     else:
         message = f"Feature '{name}' of {group_class} {detail}"
@@ -87,7 +94,7 @@ def _error(
         feature=name,
         feature_group=group_class,
         option_keys=tuple(group + context),
-        compute_framework=framework,
+        compute_framework=", ".join(frameworks),
         inputs=tuple(inputs),
         resolving_paths=tuple(f.resolving_path for f in features),
         planned_names=tuple(sorted({str(f.name) for t in twins for f in t.features.features})),

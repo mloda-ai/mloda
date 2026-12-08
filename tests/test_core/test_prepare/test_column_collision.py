@@ -8,6 +8,7 @@ from typing import Any
 
 import pytest
 
+from mloda.core.prepare.column_collision import _listing
 from mloda.provider import ComputeFramework, FeatureGroup
 from mloda.core.filter.global_filter import GlobalFilter
 from mloda.user import ColumnCollisionError, DataType, Feature, Index, JoinSpec, Link, Options, PluginCollector, mloda
@@ -253,8 +254,11 @@ def test_twins_spanning_a_seeded_and_an_unseeded_framework_are_refused_in_both_o
     with pytest.raises(ColumnCollisionError, match=r"seed_frame") as raised:
         call(**request)
 
+    assert raised.value.compute_framework == "NoSeedPandasDataFrame, PyArrowTable"
     if kind == "identical":
-        assert "two compute frameworks" in str(raised.value)
+        assert "requested on the compute frameworks NoSeedPandasDataFrame and PyArrowTable" in str(raised.value)
+    else:
+        assert "across the compute frameworks NoSeedPandasDataFrame and PyArrowTable" in str(raised.value)
     assert groups.CALLS == []
 
 
@@ -352,6 +356,14 @@ def test_error_carries_its_fields_and_no_option_value() -> None:
     assert alpha not in str(error)
     assert beta not in str(error)
     assert "mode" in str(error)
+    assert "on NoSeedPyArrowTable" in str(error)
+
+
+@pytest.mark.parametrize(
+    ("names", "expected"), [(["A"], "A"), (["A", "B"], "A and B"), (["A", "B", "C"], "A, B and C")]
+)
+def test_listing_joins_names_in_the_given_order(names: list[str], expected: str) -> None:
+    assert _listing(names) == expected
 
 
 _CONTEXT_PAIRS: dict[str, Callable[[], tuple[Feature, Feature]]] = {

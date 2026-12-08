@@ -2,20 +2,20 @@
 
 from __future__ import annotations
 
-import calendar
 from collections.abc import Mapping
 from dataclasses import dataclass, fields
-from datetime import UTC, datetime, timedelta, tzinfo
-from typing import ClassVar
+from datetime import UTC, date, datetime, timedelta, tzinfo
+from typing import ClassVar, overload
 
 from .time_value import (
+    MICROS_PER_SECOND,
     TimeUnit,
     TimeValueError,
+    date_from_epoch_days,
+    epoch_days,
     instant_from_micros,
     instant_micros,
     localize,
-    wall_from_micros,
-    wall_micros,
 )
 
 _SECONDS = {
@@ -29,6 +29,45 @@ _SECONDS = {
 }
 _ELAPSED = ("second", "minute", "hour")
 _DAYS = {"day": 1, "week": 7}
+_FIXED_DAYS = {"day": 1, "week": 7, "month": 30, "year": 365}
+_MIN_ZONE_DAY = date.min + timedelta(days=1)
+_MAX_ZONE_DAY = date.max - timedelta(days=1)
+_MIN_ZONE_MICROS = (
+    datetime.min.replace(tzinfo=UTC) - datetime(1970, 1, 1, tzinfo=UTC) + timedelta(days=1)
+) // timedelta(microseconds=1)
+_MAX_ZONE_MICROS = (
+    datetime.max.replace(tzinfo=UTC) - datetime(1970, 1, 1, tzinfo=UTC) - timedelta(days=1)
+) // timedelta(microseconds=1)
+
+
+def _is_fixed_zone(zone: tzinfo | None) -> bool:
+    return zone is None or zone.utcoffset(None) is not None
+
+
+def _zone_range_error(value: object) -> TimeValueError:
+    return TimeValueError(f"{value!r} is outside the supported range for zone computation (0001-01-02 to 9999-12-30).")
+
+
+def _month_length(year: int, month: int) -> int:
+    if month == 2:
+        return 29 if year % 4 == 0 and (year % 100 != 0 or year % 400 == 0) else 28
+    return 30 if month in (4, 6, 9, 11) else 31
+
+
+def _days_from_civil(year: int, month: int, day: int) -> int:
+    year -= month <= 2
+    era, yoe = divmod(year, 400)
+    doy = (153 * (month - 3 if month > 2 else month + 9) + 2) // 5 + day - 1
+    return era * 146_097 + yoe * 365 + yoe // 4 - yoe // 100 + doy - 719_468
+
+
+def _civil_from_days(days: int) -> tuple[int, int, int]:
+    era, doe = divmod(days + 719_468, 146_097)
+    yoe = (doe - doe // 1460 + doe // 36_524 - doe // 146_096) // 365
+    doy = doe - (365 * yoe + yoe // 4 - yoe // 100)
+    mp = (5 * doy + 2) // 153
+    month = mp + 3 if mp < 10 else mp - 9
+    return yoe + era * 400 + (month <= 2), month, doy - (153 * mp + 2) // 5 + 1
 
 
 @dataclass(frozen=True)
@@ -70,45 +109,80 @@ class TimeRule:
             return "elapsed"
         return "calendar"
 
-    def fixed_ns(self, size: int, unit: str, zone: tzinfo | None) -> int | None:
-        """The span as constant nanoseconds, or None when it depends on the calendar."""
-        if self.clock(unit) == "elapsed" or (unit in _DAYS and (zone is None or zone.utcoffset(None) is not None)):
-            return size * _SECONDS[unit] * TimeUnit.NANOSECOND.per_second
+    def fixed_count(self, size: int, unit: str, zone: tzinfo | None, resolution: TimeUnit) -> int | None:
+        """The span as a constant count of resolution, or None when it depends on the calendar."""
+        if self.clock(unit) == "elapsed" or (unit in _DAYS and _is_fixed_zone(zone)):
+            return size * _SECONDS[unit] * resolution.per_second
         return None
 
-    def shift(self, value: datetime, amount: int, unit: str) -> datetime:
-        """Return value plus amount units on the value's own zone."""
+    def fixed_ns(self, size: int, unit: str, zone: tzinfo | None) -> int | None:
+        """fixed_count in nanoseconds."""
+        return self.fixed_count(size, unit, zone, TimeUnit.NANOSECOND)
+
+    def _step_days(self, days: int, amount: int, unit: str) -> int:
+        """Move an epoch day number by amount calendar units on the proleptic Gregorian calendar."""
+        if unit in _DAYS:
+            return days + amount * _DAYS[unit]
+        year, month, day = _civil_from_days(days)
+        year, month0 = divmod(year * 12 + month - 1 + amount * (12 if unit == "year" else 1), 12)
+        last = _month_length(year, month0 + 1)
+        if day > last and self.month_end == "raise":
+            raise TimeValueError(
+                f"The date {year:04d}-{month0 + 1:02d}-{day:02d} does not exist; "
+                "set month_end to 'clamp' to take the month's last day."
+            )
+        return _days_from_civil(year, month0 + 1, min(day, last))
+
+    @overload
+    def shift(self, value: datetime, amount: int, unit: str) -> datetime: ...
+
+    @overload
+    def shift(self, value: date, amount: int, unit: str) -> date: ...
+
+    def shift(self, value: date, amount: int, unit: str) -> date:
+        """Return value plus amount units on the value's own zone; a date moves in days, weeks, months, years."""
+        if not isinstance(value, datetime):
+            if unit in _ELAPSED:
+                raise TimeValueError(f"A date cannot be shifted by {unit}s; use day, week, month or year.")
+            if self.clock(unit) == "elapsed":
+                return date_from_epoch_days(epoch_days(value) + amount * _FIXED_DAYS[unit])
+            return date_from_epoch_days(self._step_days(epoch_days(value), amount, unit))
         if self.clock(unit) == "elapsed":
             delta = timedelta(seconds=amount * _SECONDS[unit])
             if value.utcoffset() is None:
                 return value + delta
             return (value.astimezone(UTC) + delta).astimezone(value.tzinfo)
         wall = value.replace(tzinfo=None)
-        if unit in _DAYS:
-            wall = wall + timedelta(days=amount * _DAYS[unit])
-        else:
-            months = wall.year * 12 + wall.month - 1 + amount * (12 if unit == "year" else 1)
-            year, month0 = divmod(months, 12)
-            last = calendar.monthrange(year, month0 + 1)[1]
-            if wall.day > last and self.month_end == "raise":
-                raise TimeValueError(
-                    f"The date {year:04d}-{month0 + 1:02d}-{wall.day:02d} does not exist; "
-                    "set month_end to 'clamp' to take the month's last day."
-                )
-            wall = wall.replace(year=year, month=month0 + 1, day=min(wall.day, last))
+        target = date_from_epoch_days(self._step_days(epoch_days(wall.date()), amount, unit))
+        wall = datetime.combine(target, wall.time())
         zone, offset = value.tzinfo, value.utcoffset()
         if zone is None or offset is None:
             return wall.replace(tzinfo=zone)
+        if _is_fixed_zone(zone):
+            return wall.replace(tzinfo=zone)
+        for day in (value.date(), target):
+            if not _MIN_ZONE_DAY <= day <= _MAX_ZONE_DAY:
+                raise _zone_range_error(value)
         return localize(wall, zone, self, source_offset=offset)
 
+    def shift_count(self, count: int, amount: int, unit: str, zone: tzinfo | None, resolution: TimeUnit) -> int:
+        """shift on integer counts of resolution since the epoch; UTC instants for a zone, wall clock for None."""
+        per = resolution.per_second
+        if self.clock(unit) == "elapsed":
+            return count + amount * _SECONDS[unit] * per
+        if zone is None or zone.utcoffset(None) is not None:
+            offset = 0 if zone is None else int((zone.utcoffset(None) or timedelta()).total_seconds()) * per
+            days, rest = divmod(count + offset, 86_400 * per)
+            return self._step_days(days, amount, unit) * 86_400 * per + rest - offset
+        micros, remainder = divmod(count * MICROS_PER_SECOND, per)
+        if not _MIN_ZONE_MICROS <= micros <= _MAX_ZONE_MICROS:
+            raise _zone_range_error(micros)
+        shifted = instant_micros(self.shift(instant_from_micros(micros).astimezone(zone), amount, unit))
+        return (shifted * per + remainder) // MICROS_PER_SECOND
+
     def shift_ns(self, instant_ns: int, amount: int, unit: str, zone: tzinfo | None) -> int:
-        """shift on integer nanoseconds since the epoch; UTC instants for a zone, wall clock when zone is None."""
-        micros, remainder = divmod(instant_ns, 1000)
-        if zone is None:
-            shifted = wall_micros(self.shift(wall_from_micros(micros), amount, unit))
-        else:
-            shifted = instant_micros(self.shift(instant_from_micros(micros).astimezone(zone), amount, unit))
-        return shifted * 1000 + remainder
+        """shift_count in nanoseconds."""
+        return self.shift_count(instant_ns, amount, unit, zone, TimeUnit.NANOSECOND)
 
     def as_option(self) -> dict[str, str]:
         """The non-default knobs as a plain dict."""

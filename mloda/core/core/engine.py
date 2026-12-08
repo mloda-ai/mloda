@@ -1073,8 +1073,35 @@ class Engine:
                 for member in members:
                     member.options.twin_split_keys = member.options.twin_split_keys | differing
 
+    def _split_twins_contradicting_the_name(self) -> None:
+        """Marks name-bound keys contradicting the name as split keys of same-named copies, unless all are direct."""
+        if FeatureChainParserMixin._name_mismatch_allowed():
+            return
+        for group_class, collection in self.feature_group_collection.items():
+            if is_nominal_subclass(group_class, SourceFeatureGroup):
+                continue
+            buckets: dict[str, list[Feature]] = defaultdict(list)
+            for member in collection:
+                if self.feature_link_parents.get(member.uuid) or member.initial_requested_data:
+                    buckets[str(member.name)].append(member)
+            for name, members in buckets.items():
+                if len(members) < 2 or all(m.initial_requested_data for m in members):
+                    continue
+                resolution = self._name_resolution(group_class, name)
+                if resolution is None:
+                    continue
+                contradicting = frozenset(
+                    str(k)
+                    for k, bound in resolution.bindings.items()
+                    for m in members
+                    if k in m.options.context and not self._agrees_with_name(resolution, k, bound, m.options.context[k])
+                )
+                for member in members:
+                    member.options.twin_split_keys = member.options.twin_split_keys | contradicting
+
     def _reject_twins_sharing_a_frame(self) -> None:
         """Rejects same-named plain context copies sharing one frame; split-key differences go to the planner."""
+        self._split_twins_contradicting_the_name()
         for group_class, collection in sorted(
             self.feature_group_collection.items(), key=lambda item: format_feature_group_class(item[0])
         ):
@@ -1099,7 +1126,6 @@ class Engine:
                 resolution = (
                     None
                     if is_nominal_subclass(group_class, SourceFeatureGroup)
-                    or not FeatureChainParserMixin._name_mismatch_allowed()
                     else self._name_resolution(group_class, name)
                 ) or NameResolution.miss()
                 bindings = resolution.bindings

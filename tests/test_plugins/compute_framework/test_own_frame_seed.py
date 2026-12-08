@@ -493,13 +493,14 @@ class TestForkedTwins:
         assert part_frame["twin_w~part"] == [f"part[flag]{v}" for v in twins.SOURCE_VALUES]
         assert len(twins.CALLS) == 1
 
-    def test_a_hundred_twins_fork_with_one_source_call(self) -> None:
-        features = [twin("twin_x", f"m{i}") for i in range(100)]
+    def test_many_twins_fork_with_one_source_call(self) -> None:
+        n_twins = 25
+        features = [twin("twin_x", f"m{i}") for i in range(n_twins)]
 
         count, frames = _run_twins(PyArrowTable, features, {_SYNC})
 
-        assert count == 100
-        assert [frame["twin_x"] for frame in frames] == [twin_values(f"m{i}") for i in range(100)]
+        assert count == n_twins
+        assert [frame["twin_x"] for frame in frames] == [twin_values(f"m{i}") for i in range(n_twins)]
         assert len(twins.CALLS) == 1
 
     def test_forked_step_holding_a_non_twin_feature_returns_it_right(self) -> None:

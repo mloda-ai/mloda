@@ -1562,13 +1562,14 @@ class TestEntryPointsKeepNonUtcInstants:
 
         df = _builders().arrow_to_pandas(table)
 
-        if shape == "flat":
+        if shape in ("flat", "dictionary"):
             assert df["t"].dtype == pd.DatetimeTZDtype("ns", "America/New_York")
         else:
             assert df["t"].dtype == pd.ArrowDtype(column.type)
+        want = column.dictionary_decode() if shape == "dictionary" else column
         back = pa.Table.from_pandas(df).column("t").combine_chunks()
-        assert back.type == column.type
-        assert back.equals(column)
+        assert back.type == want.type
+        assert back.equals(want)
 
     def test_arrow_to_pandas_composes_with_a_caller_types_mapper(self) -> None:
         decimal = pa.decimal128(10, 2)

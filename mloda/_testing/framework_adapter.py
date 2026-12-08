@@ -5,7 +5,6 @@ from __future__ import annotations
 import uuid
 from abc import ABC, abstractmethod
 from collections.abc import Mapping
-from datetime import UTC
 from dataclasses import dataclass
 from types import TracebackType
 from typing import TYPE_CHECKING, Any, ClassVar, Self
@@ -50,10 +49,6 @@ def _module_available(name: str) -> bool:
     return importlib.util.find_spec(name) is not None
 
 
-def _to_utc(values: list[Any]) -> list[Any]:
-    return [None if v is None else v.astimezone(UTC) for v in values]
-
-
 def to_arrow_table(data: TypedTestData, arrow_types: Mapping[str, pa.DataType] | None = None) -> pa.Table:
     """Build an Arrow table from typed data; arrow_types overrides a column's physical type."""
 
@@ -72,7 +67,7 @@ def to_arrow_table(data: TypedTestData, arrow_types: Mapping[str, pa.DataType] |
             from mloda_plugins.compute_framework.base_implementations.pyarrow.arrow_build import aware_zone
 
             zone = aware_zone(values, name) or "UTC"
-            arrays.append(pa.array(_to_utc(values), type=pa.timestamp("us", tz=zone)))
+            arrays.append(arrow_array(values, type=pa.timestamp("us", tz=zone), column=name))
         elif data_type == DataType.LIST:
             array = arrow_array(values, column=name)
             if pa.types.is_null(array.type) or (

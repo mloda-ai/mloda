@@ -59,7 +59,6 @@ class TestPandasPyArrowTransformerDecimal:
 
 _NY_NS = pa.timestamp("ns", tz="America/New_York") if pa is not None else None
 _NS_A = pd.Timestamp("2024-03-10 12:00:00.123456789", tz="America/New_York") if pd is not None else None
-_NS_B = pd.Timestamp("2024-11-03 09:30:00.000000001", tz="America/New_York") if pd is not None else None
 
 
 @pytest.mark.skipif(pd is None or pa is None, reason="Pandas or PyArrow is not installed. Skipping this test.")

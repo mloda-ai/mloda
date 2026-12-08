@@ -5,10 +5,10 @@ With PYARROW_IGNORE_TIMEZONE=1 plain pyarrow reads the wall time of an aware dat
 
 from __future__ import annotations
 
-import sys
 from collections.abc import Callable, Collection, Iterator, Mapping
 from datetime import UTC, date, datetime, tzinfo
 from typing import Any
+from mloda.core.optional_dependency import loaded
 from mloda.core.abstract_plugins.components.contract.comparison_contract import (
     TimeValueError,
     unnameable_zone,
@@ -557,9 +557,7 @@ def _build_array(values: Any, type: pa.DataType | None, column: str | None, unit
 
 
 def _holds_nested_zone(dtype: Any) -> bool:
-    """True if a zoned timestamp sits below the top level of ``dtype``."""
-    if pa.types.is_dictionary(dtype):
-        return _holds_zone(dtype.value_type)
+    """True if a list, struct or map ``dtype`` holds a zoned timestamp below its top level."""
     if _is_list_like(dtype):
         return _holds_zone(dtype.value_type)
     if pa.types.is_struct(dtype):
@@ -570,15 +568,21 @@ def _holds_nested_zone(dtype: Any) -> bool:
 
 
 def _holds_zone(dtype: Any) -> bool:
+    if pa.types.is_dictionary(dtype):
+        return _holds_zone(dtype.value_type)
     return bool(pa.types.is_timestamp(dtype) and dtype.tz) or _holds_nested_zone(dtype)
 
 
 def arrow_to_pandas(table: pa.Table, types_mapper: Callable[[pa.DataType], Any] | None = None) -> Any:
-    """Read a table to pandas; nested zoned timestamps stay Arrow-backed so instants and zones survive."""
+    """Read a table to pandas; nested zoned timestamps stay Arrow-backed and win over ``types_mapper``."""
+    for index, field in enumerate(table.schema):
+        if pa.types.is_dictionary(field.type) and _holds_zone(field.type.value_type):
+            table = table.set_column(index, field.name, table.column(index).cast(field.type.value_type))
 
     def mapper(dtype: pa.DataType) -> Any:
         if _holds_nested_zone(dtype):
-            return sys.modules["pandas"].ArrowDtype(dtype)  # to_pandas has already imported pandas
+            pandas: Any = loaded("pandas")
+            return pandas.ArrowDtype(dtype)
         return None if types_mapper is None else types_mapper(dtype)
 
     return table.to_pandas(types_mapper=mapper)

@@ -175,11 +175,15 @@ def test_every_shipped_backend_module_is_covered_by_the_policy() -> None:
     )
 
 
-def _to_pandas_calls(tree: ast.AST) -> list[int]:
+def _to_pandas_calls(tree: ast.AST, exempt_helper: bool) -> list[int]:
     lines: list[int] = []
 
     def visit(node: ast.AST, inside_helper: bool) -> None:
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == "arrow_to_pandas":
+        if (
+            exempt_helper
+            and isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+            and node.name == "arrow_to_pandas"
+        ):
             inside_helper = True
         if (
             not inside_helper
@@ -200,12 +204,16 @@ def test_no_to_pandas_call_outside_arrow_to_pandas() -> None:
     import mloda
     import mloda_plugins
 
-    roots = [Path(next(iter(package.__path__))) for package in (mloda, mloda_plugins)]
-    offenders = [
-        f"{source}:{line}"
-        for root in roots
-        for source in sorted(root.rglob("*.py"))
-        for line in _to_pandas_calls(ast.parse(source.read_text(encoding="utf-8")))
-    ]
+    roots = [Path(entry) for package in (mloda, mloda_plugins) for entry in package.__path__ if Path(entry).is_dir()]
+    visited: list[Path] = []
+    offenders: list[str] = []
+    for root in roots:
+        for source in sorted(root.rglob("*.py")):
+            visited.append(source)
+            is_helper_home = source.parts[-2:] == ("pyarrow", "arrow_build.py")
+            tree = ast.parse(source.read_text(encoding="utf-8"))
+            offenders.extend(f"{source}:{line}" for line in _to_pandas_calls(tree, is_helper_home))
 
+    for expected in (("pyarrow", "arrow_build.py"), ("_testing", "framework_adapter.py")):
+        assert any(path.parts[-2:] == expected for path in visited), f"scan never visited {'/'.join(expected)}"
     assert offenders == [], f"Use arrow_to_pandas instead of to_pandas: {offenders}"

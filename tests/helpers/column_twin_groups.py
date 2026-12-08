@@ -10,7 +10,7 @@ import pyarrow as pa
 from mloda.core.abstract_plugins.components.domain import Domain
 from mloda.core.core.step.feature_group_step import FeatureGroupStep
 from mloda.provider import ComputeFramework, DataCreatorFeatureGroup, FeatureGroup, FeatureSet, property_spec
-from mloda.user import Feature, FeatureName, Index, Options, mloda
+from mloda.user import Feature, FeatureName, GlobalFilter, Index, Options, mloda
 from mloda_plugins.compute_framework.base_implementations.pandas.dataframe import PandasDataFrame
 from mloda_plugins.compute_framework.base_implementations.pyarrow.table import PyArrowTable
 from tests.helpers.shared_compute_frameworks import NoSeedPandasDataFrame
@@ -1105,6 +1105,37 @@ class FilterJoinConsumer(_FilterBase):
     @classmethod
     def combine(cls, name: str, columns: list[list[Any]]) -> list[Any]:
         return [a + b for a, b in zip(*columns)]
+
+
+# shape -> (requested names, equal-filters by column, expected rows per requested name)
+FILTER_SHAPES: dict[str, tuple[list[str], dict[str, int], list[list[int]]]] = {
+    "s1a": (["fa", "fb"], {"fa": 2}, [[2], [1, 2, 3]]),
+    "s1b": (["fa", "fb"], {"fb": 2}, [[1, 2, 3], [2]]),
+    "s1c": (["fb", "fa"], {"fa": 2}, [[1, 2, 3], [2]]),
+    "s1a_with_root": (["fa", "fb", "fsrc"], {"fa": 2}, [[2], [1, 2, 3], [1, 2, 3]]),
+    "s2": (["fa", "fc_b"], {"fa": 2}, [[2], [10, 20, 30]]),
+    "s3_with_sibling": (["fc_a", "fb"], {"fa": 2}, [[20], [1, 2, 3]]),
+    "s5": (["fa", "fb"], {"fsrc": 2}, [[2], [2]]),
+    "root_filter_consumer_of_both": (["fd_ab"], {"fsrc": 2}, [[4]]),
+    "s7": (["fe", "fb"], {"fa": 2}, [[202], [1, 2, 3]]),
+    "s8": (["fa", "fb"], {"fa": 2, "fb": 3}, [[2], [3]]),
+    "consumer_of_consumer": (["fc_a", "fa"], {"fc_a": 20}, [[20], [1, 2, 3]]),
+    "chain": (["fc_a", "fb"], {"fa": 2, "fc_a": 20}, [[20], [1, 2, 3]]),
+    "consumer_filter": (["fd_ab"], {"fd_ab": 4}, [[4]]),
+    "two_features_one_filtered": (["fa", "fa2", "fb"], {"fa": 2}, [[2], [4], [1, 2, 3]]),
+}
+
+
+def equal_filter(filters: dict[str, int]) -> GlobalFilter:
+    """A GlobalFilter with one equal-filter per column."""
+    result = GlobalFilter()
+    for column, value in filters.items():
+        result.add_filter(column, "equal", {"value": value})
+    return result
+
+
+def filter_features(names: list[str]) -> list[Feature]:
+    return [Feature(name) for name in names]
 
 
 class TwinKeyedReplace(_FilterBase):

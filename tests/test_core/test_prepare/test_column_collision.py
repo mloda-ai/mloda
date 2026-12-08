@@ -261,12 +261,16 @@ def test_twins_spanning_a_seeded_and_an_unseeded_framework_are_refused_in_both_o
     assert groups.CALLS == []
 
 
-@pytest.mark.parametrize("shape", ["two_join_consumers_on_the_ancestor", "own_frame_and_root_frame_need_one_join"])
-def test_a_join_that_one_own_frame_cannot_serve_alone_stays_refused(shape: str) -> None:
+@pytest.mark.parametrize(
+    ("shape", "remedy"),
+    [("two_join_consumers_on_the_ancestor", "separate runs"), ("own_frame_and_root_frame_need_one_join", "Link")],
+)
+def test_a_join_that_one_own_frame_cannot_serve_alone_stays_refused(shape: str, remedy: str) -> None:
     with pytest.raises(ColumnCollisionError) as raised:
         mloda.prepare(**SHAPES[shape]())
 
     assert raised.value.reason == "options"
+    assert remedy in str(raised.value)
     assert groups.CALLS == []
 
 

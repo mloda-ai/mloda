@@ -27,6 +27,7 @@ import pytest
 import pyarrow as pa
 import pyarrow.compute as pc
 
+from mloda.core.abstract_plugins.components.feature_set import eliminates_rows
 from mloda.provider import BaseFilterEngine, ComputeFramework, FeatureGroup, FeatureSet, DataCreatorFeatureGroup
 from mloda_plugins.compute_framework.base_implementations.pyarrow.pyarrow_filter_engine import PyArrowFilterEngine
 from mloda.core.filter.single_filter import SingleFilter
@@ -784,13 +785,9 @@ class TestEliminatesRows:
     def test_helper_answers_from_group_engine_and_applicable_filters(
         self, group: Any, engine: Any, filter_name: str | None, expected: bool
     ) -> None:
-        from mloda.core.abstract_plugins.components.feature_set import eliminates_rows
-
         assert eliminates_rows(group, _engine_getter(engine), _feature_set(filter_name)) is expected
 
     def test_helper_is_false_when_the_engine_getter_raises(self) -> None:
-        from mloda.core.abstract_plugins.components.feature_set import eliminates_rows
-
         assert eliminates_rows(_GroupFinalNone, _raising_engine_getter, _feature_set("fg_col")) is False
 
     @pytest.mark.parametrize(

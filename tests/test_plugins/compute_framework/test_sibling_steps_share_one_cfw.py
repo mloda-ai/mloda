@@ -22,11 +22,14 @@ from mloda.user import mloda
 from mloda_plugins.compute_framework.base_implementations.pandas.dataframe import PandasDataFrame
 from mloda_plugins.compute_framework.base_implementations.pyarrow.table import PyArrowTable
 from tests.helpers.column_twin_groups import (
+    FILTER_SHAPES,
     FilterA,
     FilterB,
     FilterCofA,
     FilterEofSrcA,
     FilterSource,
+    filter_features,
+    equal_filter,
     read_column,
 )
 from tests.test_core.test_runtime.forced_step_order import by_feature_name, force_step_order
@@ -210,12 +213,7 @@ class TestForcedFinishOrderUnderMultiprocessing:
         MlodaTestRunner.assert_flight_server_clean(modes, flight_server)
 
 
-# shape -> (requested names, equal-filters by column, expected rows per requested name)
-_FILTER_ORDER_SHAPES: dict[str, tuple[list[str], dict[str, int], list[list[int]]]] = {
-    "s1a": (["fa", "fb"], {"fa": 2}, [[2], [1, 2, 3]]),
-    "s7": (["fe", "fb"], {"fa": 2}, [[202], [1, 2, 3]]),
-    "chain": (["fc_a", "fb"], {"fa": 2, "fc_a": 20}, [[20], [1, 2, 3]]),
-}
+_FILTER_ORDER_SHAPES = {name: FILTER_SHAPES[name] for name in ("s1a", "s7", "chain")}
 
 
 class TestFilteredStepForcedFinishOrderUnderMultiprocessing:
@@ -226,10 +224,7 @@ class TestFilteredStepForcedFinishOrderUnderMultiprocessing:
         # Only fa-held is forceable: the own-frame fa occupies its source frame, so fb is dispatched after fa finishes.
         held, released = "fa", "fb"
         names, filters, expected = _FILTER_ORDER_SHAPES[shape]
-        global_filter = GlobalFilter()
-        for column, value in filters.items():
-            global_filter.add_filter(column, "equal", {"value": value})
-        features = [Feature(name=name) for name in names]
+        features = filter_features(names)
         modes = {ParallelizationMode.MULTIPROCESSING}
 
         with force_step_order(monkeypatch, by_feature_name(held), by_feature_name(released)) as forced:
@@ -239,7 +234,7 @@ class TestFilteredStepForcedFinishOrderUnderMultiprocessing:
                 plugin_collector=PluginCollector.enabled_feature_groups(
                     {FilterSource, FilterA, FilterB, FilterCofA, FilterEofSrcA}
                 ),
-                global_filter=global_filter,
+                global_filter=equal_filter(filters),
                 flight_server=flight_server,
                 parallelization_modes=modes,
             )

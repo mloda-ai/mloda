@@ -27,7 +27,7 @@ import pytest
 from mloda.provider import ComputeFramework
 from mloda_plugins.compute_framework.base_implementations.pyarrow.table import PyArrowTable
 from mloda.provider import FeatureGroup
-from mloda.user import Feature
+from mloda.user import Feature, GlobalFilter
 from mloda.user import FeatureName
 from mloda.provider import FeatureSet
 from mloda.user import Options
@@ -45,7 +45,6 @@ from tests.helpers.column_twin_groups import (
     twin,
     twin_steps,
 )
-from mloda.user import GlobalFilter
 
 # Import shared fixtures and availability flags from conftest.py
 from tests.test_plugins.compute_framework.base_implementations.spark.conftest import PYSPARK_AVAILABLE

@@ -470,8 +470,7 @@ class ExecutionOrchestrator:
 
         Each yielded tuple is ``(step_uuid, result)`` where *result* is a fully
         materialized compute-framework object (e.g. ``pa.Table``).  Results are
-        emitted at feature-group granularity, there is no intra-group partial
-        streaming.
+        emitted at step granularity, there is no intra-step partial streaming.
         """
         finished_ids, to_finish_ids, currently_running_steps = self._init_run()
         cancelled = False

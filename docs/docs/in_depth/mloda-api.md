@@ -104,7 +104,7 @@ artifacts are not readable. The prepared plan is shared by every run and frozen:
 
 Every `mlodaAPI` entry point masks the secrets of the `DataAccessCollection` you passed in any exception it lets escape.
 
-For per-group streaming with plan reuse, call `session.stream_run()` instead of `session.run()` -- it yields each feature group's result as it completes. See [Streaming](streaming.md) for details.
+For per-step streaming with plan reuse, call `session.stream_run()` instead of `session.run()`: it yields each compute step's result as it completes. See [Streaming](streaming.md) for details.
 
 #### Plugin Discovery
 

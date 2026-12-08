@@ -84,6 +84,7 @@ class PyArrowAggregation(Implementation[AggregatedFeatureGroup]):
             # PyArrow doesn't have direct horizontal operations, need to implement manually
             columns = [data.column(name) for name in in_features]
 
+            # Null and NaN are both missing: the mask covers Arrow nulls and float NaN.
             missing = [
                 pc.or_(pc.is_null(col), pc.fill_null(pc.is_nan(col), False))
                 if pa.types.is_floating(col.type)

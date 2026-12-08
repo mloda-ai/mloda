@@ -72,7 +72,7 @@ something is covered, ask us first at **security@mloda.ai**.
 ## Scope
 
 mloda is a Python library. It runs inside your process, with your process's
-rights; we run no hosted service for it.
+rights.
 
 In scope:
 

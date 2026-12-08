@@ -149,9 +149,13 @@ class TimeRule:
             return date_from_epoch_days(self._step_days(epoch_days(value), amount, unit))
         if self.clock(unit) == "elapsed":
             delta = timedelta(seconds=amount * _SECONDS[unit])
+            base = value if value.utcoffset() is None else value.astimezone(UTC)
+            floor, ceiling = datetime.min.replace(tzinfo=base.tzinfo), datetime.max.replace(tzinfo=base.tzinfo)
+            if not floor - base <= delta <= ceiling - base:
+                raise _zone_range_error(value)
             if value.utcoffset() is None:
-                return value + delta
-            return (value.astimezone(UTC) + delta).astimezone(value.tzinfo)
+                return base + delta
+            return (base + delta).astimezone(value.tzinfo)
         wall = value.replace(tzinfo=None)
         target = date_from_epoch_days(self._step_days(epoch_days(wall.date()), amount, unit))
         wall = datetime.combine(target, wall.time())

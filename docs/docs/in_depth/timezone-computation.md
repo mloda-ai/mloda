@@ -125,6 +125,9 @@ class TestMyTimeWindowRule(TimeWindowRuleSuite):
 ```
 
 Raise cases (`expected=None` in a shift case, `members=None` in a window case) expect a `TimeValueError`.
+`TimeWindowRuleSuite` also runs `EDGE_WINDOW_CASES` (years 0001 and 9999, date columns, named zones at the range edge).
+
+`TimeRule.shift_count` and `fixed_count` take the resolution (`TimeUnit`) of the integer counts, so a microsecond column is not forced through nanoseconds.
 
 ## Time-value primitives
 
@@ -220,8 +223,8 @@ Override `AsofMergeEngineSuite.coerced_time` where the backend coerces an ISO st
 
 | Group | Application |
 |-------|-------------|
-| `TimeWindowFeatureGroup` | A row at time `t` aggregates the rows in `(t - span, t]`. Membership is decided on instants (rule 1); `t - span` follows rule 3, so a `1_day` window starts at the same wall time one day earlier and a `1_month` window on the same day of the previous month. |
-| `ForecastingFeatureGroup` | Horizon steps follow rule 3, and the time features of each step are read on the wall clock of the reference column's zone (rule 2). |
+| `TimeWindowFeatureGroup` | A row at time `t` aggregates the rows in `(t - span, t]`. Membership is decided on instants (rule 1); `t - span` follows rule 3, so a `1_day` window starts at the same wall time one day earlier and a `1_month` window on the same day of the previous month. The reference column may be an instant, wall time or date in years 0001 to 9999. |
+| `ForecastingFeatureGroup` | Horizon steps follow rule 3, and the time features of each step are read on the wall clock of the reference column's zone (rule 2). The reference column may be an instant, wall time or date in years 0001 to 9999; a date column needs a day-or-longer unit. |
 
 Both groups take the `time_rule` option (see [Choosing another rule for a feature](#choosing-another-rule-for-a-feature)).
 

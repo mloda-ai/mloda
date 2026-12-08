@@ -10,13 +10,10 @@ from typing import Any
 import numpy as np
 from pandas.api.indexers import BaseIndexer
 
-from mloda.provider import ComputeFramework, FeatureSet, Implementation
+from mloda.provider import ComputeFramework, FeatureSet, Implementation, TimeUnit
 from mloda.user.pandas import PandasDataFrame
-from mloda_plugins.feature_group.experimental.time_window.base import (
-    TimeWindowFeatureGroup,
-    WindowSpan,
-    raise_null_reference_time,
-)
+from mloda_plugins.feature_group.experimental.time_reference_mixin import raise_null_reference_time
+from mloda_plugins.feature_group.experimental.time_window.base import TimeWindowFeatureGroup, WindowSpan
 
 
 try:
@@ -27,18 +24,19 @@ except ImportError:
 
 _INT64_MIN = int(np.iinfo(np.int64).min)
 _INT64_MAX = int(np.iinfo(np.int64).max)
-_DAY_NS = 86_400_000_000_000
-_EDGE_NS = 3 * _DAY_NS  # margin for the +-1 day probes plus slack near the int64 limits
-_FLOOR_DAYS = _INT64_MIN // _DAY_NS + 3  # earliest day count whose ns value cannot overflow, with slack
-_NS_RANGE_DAYS = 213_504  # days spanned by the int64 ns range (about 584.5 years)
-_PANDAS_TZ_RULES_END_NS = 4_102_444_800_000_000_000  # pandas tz_convert follows a zone's DST rules only before 2100
+_EPOCH = datetime.datetime(1970, 1, 1, tzinfo=datetime.UTC)
+# pandas tz_convert matches zoneinfo only from 1678 up to 2100, in seconds since the epoch
+_PANDAS_TZ_RULES_START_S = (datetime.datetime(1678, 1, 1, tzinfo=datetime.UTC) - _EPOCH) // datetime.timedelta(
+    seconds=1
+)
+_PANDAS_TZ_RULES_END_S = (datetime.datetime(2100, 1, 1, tzinfo=datetime.UTC) - _EPOCH) // datetime.timedelta(seconds=1)
 _MAX_DAYS_PER_UNIT = {"day": 1, "week": 7, "month": 31, "year": 366}
 
 
-def _wall_ns(utc_ns: np.ndarray, zone: tzinfo) -> np.ndarray:
-    """Wall clock reading of each instant in zone, as ns."""
+def _wall(utc: np.ndarray, zone: tzinfo, resolution: TimeUnit) -> np.ndarray:
+    """Wall clock reading of each instant in zone, in the unit of resolution."""
     wall: np.ndarray = (
-        pd.DatetimeIndex(utc_ns.view("M8[ns]")).tz_localize("UTC").tz_convert(zone).tz_localize(None).asi8
+        pd.DatetimeIndex(utc.view(f"M8[{resolution.value}]")).tz_localize("UTC").tz_convert(zone).tz_localize(None).asi8
     )
     return wall
 
@@ -160,28 +158,40 @@ class PandasTimeWindow(Implementation[TimeWindowFeatureGroup]):
         return out
 
     @classmethod
-    def _lower_bounds(cls, ns: np.ndarray, span: WindowSpan, zone: tzinfo | None) -> np.ndarray:
-        """Window start per sorted instant; calendar spans are vectorized (mirrors TimeRule._resolve)."""
-        width = span.fixed_ns(zone)
+    def _lower_bounds(
+        cls, counts: np.ndarray, span: WindowSpan, zone: tzinfo | None, resolution: TimeUnit
+    ) -> np.ndarray:
+        """Window start per sorted count of resolution; calendar spans are vectorized (mirrors TimeRule._resolve)."""
+        per = resolution.per_second
+        day_len = 86_400 * per
+        edge = 3 * day_len  # margin for the +-1 day probes plus slack near the int64 limits
+        floor_days = _INT64_MIN // day_len + 3  # earliest day whose count cannot overflow, with slack
+        range_days = (_INT64_MAX - _INT64_MIN) // day_len + 1
+
+        width = span.fixed_count(zone, resolution)
         if width is not None:
             if width > _INT64_MAX:
-                return np.full(len(ns), _INT64_MIN, dtype=np.int64)
-            return np.where(ns < _INT64_MIN + width, _INT64_MIN, ns - width)
+                return np.full(len(counts), _INT64_MIN, dtype=np.int64)
+            return np.where(counts < _INT64_MIN + width, _INT64_MIN, counts - width)
 
         def per_row(i: int) -> int:
-            return max(span.lower_ns(int(ns[i]), zone), _INT64_MIN)
+            return min(max(span.lower(int(counts[i]), zone, resolution), _INT64_MIN), _INT64_MAX)
 
         vectorizable = zone is None or isinstance(zone, (datetime.timezone, zoneinfo.ZoneInfo))
-        if not vectorizable or span.size * _MAX_DAYS_PER_UNIT[span.unit] > _NS_RANGE_DAYS:
-            return np.fromiter((per_row(i) for i in range(len(ns))), dtype=np.int64, count=len(ns))
+        if not vectorizable or span.size * _MAX_DAYS_PER_UNIT[span.unit] > range_days:
+            return np.fromiter((per_row(i) for i in range(len(counts))), dtype=np.int64, count=len(counts))
 
         rule = span.rule
-        slow = (ns < _INT64_MIN + _EDGE_NS) | (ns > _INT64_MAX - _EDGE_NS)
+        slow = (counts < _INT64_MIN + edge) | (counts > _INT64_MAX - edge)
         if isinstance(zone, zoneinfo.ZoneInfo):
-            slow = slow | (ns >= _PANDAS_TZ_RULES_END_NS - _EDGE_NS)
-        safe = np.where(slow, 0, ns)
-        wall = safe if zone is None else _wall_ns(safe, zone)
-        days, time_of_day = np.divmod(wall, _DAY_NS)
+            slow = (
+                slow
+                | (counts < _PANDAS_TZ_RULES_START_S * per + edge)
+                | (counts >= _PANDAS_TZ_RULES_END_S * per - edge)
+            )
+        safe = np.where(slow, 0, counts)
+        wall = safe if zone is None else _wall(safe, zone, resolution)
+        days, time_of_day = np.divmod(wall, day_len)
         if span.unit in ("day", "week"):
             new_days = days - span.size * (7 if span.unit == "week" else 1)
         else:
@@ -194,17 +204,17 @@ class PandasTimeWindow(Implementation[TimeWindowFeatureGroup]):
             new_days = first.astype(np.int64) + np.minimum(day_of_month, length - 1)
             if rule.month_end == "raise":
                 slow = slow | (day_of_month >= length)
-        slow = slow | (new_days < _FLOOR_DAYS)
-        guess = np.maximum(new_days, _FLOOR_DAYS) * _DAY_NS + time_of_day
+        slow = slow | (new_days < floor_days)
+        guess = np.maximum(new_days, floor_days) * day_len + time_of_day
         if zone is None:
             lower = guess
         else:
-            offset_before = _wall_ns(guess - _DAY_NS, zone) - (guess - _DAY_NS)
-            offset_after = _wall_ns(guess + _DAY_NS, zone) - (guess + _DAY_NS)
+            offset_before = _wall(guess - day_len, zone, resolution) - (guess - day_len)
+            offset_after = _wall(guess + day_len, zone, resolution) - (guess + day_len)
             before = guess - offset_before
             after = guess - offset_after
-            before_valid = _wall_ns(before, zone) - before == offset_before
-            after_valid = _wall_ns(after, zone) - after == offset_after
+            before_valid = _wall(before, zone, resolution) - before == offset_before
+            after_valid = _wall(after, zone, resolution) - after == offset_after
             gap = ~before_valid & ~after_valid
             repeated = before_valid & after_valid & (offset_before != offset_after)
             prefer_after = (rule.repeated == "later") | ((rule.repeated == "source") & (wall - safe == offset_after))
@@ -254,10 +264,11 @@ class PandasTimeWindow(Implementation[TimeWindowFeatureGroup]):
         # Sort STABLY by absolute time, remembering original positions, so the
         # rolled result can be scattered back to the ORIGINAL (possibly unsorted)
         # row order. asi8 holds UTC instants (tz-aware) or wall clock (naive).
-        instants = pd.DatetimeIndex(times).as_unit("ns").asi8
+        resolution = TimeUnit(times.dt.unit)
+        instants = pd.DatetimeIndex(times).asi8
         order = np.argsort(instants, kind="stable")
-        ns = instants[order]
-        sorted_index = pd.DatetimeIndex(ns.view("M8[ns]"))
+        counts = instants[order]
+        sorted_index = pd.RangeIndex(len(counts))
 
         # Select the columns to perform window operation on, in time-sorted order.
         if len(in_features) == 1:
@@ -273,8 +284,8 @@ class PandasTimeWindow(Implementation[TimeWindowFeatureGroup]):
 
         # Window start per sorted row; the window ends at the current row (duplicates included).
         zone = times.dt.tz
-        lower = cls._lower_bounds(ns, span, zone)
-        starts = np.searchsorted(ns, lower, side="right")
+        lower = cls._lower_bounds(counts, span, zone, resolution)
+        starts = np.searchsorted(counts, lower, side="right")
 
         if isinstance(selected_data, pd.Series):
             result = cls._roll_column(selected_data, window_function, starts)

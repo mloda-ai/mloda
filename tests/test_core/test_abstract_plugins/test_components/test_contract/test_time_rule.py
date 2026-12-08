@@ -363,6 +363,8 @@ def test_shift_count_named_zone_target_outside_the_range_raises(
         (datetime(9999, 12, 31, 12, tzinfo=NY), 1, "month"),
         (datetime(1, 1, 1, 12, tzinfo=NY), -1, "day"),
         (datetime(1, 1, 1, 12, tzinfo=NY), -1, "year"),
+        (datetime(9999, 12, 31, 23, tzinfo=UTC), 1, "hour"),
+        (datetime(9999, 12, 31, 23), 1, "hour"),
     ],
 )
 def test_shift_outside_0001_to_9999_raises_a_time_value_error(value: datetime, amount: int, unit: str) -> None:

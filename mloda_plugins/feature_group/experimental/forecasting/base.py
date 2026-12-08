@@ -7,7 +7,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
-from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnKind
+from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnKind, TimeValueError
 from mloda.provider import ANY_OUTPUT_PART, OperationFeatureGroup
 from mloda.provider import BaseArtifact
 from mloda.user import Feature
@@ -114,7 +114,7 @@ class ForecastingFeatureGroup(TimeReferenceMixin, FeatureChainParserMixin, Opera
     - `year`: Years
 
     ## Requirements
-    - The input data must have a datetime column that can be used for time-based operations
+    - The reference column must be an instant, a wall time or a date (years 0001 to 9999)
     - By default, the feature group will use DefaultOptionKeys.reference_time (default: "reference_time")
     - You can specify a custom time column by setting the reference_time option in the feature group options
     - The `time_rule` group option (a mapping of `TimeRule` knobs) sets how horizon steps are computed
@@ -235,11 +235,7 @@ class ForecastingFeatureGroup(TimeReferenceMixin, FeatureChainParserMixin, Opera
 
         reference_semantics = column_semantics(data, reference_time_column)
         cls._validate_reference_time_column(reference_semantics, reference_time_column)
-        if reference_semantics is not None and reference_semantics.kind is ColumnKind.DATE:
-            raise ValueError(
-                f"Reference time column '{reference_time_column}' holds dates; "
-                "forecasting needs a timestamp column, cast it to a timestamp."
-            )
+        holds_dates = reference_semantics is not None and reference_semantics.kind is ColumnKind.DATE
 
         # Store the original clean data
         original_data = data
@@ -250,6 +246,11 @@ class ForecastingFeatureGroup(TimeReferenceMixin, FeatureChainParserMixin, Opera
         # Process each requested feature with the original clean data
         for feature in features.get_sorted_features():
             algorithm, horizon, time_unit, in_features = cls._extract_forecasting_parameters(feature)
+            if holds_dates and time_unit in ("hour", "minute", "second"):
+                raise TimeValueError(
+                    f"Reference time column '{reference_time_column}' holds dates; "
+                    f"a forecast step of {time_unit}s must land on a date, use day, week, month or year."
+                )
 
             # A "~" source such as "product__onehot_encoded" expands to ["...~0", "...~1", ...]
             available_columns = columns(original_data)

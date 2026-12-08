@@ -3,10 +3,11 @@ Tests for the ForecastingFeatureGroup.
 """
 
 import json
+import re
 
 import pandas as pd
 import numpy as np
-from datetime import datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from unittest.mock import Mock
 import pytest
@@ -36,7 +37,30 @@ FORWARD_CASES = tuple(
 
 def _last_horizon_step(value: datetime, amount: int, unit: str, rule: TimeRule) -> datetime:
     """The last of `amount` forecast steps after value."""
-    return PandasForecasting._generate_future_timestamps(pd.Timestamp(value), amount, unit, rule)[-1]
+    steps: list[datetime] = PandasForecasting._generate_future_timestamps(pd.Timestamp(value), amount, unit, rule)
+    return steps[-1]
+
+
+def _spy_horizon(monkeypatch: pytest.MonkeyPatch) -> list[list[Any]]:
+    """Record the steps every _generate_future_timestamps call returns, calling through."""
+    recorded: list[list[Any]] = []
+    original = PandasForecasting._generate_future_timestamps
+
+    def spy(cls: Any, *args: Any, **kwargs: Any) -> list[Any]:
+        steps: list[Any] = original(*args, **kwargs)
+        recorded.append(steps)
+        return steps
+
+    monkeypatch.setattr(PandasForecasting, "_generate_future_timestamps", classmethod(spy))
+    return recorded
+
+
+def _history(times: Any) -> pd.DataFrame:
+    return pd.DataFrame({"time_filter": times, "sales": [10.0 + i + np.sin(i * 0.5) * 5 for i in range(len(times))]})
+
+
+def _forecast_once(df: pd.DataFrame, unit: str = "day") -> Any:
+    return PandasForecasting._perform_forecasting(df, "linear", 7, unit, "sales", "time_filter", None)
 
 
 class TestForecastingFeatureGroup:
@@ -345,15 +369,100 @@ class TestForecastingFeatureGroup:
         # Check that the result contains the forecast feature
         assert feature_name in result_df2.columns
 
-    def test_calculate_feature_object_date_reference_column(self) -> None:
-        """An object column of python dates is a DATE reference column and forecasting rejects it."""
+    def test_calculate_feature_accepts_object_date_reference_column(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """An object column of python dates is a DATE reference column; the horizon steps are dates."""
+        recorded = _spy_horizon(monkeypatch)
         dated = self.df.copy()
         dated["time_filter"] = pd.Series([ts.date() for ts in self.df["time_filter"]], dtype=object)
         feature_set = FeatureSet()
         feature_set.add(Feature("sales__linear_forecast_7day", self.options))
 
-        with pytest.raises(ValueError, match="holds dates"):
+        result = PandasForecasting.calculate(ForecastingFeatureGroup, dated, feature_set, None)
+
+        assert "sales__linear_forecast_7day" in result.columns
+        assert len(result) == 37
+        expected = [date(2025, 1, 30) + timedelta(days=i) for i in range(1, 8)]
+        assert recorded[0] == expected
+        assert all(type(step) is date for step in recorded[0])
+
+    def test_generate_future_timestamps_steps_a_date_in_dates(self) -> None:
+        steps = PandasForecasting._generate_future_timestamps(date(2025, 1, 30), 3, "day")
+        assert steps == [date(2025, 1, 31), date(2025, 2, 1), date(2025, 2, 2)]
+        assert all(type(step) is date for step in steps)
+
+    def test_hour_unit_on_a_date_column_raises_naming_the_column(self) -> None:
+        dated = self.df.copy()
+        dated["time_filter"] = pd.Series([ts.date() for ts in self.df["time_filter"]], dtype=object)
+        feature_set = FeatureSet()
+        feature_set.add(Feature("sales__linear_forecast_7hour", self.options))
+
+        with pytest.raises(TimeValueError, match="time_filter"):
             PandasForecasting.calculate(ForecastingFeatureGroup, dated, feature_set, None)
+
+    def test_null_reference_time_raises_the_shared_error(self) -> None:
+        df = self.df.copy()
+        df.loc[3, "time_filter"] = pd.NaT
+        feature_set = FeatureSet()
+        feature_set.add(Feature("sales__linear_forecast_7day", self.options))
+        message = (
+            "Reference time column 'time_filter' contains null values; "
+            "time-based operations require non-null reference times."
+        )
+
+        with pytest.raises(ValueError, match=re.escape(message)):
+            PandasForecasting.calculate(ForecastingFeatureGroup, df, feature_set, None)
+
+    def test_history_in_year_one_trains_and_predicts(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        recorded = _spy_horizon(monkeypatch)
+        times = pd.Series([datetime(1, 1, 1) + timedelta(days=i) for i in range(30)], dtype="datetime64[us]")
+
+        result, artifact = _forecast_once(_history(times))
+
+        assert len(result) == 37
+        assert artifact is not None
+        assert recorded[0] == [datetime(1, 1, 30) + timedelta(days=i) for i in range(1, 8)]
+
+    def test_a_day_step_past_9999_raises_a_time_value_error(self) -> None:
+        times = pd.Series([datetime(9999, 12, 1) + timedelta(days=i) for i in range(30)], dtype="datetime64[us]")
+        with pytest.raises(TimeValueError):
+            _forecast_once(_history(times))
+
+    def test_an_hour_step_past_9999_on_an_aware_column_raises_a_time_value_error(self) -> None:
+        times = pd.Series(
+            [datetime(9999, 12, 30, 12, tzinfo=UTC) + timedelta(hours=i) for i in range(30)],
+            dtype="datetime64[us, UTC]",
+        )
+        with pytest.raises(TimeValueError):
+            _forecast_once(_history(times), "hour")
+
+    def test_an_hour_step_past_9999_on_an_aware_value_raises_a_time_value_error(self) -> None:
+        with pytest.raises(TimeValueError):
+            PandasForecasting._generate_future_timestamps(datetime(9999, 12, 31, 23, tzinfo=UTC), 2, "hour")
+
+    def test_a_named_zone_column_keeps_its_wall_time_across_a_dst_change(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        recorded = _spy_horizon(monkeypatch)
+        times = pd.date_range(end="2023-03-11 12:00", periods=30, freq="D", tz="America/New_York")
+
+        result, _ = _forecast_once(_history(times))
+
+        assert len(result) == 37
+        steps = recorded[0]
+        assert [(s.year, s.month, s.day, s.hour, s.minute) for s in steps] == [
+            (2023, 3, d, 12, 0) for d in range(12, 19)
+        ]
+        assert steps[0].utcoffset() == timedelta(hours=-4)
+        assert all(s.tzinfo is not None and s.tzinfo is steps[0].tzinfo for s in steps)
+
+    def test_a_nanosecond_column_with_sub_microsecond_digits_forecasts(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        recorded = _spy_horizon(monkeypatch)
+        times = (pd.date_range("2025-01-01", periods=30, freq="D") + pd.Timedelta(nanoseconds=123)).as_unit("ns")
+        assert str(times.dtype) == "datetime64[ns]"
+
+        result, artifact = _forecast_once(_history(times))
+
+        assert len(result) == 37
+        assert artifact is not None
+        assert recorded[0][0] == datetime(2025, 1, 31)
 
     def test_calculate_feature_populates_forecast_values(self) -> None:
         """Forecast values must survive: N+horizon rows, no NaN, historical actuals preserved."""

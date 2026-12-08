@@ -224,8 +224,13 @@ def test_null_reference_time_raises_value_error(cls: Any, data_factory: Callable
     """
     feature_set = FeatureSet()
     feature_set.add(Feature(feature_name))
-    with pytest.raises(ValueError):
+    message = (
+        f"Reference time column '{REFERENCE_TIME}' contains null values; "
+        "time-based operations require non-null reference times."
+    )
+    with pytest.raises(ValueError) as caught:
         cls.calculate(TimeWindowFeatureGroup, data_factory(), feature_set, None)
+    assert str(caught.value) == message
 
 
 def test_pyarrow_date_reference_column_uses_calendar_months() -> None:

@@ -1112,6 +1112,71 @@ def test_has_gap_plain_cells_skip_the_cell_scan(monkeypatch: pytest.MonkeyPatch)
     assert pd.NaT in calls
 
 
+def _spy_time_scans(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    builders = _builders()
+    calls: list[str] = []
+    for name in ("check_time_column", "reject_time_cell_mix", "aware_zone", "has_gap"):
+
+        def recording(*args: Any, _name: str = name, _real: Any = getattr(builders, name), **kwargs: Any) -> Any:
+            calls.append(_name)
+            return _real(*args, **kwargs)
+
+        monkeypatch.setattr(builders, name, recording)
+    return calls
+
+
+def _build_via(entry: str, values: Any) -> pa.Array | pa.ChunkedArray:
+    builders = _builders()
+    if entry == "table":
+        return builders.arrow_table({"c": values}).column("c")
+    return builders.arrow_array(values, column="c")
+
+
+ENTRY_POINTS = pytest.mark.parametrize("entry", ["table", "array"])
+
+
+@ENTRY_POINTS
+@pytest.mark.parametrize(
+    "values",
+    [
+        pytest.param(["a", "b"], id="strings"),
+        pytest.param([None, None, "a"], id="leading_none_strings"),
+        pytest.param(("a", None), id="tuple_strings"),
+        pytest.param([1, 2.5, None], id="ints_and_floats"),
+        pytest.param([b"x", None], id="bytes"),
+        pytest.param([True, False, None], id="bools"),
+        pytest.param([1.5, float("nan")], id="float_nan"),
+        pytest.param([None, None], id="all_none"),
+        pytest.param([], id="empty"),
+        pytest.param(pd.Series([None, "a", "b"], dtype=object), id="series_object"),
+        pytest.param(np.array([None, 1, 2], dtype=object), id="ndarray_object"),
+    ],
+)
+def test_plain_columns_skip_the_time_scans(monkeypatch: pytest.MonkeyPatch, entry: str, values: Any) -> None:
+    calls = _spy_time_scans(monkeypatch)
+    got = _build_via(entry, values)
+    assert calls == []
+    want = pa.array(values)
+    assert got.type == want.type
+    assert got.null_count == want.null_count
+
+
+@ENTRY_POINTS
+@pytest.mark.parametrize(
+    "values",
+    [
+        pytest.param([None, datetime(2024, 1, 1)], id="naive_datetime"),
+        pytest.param([np.str_("a")], id="str_subclass"),
+        pytest.param(pd.Series([None, datetime(2024, 1, 1)], dtype=object), id="series_naive_datetime"),
+    ],
+)
+def test_non_plain_columns_keep_the_time_scans(monkeypatch: pytest.MonkeyPatch, entry: str, values: Any) -> None:
+    calls = _spy_time_scans(monkeypatch)
+    _build_via(entry, values)
+    assert "check_time_column" in calls
+    assert "reject_time_cell_mix" in calls
+
+
 @pytest.mark.parametrize(
     "values, zones",
     [

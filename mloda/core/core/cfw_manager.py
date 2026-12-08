@@ -277,6 +277,7 @@ class CfwManager:
         tfs_ids: set[UUID],
         own_feature_uuid: UUID | None,
         reads_join_result: bool = True,
+        planned_frame: UUID | None = None,
     ) -> UUID | None:
         """Resolves a step's tfs_ids to at most one cfw uuid, the shared fallback chain behind
         `ComputeFrameworkExecutor.prepare_execute_step`, `ComputeFrameworkExecutor.get_cfw`, and
@@ -293,6 +294,8 @@ class CfwManager:
 
         The override applies only when `reads_join_result` (a join consumer whose own hop may be
         redundant); any other step keeps the frame its own tfs_ids resolved.
+
+        planned_frame only breaks a tie the register leaves unresolved; it never overrides a resolution.
         """
         resolved_uuid = self.get_unique_cfw_uuid(cf_class_name, tfs_ids)
 
@@ -314,6 +317,9 @@ class CfwManager:
                     resolved_uuid = self.get_cfw_uuid(cf_class_name, candidate_uuid)
                     if resolved_uuid is not None:
                         break
+
+        if resolved_uuid is None and planned_frame is not None:
+            resolved_uuid = self.get_cfw_uuid(cf_class_name, planned_frame)
 
         return resolved_uuid
 

@@ -1,6 +1,7 @@
 """Test helper forcing step Y to finish before the parent reads step X's result.
 
-X is released once Y has reported, or once Y stayed undispatched for a full planner pass.
+X is released once Y has reported, or once Y stayed undispatched for a full planner pass
+(with until_stuck: once the last pass made no progress and only X is in flight).
 """
 
 from __future__ import annotations
@@ -34,19 +35,25 @@ class ForcedOrder:
     _y_uuids: set[UUID] = field(default_factory=set)
     _pass: int = 0
     _x_reported_pass: int | None = None
+    _x_uuids: set[UUID] = field(default_factory=set)
+    _stuck: bool = False
 
 
 @contextmanager
-def force_step_order(monkeypatch: pytest.MonkeyPatch, is_x: StepMatcher, is_y: StepMatcher) -> Iterator[ForcedOrder]:
+def force_step_order(
+    monkeypatch: pytest.MonkeyPatch, is_x: StepMatcher, is_y: StepMatcher, until_stuck: bool = False
+) -> Iterator[ForcedOrder]:
     """Hold X's result until Y has reported."""
     state = ForcedOrder()
     original_process = ExecutionOrchestrator._process_step_result
     original_execute = ExecutionOrchestrator._execute_step
     original_pass = ExecutionOrchestrator._run_planner_pass
 
-    def _run_planner_pass(self: ExecutionOrchestrator, *args: Any, **kwargs: Any) -> bool:
+    def _run_planner_pass(self: ExecutionOrchestrator, finished: Any, running: Any) -> bool:
         state._pass += 1
-        return original_pass(self, *args, **kwargs)
+        progressed = original_pass(self, finished, running)
+        state._stuck = not progressed and set(running) <= state._x_uuids
+        return progressed
 
     def _execute_step(self: ExecutionOrchestrator, step: Any) -> None:
         if isinstance(step, FeatureGroupStep) and is_y(step):
@@ -71,11 +78,12 @@ def force_step_order(monkeypatch: pytest.MonkeyPatch, is_x: StepMatcher, is_y: S
             state.held_x_passes += 1
             return False
 
+        state._x_uuids.update(step.get_uuids())
         if state._x_reported_pass is None:
             state._x_reported_pass = state._pass
             state.held_x_passes += 1
             return False
-        if state._pass > state._x_reported_pass:
+        if state._stuck if until_stuck else state._pass > state._x_reported_pass:
             state.released_without_y = True
             return original_process(self, step)
         state.held_x_passes += 1

@@ -12,7 +12,7 @@ from multiprocessing.managers import BaseManager
 from pathlib import Path
 from typing import Any
 from unittest.mock import Mock
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 
@@ -270,6 +270,46 @@ class TestCfwManagerGetCfwUuidBackHopResolution:
         cfw_register_b_then_a.add_cfw_to_compute_frameworks(cfw_a, cls_name, {shared_member_uuid})
 
         assert cfw_register_b_then_a.get_unique_cfw_uuid(cls_name, tfs_ids) == cfw_a
+
+    def _tied_register(self) -> tuple[CfwManager, UUID, UUID, UUID]:
+        cfw_register = CfwManager({ParallelizationMode.SYNC})
+        shared, cfw_a, cfw_b = uuid4(), uuid4(), uuid4()
+        cfw_register.add_cfw_to_compute_frameworks(cfw_a, "PythonDictFramework", {shared})
+        cfw_register.add_cfw_to_compute_frameworks(cfw_b, "PythonDictFramework", {shared})
+        return cfw_register, shared, cfw_a, cfw_b
+
+    def test_resolve_breaks_a_tie_by_the_planned_frame(self) -> None:
+        cfw_register, shared, cfw_a, _ = self._tied_register()
+
+        resolved = cfw_register.resolve_cfw_uuid_by_tfs_ids("PythonDictFramework", {shared}, None, planned_frame=cfw_a)
+
+        assert resolved == cfw_a
+
+    def test_resolve_leaves_a_tie_unresolved_without_a_planned_frame(self) -> None:
+        cfw_register, shared, _, _ = self._tied_register()
+
+        assert cfw_register.resolve_cfw_uuid_by_tfs_ids("PythonDictFramework", {shared}, None) is None
+
+    def test_resolve_gives_none_for_a_planned_frame_not_registered_yet(self) -> None:
+        cfw_register, shared, _, _ = self._tied_register()
+
+        resolved = cfw_register.resolve_cfw_uuid_by_tfs_ids(
+            "PythonDictFramework", {shared}, None, planned_frame=uuid4()
+        )
+
+        assert resolved is None
+
+    def test_resolve_ignores_the_planned_frame_when_the_resolution_is_not_tied(self) -> None:
+        cfw_register = CfwManager({ParallelizationMode.SYNC})
+        member, cfw_a, cfw_other = uuid4(), uuid4(), uuid4()
+        cfw_register.add_cfw_to_compute_frameworks(cfw_a, "PythonDictFramework", {member})
+        cfw_register.add_cfw_to_compute_frameworks(cfw_other, "PythonDictFramework", {uuid4()})
+
+        resolved = cfw_register.resolve_cfw_uuid_by_tfs_ids(
+            "PythonDictFramework", {member}, None, planned_frame=cfw_other
+        )
+
+        assert resolved == cfw_a
 
 
 class TestCfwManagerGetCfwUuidAsRegisteredTieSafety:

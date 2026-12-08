@@ -166,6 +166,7 @@ HdP2 = _sum_group("HdP2", ("hd_a",), "hd_p2", PandasDataFrame)
 HdC = _sum_group("HdC", ("hd_q", "hd_p"), "hd_c", PyArrowTable)
 HdCTwoPandas = _sum_group("HdCTwoPandas", ("hd_q", "hd_p", "hd_p2"), "hd_c", PandasDataFrame)
 HdCPandas = _sum_group("HdCPandas", ("hd_q", "hd_p"), "hd_c", PandasDataFrame)
+HdK = _sum_group("HdK", ("hd_a", "hd_b"), "hd_k", PyArrowTable)
 
 
 class XpRootA(DataCreatorFeatureGroup):

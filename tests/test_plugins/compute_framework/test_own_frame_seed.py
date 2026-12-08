@@ -44,6 +44,9 @@ from tests.helpers.column_twin_groups import (
     TwinPandasHopConsumer,
     TwinPandasSource,
     TwinPartsGroup,
+    TwinReplace,
+    TwinReplaceExclude,
+    TwinReplaceSpec,
     TwinRight,
     TwinSource,
     context_twin,
@@ -270,10 +273,38 @@ _TWIN_GROUPS: set[type[FeatureGroup]] = {
     TwinAppend,
     TwinAppendExclude,
     TwinAppendSpec,
+    TwinReplace,
+    TwinReplaceExclude,
+    TwinReplaceSpec,
     TwinPartsGroup,
     TwinConsumer,
 }
 _SYNC = ParallelizationMode.SYNC
+# forward_group=False refuses pushed twins, so those names run as group twins only.
+_NON_FORWARDING_CASES = [
+    pytest.param(name, kind, id=f"{shape}_{directive}-{kind}")
+    for shape, names in (
+        (
+            "append",
+            (
+                ("forward_group_false", "twin_x"),
+                ("forward_group_exclude", "twin_xe"),
+                ("forward_to_inputs_false", "twin_xs"),
+            ),
+        ),
+        (
+            "replace",
+            (
+                ("forward_group_false", "twin_r"),
+                ("forward_group_exclude", "twin_re"),
+                ("forward_to_inputs_false", "twin_rs"),
+            ),
+        ),
+    )
+    for directive, name in names
+    for kind in ("group", "cascade", "propagate")
+    if kind == "group" or directive != "forward_group_false"
+]
 _FORK_CASES = [
     pytest.param(framework, mode, id=f"{framework.__name__}-{mode.name}")
     for framework in (
@@ -436,20 +467,19 @@ class TestForkedTwins:
         assert frame_b["twin_x"] == twin_values("b")
         MlodaTestRunner.assert_flight_server_clean(modes, flight_server)
 
-    @pytest.mark.parametrize(
-        ("group", "name"),
-        [(TwinAppend, "twin_x"), (TwinAppendExclude, "twin_xe"), (TwinAppendSpec, "twin_xs")],
-        ids=["forward_group_false", "forward_group_exclude", "forward_to_inputs_false"],
-    )
-    def test_every_non_forwarding_directive_forks(self, group: type[FeatureGroup], name: str) -> None:
-        features = [twin(name, "a"), twin(name, "b")]
+    @pytest.mark.parametrize(("name", "request_kind"), _NON_FORWARDING_CASES)
+    def test_every_non_forwarding_directive_forks(self, name: str, request_kind: str) -> None:
+        if request_kind == "group":
+            features = [twin(name, "a"), twin(name, "b")]
+        else:
+            features = [pushed_twin(name, "a", request_kind), pushed_twin(name, "b", request_kind)]
 
         count, (frame_a, frame_b) = _run_twins(PyArrowTable, features, {_SYNC})
 
         assert count == 2
         assert frame_a[name] == twin_values("a")
         assert frame_b[name] == twin_values("b")
-        assert len(twins.CALLS) == 1
+        assert len(twins.CALLS) == (1 if request_kind == "group" else 2)
 
     def test_whole_next_to_part_forks_with_right_values(self) -> None:
         whole = Feature("twin_w", Options(group={"policy": "raise"}))

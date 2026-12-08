@@ -246,6 +246,32 @@ class TwinReplace(_TwinBase):
         }
 
 
+class TwinReplaceExclude(TwinReplace):
+    """replaces_rows twin whose input is declared with forward_group_exclude={'mode'}."""
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"twin_re"}
+
+    def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
+        return {Feature("twin_src", forward_group_exclude={"mode"})}
+
+
+class TwinReplaceSpec(TwinReplace):
+    """replaces_rows twin whose 'mode' is declared with PropertySpec(forward_to_inputs=False)."""
+
+    PROPERTY_MAPPING = {
+        "mode": property_spec("consumer-local mode", context=False, forward_to_inputs=False, default=None)
+    }
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"twin_rs"}
+
+    def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
+        return {Feature("twin_src")}
+
+
 class TwinReplaceConsumer(_TwinBase):
     """Reads the replaces_rows twin 'twin_r'."""
 

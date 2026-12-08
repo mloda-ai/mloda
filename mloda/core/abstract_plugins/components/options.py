@@ -580,6 +580,7 @@ class Options:
           The push is skipped when forward_group is False (only the literal False blocks it; an
           empty frozenset allowlist does not).
         - consumer.cascade_context_keys: pushed the same way, and self then cascades the delivered keys on.
+        forward_group_exclude, an allowlist and consumer-local keys filter group keys only and never stop a push.
 
         DefaultOptionKeys.in_features is never inherited through any flow. A key in
         consumer.non_forwarded_group_keys IS still forwarded like any other key, but its mark

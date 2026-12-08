@@ -398,6 +398,31 @@ def test_context_only_twins_on_an_appending_group_are_refused_by_the_engine(case
     assert groups.CALLS == []
 
 
+_FORWARD_FALSE_PAIRS: dict[str, Callable[[], tuple[Feature, Feature]]] = {
+    "append_cascade": lambda: (pushed_twin("twin_x", "a", "cascade"), pushed_twin("twin_x", "b", "cascade")),
+    "append_propagate": lambda: (pushed_twin("twin_x", "a", "propagate"), pushed_twin("twin_x", "b", "propagate")),
+    "replace_cascade": lambda: (pushed_twin("twin_r", "a", "cascade"), pushed_twin("twin_r", "b", "cascade")),
+    "replace_propagate": lambda: (pushed_twin("twin_r", "a", "propagate"), pushed_twin("twin_r", "b", "propagate")),
+    "append_plain_context": lambda: (
+        context_twin("twin_x", "a", marked=False),
+        context_twin("twin_x", "b", marked=False),
+    ),
+}
+
+
+@pytest.mark.parametrize("case", list(_FORWARD_FALSE_PAIRS))
+def test_twins_over_a_forward_group_false_input_name_it_and_drop_the_push_advice(case: str) -> None:
+    with pytest.raises(ColumnCollisionError) as raised:
+        mloda.prepare(**_request(list(_FORWARD_FALSE_PAIRS[case]()), [PyArrowTable]))
+
+    message = str(raised.value)
+    assert raised.value.reason == "context"
+    assert "twin_src" in message
+    assert "forward_group=False" in message
+    assert "push context keys with cascade_context_keys" not in message
+    assert groups.CALLS == []
+
+
 def test_a_marker_on_a_third_copy_makes_the_unmarked_pair_fork() -> None:
     features = [
         context_twin("twin_x", "a", marked=False),

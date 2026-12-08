@@ -158,7 +158,14 @@ OPERATION_FAMILIES: dict[str, tuple[type[Any], list[type[Any]], str, str, list[d
         [PandasAggregation, PyArrowAggregation, PolarsLazyAggregation, PythonDictAggregation],
         "aggregate",
         "sales__sum_aggr",
-        [_kwargs(columns=_columns, perform=_perform("_perform_aggregation"))] * 4,
+        [
+            _kwargs(
+                columns=_columns,
+                perform=_perform("_perform_aggregation"),
+                column_semantics=lambda impl: impl.compute_framework.column_semantics,
+            )
+        ]
+        * 4,
     ),
     "time_window": (
         TimeWindowFeatureGroup,

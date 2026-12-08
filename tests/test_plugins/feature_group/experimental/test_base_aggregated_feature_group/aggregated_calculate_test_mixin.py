@@ -5,6 +5,7 @@ The missing-source check runs the core input check."""
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 import pytest
@@ -36,6 +37,20 @@ METRICS = TypedTestData(
     {
         "metrics~0": (DataType.INT64, [1, 2, 3, 4]),
         "metrics~1": (DataType.INT64, [10, 20, 30, 40]),
+    }
+)
+TEXT = TypedTestData({"share": (DataType.STRING, ["12%", "7%", "30%"])})
+TEXT_METRICS = TypedTestData(
+    {
+        "metrics~0": (DataType.INT64, [1, 2, 3]),
+        "metrics~1": (DataType.STRING, ["12%", "7%", "30%"]),
+    }
+)
+TEXT_WITH_NULL = TypedTestData({"share": (DataType.STRING, ["12%", None, "30%"])})
+TEXT_PAIR_WITH_NULL = TypedTestData(
+    {
+        "pair~0": (DataType.STRING, ["a", "b", None]),
+        "pair~1": (DataType.STRING, ["c", None, None]),
     }
 )
 EXPECTED = {
@@ -86,6 +101,27 @@ class AggregatedCalculateTestMixin(ZeroRowResultTypeTestMixin):
         monkeypatch.setattr(AggregatedFeatureGroup, "AGGREGATION_TYPES", {"sum": "Sum of values"})
         with pytest.raises(ValueError, match="Unsupported aggregation type: min"):
             self.calculate(SAMPLE, Feature("sales__min_aggr"))
+
+    @pytest.mark.parametrize("agg", ["sum", "avg", "mean", "std", "var", "median", "min", "max"])
+    @pytest.mark.parametrize(
+        ("table", "source", "text_column"),
+        [(TEXT, "share", "share"), (TEXT_METRICS, "metrics", "metrics~1")],
+        ids=["scalar", "row_wise"],
+    )
+    def test_text_column_is_refused(self, agg: str, table: TypedTestData, source: str, text_column: str) -> None:
+        with pytest.raises(TypeError, match=rf"(?s)(?=.*{re.escape(text_column)})(?=.*text)"):
+            self.calculate(table, Feature(f"{source}__{agg}_aggr"))
+
+    @pytest.mark.parametrize(
+        ("table", "source", "expected"),
+        [(TEXT_WITH_NULL, "share", [2, 2, 2]), (TEXT_PAIR_WITH_NULL, "pair", [2, 1, 0])],
+        ids=["scalar", "row_wise"],
+    )
+    def test_count_of_text_counts_non_missing_values(
+        self, table: TypedTestData, source: str, expected: list[int]
+    ) -> None:
+        result = self.calculate(table, Feature(f"{source}__count_aggr"))
+        assert self.adapter.column_values(result, f"{source}__count_aggr") == expected
 
     def test_core_rejects_a_missing_source(self) -> None:
         error = assert_core_rejects_missing_input(

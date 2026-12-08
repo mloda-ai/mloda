@@ -163,6 +163,8 @@ def _gaps_as_none(column: str, values: list[Any], time_columns: set[str]) -> lis
 def _assert_dict_storable_temporal(data: dict[str, list[Any]]) -> None:
     """Reject duration and time-of-day cells; SQLite has neither type."""
     for column, values in data.items():
+        if _plain_column(values):
+            continue
         if any(not is_gap(v) and _is_duration(v) for v in values):
             raise _duration_error(column)
         if any(isinstance(v, datetime.time) for v in values):

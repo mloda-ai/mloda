@@ -1119,7 +1119,7 @@ _SPY_MODULES = {
 }
 
 _ALL_SCANS = ("check_time_column", "reject_time_cell_mix", "aware_zone", "has_gap")
-_SPY_NAMES = {"sqlite": _ALL_SCANS[:3]}
+_SPY_NAMES = {"sqlite": (*_ALL_SCANS[:3], "_is_duration")}
 
 
 def _scan_module(entry: str) -> Any:

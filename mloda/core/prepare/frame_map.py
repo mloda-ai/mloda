@@ -79,11 +79,7 @@ def parents_on_one_hop(
     hop_of: Callable[[FeatureGroupStep], Hashable | None],
     reads_join: bool = False,
 ) -> dict[FeatureGroupStep, Hashable]:
-    """The same-framework parents carrying a hop the step sits on, or {} unless they all sit on exactly one hop.
-
-    A step reading no join side directly follows them (unless `reads_join`, for a redirected join reader); a parent
-    without a hop must itself read a join.
-    """
+    """The same-framework parents carrying a hop the step sits on, or {} unless they all sit on exactly one hop."""
     if not reads_join and any(j.reads_join_frame(inputs) for j in joins):
         return {}
     parents = {owner[p] for p in inputs if p in owner and owner[p].compute_framework is step.compute_framework}

@@ -1,7 +1,7 @@
 """Test helper forcing step Y to finish before the parent reads step X's result.
 
-X is released once Y has reported, or once Y stayed undispatched for a full planner pass
-(with until_stuck: once the last pass made no progress and only X is in flight).
+X is released once Y has reported, or once Y stayed undispatched for a full planner pass;
+with until_stuck, only once a pass made no progress and only X is in flight.
 """
 
 from __future__ import annotations

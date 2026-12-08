@@ -167,6 +167,7 @@ def test_from_option_inverts_as_option(rule: TimeRule) -> None:
     assert TimeRule.from_option(rule.as_option()) == rule
 
 
+@pytest.mark.parametrize("resolution", RESOLUTIONS)
 @pytest.mark.parametrize(
     ("rule", "size", "unit", "zone", "expected"),
     [
@@ -186,12 +187,11 @@ def test_from_option_inverts_as_option(rule: TimeRule) -> None:
         (FIXED, 1, "year", NY, 31_536_000_000_000_000),
     ],
 )
-def test_fixed_ns(rule: TimeRule, size: int, unit: str, zone: tzinfo | None, expected: int | None) -> None:
-    assert rule.fixed_ns(size, unit, zone) == expected
-    assert rule.fixed_count(size, unit, zone, TimeUnit.NANOSECOND) == expected
-    for resolution in RESOLUTIONS:
-        scaled = None if expected is None else expected * resolution.per_second // TimeUnit.NANOSECOND.per_second
-        assert rule.fixed_count(size, unit, zone, resolution) == scaled
+def test_fixed_count(
+    rule: TimeRule, size: int, unit: str, zone: tzinfo | None, expected: int | None, resolution: TimeUnit
+) -> None:
+    scaled = None if expected is None else expected * resolution.per_second // TimeUnit.NANOSECOND.per_second
+    assert rule.fixed_count(size, unit, zone, resolution) == scaled
 
 
 @pytest.mark.parametrize(
@@ -214,21 +214,22 @@ def _ns(text: str) -> int:
     return seconds * 1_000_000_000
 
 
-def test_shift_ns_aware_column_uses_its_zone() -> None:
-    assert DEFAULT_TIME_RULE.shift_ns(_ns("2023-03-11T17:00:00") + 1, 1, "day", NY) == _ns("2023-03-12T16:00:00") + 1
-
-
-def test_shift_ns_naive_column_keeps_the_sub_microsecond_remainder() -> None:
-    expected = _ns("2023-02-28T12:00:00") + 999
-    assert DEFAULT_TIME_RULE.shift_ns(_ns("2023-01-31T12:00:00") + 999, 1, "month", None) == expected
-
-
-def test_shift_ns_before_1970() -> None:
-    assert DEFAULT_TIME_RULE.shift_ns(-1, -1, "day", None) == -1 - DAY_NS
-
-
-def test_shift_ns_follows_the_rule() -> None:
-    assert FIXED.shift_ns(_ns("2023-03-11T17:00:00"), 1, "day", NY) == _ns("2023-03-12T17:00:00")
+def test_the_ns_shorthands_equal_the_count_methods_at_nanosecond() -> None:
+    ns = TimeUnit.NANOSECOND
+    start = _count("2023-03-11T17:00:00", ns) + 1
+    for rule, value, amount, unit, zone in [
+        (DEFAULT_TIME_RULE, start, 1, "day", NY),
+        (DEFAULT_TIME_RULE, _count("2023-01-31T12:00:00", ns) + 999, 1, "month", None),
+        (DEFAULT_TIME_RULE, -1, -1, "day", None),
+        (FIXED, start, 1, "day", NY),
+    ]:
+        assert rule.shift_ns(value, amount, unit, zone) == rule.shift_count(value, amount, unit, zone, ns)
+    for rule, size, unit, zone in [
+        (DEFAULT_TIME_RULE, 2, "hour", NY),
+        (DEFAULT_TIME_RULE, 1, "day", NY),
+        (FIXED, 1, "month", NY),
+    ]:
+        assert rule.fixed_ns(size, unit, zone) == rule.fixed_count(size, unit, zone, ns)
 
 
 def _count(text: str, resolution: TimeUnit) -> int:
@@ -266,18 +267,12 @@ def test_shift_count_follows_the_rule(resolution: TimeUnit) -> None:
 
 @pytest.mark.parametrize("resolution", RESOLUTIONS)
 @pytest.mark.parametrize("unit", ["second", "hour"])
-def test_shift_count_elapsed_is_a_pure_integer_add(resolution: TimeUnit, unit: str) -> None:
+@pytest.mark.parametrize("start_text", [None, "9999-12-31T23:00:00"], ids=["near_epoch", "past_9999"])
+def test_shift_count_elapsed_is_a_pure_integer_add(resolution: TimeUnit, unit: str, start_text: str | None) -> None:
     per = {"second": 1, "hour": 3600}[unit] * resolution.per_second
-    assert DEFAULT_TIME_RULE.shift_count(5, -3, unit, None, resolution) == 5 - 3 * per
-    assert DEFAULT_TIME_RULE.shift_count(5, 2, unit, NY, resolution) == 5 + 2 * per
-
-
-@pytest.mark.parametrize("resolution", RESOLUTIONS)
-def test_shift_count_elapsed_has_no_range_limit(resolution: TimeUnit) -> None:
-    start = _count("9999-12-31T23:00:00", resolution)
-    assert (
-        DEFAULT_TIME_RULE.shift_count(start, 48, "hour", None, resolution) == start + 48 * 3600 * resolution.per_second
-    )
+    start = 5 if start_text is None else _count(start_text, resolution)
+    assert DEFAULT_TIME_RULE.shift_count(start, -3, unit, None, resolution) == start - 3 * per
+    assert DEFAULT_TIME_RULE.shift_count(start, 48, unit, NY, resolution) == start + 48 * per
 
 
 # Days since 1970-01-01 of proleptic dates before year 1 (0001-01-01 is -719162), worked out by hand.
@@ -296,6 +291,7 @@ _YEAR_1_DAY = -719_162
         (_YEAR_1_DAY + 14, -1, "month", _YEAR_1_DAY - 17),  # 0001-01-15 -> 0000-12-15
         (_YEAR_1_DAY + 31 + 14, -1, "year", _YEAR_1_DAY - 366 + 31 + 14),  # 0001-02-15 -> 0000-02-15 (0000 is leap)
         (_YEAR_1_DAY + 31 + 28 + 30, -1, "year", _YEAR_1_DAY - 366 + 31 + 29 + 30),  # 0001-03-31 -> 0000-03-31
+        (_YEAR_1_DAY + 31 + 28 + 30, -13, "month", _YEAR_1_DAY - 366 + 31 + 28),  # 0001-03-31 -> 0000-02-29 (clamp)
     ],
 )
 def test_shift_count_before_year_1_is_the_exact_proleptic_count(
@@ -314,21 +310,6 @@ def test_shift_count_before_year_1_is_the_exact_proleptic_count(
 
 
 @pytest.mark.parametrize("resolution", RESOLUTIONS)
-def test_shift_count_month_end_clamp_lands_on_a_proleptic_leap_day(resolution: TimeUnit) -> None:
-    per_day = 86_400 * resolution.per_second
-    start = (_YEAR_1_DAY + 31 + 28 + 30) * per_day  # 0001-03-31
-    expected = (_YEAR_1_DAY - 366 + 31 + 28) * per_day  # 0000-02-29
-    assert DEFAULT_TIME_RULE.shift_count(start, -13, "month", None, resolution) == expected
-
-
-@pytest.mark.parametrize("resolution", RESOLUTIONS)
-def test_shift_count_named_zone_source_on_the_first_day_raises(resolution: TimeUnit) -> None:
-    start = _count("0001-01-01T12:00:00", resolution)
-    with pytest.raises(TimeValueError):
-        DEFAULT_TIME_RULE.shift_count(start, 1, "day", NY, resolution)
-
-
-@pytest.mark.parametrize("resolution", RESOLUTIONS)
 @pytest.mark.parametrize(
     ("text", "amount", "unit"),
     [
@@ -337,9 +318,10 @@ def test_shift_count_named_zone_source_on_the_first_day_raises(resolution: TimeU
         ("9998-06-15T12:00:00", 2, "year"),
         ("9999-11-15T12:00:00", 2, "month"),
         ("9999-12-15T12:00:00", 30, "day"),
+        ("0001-01-01T12:00:00", 1, "day"),
     ],
 )
-def test_shift_count_named_zone_target_outside_the_range_raises(
+def test_shift_count_named_zone_outside_the_range_raises(
     resolution: TimeUnit, text: str, amount: int, unit: str
 ) -> None:
     with pytest.raises(TimeValueError):

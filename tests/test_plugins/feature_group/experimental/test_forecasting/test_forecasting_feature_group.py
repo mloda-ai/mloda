@@ -59,7 +59,12 @@ def _history(times: Any) -> pd.DataFrame:
     return pd.DataFrame({"time_filter": times, "sales": [10.0 + i + np.sin(i * 0.5) * 5 for i in range(len(times))]})
 
 
-def _forecast_once(df: pd.DataFrame, unit: str = "day") -> Any:
+def _forecast_once(df: pd.DataFrame, unit: str = "day", confidence: bool = False) -> Any:
+    if confidence:
+        result = PandasForecasting._perform_forecasting_with_confidence(
+            df, "linear", 7, unit, "sales", "time_filter", None
+        )
+        return result[0], result[3]
     return PandasForecasting._perform_forecasting(df, "linear", 7, unit, "sales", "time_filter", None)
 
 
@@ -369,13 +374,16 @@ class TestForecastingFeatureGroup:
         # Check that the result contains the forecast feature
         assert feature_name in result_df2.columns
 
-    def test_calculate_feature_accepts_object_date_reference_column(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    @pytest.mark.parametrize("confidence", [False, True])
+    def test_calculate_feature_accepts_object_date_reference_column(
+        self, monkeypatch: pytest.MonkeyPatch, confidence: bool
+    ) -> None:
         """An object column of python dates is a DATE reference column; the horizon steps are dates."""
         recorded = _spy_horizon(monkeypatch)
         dated = self.df.copy()
         dated["time_filter"] = pd.Series([ts.date() for ts in self.df["time_filter"]], dtype=object)
         feature_set = FeatureSet()
-        feature_set.add(Feature("sales__linear_forecast_7day", self.options))
+        feature_set.add(Feature("sales__linear_forecast_7day", self._confidence_options(confidence)))
 
         result = PandasForecasting.calculate(ForecastingFeatureGroup, dated, feature_set, None)
 
@@ -385,25 +393,28 @@ class TestForecastingFeatureGroup:
         assert recorded[0] == expected
         assert all(type(step) is date for step in recorded[0])
 
-    def test_generate_future_timestamps_steps_a_date_in_dates(self) -> None:
-        steps = PandasForecasting._generate_future_timestamps(date(2025, 1, 30), 3, "day")
-        assert steps == [date(2025, 1, 31), date(2025, 2, 1), date(2025, 2, 2)]
-        assert all(type(step) is date for step in steps)
+    def _confidence_options(self, confidence: bool) -> Options:
+        options = Options(group=self.options.group.copy(), context=self.options.context.copy())
+        if confidence:
+            options.add_to_group(ForecastingFeatureGroup.OUTPUT_CONFIDENCE_INTERVALS, True)
+        return options
 
-    def test_hour_unit_on_a_date_column_raises_naming_the_column(self) -> None:
+    @pytest.mark.parametrize("unit", ["hour", "minute", "second"])
+    def test_hour_unit_on_a_date_column_raises_naming_the_column(self, unit: str) -> None:
         dated = self.df.copy()
         dated["time_filter"] = pd.Series([ts.date() for ts in self.df["time_filter"]], dtype=object)
         feature_set = FeatureSet()
-        feature_set.add(Feature("sales__linear_forecast_7hour", self.options))
+        feature_set.add(Feature(f"sales__linear_forecast_7{unit}", self.options))
 
         with pytest.raises(TimeValueError, match="time_filter"):
             PandasForecasting.calculate(ForecastingFeatureGroup, dated, feature_set, None)
 
-    def test_null_reference_time_raises_the_shared_error(self) -> None:
+    @pytest.mark.parametrize("confidence", [False, True])
+    def test_null_reference_time_raises_the_shared_error(self, confidence: bool) -> None:
         df = self.df.copy()
         df.loc[3, "time_filter"] = pd.NaT
         feature_set = FeatureSet()
-        feature_set.add(Feature("sales__linear_forecast_7day", self.options))
+        feature_set.add(Feature("sales__linear_forecast_7day", self._confidence_options(confidence)))
         message = (
             "Reference time column 'time_filter' contains null values; "
             "time-based operations require non-null reference times."
@@ -435,15 +446,14 @@ class TestForecastingFeatureGroup:
         with pytest.raises(TimeValueError):
             _forecast_once(_history(times), "hour")
 
-    def test_an_hour_step_past_9999_on_an_aware_value_raises_a_time_value_error(self) -> None:
-        with pytest.raises(TimeValueError):
-            PandasForecasting._generate_future_timestamps(datetime(9999, 12, 31, 23, tzinfo=UTC), 2, "hour")
-
-    def test_a_named_zone_column_keeps_its_wall_time_across_a_dst_change(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    @pytest.mark.parametrize("confidence", [False, True])
+    def test_a_named_zone_column_keeps_its_wall_time_across_a_dst_change(
+        self, monkeypatch: pytest.MonkeyPatch, confidence: bool
+    ) -> None:
         recorded = _spy_horizon(monkeypatch)
         times = pd.date_range(end="2023-03-11 12:00", periods=30, freq="D", tz="America/New_York")
 
-        result, _ = _forecast_once(_history(times))
+        result, _ = _forecast_once(_history(times), confidence=confidence)
 
         assert len(result) == 37
         steps = recorded[0]

@@ -311,12 +311,7 @@ class TestPandasCalendarBounds:
         base = _count_at(instant, resolution)
         step = 3_600 * resolution.per_second
         counts = np.array([base + i * step for i in range(-2, 3)], dtype=np.int64)
-        for rule in (
-            TimeRule(),
-            TimeRule(gap="raise"),
-            TimeRule(month_end="raise"),
-            TimeRule(calendar_units="fixed_length"),
-        ):
+        for rule in _RULES.values():
             for unit in _UNITS:
                 for size in (1, 2):
                     _assert_same_outcome(counts, WindowSpan(size, unit, rule), zone, resolution)

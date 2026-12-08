@@ -595,9 +595,10 @@ class FilterEngineSuite(ComputeFrameworkSuite, suite_base=True):
         assert self.decimal_dtype(adapter, result) == self.decimal_dtype(adapter, decimal_data)
 
     @staticmethod
-    def _temporal_filter(kind: str, aware: bool, zone: tzinfo | None = None) -> SingleFilter:
-        def bound(value: datetime) -> datetime:
-            return value.astimezone(zone) if zone is not None else value if aware else value.replace(tzinfo=None)
+    def _temporal_filter(kind: str, aware: bool, zone: tzinfo | None = None, as_text: bool = False) -> SingleFilter:
+        def bound(value: datetime) -> Any:
+            moved = value.astimezone(zone) if zone is not None else value if aware else value.replace(tzinfo=None)
+            return moved.isoformat() if as_text else moved
 
         day3 = datetime(2023, 1, 3, tzinfo=UTC)
         parameters: dict[str, tuple[FilterType, dict[str, Any]]] = {
@@ -613,6 +614,7 @@ class FilterEngineSuite(ComputeFrameworkSuite, suite_base=True):
         filter_type, parameter = parameters[kind]
         return SingleFilter(Feature("ts"), filter_type, parameter)
 
+    @pytest.mark.parametrize("as_text", [False, True], ids=["datetime", "text"])
     @pytest.mark.parametrize("kind", ["range", "min", "max", "equal", "categorical_inclusion"])
     @pytest.mark.parametrize(
         "column_aware", [True, False], ids=["aware_column_naive_bound", "naive_column_aware_bound"]
@@ -625,9 +627,10 @@ class FilterEngineSuite(ComputeFrameworkSuite, suite_base=True):
         naive_time_data: Any,
         kind: str,
         column_aware: bool,
+        as_text: bool,
     ) -> None:
         frame = time_data if column_aware else naive_time_data
-        single_filter = self._temporal_filter(kind, aware=not column_aware)
+        single_filter = self._temporal_filter(kind, aware=not column_aware, as_text=as_text)
 
         with pytest.raises(ValueError, match="incompatible timezone awareness"):
             filter_engine.do_filter(self.per_filter_frame(adapter, frame), single_filter)
@@ -693,6 +696,7 @@ class FilterEngineSuite(ComputeFrameworkSuite, suite_base=True):
         ],
     )
     @pytest.mark.parametrize("column_aware", [True, False], ids=["both_aware", "both_naive"])
+    @pytest.mark.parametrize("as_text", [False, True], ids=["datetime", "text"])
     def test_do_filter_matching_timezone_awareness_returns_rows(
         self,
         filter_engine: Any,
@@ -702,9 +706,10 @@ class FilterEngineSuite(ComputeFrameworkSuite, suite_base=True):
         kind: str,
         expected_ids: list[int],
         column_aware: bool,
+        as_text: bool,
     ) -> None:
         frame = time_data if column_aware else naive_time_data
-        single_filter = self._temporal_filter(kind, aware=column_aware)
+        single_filter = self._temporal_filter(kind, aware=column_aware, as_text=as_text)
 
         result = filter_engine.do_filter(self.per_filter_frame(adapter, frame), single_filter)
 
@@ -715,6 +720,8 @@ class FilterEngineSuite(ComputeFrameworkSuite, suite_base=True):
         [
             pytest.param(FilterType.MIN, date(2023, 1, 4), [4, 5, 6], id="min"),
             pytest.param(FilterType.EQUAL, date(2023, 1, 3), [3], id="equal"),
+            pytest.param(FilterType.MIN, "2023-01-04", [4, 5, 6], id="min_text"),
+            pytest.param(FilterType.EQUAL, "2023-01-03", [3], id="equal_text"),
         ],
     )
     def test_do_filter_date_bound(
@@ -723,7 +730,7 @@ class FilterEngineSuite(ComputeFrameworkSuite, suite_base=True):
         adapter: FrameworkAdapter,
         date_data: Any,
         filter_type: FilterType,
-        bound: date,
+        bound: date | str,
         expected_ids: list[int],
     ) -> None:
         single_filter = SingleFilter(Feature("d"), filter_type, {"value": bound})
@@ -732,6 +739,7 @@ class FilterEngineSuite(ComputeFrameworkSuite, suite_base=True):
 
         assert sorted(self.column_values(adapter, result, "id")) == expected_ids
 
+    @pytest.mark.parametrize("as_text", [False, True], ids=["datetime", "text"])
     @pytest.mark.parametrize("kind", _FILTER_KINDS)
     @pytest.mark.parametrize(
         ("case_id", "unit", "zone_name", "bound_zone"), _ZONED_FILTER_CASES, ids=[c[0] for c in _ZONED_FILTER_CASES]
@@ -745,6 +753,7 @@ class FilterEngineSuite(ComputeFrameworkSuite, suite_base=True):
         zone_name: str,
         bound_zone: tzinfo | None,
         kind: str,
+        as_text: bool,
     ) -> None:
         """An aware column in any zone or unit filters by instant; a declared case raises at the build."""
         pa = require("pyarrow", "building zoned filter columns")
@@ -765,7 +774,8 @@ class FilterEngineSuite(ComputeFrameworkSuite, suite_base=True):
         }[kind]
 
         result = filter_engine.do_filter(
-            self.per_filter_frame(adapter, frame), self._temporal_filter(kind, aware=True, zone=bound_zone)
+            self.per_filter_frame(adapter, frame),
+            self._temporal_filter(kind, aware=True, zone=bound_zone, as_text=as_text),
         )
 
         assert sorted(self.column_values(adapter, result, "id")) == expected
@@ -799,6 +809,7 @@ class FilterEngineSuite(ComputeFrameworkSuite, suite_base=True):
 
         assert sorted(self.column_values(adapter, result, "id")) == expected_ids
 
+    @pytest.mark.parametrize("as_text", [False, True], ids=["object", "text"])
     @pytest.mark.parametrize("kind", _FILTER_KINDS)
     @pytest.mark.parametrize("column", ["date_column_datetime_bound", "timestamp_column_date_bound"])
     def test_do_filter_rejects_date_vs_timestamp(
@@ -809,6 +820,7 @@ class FilterEngineSuite(ComputeFrameworkSuite, suite_base=True):
         naive_time_data: Any,
         kind: str,
         column: str,
+        as_text: bool,
     ) -> None:
         """A date column never compares with a datetime bound, nor a timestamp column with a date bound."""
         frame, name, bound = (
@@ -816,6 +828,8 @@ class FilterEngineSuite(ComputeFrameworkSuite, suite_base=True):
             if column == "date_column_datetime_bound"
             else (naive_time_data, "ts", date(2023, 1, 3))
         )
+        if as_text:
+            bound = bound.isoformat()  # type: ignore[assignment]
         parameters: dict[str, tuple[FilterType, dict[str, Any]]] = {
             "range": (FilterType.RANGE, {"min": bound, "max": bound, "max_exclusive": False}),
             "min": (FilterType.MIN, {"value": bound}),
@@ -829,3 +843,32 @@ class FilterEngineSuite(ComputeFrameworkSuite, suite_base=True):
             filter_engine.do_filter(
                 self.per_filter_frame(adapter, frame), SingleFilter(Feature(name), filter_type, parameter)
             )
+
+    @pytest.mark.parametrize("text", ["2025/06/01", "yesterday", ""])
+    @pytest.mark.parametrize("column", ["timestamp", "date"])
+    def test_do_filter_rejects_malformed_time_text(
+        self,
+        filter_engine: Any,
+        adapter: FrameworkAdapter,
+        date_data: Any,
+        naive_time_data: Any,
+        column: str,
+        text: str,
+    ) -> None:
+        """A bound that is not ISO-8601 time text raises TimeValueError naming the column."""
+        frame, name = (naive_time_data, "ts") if column == "timestamp" else (date_data, "d")
+
+        with pytest.raises(TimeValueError, match=f"Column '{name}'"):
+            filter_engine.do_filter(
+                self.per_filter_frame(adapter, frame), SingleFilter(Feature(name), FilterType.MIN, {"value": text})
+            )
+
+    def test_do_filter_mixed_text_datetime_and_none_inclusion_filters(
+        self, filter_engine: Any, adapter: FrameworkAdapter, naive_time_data: Any
+    ) -> None:
+        values = ["2023-01-02T00:00:00", datetime(2023, 1, 4), None]
+        single_filter = SingleFilter(Feature("ts"), FilterType.CATEGORICAL_INCLUSION, {"values": values})
+
+        result = filter_engine.do_filter(self.per_filter_frame(adapter, naive_time_data), single_filter)
+
+        assert sorted(self.column_values(adapter, result, "id")) == [2, 4]

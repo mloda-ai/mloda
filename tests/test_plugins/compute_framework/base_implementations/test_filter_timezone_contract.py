@@ -289,3 +289,54 @@ def test_date_only_bounds_skip_the_guard_without_classifier() -> None:
     )
     with pytest.raises(TimeValueError, match=r"column_classifier"):
         NoClassifierFilterEngine.do_filter(data, _bound_filter(FilterType.MIN, _NAIVE_BOUND))
+
+
+# --------------------------------------------------------------------------- #
+# ISO text bounds: parsed only where a classifier says the column is temporal.
+# --------------------------------------------------------------------------- #
+
+
+def _text_classifier(data: Any, column: str) -> ColumnSemantics | None:
+    return ColumnSemantics(ColumnKind.TEXT)
+
+
+def test_text_bound_without_classifier_is_untouched_and_never_raises() -> None:
+    sentinel = object()
+
+    class NoClassifierFilterEngine(BaseFilterEngine):
+        @classmethod
+        def do_min_filter(cls, data: Any, filter_feature: SingleFilter) -> Any:
+            return sentinel
+
+    assert NoClassifierFilterEngine.do_filter({"ts": ["a", "b"]}, _min_filter("not a time")) is sentinel
+
+
+def test_text_bound_on_a_text_column_is_untouched() -> None:
+    seen: list[Any] = []
+
+    class TextFilterEngine(BaseFilterEngine):
+        column_classifier = _text_classifier
+
+        @classmethod
+        def do_min_filter(cls, data: Any, filter_feature: SingleFilter) -> Any:
+            seen.append(filter_feature.parameter.value)
+            return data
+
+    TextFilterEngine.do_filter({"ts": ["a", "b"]}, _min_filter("2023-01-04"))
+
+    assert seen == ["2023-01-04"]
+
+
+def test_text_bound_classifies_on_a_classifier_engine() -> None:
+    sentinel = object()
+    _CLASSIFIED.clear()
+
+    class RecordingFilterEngine(BaseFilterEngine):
+        column_classifier = _recording_none_classifier
+
+        @classmethod
+        def do_min_filter(cls, data: Any, filter_feature: SingleFilter) -> Any:
+            return sentinel
+
+    assert RecordingFilterEngine.do_filter({"ts": list(TS_AWARE)}, _min_filter("2023-01-04T00:00:00+00:00")) is sentinel
+    assert _CLASSIFIED == ["ts"]

@@ -124,6 +124,8 @@ The resource `mloda://schema/feature-request` is the JSON Schema of a request. A
 }
 ```
 
+A range filter's `min` and `max` accept ISO-8601 text; text that is not valid time text fails the run with `TimeValueError`.
+
 `data` is optional inline data, `{"<set>": {"<column>": [values]}}`. It needs `inline_data = true` under `[mcp]`
 (default off) and a set name that is not a source alias. Values travel in the signed, unencrypted plan id and are echoed in the `normalized_request` of explain. Inline
 columns are unclassified, so the preview is empty unless you classify them in `[mcp.classification]`. Use it for trusted

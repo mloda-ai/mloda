@@ -586,21 +586,37 @@ class TestIcebergFilterEngine(FilterEngineSuite):
         feature_set.filters = filters
         return feature_set
 
+    @pytest.mark.parametrize("as_text", [False, True], ids=["datetime", "text"])
     @pytest.mark.parametrize("kind", ["range", "min", "max", "equal", "categorical_inclusion"])
     @pytest.mark.parametrize(
         "column_aware", [True, False], ids=["aware_column_naive_bound", "naive_column_aware_bound"]
     )
     def test_apply_filters_rejects_mismatched_timezone_before_scan(
-        self, time_data: Any, naive_time_data: Any, kind: str, column_aware: bool
+        self, time_data: Any, naive_time_data: Any, kind: str, column_aware: bool, as_text: bool
     ) -> None:
         frame = time_data if column_aware else naive_time_data
-        feature_set = self._ts_feature_set([self._temporal_filter(kind, aware=not column_aware)], ["id", "ts"])
+        feature_set = self._ts_feature_set(
+            [self._temporal_filter(kind, aware=not column_aware, as_text=as_text)], ["id", "ts"]
+        )
 
         with patch.object(frame, "scan", wraps=frame.scan) as scan_spy:
             with pytest.raises(ValueError, match="incompatible timezone awareness"):
                 IcebergFilterEngine.apply_filters(frame, feature_set)
 
         scan_spy.assert_not_called()
+
+    @pytest.mark.parametrize("kind", ["range", "min", "max", "equal", "categorical_inclusion"])
+    def test_apply_filters_pushes_iso_text_bounds_like_datetime_bounds(self, time_data: Any, kind: str) -> None:
+        """An ISO text bound is parsed before pushdown, so it builds the same row filter as a datetime bound."""
+        row_filters = []
+        for as_text in (True, False):
+            feature_set = self._ts_feature_set([self._temporal_filter(kind, aware=True, as_text=as_text)], ["id", "ts"])
+            with patch.object(time_data, "scan", wraps=time_data.scan) as scan_spy:
+                IcebergFilterEngine.apply_filters(time_data, feature_set)
+            row_filters.append(scan_spy.call_args.kwargs["row_filter"])
+
+        assert row_filters[0] == row_filters[1]
+        assert row_filters[0] != AlwaysTrue()
 
     def test_apply_filters_matching_timezone_scans(self, time_data: Any) -> None:
         feature_set = self._ts_feature_set([self._temporal_filter("min", aware=True)], ["id", "ts"])

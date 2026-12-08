@@ -39,8 +39,8 @@ _FILTER_PROPERTIES: dict[str, dict[str, Any]] = {
     "op": {"enum": list(_OP_REQUIRES_ANY)},
     "value": _SCALAR_SCHEMA,
     "values": {"type": "array", "items": _SCALAR_SCHEMA},
-    "min": {"type": "number"},
-    "max": {"type": "number"},
+    "min": {"type": ["string", "number"]},
+    "max": {"type": ["string", "number"]},
     "max_exclusive": {"type": "boolean"},
 }
 _FILTER_REQUIRED = ["feature", "op"]

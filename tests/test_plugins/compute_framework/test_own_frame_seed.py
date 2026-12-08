@@ -36,6 +36,7 @@ from tests.helpers.column_twin_groups import (
     TwinHop,
     TwinHopConsumer,
     TwinHopFedJoinReader,
+    TwinHopFedJoinReaderConsumer,
     TwinJoinConsumer,
     TwinJoinedInput,
     TwinLeft,
@@ -896,7 +897,7 @@ class TestForkedTwinsOverAHop:
 class TestForkedTwinsOfAHopFedJoinReader:
     """Twins of a PyArrow join reader that a pandas hop also feeds fork onto own frames."""
 
-    _GROUPS = (HD_DIAMOND_LINK_GROUPS - {HdC}) | {TwinHopFedJoinReader}
+    _GROUPS = (HD_DIAMOND_LINK_GROUPS - {HdC}) | {TwinHopFedJoinReader, TwinHopFedJoinReaderConsumer}
 
     def _arguments(self, modes: set[ParallelizationMode]) -> dict[str, Any]:
         return {
@@ -906,29 +907,38 @@ class TestForkedTwinsOfAHopFedJoinReader:
             "parallelization_modes": modes,
         }
 
-    def _assert_values(self, modes: set[ParallelizationMode], flight_server: Any = None) -> None:
-        features = [twin("hd_ct", "a"), twin("hd_ct", "b")]
+    def _assert_values(self, name: str, depth: int, modes: set[ParallelizationMode], flight_server: Any = None) -> None:
+        features = [twin(name, "a"), twin(name, "b")]
 
         results = mloda.run_all(features, flight_server=flight_server, **self._arguments(modes))
 
-        assert read_column(results.frame_for(features[0]), "hd_ct") == ["a11", "a22", "a33"]
-        assert read_column(results.frame_for(features[1]), "hd_ct") == ["b11", "b22", "b33"]
+        assert read_column(results.frame_for(features[0]), name) == [f"{'a' * depth}{v}" for v in (11, 22, 33)]
+        assert read_column(results.frame_for(features[1]), name) == [f"{'b' * depth}{v}" for v in (11, 22, 33)]
 
+    @pytest.mark.parametrize("name, depth", [("hd_ct", 1), ("hd_cc", 2)], ids=["reader", "consumer"])
     @pytest.mark.parametrize("mode", [_SYNC, ParallelizationMode.THREADING], ids=lambda m: m.name)
-    def test_forked_twins_keep_their_values(self, mode: ParallelizationMode) -> None:
-        self._assert_values({mode})
+    def test_forked_twins_keep_their_values(self, name: str, depth: int, mode: ParallelizationMode) -> None:
+        self._assert_values(name, depth, {mode})
 
-    def test_forked_twins_keep_their_values_under_multiprocessing(self, flight_server: Any) -> None:
+    @pytest.mark.parametrize("name, depth", [("hd_ct", 1), ("hd_cc", 2)], ids=["reader", "consumer"])
+    def test_forked_twins_keep_their_values_under_multiprocessing(
+        self, name: str, depth: int, flight_server: Any
+    ) -> None:
         modes = {ParallelizationMode.MULTIPROCESSING}
 
-        self._assert_values(modes, flight_server)
+        self._assert_values(name, depth, modes, flight_server)
 
         MlodaTestRunner.assert_flight_server_clean(modes, flight_server)
 
-    def test_twins_are_own_frame_steps(self) -> None:
-        features = [twin("hd_ct", "a"), twin("hd_ct", "b")]
+    @pytest.mark.parametrize(
+        "name, group",
+        [("hd_ct", TwinHopFedJoinReader), ("hd_cc", TwinHopFedJoinReaderConsumer)],
+        ids=["reader", "consumer"],
+    )
+    def test_twins_are_own_frame_steps(self, name: str, group: type[FeatureGroup]) -> None:
+        features = [twin(name, "a"), twin(name, "b")]
 
-        steps = twin_steps(features, TwinHopFedJoinReader, **self._arguments({_SYNC}))
+        steps = twin_steps(features, group, **self._arguments({_SYNC}))
 
         assert len(steps) == 2
         assert all(step.own_frame for step in steps)

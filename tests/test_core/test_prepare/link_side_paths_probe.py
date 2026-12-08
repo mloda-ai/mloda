@@ -167,6 +167,7 @@ HdC = _sum_group("HdC", ("hd_q", "hd_p"), "hd_c", PyArrowTable)
 HdCTwoPandas = _sum_group("HdCTwoPandas", ("hd_q", "hd_p", "hd_p2"), "hd_c", PandasDataFrame)
 HdCPandas = _sum_group("HdCPandas", ("hd_q", "hd_p"), "hd_c", PandasDataFrame)
 HdK = _sum_group("HdK", ("hd_a", "hd_b"), "hd_k", PyArrowTable)
+HdD = _sum_group("HdD", ("hd_c",), "hd_d", PyArrowTable)
 
 
 class XpRootA(DataCreatorFeatureGroup):
@@ -303,6 +304,24 @@ def hop_diamond_link_threading_shape() -> dict[str, str]:
     return hop_diamond_link_shape(ParallelizationMode.THREADING)
 
 
+def hop_diamond_consumer_link_shape(mode: ParallelizationMode = ParallelizationMode.SYNC) -> dict[str, str]:
+    """As hop_diamond_link, with D (pyarrow) reading the hop-fed join reader C."""
+    return _run(["hd_d"], HD_DIAMOND_LINK_GROUPS | {HdD}, {HD_LINK}, "hd_d", mode)
+
+
+def hop_diamond_consumer_link_threading_shape() -> dict[str, str]:
+    return hop_diamond_consumer_link_shape(ParallelizationMode.THREADING)
+
+
+def hop_diamond_consumer_shape(mode: ParallelizationMode = ParallelizationMode.SYNC) -> dict[str, str]:
+    """As hop_diamond, with D (pyarrow) reading C."""
+    return _run(["hd_d"], HD_DIAMOND_GROUPS | {HdD}, set(), "hd_d", mode)
+
+
+def hop_diamond_consumer_threading_shape() -> dict[str, str]:
+    return hop_diamond_consumer_shape(ParallelizationMode.THREADING)
+
+
 def hop_diamond_mirror_shape(mode: ParallelizationMode = ParallelizationMode.SYNC) -> dict[str, str]:
     """As hop_diamond, but C is pandas, so P is same-framework and Q arrives through a hop."""
     return _run(["hd_c"], HD_MIRROR_GROUPS, set(), "hd_c", mode)
@@ -346,6 +365,10 @@ SHAPES: dict[str, Callable[[], dict[str, str]]] = {
     "hop_diamond_threading": hop_diamond_threading_shape,
     "hop_diamond_link": hop_diamond_link_shape,
     "hop_diamond_link_threading": hop_diamond_link_threading_shape,
+    "hop_diamond_consumer_link": hop_diamond_consumer_link_shape,
+    "hop_diamond_consumer_link_threading": hop_diamond_consumer_link_threading_shape,
+    "hop_diamond_consumer": hop_diamond_consumer_shape,
+    "hop_diamond_consumer_threading": hop_diamond_consumer_threading_shape,
     "hop_diamond_mirror": hop_diamond_mirror_shape,
     "hop_diamond_mirror_threading": hop_diamond_mirror_threading_shape,
     "hop_diamond_two_pandas": hop_diamond_two_pandas_shape,

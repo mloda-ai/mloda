@@ -5,7 +5,7 @@ A frame is ("step", uuid) for a root or own-frame step, ("join", joins) for a st
 """
 
 from collections import defaultdict
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Hashable, Iterable, Sequence
 from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
@@ -69,6 +69,31 @@ def own_frame_blind(
         through = behind or behind_own_frame(node)
         todo.extend((p, through) for p in parents_of.get(node, ()))
     return hidden - direct
+
+
+def parents_on_one_hop(
+    step: FeatureGroupStep,
+    inputs: set[UUID],
+    owner: dict[UUID, FeatureGroupStep],
+    joins: Sequence[JoinStep],
+    hop_of: Callable[[FeatureGroupStep], Hashable | None],
+) -> dict[FeatureGroupStep, Hashable]:
+    """The same-framework parents carrying a hop the step sits on, or {} unless they all sit on exactly one hop.
+
+    A step reading no join side directly follows them; a parent without a hop must itself read a join.
+    """
+    if any(j.reads_join_frame(inputs) for j in joins):
+        return {}
+    parents = {owner[p] for p in inputs if p in owner and owner[p].compute_framework is step.compute_framework}
+    parents.discard(step)
+    if not parents or any(p.own_frame for p in parents):
+        return {}
+    hops = {p: hop_of(p) for p in parents}
+    if len({h for h in hops.values() if h is not None}) != 1:
+        return {}
+    if any(h is None and not any(j.reads_join_frame(p.required_uuids) for j in joins) for p, h in hops.items()):
+        return {}
+    return {p: h for p, h in hops.items() if h is not None}
 
 
 @dataclass(frozen=True)
@@ -139,13 +164,19 @@ class FrameMap:
                         and not any(j.serves(step.compute_framework, p, step.required_uuids) for j in self._joins)
                     }
                     joins_serving = [j for j in self._joins if j.uuid in serving]
-                    if hop_fed and not any(j.reads_join_frame(inputs) for j in joins_serving):
-                        frames = self._parent_frames(step, hop_fed)
+                    on_hop = parents_on_one_hop(step, inputs, self._owner, self._joins, self._hop_frame_of)
+                    on_hop_uuids = {u for p in on_hop for u in p.get_uuids()}
+                    if (hop_fed or on_hop) and not any(j.reads_join_frame(inputs) for j in joins_serving):
+                        frames = self._parent_frames(step, hop_fed | on_hop_uuids)
             else:
                 frames |= self._parent_frames(step, parents)
         result = frozenset(frames) or frozenset({("step", step.uuid)})
         self._frames[step.uuid] = result
         return result
+
+    def _hop_frame_of(self, step: FeatureGroupStep) -> frozenset[Frame] | None:
+        frames = self.frames_of(step)
+        return frames if all(f[0] == "hop" for f in frames) else None
 
     def _parent_frames(self, step: FeatureGroupStep, parents: set[UUID]) -> set[Frame]:
         frames: set[Frame] = set()

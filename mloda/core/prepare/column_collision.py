@@ -206,6 +206,8 @@ def _shape(twins: Sequence[FeatureGroupStep], steps: Sequence[Any], graph: Graph
     for join in joins:
         if (join.source_framework_uuids | join.carriers) & own:
             return cannot
+        if all(f[0] == "hop" for f in frames):
+            continue
         if not join.destination_framework_uuids & own and any(join.reads_join_frame(visible[r.uuid]) for r in readers):
             if not join.destination_framework_uuids & lineage:
                 return cannot

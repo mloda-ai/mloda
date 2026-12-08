@@ -39,6 +39,7 @@ from mloda.core.prepare.frame_map import (
     direct_ancestors as _direct_ancestors,
     edge_parents,
     own_frame_blind as _shared_own_frame_blind,
+    parents_on_one_hop,
     root_frames_of,
 )
 from mloda.core.prepare.graph.graph import Graph
@@ -269,6 +270,7 @@ class ExecutionPlan:
             fw_execution_plan, graph
         )
         self._anchor_join_consumers_on_destination(self.execution_plan)
+        self._hand_on_parent_hops(self.execution_plan, graph)
         stamp_planned_frames(fw_execution_plan, self.execution_plan, graph)
         self.raise_on_step_cycle(self.execution_plan)
 
@@ -419,6 +421,50 @@ class ExecutionPlan:
             }
             if len(anchors) == 1:
                 step.features.any_uuid = next(iter(anchors))
+
+    @staticmethod
+    def _hand_on_parent_hops(
+        plan: Sequence[TransformFrameworkStep | JoinStep | FeatureGroupStep], graph: Graph
+    ) -> None:
+        """A hop-less step reading no join side whose same-framework parents sit on one back-hop sits on that hop."""
+        hops = {s.uuid: s for s in plan if isinstance(s, TransformFrameworkStep)}
+        joins = [s for s in plan if isinstance(s, JoinStep)]
+        steps = [s for s in plan if isinstance(s, FeatureGroupStep)]
+        owner = {u: s for s in steps for u in s.get_uuids()}
+        parents_of = edge_parents(graph)
+        memo: dict[UUID, UUID | None] = {}
+
+        def hop_of(step: FeatureGroupStep) -> UUID | None:
+            if step.uuid in memo:
+                return memo[step.uuid]
+            memo[step.uuid] = None
+            if step.reads_join_result or step.own_frame:
+                return None
+            own = [
+                u
+                for u in step.tfs_ids
+                if u in hops
+                and hops[u].to_framework is step.compute_framework
+                and not hops[u].link_id
+                and not hops[u].private_copy
+            ]
+            if own or any(u in hops for u in step.tfs_ids):
+                memo[step.uuid] = own[0] if len(own) == 1 else None
+                return memo[step.uuid]
+            inputs = {p for u in step.get_uuids() for p in parents_of.get(u, ())}
+            found = {h for h in parents_on_one_hop(step, inputs, owner, joins, hop_of).values() if h is not None}
+            if len(found) != 1:
+                return None
+            hop = next(iter(found))
+            if not isinstance(hop, UUID):
+                return None
+            step.tfs_ids = {hop}
+            step.features.any_uuid = hop
+            memo[step.uuid] = hop
+            return hop
+
+        for step in steps:
+            hop_of(step)
 
     def add_feature_group_step(
         self,

@@ -2858,33 +2858,39 @@ class TestPlannedFrameStamp:
             assert consumer.planned_frame == twin_a.uuid
         assert len(session.run()) == len(features)
 
-    def test_a_join_reader_fed_by_a_hop_is_stamped_with_its_hop_and_runs(self) -> None:
+    @pytest.mark.parametrize("reader_name, column", [("HdC", "hd_c"), ("HdD", "hd_d")])
+    def test_a_join_reader_fed_by_a_hop_is_stamped_with_its_hop_and_runs(self, reader_name: str, column: str) -> None:
         from mloda.user import Feature, PluginCollector, mloda
         from mloda_plugins.compute_framework.base_implementations.pandas.dataframe import PandasDataFrame
         from mloda_plugins.compute_framework.base_implementations.pyarrow.table import PyArrowTable
         from tests.test_core.test_prepare import link_side_paths_probe as probe
 
         session = mloda.prepare(
-            [Feature("hd_c")],
+            [Feature(column), Feature("hd_k")],
             compute_frameworks=[PandasDataFrame, PyArrowTable],
             links={probe.HD_LINK},
-            plugin_collector=PluginCollector.enabled_feature_groups(probe.HD_DIAMOND_LINK_GROUPS),
+            plugin_collector=PluginCollector.enabled_feature_groups(
+                probe.HD_DIAMOND_LINK_GROUPS | {probe.HdD, probe.HdK}
+            ),
             parallelization_modes={ParallelizationMode.SYNC},
         )
         steps = self._feature_group_steps(session)
-        (reader,) = [s for s in steps if s.feature_group is probe.HdC]
+        (reader,) = [s for s in steps if s.feature_group is getattr(probe, reader_name)]
+        (join_reader,) = [s for s in steps if s.feature_group is probe.HdK]
         assert session.engine is not None
-        (hop,) = [
-            s
-            for s in session.engine.execution_planner
-            if isinstance(s, TransformFrameworkStep) and s.to_framework is PyArrowTable
-        ]
+        planner = session.engine.execution_planner
+        (hop,) = [s for s in planner if isinstance(s, TransformFrameworkStep) and s.to_framework is PyArrowTable]
+        (join,) = [s for s in planner if isinstance(s, JoinStep)]
+        destination = join.destination_hop_uuid or next(
+            s.uuid for s in steps if set(s.get_uuids()) & set(join.destination_framework_uuids)
+        )
 
         assert reader.planned_frame == hop.uuid
         assert hop.link_id is None
         assert not hop.private_copy
         assert hop.uuid in reader.tfs_ids
-        values = [probe._column_list(r, "hd_c") for r in session.run()]
+        assert join_reader.planned_frame == destination
+        values = [probe._column_list(r, column) for r in session.run()]
         assert [v for v in values if v is not None] == [[21, 42, 63]]
 
 

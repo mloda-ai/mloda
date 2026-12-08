@@ -12,7 +12,7 @@ from mloda.core.core.step.feature_group_step import FeatureGroupStep
 from mloda.core.runtime.run import ExecutionOrchestrator
 from mloda.core.core.step.transform_frame_work_step import TransformFrameworkStep
 from mloda.provider import ComputeFramework, FeatureGroup, FeatureSet, DataCreatorFeatureGroup
-from mloda.user import Feature, FeatureName, Options, ParallelizationMode, PluginCollector, mloda
+from mloda.user import Feature, FeatureName, Link, Options, ParallelizationMode, PluginCollector, mloda
 from mloda_plugins.compute_framework.base_implementations.pandas.dataframe import PandasDataFrame
 from mloda_plugins.compute_framework.base_implementations.pyarrow.table import PyArrowTable
 from tests.helpers.probe_runner import run_probes
@@ -529,6 +529,10 @@ _HOP_DIAMOND_EXPECTED_VALUES = {
     "hop_diamond_mirror_unrelated_link": "[[20, 40, 60]]",
     "hop_diamond_link": "[[21, 42, 63]]",
     "hop_diamond_link_threading": "[[21, 42, 63]]",
+    "hop_diamond_consumer": "[[20, 40, 60]]",
+    "hop_diamond_consumer_threading": "[[20, 40, 60]]",
+    "hop_diamond_consumer_link": "[[21, 42, 63]]",
+    "hop_diamond_consumer_link_threading": "[[21, 42, 63]]",
     "read_through_hop": "[[2, 4, 6]]",
     "read_through_root": "[[2, 4, 6]]",
 }
@@ -574,19 +578,29 @@ def test_same_root_diamond_with_a_cycle_has_one_outcome_under_every_hash_seed(
 
 
 @pytest.mark.timeout(60)
-@pytest.mark.parametrize("groups", [hd_probe.HD_DIAMOND_GROUPS, hd_probe.HD_MIRROR_GROUPS], ids=["plain", "mirror"])
+@pytest.mark.parametrize(
+    "groups, links, feature, expected",
+    [
+        (hd_probe.HD_DIAMOND_GROUPS, set(), "hd_c", [20, 40, 60]),
+        (hd_probe.HD_MIRROR_GROUPS, set(), "hd_c", [20, 40, 60]),
+        (hd_probe.HD_DIAMOND_LINK_GROUPS | {hd_probe.HdD}, {hd_probe.HD_LINK}, "hd_d", [21, 42, 63]),
+        (hd_probe.HD_DIAMOND_GROUPS | {hd_probe.HdD}, set(), "hd_d", [20, 40, 60]),
+    ],
+    ids=["plain", "mirror", "consumer_link", "consumer"],
+)
 def test_same_root_diamond_with_a_hop_runs_with_multiprocessing(
-    groups: set[type[FeatureGroup]], flight_server: Any
+    groups: set[type[FeatureGroup]], links: set[Link], feature: str, expected: list[int], flight_server: Any
 ) -> None:
     results = mloda.run_all(
-        [Feature("hd_c")],
+        [Feature(feature)],
         compute_frameworks=[PandasDataFrame, PyArrowTable],
+        links=links,
         plugin_collector=PluginCollector.enabled_feature_groups(groups),
         parallelization_modes={ParallelizationMode.MULTIPROCESSING},
         flight_server=flight_server,
     )
 
-    assert [v for v in (hd_probe._column_list(r, "hd_c") for r in results) if v is not None] == [[20, 40, 60]]
+    assert [v for v in (hd_probe._column_list(r, feature) for r in results) if v is not None] == [expected]
 
 
 def _run_hop_diamond_with_join_frame_reader(

@@ -2,7 +2,10 @@
 
 
 class ColumnCollisionError(ValueError):
-    """Raised at plan time when twin requests of one feature would write the same column into one frame."""
+    """Raised at plan time when twin requests of one feature would write the same column into one frame.
+
+    compute_framework holds the sorted framework class names, comma-separated, when the twins span several frameworks.
+    """
 
     def __init__(
         self,

@@ -46,7 +46,7 @@ from mloda.interfaces.service.request import (
     validate_request,
 )
 from mloda.interfaces.service.sources import READER_ERRORS, ServiceCredentials, source_columns
-from mloda.provider import ApiDataFG, ReadFileFG, SourceMatch
+from mloda.provider import ApiDataFG, ReadDBFG, ReadFileFG, SourceMatch
 from mloda.steward import DeniedNameGate, verified_context
 from mloda.user import (
     Feature,
@@ -142,6 +142,11 @@ def _inline_alias(step: PlanStep, inline: Mapping[str, Mapping[str, Any]]) -> st
     if not is_nominal_subclass(step.feature_group, ApiDataFG):
         return None
     return step.api_data_set if step.api_data_set in inline else None
+
+
+def _database_alias(step: PlanStep) -> str | None:
+    """A fixed label for a database source step; it never carries the handle or connection detail."""
+    return "database" if is_nominal_subclass(step.feature_group, ReadDBFG) else None
 
 
 def _is_plugin_root(step: PlanStep, alias: str | None) -> bool:
@@ -745,8 +750,9 @@ class Planner:
         if name in seen or name not in producers:
             return set()
         step, alias = producers[name]
-        if alias is not None:
-            return {f"{alias}.{name}"}
+        origin = alias or _database_alias(step)
+        if origin is not None:
+            return {f"{origin}.{name}"}
         found: set[str] = set()
         for source in _inputs(step, name):
             found |= self._lineage(source, producers, seen | {name})

@@ -13,7 +13,7 @@ import pyarrow as pa
 from mloda.core.abstract_plugins.components.feature import Feature
 from mloda.core.abstract_plugins.components.feature_set import FeatureSet
 from mloda.core.abstract_plugins.feature_group import FeatureGroup
-from mloda.provider import FeatureChainParserMixin, DataCreatorFeatureGroup, PropertySpec
+from mloda.provider import FeatureChainParser, FeatureChainParserMixin, DataCreatorFeatureGroup, PropertySpec
 
 
 def make_name_bound_fg(
@@ -35,6 +35,7 @@ def make_name_bound_fg(
     input_compute_framework: str | None = None,
     group_only: tuple[str, ...] = (),
     split_keys: tuple[str, ...] = (),
+    skip_agreement_check: bool = False,
 ) -> type[FeatureGroup]:
     """Pattern group binding ``bound_keys`` from ``<name>__<tag>_<x>_<y>``; records option tuples in ``seen``.
 
@@ -44,7 +45,8 @@ def make_name_bound_fg(
     gets one list of feature names (repeats kept) appended per calculate_feature call; ``append_columns``
     makes the group append one pyarrow column per feature instead of returning a dict; ``replaces_rows``
     makes the group declare ``replaces_rows()`` True; ``input_compute_framework`` pins each input feature
-    to that framework; ``split_keys`` lists keys declared with ``split_key=True``.
+    to that framework; ``split_keys`` lists keys declared with ``split_key=True``; ``skip_agreement_check``
+    makes the match call only the chain parser.
     """
     pattern = rf".*__{tag}_" + "_".join(rf"(?P<{key}>{capture})" for key in bound_keys) + "$"
     keys = (*bound_keys, *unbound_keys)
@@ -86,6 +88,21 @@ def make_name_bound_fg(
         "PROPERTY_MAPPING": mapping,
         "calculate_feature": classmethod(calculate_feature),
     }
+    if skip_agreement_check:
+
+        def match_feature_group_criteria(
+            cls: Any, feature_name: Any, options: Any, data_access_collection: Any = None
+        ) -> bool:
+            return bool(
+                FeatureChainParser.match_configuration_feature_chain_parser(
+                    feature_name=feature_name,
+                    options=options,
+                    property_mapping=cls.PROPERTY_MAPPING,
+                    prefix_patterns=cls._get_prefix_patterns(),
+                )
+            )
+
+        namespace["match_feature_group_criteria"] = classmethod(match_feature_group_criteria)
     if replaces_rows:
         namespace["replaces_rows"] = classmethod(lambda cls: True)
     if input_compute_framework is not None:

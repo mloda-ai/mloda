@@ -33,23 +33,31 @@ class TestChainedFeatures:
     )
 
     def test_chained_features(self) -> None:
-        feature = Feature(f"Sales__{ChainedFeatureGroupTest.OPERATION_ID}identifier1")
-        feature2 = Feature(
-            f"Sales__{ChainedFeatureGroupTest.OPERATION_ID}identifier1__{ChainedFeatureGroupTest_B.OPERATION_ID}identifier2",
-        )
+        a = ChainedFeatureGroupTest.OPERATION_ID
+        b = ChainedFeatureGroupTest_B.OPERATION_ID
+        feature = Feature(f"Sales__{a}identifier1")
+        feature2 = Feature(f"Sales__{a}identifier1__{b}identifier2")
 
         result = mloda.run_all(
             [
                 feature,
-                f"Sales__{ChainedFeatureGroupTest.OPERATION_ID}identifier2",
+                f"Sales__{a}identifier2",
                 feature2,
-                f"Sales__{ChainedFeatureGroupTest.OPERATION_ID}identifier2__{ChainedFeatureGroupTest_B.OPERATION_ID}identifier2",
+                f"Sales__{a}identifier2__{b}identifier2",
             ],
             compute_frameworks=[PandasDataFrame],
             plugin_collector=self.plugin_collector,
         )
         # Each pushed ident reads its own Sales copy, so every chain level lands in its own frame per ident.
         assert len(result) == 4
+        sales = [100, 200, 300, 400, 500]
+        values = {name: list(frame[name]) for frame in result for name in frame.columns}
+        assert values == {
+            f"Sales__{a}identifier1": [2 * x for x in sales],
+            f"Sales__{a}identifier2": [2 * x + 1 for x in sales],
+            f"Sales__{a}identifier1__{b}identifier2": [4 * x + 1 for x in sales],
+            f"Sales__{a}identifier2__{b}identifier2": [4 * x + 3 for x in sales],
+        }
 
     def test_invalid_suffix_configuration(self) -> None:
         with pytest.raises(Exception) as exc_info:

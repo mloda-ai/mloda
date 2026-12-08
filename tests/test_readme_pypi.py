@@ -10,6 +10,7 @@ from tests.docs_corpus import REPO_ROOT, blank_fenced_lines
 README = REPO_ROOT / "README.md"
 ASSET_DIR = REPO_ROOT / "docs" / "assets" / "readme"
 RAW_PREFIX = "https://raw.githubusercontent.com/mloda-ai/mloda/main/docs/assets/readme/"
+SECURITY_POLICY_URL = "https://github.com/mloda-ai/mloda/blob/main/SECURITY.md"
 
 SRC_ATTR = re.compile(r"""\b(?:src|srcset)\s*=\s*["']([^"']*)["']""", re.IGNORECASE)
 HREF_ATTR = re.compile(r"""\bhref\s*=\s*["']([^"']*)["']""", re.IGNORECASE)
@@ -37,12 +38,20 @@ def test_html_src_and_srcset_are_https_raw_urls() -> None:
             assert (ASSET_DIR / target.removeprefix(RAW_PREFIX)).is_file(), f"missing local asset: {target}"
 
 
-def test_markdown_and_html_link_targets_are_absolute() -> None:
+def _link_targets() -> list[str]:
     text = _text()
-    targets = MD_TARGET.findall(text) + HREF_ATTR.findall(text)
+    return MD_TARGET.findall(text) + HREF_ATTR.findall(text)
+
+
+def test_markdown_and_html_link_targets_are_absolute() -> None:
+    targets = _link_targets()
     assert targets, "README has no link targets"
     bad = [t for t in targets if not _is_absolute(t)]
     assert not bad, f"relative link targets: {bad}"
+
+
+def test_readme_links_the_security_policy() -> None:
+    assert SECURITY_POLICY_URL in _link_targets(), f"README does not link {SECURITY_POLICY_URL}"
 
 
 def test_every_picture_has_img_fallback_with_src() -> None:

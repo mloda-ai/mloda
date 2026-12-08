@@ -160,6 +160,12 @@ If nothing can produce a name, mloda stops and says why instead of guessing.
 
 ---
 
+## Security
+
+To report a vulnerability privately, follow the [security policy](https://github.com/mloda-ai/mloda/blob/main/SECURITY.md).
+
+---
+
 ## Contributing
 
 mloda is open source under the [Apache-2.0 license](https://github.com/mloda-ai/mloda/blob/main/LICENSE). Contributions are welcome, see

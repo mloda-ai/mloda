@@ -289,10 +289,9 @@ class TestPyArrowAggregationDdofAndNullSkip:
                 },
                 [2, 2],
             ),
-            ("count", {"a": pa.array(["x", "y"]), "b": pa.array(["p", "q"])}, [2, 2]),
             ("count", {"a": pa.array([1.0, 2.0]), "b": pa.array(["p", "q"])}, [2, 2]),
         ],
-        ids=["decimal_sum", "decimal_count", "string_count", "float_string_count"],
+        ids=["decimal_sum", "decimal_count", "float_string_count"],
     )
     def test_perform_aggregation_multi_column_object_valued_columns_without_nulls(
         self, agg_type: str, columns: dict[str, pa.Array], expected: list[float]

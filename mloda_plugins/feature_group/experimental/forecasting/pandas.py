@@ -12,6 +12,7 @@ from datetime import date, datetime
 from mloda.provider import DEFAULT_TIME_RULE, ComputeFramework, FeatureSet, Implementation, TimeRule
 from mloda.user.pandas import PandasDataFrame
 from mloda_plugins.feature_group.experimental.forecasting.base import ForecastingFeatureGroup
+from mloda_plugins.feature_group.experimental.pandas_time_column import datetime_series, to_datetime_series
 from mloda_plugins.feature_group.experimental.time_reference_mixin import raise_null_reference_time
 
 # Check if required packages are available
@@ -318,7 +319,7 @@ class PandasForecasting(Implementation[ForecastingFeatureGroup]):
             return times
         instants = times.dt.tz_convert("UTC")
         walls = [t.to_pydatetime(warn=False).astimezone(zone).replace(tzinfo=None) for t in instants]
-        return pd.Series(walls, index=times.index, dtype="datetime64[us]")
+        return datetime_series(walls, times.index)
 
     @classmethod
     def _create_time_features(cls, df: pd.DataFrame, time_filter_feature: str) -> pd.DataFrame:
@@ -334,7 +335,7 @@ class PandasForecasting(Implementation[ForecastingFeatureGroup]):
         """
         df = df.copy()
 
-        times = cls._wall_clock(pd.to_datetime(df[time_filter_feature]))
+        times = cls._wall_clock(to_datetime_series(df[time_filter_feature]))
         df["hour"] = times.dt.hour
         df["dayofweek"] = times.dt.dayofweek
         df["quarter"] = times.dt.quarter
@@ -401,7 +402,7 @@ class PandasForecasting(Implementation[ForecastingFeatureGroup]):
             A DataFrame with features for future timestamps
         """
         # Create a DataFrame with future timestamps
-        future_df = pd.DataFrame({time_filter_feature: future_timestamps})
+        future_df = pd.DataFrame({time_filter_feature: datetime_series(future_timestamps)})
 
         # Create time-based features
         future_df = cls._create_time_features(future_df, time_filter_feature)

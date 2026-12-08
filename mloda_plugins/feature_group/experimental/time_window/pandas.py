@@ -12,6 +12,7 @@ from pandas.api.indexers import BaseIndexer
 
 from mloda.provider import ComputeFramework, FeatureSet, Implementation, TimeUnit
 from mloda.user.pandas import PandasDataFrame
+from mloda_plugins.feature_group.experimental.pandas_time_column import to_datetime_series
 from mloda_plugins.feature_group.experimental.time_reference_mixin import raise_null_reference_time
 from mloda_plugins.feature_group.experimental.time_window.base import TimeWindowFeatureGroup, WindowSpan
 
@@ -257,7 +258,7 @@ class PandasTimeWindow(Implementation[TimeWindowFeatureGroup]):
         # Coerce the reference column to a proper datetime index (handles arrow
         # date32/date64 columns and keeps tz-awareness). A null/NaT reference time
         # has no position on the timeline, so fail explicitly.
-        times = pd.to_datetime(data[time_filter_feature])
+        times = to_datetime_series(data[time_filter_feature])
         if times.isna().any():
             raise_null_reference_time(time_filter_feature)
 

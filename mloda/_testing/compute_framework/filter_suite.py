@@ -657,11 +657,14 @@ class FilterEngineSuite(ComputeFrameworkSuite, suite_base=True):
             filter_engine.do_filter(self.per_filter_frame(adapter, time_data), single_filter)
 
     @pytest.mark.parametrize("kind", ["range", "min", "max", "equal", "categorical_inclusion"])
+    @pytest.mark.parametrize("unit", ["us", "D"])
     def test_do_filter_rejects_naive_numpy_bound_on_aware_column(
-        self, filter_engine: Any, adapter: FrameworkAdapter, time_data: Any, kind: str
+        self, filter_engine: Any, adapter: FrameworkAdapter, time_data: Any, kind: str, unit: str
     ) -> None:
         np = pytest.importorskip("numpy")
-        day2, day3, day4 = (np.datetime64(f"2023-01-0{day}T00:00:00", "us") for day in (2, 3, 4))
+        suffix = "T00:00:00" if unit == "us" else ""
+        day2, day3, day4 = (np.datetime64(f"2023-01-0{day}{suffix}", unit) for day in (2, 3, 4))
+        assert day3.dtype == np.dtype(f"datetime64[{unit}]")
         parameters: dict[str, tuple[FilterType, dict[str, Any]]] = {
             "range": (FilterType.RANGE, {"min": day2, "max": day4, "max_exclusive": True}),
             "min": (FilterType.MIN, {"value": day3}),
@@ -677,9 +680,14 @@ class FilterEngineSuite(ComputeFrameworkSuite, suite_base=True):
             )
 
     @pytest.mark.parametrize(
-        ("filter_type", "expected_ids"),
-        [(FilterType.MIN, [3, 4, 5, 6]), (FilterType.EQUAL, [3])],
-        ids=["min", "equal"],
+        ("filter_type", "days", "expected_ids"),
+        [
+            (FilterType.MIN, ["2023-01-03"], [3, 4, 5, 6]),
+            (FilterType.EQUAL, ["2023-01-03"], [3]),
+            (FilterType.CATEGORICAL_INCLUSION, ["2023-01-02", "2023-01-04"], [2, 4]),
+            (FilterType.CATEGORICAL_INCLUSION, ["NaT", "2023-01-02"], [2]),
+        ],
+        ids=["min", "equal", "categorical_inclusion", "categorical_inclusion_nat"],
     )
     def test_do_filter_day_unit_numpy_bound_on_naive_timestamp_is_midnight(
         self,
@@ -687,13 +695,44 @@ class FilterEngineSuite(ComputeFrameworkSuite, suite_base=True):
         adapter: FrameworkAdapter,
         naive_time_data: Any,
         filter_type: FilterType,
+        days: list[str],
         expected_ids: list[int],
     ) -> None:
         """A day-unit numpy bound on a naive timestamp column is a wall time at midnight, not a date."""
         np = pytest.importorskip("numpy")
-        single_filter = SingleFilter(Feature("ts"), filter_type, {"value": np.datetime64("2023-01-03")})
+        bounds = [np.datetime64(day, "D") for day in days]
+        parameter = {"values": bounds} if filter_type == FilterType.CATEGORICAL_INCLUSION else {"value": bounds[0]}
+        single_filter = SingleFilter(Feature("ts"), filter_type, parameter)
 
         result = filter_engine.do_filter(self.per_filter_frame(adapter, naive_time_data), single_filter)
+
+        assert sorted(self.column_values(adapter, result, "id")) == expected_ids
+
+    @pytest.mark.parametrize(
+        ("filter_type", "days", "expected_ids"),
+        [
+            (FilterType.MIN, ["2023-01-03"], [3, 4, 5, 6]),
+            (FilterType.EQUAL, ["2023-01-03"], [3]),
+            (FilterType.CATEGORICAL_INCLUSION, ["2023-01-02", "2023-01-04"], [2, 4]),
+        ],
+        ids=["min", "equal", "categorical_inclusion"],
+    )
+    def test_do_filter_day_unit_numpy_bound_on_date_column(
+        self,
+        filter_engine: Any,
+        adapter: FrameworkAdapter,
+        date_data: Any,
+        filter_type: FilterType,
+        days: list[str],
+        expected_ids: list[int],
+    ) -> None:
+        """A day-unit numpy bound on a date column is a date."""
+        np = pytest.importorskip("numpy")
+        bounds = [np.datetime64(day) for day in days]
+        parameter = {"values": bounds} if filter_type == FilterType.CATEGORICAL_INCLUSION else {"value": bounds[0]}
+        single_filter = SingleFilter(Feature("d"), filter_type, parameter)
+
+        result = filter_engine.do_filter(self.per_filter_frame(adapter, date_data), single_filter)
 
         assert sorted(self.column_values(adapter, result, "id")) == expected_ids
 
@@ -728,12 +767,18 @@ class FilterEngineSuite(ComputeFrameworkSuite, suite_base=True):
         assert sorted(self.column_values(adapter, result, "id")) == expected_ids
 
     @pytest.mark.parametrize(
-        ("filter_type", "bound", "expected_ids"),
+        ("filter_type", "parameter", "expected_ids"),
         [
-            pytest.param(FilterType.MIN, date(2023, 1, 4), [4, 5, 6], id="min"),
-            pytest.param(FilterType.EQUAL, date(2023, 1, 3), [3], id="equal"),
-            pytest.param(FilterType.MIN, "2023-01-04", [4, 5, 6], id="min_text"),
-            pytest.param(FilterType.EQUAL, "2023-01-03", [3], id="equal_text"),
+            pytest.param(FilterType.MIN, {"value": date(2023, 1, 4)}, [4, 5, 6], id="min"),
+            pytest.param(FilterType.EQUAL, {"value": date(2023, 1, 3)}, [3], id="equal"),
+            pytest.param(FilterType.MIN, {"value": "2023-01-04"}, [4, 5, 6], id="min_text"),
+            pytest.param(FilterType.EQUAL, {"value": "2023-01-03"}, [3], id="equal_text"),
+            pytest.param(
+                FilterType.CATEGORICAL_INCLUSION,
+                {"values": [date(2023, 1, 2), date(2023, 1, 4)]},
+                [2, 4],
+                id="categorical_inclusion",
+            ),
         ],
     )
     def test_do_filter_date_bound(
@@ -742,10 +787,10 @@ class FilterEngineSuite(ComputeFrameworkSuite, suite_base=True):
         adapter: FrameworkAdapter,
         date_data: Any,
         filter_type: FilterType,
-        bound: date | str,
+        parameter: dict[str, Any],
         expected_ids: list[int],
     ) -> None:
-        single_filter = SingleFilter(Feature("d"), filter_type, {"value": bound})
+        single_filter = SingleFilter(Feature("d"), filter_type, parameter)
 
         result = filter_engine.do_filter(self.per_filter_frame(adapter, date_data), single_filter)
 

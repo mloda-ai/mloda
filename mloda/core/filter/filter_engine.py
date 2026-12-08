@@ -16,6 +16,7 @@ from mloda.core.abstract_plugins.components.contract.time_value import (
     TimeKind,
     bound_semantics,
     datetime_bounds,
+    day_bound_for,
     is_numpy_day,
     _read_iso,
     time_kind,
@@ -34,12 +35,12 @@ def _has_numpy_day(value: Any) -> bool:
     return isinstance(value, (tuple, frozenset)) and any(is_numpy_day(v) for v in value)
 
 
-def _midnight(value: Any) -> Any:
-    if is_numpy_day(value):
-        return value.astype("datetime64[us]").item()
+def _day_bound(value: Any, kind: ColumnKind | None) -> Any:
     if isinstance(value, (tuple, frozenset)):
-        return type(value)(_midnight(v) for v in value)
-    return value
+        return type(value)(_day_bound(v, kind) for v in value)
+    if kind in (ColumnKind.DATE, ColumnKind.WALL_TIME, ColumnKind.INSTANT) and is_numpy_day(value) and value != value:
+        return None
+    return day_bound_for(value, kind)
 
 
 def _has_text(value: Any) -> bool:
@@ -203,7 +204,7 @@ class BaseFilterEngine(ABC):
 
     @classmethod
     def _prepared_filter(cls, data: Any, filter_feature: SingleFilter) -> SingleFilter:
-        """Parse ISO text bounds on a temporal column, then turn day-unit numpy bounds into midnights."""
+        """Parse ISO text bounds on a temporal column, then convert day-unit numpy bounds for the column's kind."""
         raw = filter_feature.parameter._raw
         if cls.column_classifier is not None and any(k in _BOUND_KEYS and _has_text(v) for k, v in raw):
             col_sem = cls._classify(data, filter_feature.name)
@@ -214,19 +215,18 @@ class BaseFilterEngine(ABC):
                     _raw=tuple((k, _parse_text(v, filter_feature.name) if k in _BOUND_KEYS else v) for k, v in raw),
                 )
                 filter_feature = parsed
-        return cls._day_bounds_as_midnight(data, filter_feature)
+        return cls._day_bounds_for_column(data, filter_feature)
 
     @classmethod
-    def _day_bounds_as_midnight(cls, data: Any, filter_feature: SingleFilter) -> SingleFilter:
-        """On a timestamp column, a day-unit numpy bound becomes a naive midnight datetime."""
+    def _day_bounds_for_column(cls, data: Any, filter_feature: SingleFilter) -> SingleFilter:
+        """A day-unit numpy bound becomes a date on a date column or a naive midnight on a naive timestamp column."""
         raw = filter_feature.parameter._raw
         if cls.column_classifier is None or not any(is_numpy_day(v) or _has_numpy_day(v) for _, v in raw):
             return filter_feature
         col_sem = cls._classify(data, filter_feature.name)
-        if col_sem is None or col_sem.kind not in (ColumnKind.WALL_TIME, ColumnKind.INSTANT):
-            return filter_feature
+        kind = None if col_sem is None else col_sem.kind
         converted = copy(filter_feature)
-        converted.parameter = replace(filter_feature.parameter, _raw=tuple((k, _midnight(v)) for k, v in raw))
+        converted.parameter = replace(filter_feature.parameter, _raw=tuple((k, _day_bound(v, kind)) for k, v in raw))
         return converted
 
     @staticmethod

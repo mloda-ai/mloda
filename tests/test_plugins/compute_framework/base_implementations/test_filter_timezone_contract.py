@@ -271,6 +271,75 @@ def test_day_unit_datetime64_bound_counts_as_a_date() -> None:
     )
 
 
+def _prepared(data: dict[str, list[Any]], column: str, filter_type: FilterType, parameter: dict[str, Any]) -> Any:
+    return PythonDictFilterEngine._prepared_filter(
+        data, SingleFilter(Feature(column), filter_type, parameter)
+    ).parameter
+
+
+def _prepared_min(data: dict[str, list[Any]], column: str, bound: Any) -> Any:
+    return _prepared(data, column, FilterType.MIN, {"value": bound}).value
+
+
+@pytest.mark.parametrize(
+    ("data", "column", "expected"),
+    [
+        ({"d": [date(2023, 1, 2)]}, "d", date(2023, 1, 2)),
+        ({"ts": [datetime(2023, 1, 2, 12)]}, "ts", datetime(2023, 1, 2)),
+    ],
+    ids=["date_column", "naive_column"],
+)
+def test_prepared_day_bound_becomes_column_type(data: dict[str, list[Any]], column: str, expected: Any) -> None:
+    bound = _prepared_min(data, column, np.datetime64("2023-01-02", "D"))
+    assert type(bound) is type(expected)
+    assert bound == expected
+
+
+@pytest.mark.parametrize(
+    ("data", "column"),
+    [
+        ({"d": [date(2023, 1, 2)]}, "d"),
+        ({"ts": [datetime(2023, 1, 2, 12)]}, "ts"),
+        ({"ts": [datetime(2023, 1, 2, 12, tzinfo=UTC)]}, "ts"),
+    ],
+    ids=["date_column", "naive_column", "aware_column"],
+)
+def test_prepared_nat_day_bound_becomes_none(data: dict[str, list[Any]], column: str) -> None:
+    assert _prepared_min(data, column, np.datetime64("NaT", "D")) is None
+
+
+@pytest.mark.parametrize(
+    ("data", "column"),
+    [({"d": [date(2023, 1, 2)]}, "d"), ({"ts": [datetime(2023, 1, 2, 12)]}, "ts")],
+    ids=["date_column", "naive_column"],
+)
+def test_prepared_year_10000_day_bound_raises(data: dict[str, list[Any]], column: str) -> None:
+    with pytest.raises(TimeValueError):
+        _prepared_min(data, column, np.datetime64("10000-01-01", "D"))
+
+
+def test_prepared_day_bound_on_aware_column_stays_numpy() -> None:
+    day = np.datetime64("2023-01-02", "D")
+    bound = _prepared_min({"ts": [datetime(2023, 1, 2, 12, tzinfo=UTC)]}, "ts", day)
+    assert isinstance(bound, np.datetime64)
+    assert bound == day
+
+
+def test_prepared_mixed_categorical_values_on_date_column_all_become_dates() -> None:
+    values = [date(2023, 1, 3), np.datetime64("2023-01-02", "D")]
+    result = _prepared({"d": [date(2023, 1, 2)]}, "d", FilterType.CATEGORICAL_INCLUSION, {"values": values}).values
+    assert all(type(v) is date for v in result)
+    assert result == [date(2023, 1, 3), date(2023, 1, 2)]
+
+
+@pytest.mark.parametrize("data", [{"x": ["a"]}, {"x": [1]}], ids=["text_column", "int_column"])
+def test_prepared_day_bound_on_non_temporal_column_is_unchanged(data: dict[str, list[Any]]) -> None:
+    day = np.datetime64("2023-01-02", "D")
+    bound = _prepared_min(data, "x", day)
+    assert isinstance(bound, np.datetime64)
+    assert bound == day
+
+
 def test_date_only_bounds_skip_the_guard_without_classifier() -> None:
     sentinel = object()
 

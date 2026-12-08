@@ -865,6 +865,23 @@ class TestStepDivergences:
         assert [r.name for r in found] == [None, "a", "b"]
         assert list(found) == sorted(found, key=divergence_order)
 
+    def test_divergence_order_ranks_framework_record_names_by_declaration_not_reason_then_unknown_names_last(
+        self,
+    ) -> None:
+        from mloda.core.abstract_plugins.components.divergence import TemporalLimit, divergence_order
+
+        def gap(name: str, reason: str) -> Divergence:
+            record = _record(kind=DivergenceKind.GAP, name=name, reason=reason)
+            return stamped(record, DivergenceSource.COMPUTE_FRAMEWORK, "F")
+
+        durations = gap(TemporalLimit.DURATIONS.value, "a reason")
+        nan_is_null = gap("nan_is_null", "z reason")
+        unknown = gap("a_custom_name", "a reason")
+
+        ordered = sorted([unknown, durations, nan_is_null], key=divergence_order)
+
+        assert ordered == [nan_is_null, durations, unknown]
+
 
 class TestDivergenceDicts:
     def test_every_record_carries_the_name_key(self) -> None:

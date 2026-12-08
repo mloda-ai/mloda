@@ -81,11 +81,11 @@ class SparkFramework(ComputeFramework):
     @classmethod
     def temporal_limits(cls) -> Mapping[TemporalLimit, str]:
         return {
-            TemporalLimit.timestamp_units: "a second or millisecond timestamp is not held at its own unit",
-            TemporalLimit.nanosecond_timestamps: "sub-microsecond digits are not held",
-            TemporalLimit.date_units: "a date64 column is not held at its own type",
-            TemporalLimit.time_of_day: "a time-of-day column is not held at its own unit or type",
-            TemporalLimit.nested_aware_timestamps: "aware datetimes inside list or struct cells are not held",
+            TemporalLimit.TIMESTAMP_UNITS: "a second or millisecond timestamp is not held at its own unit",
+            TemporalLimit.NANOSECOND_TIMESTAMPS: "sub-microsecond digits are not held",
+            TemporalLimit.DATE_UNITS: "a date64 column is not held at its own type",
+            TemporalLimit.TIME_OF_DAY: "a time-of-day column is not held at its own unit or type",
+            TemporalLimit.NESTED_AWARE_TIMESTAMPS: "aware datetimes inside list or struct cells are not held",
         }
 
     @classmethod

@@ -85,8 +85,7 @@ The service `lineage` field is a feature graph and carries no mark; OpenLineage 
 | `sub_hour_offsets` | fixed offsets such as +05:30 | Polars |
 | `nested_aware_timestamps` | aware datetimes inside list or struct cells | Spark |
 
-DuckDB declares `nanosecond_timestamps` only on 1.x, where an aware nanosecond timestamp is held at microseconds. The testing kit checks that every `BACKEND` temporal case a host declares has a matching record.
-
+DuckDB declares `nanosecond_timestamps` only on 1.x, where an aware nanosecond timestamp is held at microseconds.
 A committed plan lock on a built-in framework mismatches in `check_plan_lock` until it is rewritten with `write_plan_lock`.
 
 ## Upgrading

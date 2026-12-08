@@ -77,8 +77,8 @@ class PandasDataFrame(ComputeFramework):
     @classmethod
     def temporal_limits(cls) -> Mapping[TemporalLimit, str]:
         return {
-            TemporalLimit.time_of_day: "Python time objects are held at microseconds",
-            TemporalLimit.nanosecond_range: "aligning a key to nanoseconds raises outside years 1677 to 2262",
+            TemporalLimit.TIME_OF_DAY: "Python time objects are held at microseconds",
+            TemporalLimit.NANOSECOND_RANGE: "aligning a key to nanoseconds raises outside years 1677 to 2262",
         }
 
     @classmethod

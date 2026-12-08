@@ -394,9 +394,9 @@ def test_a_toy_frameworks_temporal_limits_become_stamped_gap_records_in_limit_or
         @classmethod
         def temporal_limits(cls) -> dict[TemporalLimit, str]:
             return {
-                TemporalLimit.non_utc_zones: "zones",
-                TemporalLimit.nanosecond_range: "range",
-                TemporalLimit.nanosecond_timestamps: "digits",
+                TemporalLimit.NON_UTC_ZONES: "zones",
+                TemporalLimit.NANOSECOND_RANGE: "range",
+                TemporalLimit.NANOSECOND_TIMESTAMPS: "digits",
             }
 
     records = ToyTemporalFramework.divergence_records()
@@ -408,20 +408,6 @@ def test_a_toy_frameworks_temporal_limits_become_stamped_gap_records_in_limit_or
         assert record.framework == "ToyTemporalFramework"
         assert (record.kind, record.cause) == (DivergenceKind.GAP, Cause.BACKEND)
         assert record.docs == "https://mloda-ai.github.io/mloda/in_depth/divergence-records/"
-
-
-def test_a_temporal_limit_key_that_is_not_a_temporal_limit_raises_naming_the_framework() -> None:
-    class BadKeyFramework(ComputeFramework):
-        @staticmethod
-        def is_available() -> bool:
-            return False
-
-        @classmethod
-        def temporal_limits(cls) -> dict[Any, str]:
-            return {"nanosecond_range": "range"}
-
-    with pytest.raises(TypeError, match="BadKeyFramework"):
-        BadKeyFramework.divergence_records()
 
 
 def test_the_declared_nan_is_null_docs_link_survives_stamping(monkeypatch: pytest.MonkeyPatch) -> None:

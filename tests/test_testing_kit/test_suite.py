@@ -1300,12 +1300,12 @@ class TestMissingRecord(DtypeExtractionSuite):
 
 
 class TestMatchingRecord(DtypeExtractionSuite):
-    adapter_class = _adapter(L.timestamp_units)
+    adapter_class = _adapter(L.TIMESTAMP_UNITS)
     unsupported_cases = SECONDS
 
 
 class TestUnrelatedRecord(DtypeExtractionSuite):
-    adapter_class = _adapter(L.durations)
+    adapter_class = _adapter(L.DURATIONS)
     unsupported_cases = SECONDS
 
 
@@ -1320,12 +1320,12 @@ class TestNonBackendIgnored(DtypeExtractionSuite):
 
 
 class TestAnyOneOfSeveralSatisfies(DataTypeValidatorSuite):
-    adapter_class = _adapter(L.non_utc_zones)
+    adapter_class = _adapter(L.NON_UTC_ZONES)
     unsupported_cases = {"timestamp_us_sub_hour_col": (Cause.BACKEND, "offsets are not held")}
 
 
 class TestNoneOfSeveralFails(DataTypeValidatorSuite):
-    adapter_class = _adapter(L.durations)
+    adapter_class = _adapter(L.DURATIONS)
     unsupported_cases = {"timestamp_us_sub_hour_col": (Cause.BACKEND, "offsets are not held")}
 
 
@@ -1335,7 +1335,7 @@ class TestNanosFlagWithoutRecord(AppendColumnsSuite):
 
 
 class TestNanosFlagWithRecord(AppendColumnsSuite):
-    adapter_class = _adapter(L.nanosecond_timestamps)
+    adapter_class = _adapter(L.NANOSECOND_TIMESTAMPS)
     holds_nanoseconds = False
 
 
@@ -1345,7 +1345,7 @@ class TestAwareNanosFlagWithoutRecord(AppendColumnsSuite):
 
 
 class TestSubHourFlagWithZonesRecord(AppendColumnsSuite):
-    adapter_class = _adapter(L.non_utc_zones)
+    adapter_class = _adapter(L.NON_UTC_ZONES)
     holds_sub_hour_offsets = False
 
 
@@ -1355,13 +1355,19 @@ class TestSubHourFlagWithoutRecord(AppendColumnsSuite):
 
 
 class TestNestedFlagWithRecord(AppendColumnsSuite):
-    adapter_class = _adapter(L.nested_aware_timestamps)
+    adapter_class = _adapter(L.NESTED_AWARE_TIMESTAMPS)
     holds_nested_aware = False
 
 
 class TestNestedFlagWithoutRecord(AppendColumnsSuite):
-    adapter_class = _adapter(L.timestamp_units)
+    adapter_class = _adapter(L.TIMESTAMP_UNITS)
     holds_nested_aware = False
+
+
+class TestCaseAndFlagBothMissing(DtypeExtractionSuite, AppendColumnsSuite):
+    adapter_class = _adapter()
+    unsupported_cases = SECONDS
+    holds_nanoseconds = False
 
 
 class TestFlagsAllHeld(AppendColumnsSuite):
@@ -1397,6 +1403,7 @@ def test_declared_temporal_limits_check_needs_a_matching_gap_record_per_backend_
         "TestAwareNanosFlagWithoutRecord",
         "TestSubHourFlagWithoutRecord",
         "TestNestedFlagWithoutRecord",
+        "TestCaseAndFlagBothMissing",
     }, (failed, passed)
     assert passed == {
         "TestNothingDeclared",
@@ -1420,6 +1427,11 @@ def test_declared_temporal_limits_check_needs_a_matching_gap_record_per_backend_
         ("TestNanosFlagWithoutRecord", "holds_nanoseconds", ["nanosecond_timestamps"]),
         ("TestSubHourFlagWithoutRecord", "holds_sub_hour_offsets", ["sub_hour_offsets", "non_utc_zones"]),
         ("TestNestedFlagWithoutRecord", "holds_nested_aware", ["nested_aware_timestamps"]),
+        (
+            "TestCaseAndFlagBothMissing",
+            "sem_ts_s needs one of ['timestamp_units']; holds_nanoseconds needs one of ['nanosecond_timestamps']",
+            ["timestamp_units", "nanosecond_timestamps"],
+        ),
     ],
 )
 def test_declared_temporal_limits_failure_names_the_case_or_flag_and_the_limits_to_return(
@@ -1492,22 +1504,22 @@ def test_temporal_case_limits_pin_the_limit_each_case_probes() -> None:
     from mloda.provider import TemporalLimit as L
 
     suites = _suite_classes()
-    assert suites["dtype"].temporal_case_limits["sem_ts_ns"] == frozenset({L.nanosecond_timestamps})
-    assert suites["dtype"].temporal_case_limits["sem_ts_utc_ns"] == frozenset({L.nanosecond_timestamps})
-    assert suites["dtype"].temporal_case_limits["sem_ts_s"] == frozenset({L.timestamp_units})
-    assert suites["dtype"].temporal_case_limits["sem_date64"] == frozenset({L.date_units})
-    assert suites["dtype"].temporal_case_limits["sem_time32"] == frozenset({L.time_of_day})
-    assert suites["dtype"].temporal_case_limits["sem_duration"] == frozenset({L.durations})
-    assert suites["validator"].temporal_case_limits["timestamp_s_col"] == frozenset({L.timestamp_units})
-    assert suites["validator"].temporal_case_limits["timestamp_ns_tz_col"] == frozenset({L.nanosecond_timestamps})
-    assert suites["validator"].temporal_case_limits["timestamp_us_dst_col"] == frozenset({L.non_utc_zones})
+    assert suites["dtype"].temporal_case_limits["sem_ts_ns"] == frozenset({L.NANOSECOND_TIMESTAMPS})
+    assert suites["dtype"].temporal_case_limits["sem_ts_utc_ns"] == frozenset({L.NANOSECOND_TIMESTAMPS})
+    assert suites["dtype"].temporal_case_limits["sem_ts_s"] == frozenset({L.TIMESTAMP_UNITS})
+    assert suites["dtype"].temporal_case_limits["sem_date64"] == frozenset({L.DATE_UNITS})
+    assert suites["dtype"].temporal_case_limits["sem_time32"] == frozenset({L.TIME_OF_DAY})
+    assert suites["dtype"].temporal_case_limits["sem_duration"] == frozenset({L.DURATIONS})
+    assert suites["validator"].temporal_case_limits["timestamp_s_col"] == frozenset({L.TIMESTAMP_UNITS})
+    assert suites["validator"].temporal_case_limits["timestamp_ns_tz_col"] == frozenset({L.NANOSECOND_TIMESTAMPS})
+    assert suites["validator"].temporal_case_limits["timestamp_us_dst_col"] == frozenset({L.NON_UTC_ZONES})
     assert suites["validator"].temporal_case_limits["timestamp_us_sub_hour_col"] == frozenset(
-        {L.sub_hour_offsets, L.non_utc_zones}
+        {L.SUB_HOUR_OFFSETS, L.NON_UTC_ZONES}
     )
-    assert suites["filter"].temporal_case_limits["filter_ms_utc_bound"] == frozenset({L.timestamp_units})
-    assert suites["filter"].temporal_case_limits["filter_ns_utc_bound"] == frozenset({L.nanosecond_timestamps})
-    assert suites["filter"].temporal_case_limits["filter_dst"] == frozenset({L.non_utc_zones})
+    assert suites["filter"].temporal_case_limits["filter_ms_utc_bound"] == frozenset({L.TIMESTAMP_UNITS})
+    assert suites["filter"].temporal_case_limits["filter_ns_utc_bound"] == frozenset({L.NANOSECOND_TIMESTAMPS})
+    assert suites["filter"].temporal_case_limits["filter_dst"] == frozenset({L.NON_UTC_ZONES})
     assert suites["merge"].temporal_case_limits["join_overflow"] == frozenset(
-        {L.nanosecond_range, L.nanosecond_timestamps}
+        {L.NANOSECOND_RANGE, L.NANOSECOND_TIMESTAMPS}
     )
-    assert suites["merge"].temporal_case_limits["join_us_ms"] == frozenset({L.timestamp_units})
+    assert suites["merge"].temporal_case_limits["join_us_ms"] == frozenset({L.TIMESTAMP_UNITS})

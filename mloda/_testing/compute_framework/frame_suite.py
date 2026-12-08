@@ -169,14 +169,14 @@ class AppendColumnsSuite(ComputeFrameworkSuite, suite_base=True):
     def declared_temporal_limits(cls) -> dict[str, frozenset[TemporalLimit]]:
         declared = super().declared_temporal_limits()
         flags = (
-            ("holds_nanoseconds", cls.holds_nanoseconds, {TemporalLimit.nanosecond_timestamps}),
-            ("holds_aware_nanoseconds", cls.holds_aware_nanoseconds, {TemporalLimit.nanosecond_timestamps}),
+            ("holds_nanoseconds", cls.holds_nanoseconds, {TemporalLimit.NANOSECOND_TIMESTAMPS}),
+            ("holds_aware_nanoseconds", cls.holds_aware_nanoseconds, {TemporalLimit.NANOSECOND_TIMESTAMPS}),
             (
                 "holds_sub_hour_offsets",
                 cls.holds_sub_hour_offsets,
-                {TemporalLimit.sub_hour_offsets, TemporalLimit.non_utc_zones},
+                {TemporalLimit.SUB_HOUR_OFFSETS, TemporalLimit.NON_UTC_ZONES},
             ),
-            ("holds_nested_aware", cls.holds_nested_aware, {TemporalLimit.nested_aware_timestamps}),
+            ("holds_nested_aware", cls.holds_nested_aware, {TemporalLimit.NESTED_AWARE_TIMESTAMPS}),
         )
         declared.update({name: frozenset(limits) for name, held, limits in flags if not held})
         return declared

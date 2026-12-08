@@ -80,7 +80,7 @@ class PyArrowTable(ComputeFramework):
     @classmethod
     def temporal_limits(cls) -> Mapping[TemporalLimit, str]:
         return {
-            TemporalLimit.nanosecond_range: "aligning a key to nanoseconds raises outside years 1677 to 2262",
+            TemporalLimit.NANOSECOND_RANGE: "aligning a key to nanoseconds raises outside years 1677 to 2262",
         }
 
     @classmethod

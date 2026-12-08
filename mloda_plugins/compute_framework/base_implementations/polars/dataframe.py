@@ -120,11 +120,11 @@ class PolarsDataFrame(ComputeFramework):
     @classmethod
     def temporal_limits(cls) -> Mapping[TemporalLimit, str]:
         return {
-            TemporalLimit.timestamp_units: "a second timestamp is widened to milliseconds",
-            TemporalLimit.date_units: "a date64 column is read as Datetime",
-            TemporalLimit.time_of_day: "a time-of-day column is held at nanoseconds",
-            TemporalLimit.sub_hour_offsets: "fixed offsets such as +05:30 are not held",
-            TemporalLimit.nanosecond_range: "aligning a key to nanoseconds raises outside years 1677 to 2262",
+            TemporalLimit.TIMESTAMP_UNITS: "a second timestamp is widened to milliseconds",
+            TemporalLimit.DATE_UNITS: "a date64 column is read as Datetime",
+            TemporalLimit.TIME_OF_DAY: "a time-of-day column is held at nanoseconds",
+            TemporalLimit.SUB_HOUR_OFFSETS: "fixed offsets such as +05:30 are not held",
+            TemporalLimit.NANOSECOND_RANGE: "aligning a key to nanoseconds raises outside years 1677 to 2262",
         }
 
     @classmethod

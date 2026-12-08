@@ -191,17 +191,17 @@ class DtypeExtractionSuite(ComputeFrameworkSuite, suite_base=True):
     aspect = "dtype extraction"
     case_ids = frozenset(_SEMANTIC_CASES)
     temporal_case_limits = {
-        "sem_ts_s": frozenset({TemporalLimit.timestamp_units}),
-        "sem_ts_ms": frozenset({TemporalLimit.timestamp_units}),
-        "sem_ts_us": frozenset({TemporalLimit.timestamp_units}),
-        "sem_ts_utc_us": frozenset({TemporalLimit.timestamp_units}),
-        "sem_ts_ns": frozenset({TemporalLimit.nanosecond_timestamps}),
-        "sem_ts_utc_ns": frozenset({TemporalLimit.nanosecond_timestamps}),
-        "sem_date32": frozenset({TemporalLimit.date_units}),
-        "sem_date64": frozenset({TemporalLimit.date_units}),
-        "sem_time32": frozenset({TemporalLimit.time_of_day}),
-        "sem_time64": frozenset({TemporalLimit.time_of_day}),
-        "sem_duration": frozenset({TemporalLimit.durations}),
+        "sem_ts_s": frozenset({TemporalLimit.TIMESTAMP_UNITS}),
+        "sem_ts_ms": frozenset({TemporalLimit.TIMESTAMP_UNITS}),
+        "sem_ts_us": frozenset({TemporalLimit.TIMESTAMP_UNITS}),
+        "sem_ts_utc_us": frozenset({TemporalLimit.TIMESTAMP_UNITS}),
+        "sem_ts_ns": frozenset({TemporalLimit.NANOSECOND_TIMESTAMPS}),
+        "sem_ts_utc_ns": frozenset({TemporalLimit.NANOSECOND_TIMESTAMPS}),
+        "sem_date32": frozenset({TemporalLimit.DATE_UNITS}),
+        "sem_date64": frozenset({TemporalLimit.DATE_UNITS}),
+        "sem_time32": frozenset({TemporalLimit.TIME_OF_DAY}),
+        "sem_time64": frozenset({TemporalLimit.TIME_OF_DAY}),
+        "sem_duration": frozenset({TemporalLimit.DURATIONS}),
     }
     stored_as_case_ids = frozenset(_SEMANTIC_CASES)
 
@@ -354,13 +354,13 @@ class DataTypeValidatorSuite(ComputeFrameworkSuite, suite_base=True):
     aspect = "datatype validator"
     case_ids = frozenset(_CASES) | frozenset(_ZONED_CASES)
     temporal_case_limits = {
-        "timestamp_s_col": frozenset({TemporalLimit.timestamp_units}),
-        "timestamp_us_tz_col": frozenset({TemporalLimit.timestamp_units}),
-        "timestamp_ns_col": frozenset({TemporalLimit.nanosecond_timestamps}),
-        "timestamp_ns_tz_col": frozenset({TemporalLimit.nanosecond_timestamps}),
-        "timestamp_us_dst_col": frozenset({TemporalLimit.non_utc_zones}),
-        "timestamp_us_whole_hour_col": frozenset({TemporalLimit.non_utc_zones}),
-        "timestamp_us_sub_hour_col": frozenset({TemporalLimit.sub_hour_offsets, TemporalLimit.non_utc_zones}),
+        "timestamp_s_col": frozenset({TemporalLimit.TIMESTAMP_UNITS}),
+        "timestamp_us_tz_col": frozenset({TemporalLimit.TIMESTAMP_UNITS}),
+        "timestamp_ns_col": frozenset({TemporalLimit.NANOSECOND_TIMESTAMPS}),
+        "timestamp_ns_tz_col": frozenset({TemporalLimit.NANOSECOND_TIMESTAMPS}),
+        "timestamp_us_dst_col": frozenset({TemporalLimit.NON_UTC_ZONES}),
+        "timestamp_us_whole_hour_col": frozenset({TemporalLimit.NON_UTC_ZONES}),
+        "timestamp_us_sub_hour_col": frozenset({TemporalLimit.SUB_HOUR_OFFSETS, TemporalLimit.NON_UTC_ZONES}),
     }
     stored_as_case_ids = frozenset(_CASES)
 

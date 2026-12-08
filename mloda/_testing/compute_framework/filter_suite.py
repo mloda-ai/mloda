@@ -127,13 +127,13 @@ class FilterEngineSuite(ComputeFrameworkSuite, suite_base=True):
     aspect = "filter"
     case_ids = frozenset(c[0] for c in _ZONED_FILTER_CASES) | {"filter_dst"}
     temporal_case_limits = {
-        "filter_berlin_same_zone_bound": frozenset({TemporalLimit.non_utc_zones}),
-        "filter_berlin_utc_bound": frozenset({TemporalLimit.non_utc_zones}),
-        "filter_plus2_same_zone_bound": frozenset({TemporalLimit.non_utc_zones}),
-        "filter_plus2_utc_bound": frozenset({TemporalLimit.non_utc_zones}),
-        "filter_dst": frozenset({TemporalLimit.non_utc_zones}),
-        "filter_ms_utc_bound": frozenset({TemporalLimit.timestamp_units}),
-        "filter_ns_utc_bound": frozenset({TemporalLimit.nanosecond_timestamps}),
+        "filter_berlin_same_zone_bound": frozenset({TemporalLimit.NON_UTC_ZONES}),
+        "filter_berlin_utc_bound": frozenset({TemporalLimit.NON_UTC_ZONES}),
+        "filter_plus2_same_zone_bound": frozenset({TemporalLimit.NON_UTC_ZONES}),
+        "filter_plus2_utc_bound": frozenset({TemporalLimit.NON_UTC_ZONES}),
+        "filter_dst": frozenset({TemporalLimit.NON_UTC_ZONES}),
+        "filter_ms_utc_bound": frozenset({TemporalLimit.TIMESTAMP_UNITS}),
+        "filter_ns_utc_bound": frozenset({TemporalLimit.NANOSECOND_TIMESTAMPS}),
     }
 
     @pytest.fixture

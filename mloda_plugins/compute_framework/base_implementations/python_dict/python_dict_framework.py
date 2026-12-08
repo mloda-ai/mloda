@@ -66,10 +66,10 @@ class PythonDictFramework(ComputeFramework):
     @classmethod
     def temporal_limits(cls) -> Mapping[TemporalLimit, str]:
         return {
-            TemporalLimit.timestamp_units: "plain second and millisecond values carry no unit and are read at microseconds",
-            TemporalLimit.nanosecond_timestamps: "plain sub-microsecond values carry no unit and are read at microseconds",
-            TemporalLimit.time_of_day: "a time-of-day column is not held at its own unit or type",
-            TemporalLimit.durations: "a duration column is not held at its own unit or type",
+            TemporalLimit.TIMESTAMP_UNITS: "plain second and millisecond values carry no unit and are read at microseconds",
+            TemporalLimit.NANOSECOND_TIMESTAMPS: "plain sub-microsecond values carry no unit and are read at microseconds",
+            TemporalLimit.TIME_OF_DAY: "a time-of-day column is not held at its own unit or type",
+            TemporalLimit.DURATIONS: "a duration column is not held at its own unit or type",
         }
 
     @classmethod

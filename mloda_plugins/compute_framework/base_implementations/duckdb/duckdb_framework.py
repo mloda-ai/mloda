@@ -103,12 +103,12 @@ class DuckDBFramework(ComputeFramework):
     @classmethod
     def temporal_limits(cls) -> Mapping[TemporalLimit, str]:
         limits: dict[TemporalLimit, str] = {
-            TemporalLimit.time_of_day: "a time-of-day column is held at microseconds",
-            TemporalLimit.durations: "an INTERVAL column has no unit",
-            TemporalLimit.nanosecond_range: "aligning a key to nanoseconds raises outside years 1677 to 2262",
+            TemporalLimit.TIME_OF_DAY: "a time-of-day column is held at microseconds",
+            TemporalLimit.DURATIONS: "an INTERVAL column has no unit",
+            TemporalLimit.NANOSECOND_RANGE: "aligning a key to nanoseconds raises outside years 1677 to 2262",
         }
         if duckdb is not None and duckdb.__version__.startswith("1."):
-            limits[TemporalLimit.nanosecond_timestamps] = "an aware nanosecond timestamp is held at microseconds"
+            limits[TemporalLimit.NANOSECOND_TIMESTAMPS] = "an aware nanosecond timestamp is held at microseconds"
         return limits
 
     @classmethod

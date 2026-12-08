@@ -39,15 +39,15 @@ class DivergenceKind(Enum):
 class TemporalLimit(Enum):
     """The closed set of temporal limits a compute framework can publish as gap records."""
 
-    nanosecond_timestamps = "nanosecond_timestamps"
-    nanosecond_range = "nanosecond_range"
-    timestamp_units = "timestamp_units"
-    date_units = "date_units"
-    time_of_day = "time_of_day"
-    durations = "durations"
-    non_utc_zones = "non_utc_zones"
-    sub_hour_offsets = "sub_hour_offsets"
-    nested_aware_timestamps = "nested_aware_timestamps"
+    NANOSECOND_TIMESTAMPS = "nanosecond_timestamps"
+    NANOSECOND_RANGE = "nanosecond_range"
+    TIMESTAMP_UNITS = "timestamp_units"
+    DATE_UNITS = "date_units"
+    TIME_OF_DAY = "time_of_day"
+    DURATIONS = "durations"
+    NON_UTC_ZONES = "non_utc_zones"
+    SUB_HOUR_OFFSETS = "sub_hour_offsets"
+    NESTED_AWARE_TIMESTAMPS = "nested_aware_timestamps"
 
 
 class DivergenceSource(Enum):

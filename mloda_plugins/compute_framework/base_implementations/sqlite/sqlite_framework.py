@@ -91,9 +91,9 @@ class SqliteFramework(ComputeFramework):
     @classmethod
     def temporal_limits(cls) -> Mapping[TemporalLimit, str]:
         return {
-            TemporalLimit.nanosecond_timestamps: "sub-microsecond digits are not held",
-            TemporalLimit.time_of_day: "a time-of-day column is not held at its own unit or type",
-            TemporalLimit.durations: "a duration column is not held at its own unit or type",
+            TemporalLimit.NANOSECOND_TIMESTAMPS: "sub-microsecond digits are not held",
+            TemporalLimit.TIME_OF_DAY: "a time-of-day column is not held at its own unit or type",
+            TemporalLimit.DURATIONS: "a duration column is not held at its own unit or type",
         }
 
     @classmethod

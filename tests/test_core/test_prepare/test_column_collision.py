@@ -258,7 +258,10 @@ def test_twins_spanning_a_seeded_and_an_unseeded_framework_are_refused_in_both_o
     if kind == "identical":
         assert "requested on the compute frameworks NoSeedPandasDataFrame and PyArrowTable" in str(raised.value)
     else:
-        assert "across the compute frameworks NoSeedPandasDataFrame and PyArrowTable" in str(raised.value)
+        assert "into one frame, with twins on the compute frameworks NoSeedPandasDataFrame and PyArrowTable," in str(
+            raised.value
+        )
+        assert "The steps would write" in str(raised.value)
     assert groups.CALLS == []
 
 

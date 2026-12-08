@@ -80,12 +80,14 @@ def _error(
         )
     elif reason == "options":
         where = (
-            f"on {frameworks[0]}" if len(frameworks) == 1 else f"across the compute frameworks {_listing(frameworks)}"
+            f" on {frameworks[0]},"
+            if len(frameworks) == 1
+            else f", with twins on the compute frameworks {_listing(frameworks)},"
         )
         message = (
-            f"Feature '{name}' of {group_class} is requested under two option sets that differ in "
-            f"{_keys_text(group, context)}. Both steps would write the column '{column}' into one frame "
-            f"{where}, because {_does_not_forward(group + context, inputs)}. {detail}"
+            f"Feature '{name}' of {group_class} is requested under option sets that differ in "
+            f"{_keys_text(group, context)}. The steps would write the column '{column}' into one frame"
+            f"{where} because {_does_not_forward(group + context, inputs)}. {detail}"
         )
     else:
         message = f"Feature '{name}' of {group_class} {detail}"

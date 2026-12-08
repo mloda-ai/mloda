@@ -153,7 +153,7 @@ assert context.failed_rows == tuple(collector.entries)
 
 When it fires:
 
-- `INPUT_DATA_MATCH` fires during planning once per candidate source group and probe (the probed feature, or a `gated_probe` or `has_source` call), before the group's source discovery (`find_sources` and its column reads), and only when a claim route would be probed.
+- `INPUT_DATA_MATCH` fires during planning once per candidate source group and probe (the probed feature, or a `gated_probe` or `has_source` call; `has_source` of a declared `<base>~<part>` can fire it for the full name and then for the base), before the group's source discovery (`find_sources` and its column reads), and only when a claim route would be probed.
 - An unpointed searched route that finds the name steps aside when a non-source candidate computes it (one that passed its own match, framework and links checks and whose input chain resolves, not one matching only an output part): the probe, and so the hook, still runs, but the source does not claim the name; a refusing gate can therefore also refuse (and log) such a probe.
 - Under a gate, link index columns and kept key columns are probed too, so a gate sees key column names in `feature_names`.
 

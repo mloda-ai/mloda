@@ -30,6 +30,8 @@ column semantics pyarrow's CSV reader gives, without pyarrow):
       (pyarrow's int64 -> double fallback); int64 min/max stay exact; beyond float64 range is ``inf``.
       Digit counts beyond 4300 are deliberate: CPython caps ``int(str)`` there (leading zeros count).
   (m) pyarrow's int64 parser rejects a leading ``+``, so a column containing ``+5`` is ``float``.
+  (n) A text column of comma-grouped, marked or parenthesised numbers (``1,234.56``, ``$5.00``,
+      ``(1,234.56)``) reads as numbers when it has a group anchor; anything outside the grammar stays text.
 """
 
 from __future__ import annotations
@@ -295,8 +297,8 @@ class TestEncodingAndFormat:
 class TestCsvInferenceParityWithPyArrow:
     """PARITY pin (issue #662): both materializers must agree on the SAME CSV file.
 
-    pyarrow's CSV reader is the reference. Covers null tokens (k), int64 overflow (l) and the
-    leading-``+`` int64 refusal (m).
+    pyarrow's CSV reader is the reference, except formatted numbers (n), which are mloda's own rule
+    applied by both readers. Covers null tokens (k), int64 overflow (l) and the leading-``+`` refusal (m).
     """
 
     def test_quoted_trailing_newline_keeps_int_and_float_columns_string(self, tmp_path: Path) -> None:
@@ -386,6 +388,151 @@ class TestCsvInferenceParityWithPyArrow:
     def test_leading_plus_float_stays_float(self, tmp_path: Path) -> None:
         """(m) A leading ``+`` on a DECIMAL is fine for pyarrow's double parser: still float."""
         _parity(tmp_path, "a\n+5.5\n6.5\n", ("a",), {"a": [5.5, 6.5]})
+
+    def test_grouped_decimal_column_reads_as_float(self, tmp_path: Path) -> None:
+        """(n) One ``1,234.56`` cell anchors the column: ``[1234.56, 99.5, 250.0]``."""
+        _parity(tmp_path, 'a\n"1,234.56"\n99.5\n250\n', ("a",), {"a": [1234.56, 99.5, 250.0]})
+
+    def test_grouped_integer_column_reads_as_int(self, tmp_path: Path) -> None:
+        """(n) Two or more group commas anchor an int column."""
+        _parity(
+            tmp_path,
+            'a\n"1,234,567"\n"2,500"\n7\n"(1,000)"\n-3\n',
+            ("a",),
+            {"a": [1234567, 2500, 7, -1000, -3]},
+        )
+
+    @pytest.mark.parametrize(
+        "cells",
+        [
+            pytest.param(["1,234", "2,500"], id="only-single-group-ints"),
+            pytest.param(["$99.50", "$250.00"], id="only-leading-marker-decimals"),
+            pytest.param(["1234.56 USD", "99.50 USD"], id="only-trailing-code-decimals"),
+            pytest.param(["(500)", "(20)"], id="only-parenthesised-ints"),
+        ],
+    )
+    def test_column_without_anchor_stays_text(self, tmp_path: Path, cells: list[str]) -> None:
+        """(n) No anchor (group comma plus decimal point, or two group commas) keeps the column text."""
+        content = "a\n" + "".join(f'"{cell}"\n' for cell in cells)
+        _parity(tmp_path, content, ("a",), {"a": cells})
+
+    @pytest.mark.parametrize(
+        "bad",
+        [
+            pytest.param("12,34.56", id="short-group-after-two-digits"),
+            pytest.param("1,2345", id="long-group"),
+            pytest.param("1,234,56", id="short-last-group"),
+            pytest.param(",123", id="leading-comma"),
+            pytest.param("0,123.45", id="leading-zero-group"),
+        ],
+    )
+    def test_malformed_grouping_keeps_column_text_next_to_an_anchor(self, tmp_path: Path, bad: str) -> None:
+        """(n) A malformed grouping cell keeps the whole column text even beside ``1,234.56``."""
+        cells = ["1,234.56", bad]
+        content = "a\n" + "".join(f'"{cell}"\n' for cell in cells)
+        _parity(tmp_path, content, ("a",), {"a": cells})
+
+    @pytest.mark.parametrize(
+        ("prefix", "suffix"),
+        [
+            pytest.param("$", "", id="dollar-leading"),
+            pytest.param("", "$", id="dollar-trailing"),
+            pytest.param("€", "", id="euro-leading"),
+            pytest.param("", "€", id="euro-trailing"),
+            pytest.param("£", "", id="pound-leading"),
+            pytest.param("", "£", id="pound-trailing"),
+            pytest.param("¥", "", id="yen-leading"),
+            pytest.param("", "¥", id="yen-trailing"),
+            pytest.param("USD", "", id="code-leading"),
+            pytest.param("USD ", "", id="code-leading-space"),
+            pytest.param("", "USD", id="code-trailing"),
+            pytest.param("", " USD", id="code-trailing-space"),
+            pytest.param("$ ", "", id="dollar-leading-space"),
+        ],
+    )
+    def test_one_shared_marker_is_removed(self, tmp_path: Path, prefix: str, suffix: str) -> None:
+        """(n) A marker shared by every cell on the same side is stripped from the numbers."""
+        cells = [f"{prefix}1,234.56{suffix}", f"{prefix}5{suffix}"]
+        content = "a\n" + "".join(f'"{cell}"\n' for cell in cells)
+        _parity(tmp_path, content, ("a",), {"a": [1234.56, 5.0]})
+
+    def test_marker_spacing_may_differ_between_cells(self, tmp_path: Path) -> None:
+        """(n) The optional space after a marker may differ between cells."""
+        _parity(tmp_path, 'a\n"$1,234.56"\n"$ 5"\n', ("a",), {"a": [1234.56, 5.0]})
+
+    @pytest.mark.parametrize(
+        "cells",
+        [
+            pytest.param(["$1,234.56", "€5.00"], id="different-symbols"),
+            pytest.param(["USD 1,234.56", "EUR 5.00"], id="different-codes"),
+            pytest.param(["$1,234.56", "5.00"], id="marker-on-some-cells"),
+            pytest.param(["$1,234.56", "5.00$"], id="same-marker-different-sides"),
+        ],
+    )
+    def test_inconsistent_markers_keep_column_text(self, tmp_path: Path, cells: list[str]) -> None:
+        """(n) Mixed markers, a marker on only some cells, or one marker on both sides stay text."""
+        content = "a\n" + "".join(f'"{cell}"\n' for cell in cells)
+        _parity(tmp_path, content, ("a",), {"a": cells})
+
+    @pytest.mark.parametrize(
+        "cell",
+        [
+            pytest.param("-1,234.56", id="minus"),
+            pytest.param("(1,234.56)", id="parentheses"),
+            pytest.param("($1,234.56)", id="parentheses-marker-inside"),
+            pytest.param("-$1,234.56", id="minus-before-marker"),
+            pytest.param("$-1,234.56", id="minus-after-marker"),
+            pytest.param("-1,234.56 USD", id="minus-trailing-code"),
+            pytest.param("USD -1,234.56", id="minus-leading-code"),
+            pytest.param("(1,234.56 USD)", id="parentheses-trailing-code"),
+        ],
+    )
+    def test_negative_forms_give_a_negative_number(self, tmp_path: Path, cell: str) -> None:
+        """(n) Every accepted negative spelling reads as ``-1234.56``."""
+        _parity(tmp_path, f'a\n"{cell}"\n', ("a",), {"a": [-1234.56]})
+
+    @pytest.mark.parametrize(
+        ("anchor", "bad"),
+        [
+            pytest.param("1,234.56", "(-1,234.56)", id="parentheses-and-minus"),
+            pytest.param("$1,234.56", "-$-5", id="two-minus-signs"),
+            pytest.param("1,234.56", "+1,234.56", id="leading-plus"),
+            pytest.param("1,234.56", "1,234.56e3", id="exponent"),
+            pytest.param("1,234.56", " 1,234.56 ", id="padded"),
+            pytest.param("1,234.56", "12%", id="percent"),
+            pytest.param("1,234.56", "1.234,56", id="european-format"),
+            pytest.param("1,234.56", "1,234.56usd", id="lowercase-code"),
+            pytest.param("$1,234.56", "$(1,234.56)", id="marker-outside-parentheses"),
+            pytest.param("$1,234.56", "$5 USD", id="two-markers"),
+            pytest.param("1,234.56", ".5", id="bare-fraction"),
+            pytest.param("1,234.56", "1e3", id="plain-exponent"),
+            pytest.param("1,234.56", "(1,234.56", id="unclosed-parenthesis"),
+            pytest.param("1,234.56", "1,234.56)", id="unopened-parenthesis"),
+        ],
+    )
+    def test_cell_outside_the_grammar_keeps_column_text(self, tmp_path: Path, anchor: str, bad: str) -> None:
+        """(n) One cell outside the grammar keeps the column text even beside an anchor cell."""
+        cells = [anchor, bad]
+        content = "a\n" + "".join(f'"{cell}"\n' for cell in cells)
+        _parity(tmp_path, content, ("a",), {"a": cells})
+
+    def test_empty_cells_and_null_tokens_are_none_in_a_marked_column(self, tmp_path: Path) -> None:
+        """(n) Missing cells are skipped by the check and read as ``None``."""
+        _parity(
+            tmp_path,
+            'a,b\n"$1,234.56",1\n,2\nNA,3\n$5.00,4\n',
+            ("a", "b"),
+            {"a": [1234.56, None, None, 5.0], "b": [1, 2, 3, 4]},
+        )
+
+    def test_grouped_integer_beyond_int64_degrades_column_to_float(self, tmp_path: Path) -> None:
+        """(n) A grouped integer outside int64 turns the whole column float, as plain ints do."""
+        _parity(
+            tmp_path,
+            'a\n"9,223,372,036,854,775,808"\n1\n',
+            ("a",),
+            {"a": [9.223372036854776e18, 1.0]},
+        )
 
 
 class TestEndToEndPythonDictCsv:

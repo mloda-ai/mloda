@@ -116,6 +116,45 @@ class TestFileSourcePyArrowTransformerContract:
         assert table.column_names == ["C", "A"]
         assert table.to_pydict() == {"C": [5, 6], "A": [1, 2]}
 
+    def test_formatted_number_decision_spans_chunks_when_the_anchor_is_in_a_later_chunk(self, tmp_path: Path) -> None:
+        """The only anchor cell sits in a later chunk; the whole column still reads as numbers."""
+        path = tmp_path / "data.csv"
+        rows = ["5," + "x" * 1000 for _ in range(1200)]
+        path.write_text("amount,pad\n" + "\n".join(rows) + '\n"1,234.56",x\n', encoding="utf-8")
+
+        table = FileSourcePyArrowTransformer.transform_fw_to_other_fw(
+            FileSource(path=str(path), format="csv", columns=("pad", "amount"))
+        )
+
+        assert table.column_names == ["pad", "amount"]
+        assert table.column("pad").num_chunks > 1
+        assert table.column("amount").to_pylist() == [5.0] * 1200 + [1234.56]
+
+    def test_formatted_number_decision_spans_chunks_when_a_later_cell_does_not_match(self, tmp_path: Path) -> None:
+        """A non-matching cell in a later chunk keeps the whole column text with its original strings."""
+        path = tmp_path / "data.csv"
+        rows = ['"1,234.56",' + "x" * 1000 for _ in range(1200)]
+        path.write_text("amount,pad\n" + "\n".join(rows) + "\n12%,x\n", encoding="utf-8")
+
+        table = FileSourcePyArrowTransformer.transform_fw_to_other_fw(
+            FileSource(path=str(path), format="csv", columns=("amount", "pad"))
+        )
+
+        assert table.column("pad").num_chunks > 1
+        assert table.column("amount").to_pylist() == ["1,234.56"] * 1200 + ["12%"]
+
+    def test_formatted_number_rule_does_not_apply_to_parquet(self, tmp_path: Path) -> None:
+        """A parquet string column holding ``1,234.56`` stays a string column."""
+        path = tmp_path / "data.parquet"
+        write_parquet(path, {"A": ["1,234.56", "5"]})
+
+        table = FileSourcePyArrowTransformer.transform_fw_to_other_fw(
+            FileSource(path=str(path), format="parquet", columns=("A",))
+        )
+
+        assert pa.types.is_string(table.schema.field("A").type)
+        assert table.column("A").to_pylist() == ["1,234.56", "5"]
+
     def test_reverse_direction_raises_not_implemented(self) -> None:
         """pa.Table -> FileSource makes no sense; the reverse direction must raise."""
         with pytest.raises(NotImplementedError):

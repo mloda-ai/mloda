@@ -98,6 +98,38 @@ def test_csv_reads_into_polars_dataframe(csv_path: str) -> None:
     assert "B" in columns
 
 
+@pytest.mark.parametrize("framework", ["PythonDictFramework", "PyArrowTable", "PandasDataFrame"])
+def test_currency_formatted_csv_column_reads_as_numbers_and_aggregates(tmp_path: Path, framework: str) -> None:
+    """A ``"$1,234.56"`` column reads as floats on every framework and feeds max and sum aggregations."""
+    from tests.helpers.frame_records import records_from_frame
+
+    importlib.import_module("mloda_plugins.compute_framework.base_implementations.python_dict.python_dict_framework")
+    importlib.import_module("mloda_plugins.feature_group.experimental.aggregated_feature_group.pandas")
+    importlib.import_module("mloda_plugins.feature_group.experimental.aggregated_feature_group.pyarrow")
+    importlib.import_module("mloda_plugins.feature_group.experimental.aggregated_feature_group.python_dict")
+    path = tmp_path / "amounts.csv"
+    path.write_text(
+        'Date,Amount\n10/03/2026,"$1,234.56"\n10/04/2026,"$99.50"\n10/05/2026,"$250.00"\n', encoding="utf-8"
+    )
+
+    results = mloda.run_all(
+        ["Amount", "Amount__max_aggr", "Amount__sum_aggr"],
+        compute_frameworks=[framework],
+        data_access_collection=DataAccessCollection(files={str(path)}),
+    )
+
+    rows = [row for result in results for row in records_from_frame(result)]
+    amounts = [row["Amount"] for row in rows if "Amount" in row]
+    assert amounts == pytest.approx([1234.56, 99.5, 250.0])
+    assert all(isinstance(amount, float) for amount in amounts)
+    maxima = [row["Amount__max_aggr"] for row in rows if "Amount__max_aggr" in row]
+    sums = [row["Amount__sum_aggr"] for row in rows if "Amount__sum_aggr" in row]
+    assert maxima
+    assert maxima == pytest.approx([1234.56] * len(maxima))
+    assert sums
+    assert sums == pytest.approx([1584.06] * len(sums))
+
+
 def test_csv_pointer_runs_under_duckdb_with_a_dac_connection(csv_path: str) -> None:
     """The CsvFG pointer is a path, never a connection; the DuckDB connection comes from the DataAccessCollection."""
     duckdb = pytest.importorskip("duckdb")

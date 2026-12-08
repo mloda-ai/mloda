@@ -59,7 +59,9 @@ A derived group should declare its dependencies in `input_features` and match na
 
 For example, a derived group and a CSV column may both claim `revenue`. The CSV route yields when the derived group's input chain resolves; if that chain has a missing or refused input, the CSV column remains available. Use `feature_group=CsvFG` to scope the request to the CSV source.
 
-CSV inference semantics are defined by pyarrow's default CSV reader; the stdlib reader behind PythonDict follows it. Types are inferred per column: null tokens (pyarrow's default set, e.g. `NA`, `NaN`, `null`) become `None` in an int/float/bool column but stay literal text in a string column, a column of only empty cells and/or null tokens is all-`None`, and an int column with a value outside signed int64 range degrades entirely to float.
+CSV inference semantics follow pyarrow's default CSV reader, and the stdlib reader behind PythonDict follows it too. Types are inferred per column: null tokens (pyarrow's default set, e.g. `NA`, `NaN`, `null`) become `None` in an int/float/bool column but stay literal text in a string column, a column of only empty cells and/or null tokens is all-`None`, and an int column with a value outside signed int64 range degrades entirely to float.
+
+The stock CSV readers, so `CsvFG` on every compute framework, read a text column of formatted numbers as numbers; there is no switch: comma-grouped digits (`1,234.56`), one optional currency marker (`$ € £ ¥` or any three uppercase letters such as `USD`, the same marker and side in every cell, an optional single space), and a negative as `-` or whole-cell parentheses. The column needs an anchor: a cell with a group comma and a decimal point, or two group commas. Everything else stays text: `12%`, `1.234,56`, a column of only `1,234` or only `$99.50`, mixed markers, a marker outside the parentheses, padded cells, a leading `+` or an exponent. On a column that stays text, `__max_aggr` returns the text maximum, while `__sum_aggr` raises on PythonDict and PyArrow and concatenates the text on pandas.
 
 #### Loaders and compute frameworks
 

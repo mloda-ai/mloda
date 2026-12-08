@@ -285,16 +285,14 @@ class TestCfwManagerGetCfwUuidBackHopResolution:
 
         assert resolved == cfw_a
 
-    def test_resolve_leaves_a_tie_unresolved_without_a_planned_frame(self) -> None:
-        cfw_register, shared, _, _ = self._tied_register()
-
-        assert cfw_register.resolve_cfw_uuid_by_tfs_ids("PythonDictFramework", {shared}, None) is None
-
-    def test_resolve_gives_none_for_a_planned_frame_not_registered_yet(self) -> None:
+    @pytest.mark.parametrize("planned_frame", [None, uuid4()], ids=["no_planned_frame", "unregistered_planned_frame"])
+    def test_resolve_leaves_a_tie_unresolved_without_a_registered_planned_frame(
+        self, planned_frame: UUID | None
+    ) -> None:
         cfw_register, shared, _, _ = self._tied_register()
 
         resolved = cfw_register.resolve_cfw_uuid_by_tfs_ids(
-            "PythonDictFramework", {shared}, None, planned_frame=uuid4()
+            "PythonDictFramework", {shared}, None, planned_frame=planned_frame
         )
 
         assert resolved is None

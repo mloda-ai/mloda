@@ -583,6 +583,15 @@ def test_same_root_diamond_with_a_cycle_has_one_outcome_under_every_hash_seed(
 
 
 @pytest.mark.timeout(60)
+def test_same_root_diamond_with_a_link_and_a_cycle_runs_correctly_under_every_hash_seed(
+    link_side_paths_outputs: list[dict[str, str]],
+) -> None:
+    for seed, output in zip(_LINK_SIDE_PATHS_SEEDS, link_side_paths_outputs):
+        assert output["hop_diamond_link_cycle_outcome"] == "accepted", f"PYTHONHASHSEED={seed}: {output}"
+        assert output.get("hop_diamond_link_cycle_values") == "[[31, 62, 93]]", f"PYTHONHASHSEED={seed}: {output}"
+
+
+@pytest.mark.timeout(60)
 @pytest.mark.parametrize(
     "groups, links, feature, expected",
     [

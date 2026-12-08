@@ -162,6 +162,7 @@ HdP = _sum_group("HdP", ("hd_a",), "hd_p", PandasDataFrame)
 HdQ = _sum_group("HdQ", ("hd_a",), "hd_q", PyArrowTable)
 HdQJoin = _sum_group("HdQJoin", ("hd_a", "hd_b"), "hd_q", PyArrowTable)
 HdQCycle = _sum_group("HdQCycle", ("hd_a", "hd_p"), "hd_q", PyArrowTable)
+HdQCycleJoin = _sum_group("HdQCycleJoin", ("hd_a", "hd_b", "hd_p"), "hd_q", PyArrowTable)
 HdP2 = _sum_group("HdP2", ("hd_a",), "hd_p2", PandasDataFrame)
 HdC = _sum_group("HdC", ("hd_q", "hd_p"), "hd_c", PyArrowTable)
 HdCTwoPandas = _sum_group("HdCTwoPandas", ("hd_q", "hd_p", "hd_p2"), "hd_c", PandasDataFrame)
@@ -230,6 +231,7 @@ HD_DIAMOND_GROUPS: set[type[FeatureGroup]] = {HdRootA, HdP, HdQ, HdC}
 HD_DIAMOND_LINK_GROUPS: set[type[FeatureGroup]] = {HdRootA, HdRootB, HdP, HdQJoin, HdC}
 HD_MIRROR_GROUPS: set[type[FeatureGroup]] = {HdRootA, HdP, HdQ, HdCPandas}
 HD_CYCLE_GROUPS: set[type[FeatureGroup]] = {HdRootA, HdP, HdQCycle, HdC}
+HD_LINK_CYCLE_GROUPS: set[type[FeatureGroup]] = {HdRootA, HdRootB, HdP, HdQCycleJoin, HdC}
 HD_TWO_PANDAS_GROUPS: set[type[FeatureGroup]] = {HdRootA, HdP, HdP2, HdQ, HdCTwoPandas}
 HD_LINK: Link = Link.inner(JoinSpec(HdRootA, "hd_rid"), JoinSpec(HdRootB, "hd_rid"))
 HD_PQ2_GROUPS: set[type[FeatureGroup]] = {HdRootA, HdRootB, HdP, HdQJoin, HdPq2, HdQP2}
@@ -369,6 +371,11 @@ def hop_diamond_cycle_shape() -> dict[str, str]:
     return _run(["hd_c"], HD_CYCLE_GROUPS, set(), "hd_c")
 
 
+def hop_diamond_link_cycle_shape() -> dict[str, str]:
+    """As the cycle, but Q is a join consumer reading A, B and P."""
+    return _run(["hd_c"], HD_LINK_CYCLE_GROUPS, {HD_LINK}, "hd_c")
+
+
 def read_through_hop_shape() -> dict[str, str]:
     """C (pyarrow) reads P (pandas) and Q (pyarrow), where Q reads P only."""
     return _run(["rt_c"], {RtRoot, RtP, RtQ, RtC}, set(), "rt_c")
@@ -406,6 +413,7 @@ SHAPES: dict[str, Callable[[], dict[str, str]]] = {
     "hop_diamond_link_two_pandas": hop_diamond_link_two_pandas_shape,
     "hop_diamond_two_pandas": hop_diamond_two_pandas_shape,
     "hop_diamond_cycle": hop_diamond_cycle_shape,
+    "hop_diamond_link_cycle": hop_diamond_link_cycle_shape,
     "read_through_hop": read_through_hop_shape,
     "read_through_root": read_through_root_shape,
     "hop_diamond_mirror_unrelated_link": hop_diamond_mirror_unrelated_link_shape,

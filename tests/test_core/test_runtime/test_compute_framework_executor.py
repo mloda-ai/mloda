@@ -501,6 +501,25 @@ class TestGetCfw:
         with pytest.raises(ValueError, match="cfw_uuid should not be none"):
             executor.get_cfw(mock_cfw_class, uuid4())
 
+    @pytest.mark.parametrize("registered", [True, False])
+    def test_falls_back_to_the_planned_frame_when_the_feature_lookup_gives_none(self, registered: bool) -> None:
+        cfw_register = Mock(spec=CfwManager)
+        executor = ComputeFrameworkExecutor(cfw_register, _worker_manager_mock())
+        planned_frame, feature_uuid = uuid4(), uuid4()
+        mock_cfw = Mock(spec=ComputeFramework)
+        executor.cfw_collection[planned_frame] = mock_cfw
+        cfw_register.get_cfw_uuid.side_effect = lambda _cls, uuid: (
+            planned_frame if registered and uuid == planned_frame else None
+        )
+        mock_cfw_class = Mock()
+        mock_cfw_class.get_class_name.return_value = "PandasDataFrame"
+
+        if registered:
+            assert executor.get_cfw(mock_cfw_class, feature_uuid, set(), planned_frame=planned_frame) is mock_cfw
+        else:
+            with pytest.raises(ValueError, match="cfw_uuid should not be none"):
+                executor.get_cfw(mock_cfw_class, feature_uuid, set(), planned_frame=planned_frame)
+
 
 class TestGetExecutionFunction:
     """Tests for _get_execution_function method."""

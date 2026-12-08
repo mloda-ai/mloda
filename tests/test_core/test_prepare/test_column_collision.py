@@ -310,30 +310,36 @@ def test_framework_without_a_seed_is_refused_before_any_read(entry: str, shape: 
     assert groups.CALLS == []
 
 
-@pytest.mark.parametrize("entry", ["prepare", "explain"])
-@pytest.mark.parametrize("second_mode", ["a", "b"], ids=["same_options", "differing_options"])
-def test_two_explicit_data_types_are_refused_with_the_one_type_message(entry: str, second_mode: str) -> None:
-    first = Feature("twin_x", Options(group={"mode": "a"}), data_type=DataType.INT64)
-    second = Feature("twin_x", Options(group={"mode": second_mode}), data_type=DataType.DOUBLE)
-    request = _request([first, second], [PyArrowTable])
-    call = mloda.prepare if entry == "prepare" else mloda.explain
-
-    with pytest.raises(ColumnCollisionError, match="request one type") as raised:
-        call(**request)
-
-    assert raised.value.reason == "data_types"
-    assert groups.CALLS == []
+def _typed_twins_of_one_name(second_mode: str) -> list[Feature]:
+    return [
+        Feature("twin_x", Options(group={"mode": "a"}), data_type=DataType.INT64),
+        Feature("twin_x", Options(group={"mode": second_mode}), data_type=DataType.DOUBLE),
+    ]
 
 
-@pytest.mark.parametrize("entry", ["prepare", "explain"])
-def test_two_explicit_data_types_of_one_output_part_are_refused_with_the_one_type_message(entry: str) -> None:
+def _typed_twins_of_one_part() -> list[Feature]:
     opts = Options(group={"mode": "a"})
-    features = [
+    return [
         Feature("twin_p~n", opts, data_type=DataType.INT64),
         Feature("twin_p~s", opts, data_type=DataType.INT64),
         Feature("twin_p~s", opts, data_type=DataType.DOUBLE),
     ]
-    request = _request(features, [PyArrowTable])
+
+
+@pytest.mark.parametrize("entry", ["prepare", "explain"])
+@pytest.mark.parametrize(
+    "make_features",
+    [
+        lambda: _typed_twins_of_one_name("a"),
+        lambda: _typed_twins_of_one_name("b"),
+        _typed_twins_of_one_part,
+    ],
+    ids=["same_options", "differing_options", "one_output_part"],
+)
+def test_two_explicit_data_types_are_refused_with_the_one_type_message(
+    entry: str, make_features: Callable[[], list[Feature]]
+) -> None:
+    request = _request(make_features(), [PyArrowTable])
     call = mloda.prepare if entry == "prepare" else mloda.explain
 
     with pytest.raises(ColumnCollisionError, match="request one type") as raised:

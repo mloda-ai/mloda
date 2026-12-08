@@ -94,7 +94,11 @@ from mloda.core.abstract_plugins.components.credential_handle import (
     validate_credential_handles,
 )
 from mloda.core.abstract_plugins.components.link import JoinType, Link
-from mloda.core.abstract_plugins.components.constants import ANY_OUTPUT_PART
+from mloda.core.abstract_plugins.components.match_rejection import collect_match_rejections
+from mloda.core.abstract_plugins.components.input_data.claim_route import (
+    current_feature_group_scope,
+    feature_group_scope,
+)
 from mloda.core.abstract_plugins.components.match_hook import call_match_hook
 from mloda.core.abstract_plugins.components.validators.link_validator import LinkValidator
 from mloda.core.abstract_plugins.components.feature_chainer.feature_chain_parser import (
@@ -1536,28 +1540,31 @@ class Engine:
     def _probe_has_column(
         self, group: type[FeatureGroup], feature: Feature, column: str, read: bool = True
     ) -> SourceProbeOutcome | None:
-        """Asks the matched source whether it has the column, through the INPUT_DATA_MATCH gate."""
+        """Asks the matched source whether it has the column, through the INPUT_DATA_MATCH gate.
+        A False full name falls back to the base when resolution reads the column as a part; a refusal stops it."""
         if feature.input_data_match is None or not is_nominal_subclass(group, SourceFeatureGroup):
             return None
-        reader, match = feature.input_data_match
-        names = [column]
-        split = group.split_output_part(column)
-        if split is not None:
-            declared = group.output_parts(split[0], feature.options._fork())
-            if declared is not None and (ANY_OUTPUT_PART in declared or split[1] in declared):
-                names.append(split[0])
-        outcome = None
-        for name in names:
-            outcome = probe_source_group(
-                group,
-                lambda: None if not read or reader._declared_name(name) else reader.has_column(match, name),
-                self.data_access_collection,
-                name,
-                feature.options._fork(),
-            )
-            if outcome.refused is not None or outcome.result is not False:
-                break
-        return outcome
+        outcome = self._probe_column_name(group, feature, feature.input_data_match, column, read)
+        if outcome.refused is not None or outcome.result is not False:
+            return outcome
+        with collect_match_rejections(), feature_group_scope(current_feature_group_scope(), contain_aborts=True):
+            part = self._index_column_part(group, feature, column)
+        if part is None:
+            return outcome
+        return self._probe_column_name(group, feature, feature.input_data_match, part[0], read)
+
+    def _probe_column_name(
+        self, group: type[FeatureGroup], feature: Feature, source: tuple[Any, Any], name: str, read: bool
+    ) -> SourceProbeOutcome:
+        """One gated `has_column` probe of `name` on the matched source."""
+        reader, match = source
+        return probe_source_group(
+            group,
+            lambda: None if not read or reader._declared_name(name) else reader.has_column(match, name),
+            self.data_access_collection,
+            name,
+            feature.options._fork(),
+        )
 
     def _root_column_rank(self, group: type[FeatureGroup], root: Feature, column: str) -> int | None:
         """0 if the root may confirm the column, 1 if its source cannot list columns, None if excluded."""

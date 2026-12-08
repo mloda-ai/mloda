@@ -559,27 +559,35 @@ class SourceFeatureGroup(FeatureGroup):
         feature_name: FeatureName | str = "",
     ) -> bool:
         """Whether a claim route that matching would select finds a source, without claiming or recording rejections.
-        Runs behind the INPUT_DATA_MATCH gate when in scope; a declared `<base>~<part>` falls back to its base."""
+        Reads `<base>~<part>` as resolution does: the base on a declared route, else the full name, then the base;
+        a `~N` the group's parts do not declare is False; a refused probe counts as no source."""
         if inspect.isabstract(cls):
             return False
         name = str(feature_name)
         with collect_match_rejections(), feature_group_scope(current_feature_group_scope(), contain_aborts=True):
+            present = [route for route in cls.CLAIM_ROUTES if all(key in options for key in route.required_options)]
             split = cls.split_output_part(name)
             if split is None:
-                return cls._probe_source(name, options, data_access_collection)
+                return cls._probe_source(name, options, data_access_collection, present)
             fork = options._fork()
             declared = cls.output_parts(split[0], fork)
             accepted = declared is not None and (ANY_OUTPUT_PART in declared or split[1] in declared)
             if declared is not None and not accepted and not cls.matches_whole_name(name):
                 return False
             if accepted and cls._reads_declared_part(name, split, fork):
-                return cls._probe_source(split[0], options, data_access_collection)
-            return cls._probe_source(name, options, data_access_collection) or (
-                accepted and cls._probe_source(split[0], options, data_access_collection)
+                return cls._probe_source(split[0], options, data_access_collection, present)
+            return cls._probe_source(name, options, data_access_collection, present) or (
+                accepted and cls._probe_source(split[0], options, data_access_collection, present)
             )
 
     @classmethod
-    def _probe_source(cls, name: str, options: Options, data_access_collection: DataAccessCollection | None) -> bool:
+    def _probe_source(
+        cls,
+        name: str,
+        options: Options,
+        data_access_collection: DataAccessCollection | None,
+        present: list[ClaimRoute],
+    ) -> bool:
         pointed = cls.is_pointed(name, options, data_access_collection)
         if not pointed and cls.foreign_pointer(options) is not None:
             return False
@@ -587,9 +595,8 @@ class SourceFeatureGroup(FeatureGroup):
             return False
         routes = [
             route
-            for route in cls.CLAIM_ROUTES
-            if all(key in options for key in route.required_options)
-            and (route.searched or pointed or bool(route.required_options))
+            for route in present
+            if (route.searched or pointed or bool(route.required_options))
             and not (name and route.names is NamePolicy.DECLARED and not cls._declared_feature_name(name))
         ]
         if not routes:

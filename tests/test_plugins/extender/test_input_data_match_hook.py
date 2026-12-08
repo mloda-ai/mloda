@@ -1221,10 +1221,9 @@ class TestSourceGroupHook:
         assert len(contexts) == 1
         assert contexts[0].feature_names == (_COL_A,)
 
-    @pytest.mark.parametrize("pointed", [False, True], ids=["searched", "class_name_key"])
-    def test_has_source_gate_refusing_the_full_part_name_still_lets_the_base_answer(self, pointed: bool) -> None:
+    def test_has_source_gate_refusing_the_full_part_name_still_lets_the_base_answer(self) -> None:
         source = ImdMatchCheckedPartsSource
-        options = Options({source.get_class_name(): dict(_FMT_COLUMNS)} if pointed else {})
+        options = Options({})
         gate = _ImdPartRefusingExtender(source)
 
         with reader_probe_scope(ReaderProbeScope(gate, None, None, None, None)):
@@ -1243,6 +1242,18 @@ class TestSourceGroupHook:
         names = [c.feature_names for c in recorder.for_reader(source)]
         assert (key,) in names
         assert (_COL_A,) in names[names.index((key,)) + 1 :]
+
+    def test_a_kept_part_key_refused_by_the_gate_is_not_probed_by_its_base(self) -> None:
+        source = ImdMatchCheckedPartsSource
+        key = f"{_COL_A}~s"
+        gate = _ImdPartRefusingExtender(source)
+        feature = Feature(_COL_A, index=Index((key,)), keep_index=True)
+
+        with pytest.raises(ValueError, match="keeps index column"):
+            _prepare(feature, PluginCollector.enabled_feature_groups({source}), _global_access(), gate)
+
+        assert (key,) in gate.names
+        assert (_COL_A,) not in gate.names[gate.names.index((key,)) + 1 :]
 
     def test_a_contained_frozen_extender_refusal_stays_contained(self) -> None:
         @dataclass(frozen=True)

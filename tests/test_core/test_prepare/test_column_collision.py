@@ -613,3 +613,28 @@ def test_domain_twins_differing_only_in_child_options_are_one_feature(case: str,
     for column, values in expected_values.items():
         assert _column_of(results, column) == values
     assert groups.CALLS == ["twin_src"]
+
+
+@pytest.mark.parametrize("entry", ["prepare", "explain"])
+def test_a_twin_consumer_reading_a_column_from_outside_the_twin_frame_says_so(entry: str) -> None:
+    call = mloda.prepare if entry == "prepare" else mloda.explain
+
+    with pytest.raises(ColumnCollisionError, match="reads a column from outside the twins' frame") as raised:
+        call(**SHAPES["consumer_of_a_twin_and_a_sibling_column"]())
+
+    assert "'twin_sm'" in str(raised.value)
+    assert groups.CALLS == []
+
+
+@pytest.mark.parametrize("entry", ["prepare", "explain"])
+def test_a_join_over_a_twin_consumer_whose_link_misses_the_twin_group_names_that_group(entry: str) -> None:
+    call = mloda.prepare if entry == "prepare" else mloda.explain
+
+    with pytest.raises(
+        ColumnCollisionError,
+        match="The join over the twins' consumer needs the Link to name TwinLeftAppend so the join runs on each twin's frame",
+    ) as raised:
+        call(**SHAPES["own_frame_and_root_frame_need_one_join"]())
+
+    assert raised.value.reason == "options"
+    assert groups.CALLS == []

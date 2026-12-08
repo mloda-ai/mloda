@@ -179,6 +179,7 @@ class FrameMap:
         self._frames: dict[UUID, frozenset[Frame]] = {}
         self._graph = graph
         self._parents_of: dict[UUID, set[UUID]] | None = None
+        self._own_joins: dict[tuple[UUID, frozenset[UUID]], FeatureGroupStep | None] = {}
 
     def visible_uuids(self, step: FeatureGroupStep) -> set[UUID]:
         """The step's required uuids minus those reached only through an own-frame parent."""
@@ -227,12 +228,13 @@ class FrameMap:
         """The own-frame step the join merges into, if every consumer reads the dest side through it."""
         if not (self._has_own or also_own):
             return None
-        if (
-            join.destination_framework is not join.source_framework
-            or join.carriers
-            or join.split_consumers is not None
-            or join.link.jointype in (JoinType.APPEND, JoinType.UNION)
-        ):
+        cache_key = (join.uuid, also_own)
+        if cache_key not in self._own_joins:
+            self._own_joins[cache_key] = self._own_join_frame(join, also_own)
+        return self._own_joins[cache_key]
+
+    def _own_join_frame(self, join: JoinStep, also_own: frozenset[UUID]) -> FeatureGroupStep | None:
+        if join.carriers or join.split_consumers is not None or join.link.jointype in (JoinType.APPEND, JoinType.UNION):
             return None
 
         if self._sides_count[self._sides(join)] > 1:
@@ -261,6 +263,9 @@ class FrameMap:
         if own.feature_group.replaces_rows():
             index = join.link.right_index if join.swap_merge_sides else join.link.left_index
             key = set(index.index)
+            if join.link.asof_config is not None:
+                asof = join.link.asof_config
+                key.add(asof.right_time_column if join.swap_merge_sides else asof.left_time_column)
             declared = own.feature_group.index_columns() or []
             names = {str(f.name) for f in own.features.features}
             return own.uuid if key <= names or any(key <= set(i.index) for i in declared) else None

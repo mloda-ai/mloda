@@ -1107,6 +1107,34 @@ class FilterJoinConsumer(_FilterBase):
         return [a + b for a, b in zip(*columns)]
 
 
+class FilterLeftKConsumer(FilterJoinConsumer):
+    """'fk' is 'fl2' plus 'twin_rother'; the unfiltered reader of the one join."""
+
+    INPUTS = ("fl2", "twin_rother")
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"fk"}
+
+
+class FilterCrossJoinConsumer(FilterJoinConsumer):
+    """PyArrow 'pj' is 'fl' (PyArrow) plus 'twin_rother' (pandas)."""
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"pj"}
+
+    @classmethod
+    def compute_framework_rule(cls) -> set[type[ComputeFramework]] | None:
+        return {PyArrowTable}
+
+    def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
+        return {
+            Feature("fl", compute_framework="PyArrowTable"),
+            Feature("twin_rother", compute_framework="PandasDataFrame"),
+        }
+
+
 # shape -> (requested names, equal-filters by column, expected rows per requested name)
 FILTER_SHAPES: dict[str, tuple[list[str], dict[str, int], list[list[int]]]] = {
     "s1a": (["fa", "fb"], {"fa": 2}, [[2], [1, 2, 3]]),

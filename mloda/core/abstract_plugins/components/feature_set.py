@@ -57,16 +57,18 @@ def _reapplying_engine(
     feature_group: type[_FinalFiltersPreference] | None, engine_getter: Callable[[], Any]
 ) -> BaseFilterEngine | None:
     """The filter engine when the framework applies filters after the step's calculation, else None."""
+    preference = feature_group.final_filters() if feature_group is not None else None
+    if preference is False:
+        return None
     try:
         engine = engine_getter()
         if engine is None:
             return None
-        preference = feature_group.final_filters() if feature_group is not None else None
         if preference is None:
             preference = engine.final_filters() is not False
-        return engine if preference else None
     except NotImplementedError:
         return None
+    return engine if preference else None
 
 
 def eliminates_rows(
@@ -166,7 +168,10 @@ class FeatureSet:
         """Whether the framework applies the filters again after this step's calculation."""
         if self.filter_engine is None:
             return False
-        return _reapplying_engine(feature_group, self.filter_engine) is not None
+        preference = feature_group.final_filters() if feature_group is not None else None
+        if preference is not None:
+            return bool(preference)
+        return _reapplying_engine(None, self.filter_engine) is not None
 
     def add_artifact_name(self) -> None:
         FeatureSetValidator.validate_options_initialized(self.options, "add_artifact_name")

@@ -753,6 +753,17 @@ class _EngineRaises(BaseFilterEngine):
         raise NotImplementedError
 
 
+class _EngineCtorRaises(BaseFilterEngine):
+    def __init__(self) -> None:
+        raise NotImplementedError
+
+
+class _EngineFinalNone(BaseFilterEngine):
+    @classmethod
+    def final_filters(cls) -> bool | None:
+        return None
+
+
 def _engine_getter(engine: Any) -> Any:
     return lambda: engine
 
@@ -805,3 +816,41 @@ class TestEliminatesRows:
         feature_set.filter_engine = engine
 
         assert feature_set.filters_reapplied(group) is expected
+
+    # Main's answers: the group's preference is read first and the engine only when the group has none.
+    @pytest.mark.parametrize(
+        ("group", "engine", "expected"),
+        [
+            (_GroupFinalTrue, _EngineFinalTrue, True),
+            (_GroupFinalTrue, InlineFilterEngine, True),
+            (_GroupFinalTrue, _EngineRaises, True),
+            (_GroupFinalTrue, _EngineCtorRaises, True),
+            (_GroupFinalFalse, _EngineFinalTrue, False),
+            (_GroupFinalFalse, InlineFilterEngine, False),
+            (_GroupFinalFalse, _EngineRaises, False),
+            (_GroupFinalFalse, _EngineCtorRaises, False),
+            (_GroupFinalNone, _EngineFinalTrue, True),
+            (_GroupFinalNone, _EngineFinalNone, True),
+            (_GroupFinalNone, InlineFilterEngine, False),
+            (_GroupFinalNone, _EngineRaises, False),
+            (_GroupFinalNone, _EngineCtorRaises, False),
+            (None, _EngineFinalTrue, True),
+            (None, InlineFilterEngine, False),
+            (None, _EngineRaises, False),
+            (None, _EngineCtorRaises, False),
+        ],
+    )
+    def test_filters_reapplied_reads_the_group_before_the_engine_as_main_does(
+        self, group: Any, engine: Any, expected: bool
+    ) -> None:
+        feature_set = _feature_set("fg_col")
+        feature_set.filter_engine = engine
+
+        assert feature_set.filters_reapplied(group) is expected
+
+    @pytest.mark.parametrize("group", [_GroupFinalTrue, _GroupFinalFalse, _GroupFinalNone, None])
+    def test_filters_reapplied_is_false_without_a_filter_engine(self, group: Any) -> None:
+        feature_set = _feature_set("fg_col")
+        feature_set.filter_engine = None  # type: ignore[assignment]
+
+        assert feature_set.filters_reapplied(group) is False

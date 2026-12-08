@@ -5,7 +5,7 @@ sit on own frames, appending twins whose input does not take the option are fork
 """
 
 import sqlite3
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from datetime import timedelta
@@ -43,6 +43,7 @@ from tests.helpers.column_twin_groups import (
     FilterB,
     FilterCofA,
     FilterCofB,
+    FilterCrossJoinConsumer,
     FilterDofAB,
     FilterEofSrcA,
     FilterGofAO,
@@ -52,6 +53,7 @@ from tests.helpers.column_twin_groups import (
     FilterJoinConsumer,
     FilterLeftA,
     FilterLeftB,
+    FilterLeftKConsumer,
     FilterOfReplace,
     FilterReplace,
     FilterSource,
@@ -1341,7 +1343,92 @@ class TestFilteredStepOwnsItsFrame:
         assert sorted(read_column(results.frame_for(features[0]), "fj")) == [12, 22, 32]
         assert read_column(results.frame_for(features[1]), "fl2") == [1, 2, 3]
 
+    @pytest.mark.parametrize("mode", [_SYNC, ParallelizationMode.THREADING], ids=lambda m: m.name)
+    def test_a_cross_framework_link_on_the_ancestor_joins_the_filtered_own_frame(
+        self, mode: ParallelizationMode
+    ) -> None:
+        index = Index(("idx",))
+        features = [Feature("pj"), Feature("fl2", compute_framework="PyArrowTable")]
 
+        results = mloda.run_all(
+            features,
+            compute_frameworks=[PyArrowTable, PandasDataFrame],
+            plugin_collector=PluginCollector.enabled_feature_groups(_CROSS_JOIN_GROUPS),
+            links={Link.inner(JoinSpec(TwinLeft, index), JoinSpec(TwinRight, index))},
+            global_filter=equal_filter({"fl": 2}),
+            parallelization_modes={mode},
+        )
+
+        assert sorted(read_column(results.frame_for(features[0]), "pj")) == [12, 22, 32]
+        assert read_column(results.frame_for(features[1]), "fl2") == [1, 2, 3]
+
+    @pytest.mark.parametrize("entry", ["prepare", "explain"])
+    @pytest.mark.parametrize(
+        ("names", "link"),
+        [
+            pytest.param(
+                ["fj", "fl2"],
+                lambda i: Link.inner(JoinSpec(TwinRight, i), JoinSpec(TwinLeft, i)),
+                id="ancestor_on_the_right_side",
+            ),
+            pytest.param(
+                ["fj", "fl2"],
+                lambda i: Link.right(JoinSpec(TwinLeft, i), JoinSpec(TwinRight, i)),
+                id="right_join",
+            ),
+            pytest.param(
+                ["fj", "fk"],
+                lambda i: Link.inner(JoinSpec(TwinLeft, i), JoinSpec(TwinRight, i)),
+                id="filtered_and_unfiltered_reader_of_one_join",
+            ),
+        ],
+    )
+    def test_a_refused_join_over_a_filtered_step_does_not_ask_for_the_link_it_has(
+        self, entry: str, names: list[str], link: Callable[[Index], Link]
+    ) -> None:
+        call = mloda.prepare if entry == "prepare" else mloda.explain
+
+        with pytest.raises(ValueError) as raised:
+            call(
+                filter_features(names),
+                compute_frameworks=[PyArrowTable],
+                plugin_collector=PluginCollector.enabled_feature_groups(_CROSS_JOIN_GROUPS),
+                links={link(Index(("idx",)))},
+                global_filter=equal_filter({"fl": 2}),
+            )
+
+        message = str(raised.value)
+        assert "a filter on 'fl' eliminates rows" in message
+        assert "join the two with a Link" not in message
+        assert "Join them with a Link" not in message
+        assert "left side of the Link" in message
+        assert twins.CALLS == []
+
+    @pytest.mark.parametrize("entry", ["prepare", "explain"])
+    def test_a_filtered_consumer_is_not_named_as_the_filter_that_forks_its_input(self, entry: str) -> None:
+        call = mloda.prepare if entry == "prepare" else mloda.explain
+
+        with pytest.raises(ValueError) as raised:
+            call(
+                filter_features(["fd_ab", "fa"]),
+                compute_frameworks=[PyArrowTable],
+                plugin_collector=PluginCollector.enabled_feature_groups(_FILTER_GROUPS),
+                global_filter=equal_filter({"fd_ab": 4, "fa": 2}),
+            )
+
+        assert "a filter on 'fa' eliminates rows" in str(raised.value)
+        assert twins.CALLS == []
+
+
+_CROSS_JOIN_GROUPS: set[type[FeatureGroup]] = {
+    TwinLeft,
+    TwinRight,
+    FilterLeftA,
+    FilterLeftB,
+    FilterJoinConsumer,
+    FilterLeftKConsumer,
+    FilterCrossJoinConsumer,
+}
 _REPLACE_JOIN_GROUPS: set[type[FeatureGroup]] = {
     TwinLeft,
     TwinRight,
@@ -1386,6 +1473,30 @@ class TestReplacesRowsJoinOnTheOwnFrame:
 
         assert twins.CALLS == []
 
+    @pytest.mark.parametrize("entry", ["prepare", "explain"])
+    def test_an_asof_link_whose_time_column_the_replaces_rows_step_lacks_is_refused_before_any_read(
+        self, entry: str
+    ) -> None:
+        index = Index(("idx",))
+        call = mloda.prepare if entry == "prepare" else mloda.explain
+        link = Link.asof(
+            JoinSpec(TwinLeft, index),
+            JoinSpec(TwinRight, index),
+            left_time_column="t",
+            right_time_column="t",
+            tolerance=timedelta(hours=2),
+        )
+
+        with pytest.raises(ValueError, match="lacks the link key"):
+            call(
+                [Feature("twin_rkj")],
+                compute_frameworks=[PyArrowTable],
+                plugin_collector=PluginCollector.enabled_feature_groups(_REPLACE_JOIN_GROUPS),
+                links={link},
+            )
+
+        assert twins.CALLS == []
+
 
 def _forced_run(
     framework: type[ComputeFramework],
@@ -1397,8 +1508,9 @@ def _forced_run(
     released: str,
     flight_server: Any,
     monkeypatch: pytest.MonkeyPatch,
+    mode: ParallelizationMode = ParallelizationMode.MULTIPROCESSING,
 ) -> list[list[Any]]:
-    modes = {ParallelizationMode.MULTIPROCESSING}
+    modes = {mode}
     features = filter_features(names)
 
     with force_step_order(monkeypatch, by_feature_name(held), by_feature_name(released)):
@@ -1436,6 +1548,30 @@ class TestOwnFrameJoinsUnderForcedOrderAndMultiprocessing:
 
         assert sorted(fj) == [12, 22, 32]
         assert fl2 == [1, 2, 3]
+
+    @pytest.mark.parametrize(
+        "mode", [ParallelizationMode.THREADING, ParallelizationMode.MULTIPROCESSING], ids=lambda m: m.name
+    )
+    def test_a_join_over_the_own_frame_and_a_second_reader_of_that_frame_hold_the_filtered_step(
+        self, mode: ParallelizationMode, flight_server: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        index = Index(("idx",))
+
+        fj, fl = _forced_run(
+            PyArrowTable,
+            ["fj", "fl"],
+            {TwinLeft, TwinRight, FilterLeftA, FilterJoinConsumer},
+            Link.inner(JoinSpec(TwinLeft, index), JoinSpec(TwinRight, index)),
+            {"fl": 2},
+            "fl",
+            "fj",
+            flight_server,
+            monkeypatch,
+            mode,
+        )
+
+        assert sorted(fj) == [12, 22, 32]
+        assert fl == [2]
 
     def test_a_link_joins_the_keyed_replaces_rows_step(
         self, flight_server: Any, monkeypatch: pytest.MonkeyPatch

@@ -985,8 +985,13 @@ class ExecutionPlan:
                 f"('{format_feature_group_class(first[1])}') and '{second[0]}' "
                 f"('{format_feature_group_class(second[1])}'), which are on different frames: "
                 f"a filter on '{filtered}' eliminates rows, so '{filtered}' is computed on its own frame.\n"
-                "Filter the root column instead, filter the consumer instead of its input, "
-                "or join the two with a Link."
+                + (
+                    f"Name '{filtered}' on the left side of the Link, "
+                    "filter the root column instead, or filter the consumer instead of its input."
+                    if linked
+                    else "Filter the root column instead, filter the consumer instead of its input, "
+                    "or join the two with a Link."
+                )
             )
         head = (
             f"'{format_feature_group_class(ep.feature_group)}' reads '{first[0]}' "
@@ -1880,6 +1885,16 @@ Available join types:
                 if other is not hop:
                     other.copy_readers -= readers
 
+        def merge_into_own_frame(join: JoinStep, joined_on: FeatureGroupStep) -> None:
+            join.destination_hop_uuid = joined_on.uuid
+            join.required_uuids |= joined_on.get_uuids()
+            need_to_upload_collector.update(joined_on.get_uuids())
+            for consumer in execution_plan:
+                if isinstance(consumer, FeatureGroupStep) and consumer.get_uuids() & consumers_by_token[join.uuid]:
+                    consumer.tfs_ids = {joined_on.uuid}
+                    consumer.features.any_uuid = joined_on.uuid
+                    consumer.required_uuids.add(join.uuid)
+
         for ep in execution_plan:
             if isinstance(ep, JoinStep):
                 if ep.destination_framework != ep.source_framework:
@@ -1891,7 +1906,10 @@ Available join types:
                     ep.required_uuids.add(new_tfs.uuid)
                     hop_serves[new_tfs.uuid].add(ep.uuid)
 
-                    if ep.shared_destination or ep.carriers:
+                    cross_joined_on = own_join_owner.get(ep.uuid)
+                    if cross_joined_on is not None:
+                        merge_into_own_frame(ep, cross_joined_on)
+                    elif ep.shared_destination or ep.carriers:
                         destination_hop = self._destination_hop(
                             ep, graph, owning_step_of, not ep.carriers or ep.split_consumers is not None
                         )
@@ -1936,17 +1954,7 @@ Available join types:
 
                     joined_on = own_join_owner.get(ep.uuid)
                     if joined_on is not None:
-                        ep.destination_hop_uuid = joined_on.uuid
-                        ep.required_uuids |= joined_on.get_uuids()
-                        need_to_upload_collector.update(joined_on.get_uuids())
-                        for consumer in execution_plan:
-                            if (
-                                isinstance(consumer, FeatureGroupStep)
-                                and consumer.get_uuids() & consumers_by_token[ep.uuid]
-                            ):
-                                consumer.tfs_ids = {joined_on.uuid}
-                                consumer.features.any_uuid = joined_on.uuid
-                                consumer.required_uuids.add(ep.uuid)
+                        merge_into_own_frame(ep, joined_on)
                     elif ep.carriers or ep.shared_destination:
                         destination_hop = self._destination_hop(
                             ep, graph, owning_step_of, not ep.carriers or ep.split_consumers is not None
@@ -2367,7 +2375,10 @@ Available join types:
                             for js in left_join_frameworks
                         )
                         owners = [
-                            cast(FeatureGroupStep, steps_by_uuid[o]) for key in frame_parents for o in sorted(key)
+                            cast(FeatureGroupStep, steps_by_uuid[o])
+                            for key in frame_parents
+                            for o in sorted(key)
+                            if o != ep.uuid
                         ]
                         filtered = sorted(self._filtered_name(o) for o in owners if o.own_frame_reason == "filter")
                         replaced = any(o.feature_group.replaces_rows() for o in owners)

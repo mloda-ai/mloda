@@ -1,5 +1,5 @@
 from collections.abc import Callable
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID, uuid4
 from mloda.core.abstract_plugins.components.base_artifact import BaseArtifact
 from mloda.core.abstract_plugins.components.utils import is_nominal_subclass
@@ -26,7 +26,7 @@ class FeatureGroupStep(Step):
     reads_join_result: bool = True
     join_tokens: frozenset[UUID] = frozenset()
     own_frame: bool = False
-    own_frame_reason: str | None = None
+    own_frame_reason: Literal["replaces_rows", "filter", "twin"] | None = None
     planned_frame: UUID | None = None
     hook_context_templates: _HookContextTemplates | None = None
 

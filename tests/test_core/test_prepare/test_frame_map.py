@@ -108,8 +108,10 @@ def planned(monkeypatch: pytest.MonkeyPatch) -> Planned:
         links: set[Link] | None = None,
         groups: set[type[FeatureGroup]] = _ALL,
         global_filter: GlobalFilter | None = None,
+        refused: bool = False,
     ) -> tuple[list[Any], FrameMap]:
-        with suppress(ColumnCollisionError, ValueError):
+        # Only a plan the request is expected to refuse may raise a plain ValueError.
+        with suppress(ColumnCollisionError, *((ValueError,) if refused else ())):
             mloda.prepare(
                 features,
                 compute_frameworks=frameworks or [PyArrowTable],
@@ -296,7 +298,9 @@ class TestSeedAncestorFrames:
         assert frame_map.frames_of(consumer) == frozenset({("step", filtered.uuid)})
 
     def test_a_reader_of_a_filtered_step_and_a_sibling_stays_on_two_frames(self, planned: Planned) -> None:
-        steps, frame_map = planned([Feature("fd_ab")], groups=_FILTER_GROUPS, global_filter=_equal("fa", 2))
+        steps, frame_map = planned(
+            [Feature("fd_ab")], groups=_FILTER_GROUPS, global_filter=_equal("fa", 2), refused=True
+        )
 
         filtered, root, reader = _one(steps, FilterA), _one(steps, FilterSource), _one(steps, FilterDofAB)
 

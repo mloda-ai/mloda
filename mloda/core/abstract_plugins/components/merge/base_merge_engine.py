@@ -54,7 +54,7 @@ class BaseMergeEngine(ABC):
     def __init_subclass__(cls, **kwargs: Any) -> None:
         super().__init_subclass__(**kwargs)
         for hook in _REMOVED_HOOKS:
-            if hook in vars(cls):
+            if hasattr(cls, hook):
                 raise TypeError(f"{cls.__name__} defines '{hook}', which was removed; set column_classifier instead.")
 
     def _classify(self, data: Any, column: str) -> ColumnSemantics | None:

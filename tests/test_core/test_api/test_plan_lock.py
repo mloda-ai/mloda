@@ -835,6 +835,44 @@ def test_plan_content_hash_scrubs_credential_option_values_only() -> None:
     )
     assert hashed(conns=[{"host": "a"}]) != hashed(conns=[{"host": "b"}])
 
+    def feat(secret: str, host: str = "h") -> Feature:
+        return Feature("inner", options={"password": secret, "host": host})  # nosec B106
+
+    def feat_ctx(secret: str) -> Feature:
+        return Feature("inner", Options(context={"api_key": secret, "host": "h"}))
+
+    def opts(secret: str) -> Options:
+        return Options(group={"password": secret}, context={"api_key": secret})  # nosec B106
+
+    assert hashed(conns=[feat("a1")]) == hashed(conns=[feat("b2")])
+    assert hashed(conn=feat("a1")) == hashed(conn=feat("b2"))
+    assert hashed(conns=[feat("a1")]) != hashed(conns=[feat("a1", host="other")])
+    assert hashed(conn=feat("a1")) != hashed(conn=feat("a1", host="other"))
+    assert hashed(conn=feat_ctx("a1")) == hashed(conn=feat_ctx("b2"))
+    assert hashed(conn=opts("a1")) == hashed(conn=opts("b2"))
+    assert hashed(conns=[opts("a1")]) == hashed(conns=[opts("b2")])
+    assert hashed(conns=frozenset({feat("a1")})) == hashed(conns=frozenset({feat("b2")}))
+
+    kept = feat("a1")
+    frozen = feat("a1")
+    frozen.freeze()
+    kept_opts = opts("a1")
+    kept_dict = {"password": "a1"}  # nosec B105
+    kept_group = Options(group=kept_dict)
+    hashed(a=[kept], b=frozen, c=kept_opts, d=kept_group)
+    assert kept.options.group["password"] == "a1"  # nosec B105
+    assert frozen.options.group["password"] == "a1"  # nosec B105
+    assert kept_opts.group["password"] == "a1" and kept_opts.context["api_key"] == "a1"  # nosec B105
+    assert kept_dict == {"password": "a1"}  # nosec B105
+
+    def hashed_cycle(host: str) -> str:
+        loop = Feature("loop", options={"host": host})
+        loop.options.add_to_group("self", loop)
+        return hashed(conn=loop)
+
+    assert hashed_cycle("h") == hashed_cycle("h")
+    assert hashed_cycle("h") != hashed_cycle("other")
+
 
 def test_plan_content_hash_keeps_a_declared_handle_name_and_masks_a_raw_secret_under_the_same_key() -> None:
     from tests.helpers.credential_handle_stubs import (
@@ -1346,8 +1384,12 @@ def test_a_runtime_key_context_value_leaves_the_content_hash_equal() -> None:
     [
         ({"password": "s3cret-A"}, {"password": "s3cret-B"}),  # nosec B105
         ({"cfg": {"password": "s3cret-A"}}, {"cfg": {"password": "s3cret-B"}}),  # nosec B105
+        (
+            {"cfg": Feature("inner", options={"password": "s3cret-A"})},  # nosec B106
+            {"cfg": Feature("inner", options={"password": "s3cret-B"})},  # nosec B106
+        ),
     ],
-    ids=["top-level", "nested"],
+    ids=["top-level", "nested", "in-feature"],
 )
 def test_a_secret_shaped_context_key_hashes_equal_and_never_reaches_the_lock(
     first: dict[str, Any], second: dict[str, Any]

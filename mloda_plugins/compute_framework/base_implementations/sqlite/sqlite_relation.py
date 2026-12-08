@@ -19,6 +19,7 @@ from mloda.core.abstract_plugins.components.contract.time_value import (
 )
 from mloda_plugins.compute_framework.base_implementations.pyarrow.arrow_build import (
     _gaps_to_none,
+    _plain_column,
     assert_arrow_microsecond_precision,
     arrow_to_pandas,
     aware_zone,
@@ -140,6 +141,8 @@ def _time_column_names(data: dict[str, list[Any]]) -> set[str]:
     """Reject mixed or sub-microsecond time columns; return the time column names."""
     time_columns: set[str] = set()
     for column, values in data.items():
+        if _plain_column(values):
+            continue
         cells = list(values)
         unit = check_time_column(cells, column)
         reject_time_cell_mix(cells, column)

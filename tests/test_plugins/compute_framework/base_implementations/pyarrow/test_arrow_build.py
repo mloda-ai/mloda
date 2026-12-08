@@ -5,6 +5,7 @@ builder must give the same instants and zone with the variable unset or set.
 """
 
 import contextlib
+import importlib
 import itertools
 import sqlite3
 import time
@@ -1112,27 +1113,51 @@ def test_has_gap_plain_cells_skip_the_cell_scan(monkeypatch: pytest.MonkeyPatch)
     assert pd.NaT in calls
 
 
-def _spy_time_scans(monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    builders = _builders()
-    calls: list[str] = []
-    for name in ("check_time_column", "reject_time_cell_mix", "aware_zone", "has_gap"):
+_SPY_MODULES = {
+    "polars": "mloda_plugins.compute_framework.base_implementations.polars.dataframe",
+    "sqlite": "mloda_plugins.compute_framework.base_implementations.sqlite.sqlite_relation",
+}
 
-        def recording(*args: Any, _name: str = name, _real: Any = getattr(builders, name), **kwargs: Any) -> Any:
+_ALL_SCANS = ("check_time_column", "reject_time_cell_mix", "aware_zone", "has_gap")
+_SPY_NAMES = {"sqlite": _ALL_SCANS[:3]}
+
+
+def _scan_module(entry: str) -> Any:
+    if entry == "polars":
+        pytest.importorskip("polars")
+    if entry in _SPY_MODULES:
+        return importlib.import_module(_SPY_MODULES[entry])
+    return _builders()
+
+
+def _spy_time_scans(monkeypatch: pytest.MonkeyPatch, module: Any, names: tuple[str, ...] = _ALL_SCANS) -> list[str]:
+    calls: list[str] = []
+    for name in names:
+
+        def recording(*args: Any, _name: str = name, _real: Any = getattr(module, name), **kwargs: Any) -> Any:
             calls.append(_name)
             return _real(*args, **kwargs)
 
-        monkeypatch.setattr(builders, name, recording)
+        monkeypatch.setattr(module, name, recording)
     return calls
 
 
-def _build_via(entry: str, values: Any) -> pa.Array | pa.ChunkedArray:
+def _build_via(entry: str, values: Any, lead: bool = False) -> Any:
+    data = {"p": ["x"] * len(values), "c": values} if lead else {"c": values}
+    if entry == "polars":
+        pytest.importorskip("polars")
+        from mloda_plugins.compute_framework.base_implementations.polars.dataframe import PolarsDataFrame
+
+        return PolarsDataFrame._aware_series(data)
+    if entry == "sqlite":
+        return _sqlite_from_dict(data)
     builders = _builders()
     if entry == "table":
-        return builders.arrow_table({"c": values}).column("c")
+        return builders.arrow_table(data).column("c")
     return builders.arrow_array(values, column="c")
 
 
-ENTRY_POINTS = pytest.mark.parametrize("entry", ["table", "array"])
+ENTRY_POINTS = pytest.mark.parametrize("entry", ["table", "array", "polars", "sqlite"])
 
 
 @ENTRY_POINTS
@@ -1153,12 +1178,15 @@ ENTRY_POINTS = pytest.mark.parametrize("entry", ["table", "array"])
     ],
 )
 def test_plain_columns_skip_the_time_scans(monkeypatch: pytest.MonkeyPatch, entry: str, values: Any) -> None:
-    calls = _spy_time_scans(monkeypatch)
+    calls = _spy_time_scans(monkeypatch, _scan_module(entry), _SPY_NAMES.get(entry, _ALL_SCANS))
     got = _build_via(entry, values)
     assert calls == []
-    want = pa.array(values)
-    assert got.type == want.type
-    assert got.null_count == want.null_count
+    if entry == "polars":
+        assert got == {}
+    if entry in ("table", "array"):
+        want = pa.array(values)
+        assert got.type == want.type
+        assert got.null_count == want.null_count
 
 
 @ENTRY_POINTS
@@ -1171,8 +1199,8 @@ def test_plain_columns_skip_the_time_scans(monkeypatch: pytest.MonkeyPatch, entr
     ],
 )
 def test_non_plain_columns_keep_the_time_scans(monkeypatch: pytest.MonkeyPatch, entry: str, values: Any) -> None:
-    calls = _spy_time_scans(monkeypatch)
-    _build_via(entry, values)
+    calls = _spy_time_scans(monkeypatch, _scan_module(entry), _SPY_NAMES.get(entry, _ALL_SCANS))
+    _build_via(entry, values, lead=entry != "array")
     assert "check_time_column" in calls
     assert "reject_time_cell_mix" in calls
 

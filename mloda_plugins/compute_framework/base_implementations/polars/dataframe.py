@@ -23,6 +23,7 @@ from mloda_plugins.compute_framework.base_implementations.polars.polars_filter_e
 from mloda_plugins.compute_framework.base_implementations.polars.polars_mask_engine import PolarsMaskEngine
 from mloda_plugins.compute_framework.base_implementations.pyarrow.arrow_build import (
     _is_datetime64,
+    _plain_column,
     _with_zone,
     arrow_array,
     aware_zone,
@@ -180,6 +181,8 @@ class PolarsDataFrame(ComputeFramework):
         for name, values in columns.items():
             values = nested_cells(values)
             scannable = is_object_container(values) or isinstance(values, (list, tuple))
+            if scannable and _plain_column(values):
+                continue
             unit = check_time_column(values, name) if scannable else None
             if scannable:
                 reject_time_cell_mix(values, name)

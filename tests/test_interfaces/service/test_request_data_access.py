@@ -1,5 +1,7 @@
 """Data-access option keys in a feature request are reported by path, never echoing their value."""
 
+import gc
+import weakref
 from typing import Any
 
 import pytest
@@ -9,7 +11,8 @@ from mloda.core.abstract_plugins.components.input_data.source_feature_group impo
 from mloda.core.abstract_plugins.components.options import RESERVED_READER_OPTION_KEY
 from mloda.core.abstract_plugins.components.input_data.source_feature_group import concrete_source_groups
 from mloda.core.abstract_plugins.components.input_data.read_db_fg import QUERY_OPTION
-from mloda.provider import ApiDataFG, property_spec
+from mloda.interfaces.service import request as request_module
+from mloda.provider import ApiDataFG, FeatureGroup, property_spec
 from mloda.user import PluginLoader
 from mloda_plugins.feature_group.input_data.file_formats.csv_fg import CsvFG
 from mloda.interfaces.service.request import (
@@ -20,6 +23,7 @@ from mloda.interfaces.service.request import (
     refused_group_option_violations,
     refused_option_violations,
 )
+from tests.helpers.subclass_walks import collect_until_dead, count_key_walks, gc_paused
 from tests.test_interfaces.source_groups import CALLER_LOCKED_KEY, CallerLockedMcp6  # noqa: F401
 
 
@@ -211,6 +215,42 @@ def test_caller_refused_keys_contain_the_flagged_key() -> None:
     assert KEY not in keys
 
 
+def _define_locked_key_group() -> type[FeatureGroup]:
+    class _CachedLockedFG(FeatureGroup):
+        PROPERTY_MAPPING = {"mcp_cached_locked": property_spec("Locked.", default=None, caller_settable=False)}
+
+    return _CachedLockedFG
+
+
+def test_caller_refused_keys_are_walked_once_per_registry_change(monkeypatch: pytest.MonkeyPatch) -> None:
+    with gc_paused():
+        gc.collect()
+        caller_refused_option_keys()
+        walks = count_key_walks(monkeypatch, "_walk_caller_refused_option_keys", request_module)
+
+        for _ in range(3):
+            unchanged = caller_refused_option_keys()
+        walks_unchanged = len(walks)
+
+        group = _define_locked_key_group()
+        for _ in range(3):
+            loaded = caller_refused_option_keys()
+        walks_loaded = len(walks)
+
+        ref = weakref.ref(group)
+        del group
+        collected = collect_until_dead(ref)
+        for _ in range(3):
+            after_collect = caller_refused_option_keys()
+        walks_collected = len(walks)
+
+    assert collected
+    assert "mcp_cached_locked" not in unchanged
+    assert "mcp_cached_locked" in loaded
+    assert "mcp_cached_locked" not in after_collect
+    assert (walks_unchanged, walks_loaded, walks_collected) == (0, 1, 2)
+
+
 @pytest.mark.parametrize("container", ["options", "group_options", "context_options"])
 def test_refused_key_in_container_is_reported_without_value(container: str) -> None:
     request: dict[str, Any] = {"features": ["a", {"name": "b", container: {"k": 1, CALLER_LOCKED_KEY: SECRET}}]}
@@ -259,4 +299,4 @@ def test_malformed_property_mapping_does_not_break_key_collection(monkeypatch: p
         lambda: [not_a_mapping, non_spec_values, flagged],
     )
 
-    assert caller_refused_option_keys() == frozenset({"mcp_flagged"})
+    assert request_module._walk_caller_refused_option_keys() == frozenset({"mcp_flagged"})

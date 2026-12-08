@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import re
 from array import array
-from collections.abc import Callable, ItemsView, KeysView, Mapping, Sequence, ValuesView
+from collections.abc import ItemsView, KeysView, Mapping, Sequence, ValuesView
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, fields, is_dataclass
 from difflib import get_close_matches
@@ -119,26 +119,12 @@ def credential_handle_keys(feature_group: type[FeatureGroup]) -> dict[str, Crede
     return {key: spec for key, spec in mapping.items() if isinstance(spec, CredentialHandleSpec)}
 
 
-_generation_cache: dict[str, tuple[tuple[int, int], frozenset[str]]] = {}
-
-
-def _per_generation(slot: str, walk: Callable[[], frozenset[str]]) -> frozenset[str]:
-    """walk()'s result under slot, rewalked only after a feature group is loaded or collected."""
-    # Function-local: avoids an import cycle through the feature group module.
-    from mloda.core.abstract_plugins.feature_group import feature_group_generation
-
-    generation = feature_group_generation()  # read before the walk, so a change during it forces a rewalk
-    cached = _generation_cache.get(slot)
-    if cached is not None and cached[0] == generation:
-        return cached[1]
-    keys = walk()
-    _generation_cache[slot] = (generation, keys)
-    return keys
-
-
 def public_credential_keys() -> frozenset[str]:
     """Normalized keys every loaded feature group declares as public, cached per feature group generation."""
-    return _per_generation("public", _walk_public_credential_keys)
+    # Function-local: avoids an import cycle through the feature group module.
+    from mloda.core.abstract_plugins.feature_group import per_feature_group_generation
+
+    return per_feature_group_generation("public", _walk_public_credential_keys)
 
 
 def _walk_public_credential_keys() -> frozenset[str]:
@@ -164,7 +150,10 @@ def _walk_declared_handle_option_keys() -> frozenset[str]:
 
 def declared_handle_option_keys() -> frozenset[str]:
     """Option keys any loaded feature group declares with CredentialHandleSpec, cached per feature group generation."""
-    return _per_generation("handle_options", _walk_declared_handle_option_keys)
+    # Function-local: avoids an import cycle through the feature group module.
+    from mloda.core.abstract_plugins.feature_group import per_feature_group_generation
+
+    return per_feature_group_generation("handle_options", _walk_declared_handle_option_keys)
 
 
 def handle_option_keys() -> frozenset[str]:

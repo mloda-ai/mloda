@@ -15,7 +15,7 @@ from mloda.core.abstract_plugins.components.default_options_key import DefaultOp
 from mloda.core.abstract_plugins.components.feature import Feature
 from mloda.core.abstract_plugins.components.options import RESERVED_READER_OPTION_KEY
 from mloda.core.abstract_plugins.components.property_spec import PropertySpec
-from mloda.core.abstract_plugins.feature_group import feature_group_subclasses
+from mloda.core.abstract_plugins.feature_group import feature_group_subclasses, per_feature_group_generation
 from mloda.core.abstract_plugins.components.input_data.source_feature_group import HANDLE_OPTION, concrete_source_groups
 from mloda.core.abstract_plugins.components.input_data.read_db_fg import QUERY_OPTION
 from mloda.core.abstract_plugins.components.data_access_collection import CONNECTION_HANDLE_OPTION
@@ -388,8 +388,7 @@ def _scan_data_access(item: Mapping[str, Any], path: str, keys: frozenset[str]) 
     return _scan_feature_config(item, path, keys.__contains__, "data_access_option", _DATA_ACCESS_MESSAGE)
 
 
-def caller_refused_option_keys() -> frozenset[str]:
-    """Option keys a plugin marks as not settable by an untrusted caller."""
+def _walk_caller_refused_option_keys() -> frozenset[str]:
     keys: set[str] = set()
     for group in feature_group_subclasses():
         mapping = getattr(group, "PROPERTY_MAPPING", None)
@@ -399,6 +398,11 @@ def caller_refused_option_keys() -> frozenset[str]:
             str(key) for key, spec in mapping.items() if isinstance(spec, PropertySpec) and not spec.caller_settable
         )
     return frozenset(keys)
+
+
+def caller_refused_option_keys() -> frozenset[str]:
+    """Option keys a plugin marks as not settable by an untrusted caller, cached per feature group generation."""
+    return per_feature_group_generation("caller_refused", _walk_caller_refused_option_keys)
 
 
 def _scan_refused(item: Mapping[str, Any], path: str, keys: frozenset[str]) -> list[Problem]:

@@ -235,6 +235,7 @@ HD_LINK_CYCLE_GROUPS: set[type[FeatureGroup]] = {HdRootA, HdRootB, HdP, HdQCycle
 HD_TWO_PANDAS_GROUPS: set[type[FeatureGroup]] = {HdRootA, HdP, HdP2, HdQ, HdCTwoPandas}
 HD_LINK: Link = Link.inner(JoinSpec(HdRootA, "hd_rid"), JoinSpec(HdRootB, "hd_rid"))
 HD_PQ2_GROUPS: set[type[FeatureGroup]] = {HdRootA, HdRootB, HdP, HdQJoin, HdPq2, HdQP2}
+HD_PQ2_NO_LINK_GROUPS: set[type[FeatureGroup]] = {HdRootA, HdP, HdQ, HdPq2, HdQP2}
 HD_LINK_MIRROR_GROUPS: set[type[FeatureGroup]] = (HD_DIAMOND_LINK_GROUPS - {HdC}) | {HdCPandas}
 HD_LINK_TWO_PANDAS_GROUPS: set[type[FeatureGroup]] = {HdRootA, HdRootB, HdP, HdP2, HdQJoin, HdCTwoPandas}
 
@@ -347,6 +348,15 @@ def hop_diamond_pq2_threading_shape() -> dict[str, str]:
     return hop_diamond_pq2_shape(ParallelizationMode.THREADING)
 
 
+def hop_diamond_pq2_no_link_shape(mode: ParallelizationMode = ParallelizationMode.SYNC) -> dict[str, str]:
+    """As hop_diamond_pq2, without the link."""
+    return _run(["hd_qp2"], HD_PQ2_NO_LINK_GROUPS, set(), "hd_qp2", mode)
+
+
+def hop_diamond_pq2_no_link_threading_shape() -> dict[str, str]:
+    return hop_diamond_pq2_no_link_shape(ParallelizationMode.THREADING)
+
+
 def hop_diamond_link_mirror_shape(mode: ParallelizationMode = ParallelizationMode.SYNC) -> dict[str, str]:
     """As hop_diamond_link, but C is pandas, so P is same-framework and the join reader Q arrives through a hop."""
     return _run(["hd_c"], HD_LINK_MIRROR_GROUPS, {HD_LINK}, "hd_c", mode)
@@ -371,9 +381,13 @@ def hop_diamond_cycle_shape() -> dict[str, str]:
     return _run(["hd_c"], HD_CYCLE_GROUPS, set(), "hd_c")
 
 
-def hop_diamond_link_cycle_shape() -> dict[str, str]:
+def hop_diamond_link_cycle_shape(mode: ParallelizationMode = ParallelizationMode.SYNC) -> dict[str, str]:
     """As the cycle, but Q is a join consumer reading A, B and P."""
-    return _run(["hd_c"], HD_LINK_CYCLE_GROUPS, {HD_LINK}, "hd_c")
+    return _run(["hd_c"], HD_LINK_CYCLE_GROUPS, {HD_LINK}, "hd_c", mode)
+
+
+def hop_diamond_link_cycle_threading_shape() -> dict[str, str]:
+    return hop_diamond_link_cycle_shape(ParallelizationMode.THREADING)
 
 
 def read_through_hop_shape() -> dict[str, str]:
@@ -408,12 +422,15 @@ SHAPES: dict[str, Callable[[], dict[str, str]]] = {
     "hop_diamond_mirror_threading": hop_diamond_mirror_threading_shape,
     "hop_diamond_pq2": hop_diamond_pq2_shape,
     "hop_diamond_pq2_threading": hop_diamond_pq2_threading_shape,
+    "hop_diamond_pq2_no_link": hop_diamond_pq2_no_link_shape,
+    "hop_diamond_pq2_no_link_threading": hop_diamond_pq2_no_link_threading_shape,
     "hop_diamond_link_mirror": hop_diamond_link_mirror_shape,
     "hop_diamond_link_mirror_threading": hop_diamond_link_mirror_threading_shape,
     "hop_diamond_link_two_pandas": hop_diamond_link_two_pandas_shape,
     "hop_diamond_two_pandas": hop_diamond_two_pandas_shape,
     "hop_diamond_cycle": hop_diamond_cycle_shape,
     "hop_diamond_link_cycle": hop_diamond_link_cycle_shape,
+    "hop_diamond_link_cycle_threading": hop_diamond_link_cycle_threading_shape,
     "read_through_hop": read_through_hop_shape,
     "read_through_root": read_through_root_shape,
     "hop_diamond_mirror_unrelated_link": hop_diamond_mirror_unrelated_link_shape,

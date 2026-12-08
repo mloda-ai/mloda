@@ -295,7 +295,7 @@ class CfwManager:
         The override applies only when `reads_join_result` (a join consumer whose own hop may be
         redundant); any other step keeps the frame its own tfs_ids resolved.
 
-        planned_frame only breaks a tie the register leaves unresolved; it never overrides a resolution.
+        planned_frame only breaks a tie among frames holding a looked-up uuid; it never overrides a resolution.
         """
         resolved_uuid = self.get_unique_cfw_uuid(cf_class_name, tfs_ids)
 
@@ -319,9 +319,19 @@ class CfwManager:
                         break
 
         if resolved_uuid is None and planned_frame is not None:
-            resolved_uuid = self.get_cfw_uuid(cf_class_name, planned_frame)
+            looked_up = set(tfs_ids)
+            if own_feature_uuid is not None:
+                looked_up.add(own_feature_uuid)
+            resolved_uuid = self.tied_planned_frame(cf_class_name, planned_frame, looked_up)
 
         return resolved_uuid
+
+    def tied_planned_frame(self, cf_class_name: str, planned_frame: UUID, looked_up: set[UUID]) -> UUID | None:
+        """Returns planned_frame when its registered cfw holds a looked-up uuid, else None."""
+        entry = self.compute_frameworks.get(planned_frame)
+        if entry is not None and entry[0] == cf_class_name and entry[1] & looked_up:
+            return planned_frame
+        return None
 
     def add_to_merge_relation(self, left_uuid: UUID, right_uuid: UUID, cls_name: str) -> None:
         """

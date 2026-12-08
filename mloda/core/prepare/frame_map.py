@@ -7,7 +7,7 @@ A frame is ("step", uuid) for a root or own-frame step, ("join", joins) for a st
 from collections import defaultdict
 from collections.abc import Callable, Hashable, Iterable, Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, TypeVar
 from uuid import UUID
 
 from mloda.core.core.step.feature_group_step import FeatureGroupStep
@@ -15,6 +15,7 @@ from mloda.core.core.step.join_step import JoinStep
 from mloda.core.prepare.graph.graph import Graph
 
 Frame = tuple[Any, ...]
+Hop = TypeVar("Hop", bound=Hashable)
 
 
 def root_frames_of(
@@ -76,9 +77,9 @@ def parents_on_one_hop(
     inputs: set[UUID],
     owner: dict[UUID, FeatureGroupStep],
     joins: Sequence[JoinStep],
-    hop_of: Callable[[FeatureGroupStep], Hashable | None],
+    hop_of: Callable[[FeatureGroupStep], Hop | None],
     reads_join: bool = False,
-) -> dict[FeatureGroupStep, Hashable]:
+) -> dict[FeatureGroupStep, Hop]:
     """The same-framework parents carrying a hop the step sits on, or {} unless they all sit on exactly one hop."""
     if not reads_join and any(j.reads_join_frame(inputs) for j in joins):
         return {}

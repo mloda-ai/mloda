@@ -297,6 +297,17 @@ class TestCfwManagerGetCfwUuidBackHopResolution:
 
         assert resolved is None
 
+    def test_resolve_does_not_adopt_a_planned_frame_that_is_not_one_of_the_tied_candidates(self) -> None:
+        cfw_register, shared, _, _ = self._tied_register()
+        outsider = uuid4()
+        cfw_register.add_cfw_to_compute_frameworks(outsider, "PythonDictFramework", {uuid4()})
+
+        resolved = cfw_register.resolve_cfw_uuid_by_tfs_ids(
+            "PythonDictFramework", {shared}, None, planned_frame=outsider
+        )
+
+        assert resolved is None
+
     def test_resolve_ignores_the_planned_frame_when_the_resolution_is_not_tied(self) -> None:
         cfw_register = CfwManager({ParallelizationMode.SYNC})
         member, cfw_a, cfw_other = uuid4(), uuid4(), uuid4()

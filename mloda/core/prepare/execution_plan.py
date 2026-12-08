@@ -456,8 +456,6 @@ class ExecutionPlan:
             if len(found) != 1:
                 return None
             hop = next(iter(found))
-            if not isinstance(hop, UUID):
-                return None
             step.tfs_ids = {hop}
             step.features.any_uuid = hop
             memo[step.uuid] = hop

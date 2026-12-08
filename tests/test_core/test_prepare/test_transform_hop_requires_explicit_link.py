@@ -9,8 +9,8 @@ from typing import Any, ClassVar
 import pytest
 
 from mloda.core.core.step.feature_group_step import FeatureGroupStep
-from mloda.core.runtime.run import ExecutionOrchestrator
 from mloda.core.core.step.transform_frame_work_step import TransformFrameworkStep
+from mloda.core.runtime.run import ExecutionOrchestrator
 from mloda.provider import ComputeFramework, FeatureGroup, FeatureSet, DataCreatorFeatureGroup
 from mloda.user import Feature, FeatureName, Link, Options, ParallelizationMode, PluginCollector, mloda
 from mloda_plugins.compute_framework.base_implementations.pandas.dataframe import PandasDataFrame
@@ -535,8 +535,12 @@ _HOP_DIAMOND_EXPECTED_VALUES = {
     "hop_diamond_consumer_link_threading": "[[21, 42, 63]]",
     "hop_diamond_pq2": "[[21, 42, 63]]",
     "hop_diamond_pq2_threading": "[[21, 42, 63]]",
+    "hop_diamond_pq2_no_link": "[[20, 40, 60]]",
+    "hop_diamond_pq2_no_link_threading": "[[20, 40, 60]]",
     "hop_diamond_link_mirror": "[[21, 42, 63]]",
     "hop_diamond_link_mirror_threading": "[[21, 42, 63]]",
+    "hop_diamond_link_cycle": "[[31, 62, 93]]",
+    "hop_diamond_link_cycle_threading": "[[31, 62, 93]]",
     "read_through_hop": "[[2, 4, 6]]",
     "read_through_root": "[[2, 4, 6]]",
 }
@@ -583,15 +587,6 @@ def test_same_root_diamond_with_a_cycle_has_one_outcome_under_every_hash_seed(
 
 
 @pytest.mark.timeout(60)
-def test_same_root_diamond_with_a_link_and_a_cycle_runs_correctly_under_every_hash_seed(
-    link_side_paths_outputs: list[dict[str, str]],
-) -> None:
-    for seed, output in zip(_LINK_SIDE_PATHS_SEEDS, link_side_paths_outputs):
-        assert output["hop_diamond_link_cycle_outcome"] == "accepted", f"PYTHONHASHSEED={seed}: {output}"
-        assert output.get("hop_diamond_link_cycle_values") == "[[31, 62, 93]]", f"PYTHONHASHSEED={seed}: {output}"
-
-
-@pytest.mark.timeout(60)
 @pytest.mark.parametrize(
     "groups, links, feature, expected",
     [
@@ -601,8 +596,21 @@ def test_same_root_diamond_with_a_link_and_a_cycle_runs_correctly_under_every_ha
         (hd_probe.HD_DIAMOND_GROUPS | {hd_probe.HdD}, set(), "hd_d", [20, 40, 60]),
         (hd_probe.HD_PQ2_GROUPS, {hd_probe.HD_LINK}, "hd_qp2", [21, 42, 63]),
         (hd_probe.HD_LINK_MIRROR_GROUPS, {hd_probe.HD_LINK}, "hd_c", [21, 42, 63]),
+        (hd_probe.HD_PQ2_NO_LINK_GROUPS, set(), "hd_qp2", [20, 40, 60]),
+        (hd_probe.HD_LINK_CYCLE_GROUPS, {hd_probe.HD_LINK}, "hd_c", [31, 62, 93]),
+        (hd_probe.HD_DIAMOND_LINK_GROUPS, {hd_probe.HD_LINK}, "hd_c", [21, 42, 63]),
     ],
-    ids=["plain", "mirror", "consumer_link", "consumer", "pq2_link", "link_mirror"],
+    ids=[
+        "plain",
+        "mirror",
+        "consumer_link",
+        "consumer",
+        "pq2_link",
+        "link_mirror",
+        "pq2_no_link",
+        "link_cycle",
+        "link",
+    ],
 )
 def test_same_root_diamond_with_a_hop_runs_with_multiprocessing(
     groups: set[type[FeatureGroup]], links: set[Link], feature: str, expected: list[int], flight_server: Any
@@ -662,13 +670,13 @@ def test_a_join_frame_reader_dispatched_after_the_hop_reader_reported_resolves_i
 ) -> None:
     hop_reader_uuids: list[Any] = []
 
+    def is_hd_c(s: Any) -> bool:
+        return isinstance(s, FeatureGroupStep) and "hd_c" in s.features.get_all_names()
+
     def defer(self: ExecutionOrchestrator, step: Any, made_progress: bool) -> bool:
         if not hop_reader_uuids:
-            hop_reader_uuids.extend(
-                s.uuid
-                for s in self.execution_planner
-                if isinstance(s, FeatureGroupStep) and "hd_c" in s.features.get_all_names()
-            )
+            (hd_c_step,) = [s for s in self.execution_planner if is_hd_c(s)]
+            hop_reader_uuids.append(hd_c_step.uuid)
         if isinstance(step, FeatureGroupStep) and "hd_k" in step.features.get_all_names():
             return hop_reader_uuids[0] not in self.worker_manager.result_uuids_collection
         return False

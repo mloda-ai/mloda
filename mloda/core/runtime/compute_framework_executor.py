@@ -199,6 +199,7 @@ class ComputeFrameworkExecutor:
             compute_framework: The type of compute framework to retrieve.
             feature_uuid: The UUID of the feature associated with the compute framework.
             tfs_ids: The step's own tfs_ids, tried first when given.
+            planned_frame: Breaks a tie only when its cfw holds the looked-up uuid.
         """
         cfw_uuid: UUID | None = None
         cls_name = compute_framework.get_class_name()
@@ -211,7 +212,7 @@ class ComputeFrameworkExecutor:
         if cfw_uuid is None:
             cfw_uuid = self.cfw_register.get_cfw_uuid(cls_name, feature_uuid)
         if cfw_uuid is None and planned_frame is not None:
-            cfw_uuid = self.cfw_register.get_cfw_uuid(cls_name, planned_frame)
+            cfw_uuid = self.cfw_register.tied_planned_frame(cls_name, planned_frame, {feature_uuid, *(tfs_ids or ())})
         if cfw_uuid is None:
             raise ValueError(f"cfw_uuid should not be none: {compute_framework}.")
         return self.cfw_collection[cfw_uuid]

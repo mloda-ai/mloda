@@ -203,10 +203,11 @@ def _shape(twins: Sequence[FeatureGroupStep], steps: Sequence[Any], graph: Graph
         }
         if foreign and not joined_in and any(owner_of.get(p) is reader.compute_framework for p in foreign):
             return f"The feature '{_names(reader)}' reads a column from outside the twins' frame. {remedy}"
+    hop_only = all(f[0] == "hop" for f in frames)
     for join in joins:
         if (join.source_framework_uuids | join.carriers) & own:
             return cannot
-        if all(f[0] == "hop" for f in frames):
+        if hop_only:
             continue
         if not join.destination_framework_uuids & own and any(join.reads_join_frame(visible[r.uuid]) for r in readers):
             if not join.destination_framework_uuids & lineage:

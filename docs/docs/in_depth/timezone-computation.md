@@ -125,9 +125,9 @@ class TestMyTimeWindowRule(TimeWindowRuleSuite):
 ```
 
 Raise cases (`expected=None` in a shift case, `members=None` in a window case) expect a `TimeValueError`.
-`TimeWindowRuleSuite` also runs `EDGE_WINDOW_CASES` (years 0001 and 9999, date columns, named zones at the range edge).
+`TimeWindowRuleSuite` also runs `EDGE_WINDOW_CASES` (years 0001 and 9999, date columns).
 
-`TimeRule.shift_count` and `fixed_count` take the resolution (`TimeUnit`) of the integer counts, so a microsecond column is not forced through nanoseconds.
+`TimeRule.shift_count` and `fixed_count` take the `TimeUnit` resolution of the integer counts.
 
 ## Time-value primitives
 

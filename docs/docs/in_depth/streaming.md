@@ -35,7 +35,7 @@ results = mloda.run_all(
 # results is a list, all groups are already complete
 ```
 
-Both produce the same elements, but `stream_all` yields in completion order while `run_all`'s list follows plan order, [twins](mloda-api.md#twins) aside (positions can differ under THREADING/MULTIPROCESSING).
+Both produce the same elements, but `stream_all` yields in completion order while `run_all` returns plan order with [twins](mloda-api.md#twins) in request order, so the orders can differ even in SYNC.
 
 ## What "streaming" means here
 
@@ -117,7 +117,7 @@ for batch in sensor_source():
         process(result)
 ```
 
-`stream_run()` has the same parameters as `run()` and returns a `ResultStream`. `list(session.stream_run(...))` produces the same results as `session.run(...)`, except that `run()` returns plan order ([twins](mloda-api.md#twins) aside) and the stream yields in completion order.
+`stream_run()` has the same parameters as `run()` and returns a `ResultStream`. `list(session.stream_run(...))` produces the same results as `session.run(...)`, except that `run()` returns plan order with [twins](mloda-api.md#twins) in request order and the stream yields in completion order.
 
 ## Pattern 3: One-shot streaming with `stream_all()`
 

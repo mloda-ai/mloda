@@ -553,17 +553,30 @@ class TestForkedTwinOrder:
         assert "twin_w" in _columns(results.frame_for(whole))
 
     @_VIA
-    def test_a_non_twin_result_keeps_its_plan_position(self, via: str) -> None:
-        features = [twin("twin_x", "b"), Feature("twin_other"), twin("twin_x", "a")]
+    @_KINDS
+    def test_a_non_twin_result_keeps_its_plan_position(self, via: str, kind: str) -> None:
+        features = [
+            twin("twin_y", "c"),
+            _twin_of(kind, "twin_x", "b"),
+            Feature("twin_other"),
+            _twin_of(kind, "twin_x", "a"),
+        ]
 
         columns, results = _results_in_order(PyArrowTable, features, via)
 
         steps = [step for step, _ in results.frames()]
         plan_index = {step.step_uuid: i for i, step in enumerate(results.plan)}
         by_plan = sorted(steps, key=lambda step: plan_index[step.step_uuid])
-        other = next(i for i, step in enumerate(steps) if "twin_other" in step.requested_feature_names)
-        assert other == next(i for i, step in enumerate(by_plan) if "twin_other" in step.requested_feature_names)
+        for name in ("twin_other", "twin_y"):
+            at = next(i for i, step in enumerate(steps) if name in step.requested_feature_names)
+            assert at == next(i for i, step in enumerate(by_plan) if name in step.requested_feature_names)
+        assert "twin_y" not in steps[0].requested_feature_names
         assert [c["twin_x"] for c in columns if "twin_x" in c] == [twin_values("b"), twin_values("a")]
+        assert [_columns(frame) for _, frame in results.frames()] == columns
+        assert _columns(results.frame_for(features[0]))["twin_y"] == twin_values("c")
+        assert _columns(results.frame_for(features[1]))["twin_x"] == twin_values("b")
+        assert "twin_other" in _columns(results.frame_for(features[2]))
+        assert _columns(results.frame_for(features[3]))["twin_x"] == twin_values("a")
 
 
 def _doubled(mode: str) -> list[str]:

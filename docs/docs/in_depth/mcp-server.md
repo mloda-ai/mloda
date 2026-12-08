@@ -127,7 +127,7 @@ The resource `mloda://schema/feature-request` is the JSON Schema of a request. A
 An ISO-8601 text bound (`min`, `max`, `eq` or `in` values) on a date or timestamp column is parsed by its own shape and then checked like the matching native bound, so a kind or awareness mismatch or text outside the ISO profile fails the run with `TimeValueError`; on a text column the text is compared as text.
 
 `data` is optional inline data, `{"<set>": {"<column>": [values]}}`. It needs `inline_data = true` under `[mcp]`
-(default off) and a set name that is not a source alias. Values travel in the signed, unencrypted plan id and are echoed in the `normalized_request` of explain. Inline
+(default off) and a set name that is not a source alias or `@database`. Values travel in the signed, unencrypted plan id and are echoed in the `normalized_request` of explain. Inline
 columns are unclassified, so the preview is empty unless you classify them in `[mcp.classification]`. Use it for trusted
 callers only, since row counts over caller-chosen values can reveal plugin data;
 `deny_feature_groups = ["ApiDataFG"]` turns it off entirely.
@@ -224,8 +224,8 @@ mloda run income segment -o model=small -c timeout:=30
 `--format text` ends a step line with `(possible NaN/null loss)` when the step record's `potential_nan_null_loss` is true. After the step lines it prints each compute framework record once with the steps it covers, for example `PandasDataFrame holds NaN as null: a float column that holds both reads them as one  (steps 1, 2)`. The text is for reading; parse the JSON output.
 
 The explain result (JSON output and `mloda_explain_request`) has a `lineage` map from each requested feature and kept
-index column to the sorted `alias.column` entries it comes from (`set.column` for inline data, `database.column` for
-a database source, a fixed label without handle or connection detail), following derived features back to their
+index column to the sorted `alias.column` entries it comes from (`set.column` for inline data, `@database.column` for
+a database source, a fixed label without handle or connection detail; `@database` is reserved, so no source alias or inline set can produce that entry), following derived features back to their
 inputs:
 
 ```json

@@ -532,6 +532,25 @@ def test_credential_handle_equal_to_a_source_alias_is_config_error() -> None:
         Settings(sources={"db": SourceConfig(alias="db")}, credentials={"db": {"token": "VAR"}})
 
 
+def test_source_alias_at_database_is_reserved(tmp_path: Path) -> None:
+    path = _write(tmp_path, '[mcp.sources."@database"]\nfiles = ["a.csv"]\n')
+
+    with pytest.raises(ConfigError) as raised:
+        load_settings(path, env={})
+    with pytest.raises(ConfigError) as direct:
+        Settings(sources={"@database": SourceConfig(alias="@database")})
+
+    for error in (raised, direct):
+        assert "@database" in str(error.value)
+        assert "reserved" in str(error.value)
+
+
+def test_source_alias_database_without_at_is_legal() -> None:
+    settings = Settings(sources={"database": SourceConfig(alias="database")})
+
+    assert "database" in settings.sources
+
+
 def test_repr_holds_names_only(tmp_path: Path) -> None:
     settings = load_settings(_write(tmp_path, CRED_TOML), env={"DB_TOKEN_VAR": "supersecret-value"})
 

@@ -30,7 +30,7 @@ from mloda.core.api.request import _plan_origin
 from mloda.core.filter.global_filter import GlobalFilter
 from mloda.core.prepare.resolution_types import EvaluationResult
 from mloda.interfaces.service.catalog import MAX_DESCRIPTION_LENGTH, Catalog, plugin_collector_for, sanitize_text
-from mloda.interfaces.service.config import ConfigError, Settings, SourceConfig
+from mloda.interfaces.service.config import DATABASE_LINEAGE_LABEL, ConfigError, Settings, SourceConfig
 from mloda.interfaces.service.errors import error_result, failure_result, problems_to_details
 from mloda.interfaces.service.lock import MLODA_LOCK
 from mloda.interfaces.service.request import (
@@ -146,7 +146,7 @@ def _inline_alias(step: PlanStep, inline: Mapping[str, Mapping[str, Any]]) -> st
 
 def _database_alias(step: PlanStep) -> str | None:
     """A fixed label for a database source step; it never carries the handle or connection detail."""
-    return "database" if is_nominal_subclass(step.feature_group, ReadDBFG) else None
+    return DATABASE_LINEAGE_LABEL if is_nominal_subclass(step.feature_group, ReadDBFG) else None
 
 
 def _is_plugin_root(step: PlanStep, alias: str | None) -> bool:
@@ -487,9 +487,18 @@ class Planner:
             for name in request["data"]
             if name in self._settings.sources
         ]
+        details += [
+            {
+                "path": _pointer("data", name),
+                "problem": "invalid",
+                "message": "An inline set may not use a name reserved for database lineage.",
+            }
+            for name in request["data"]
+            if name == DATABASE_LINEAGE_LABEL
+        ]
         if not details:
             return None
-        return error_result("validation_failed", "An inline set is named like a configured source.", details)
+        return error_result("validation_failed", "An inline set uses a source alias or a reserved name.", details)
 
     def _inline_over_limit(self, data: Any) -> list[dict[str, Any]]:
         columns = [

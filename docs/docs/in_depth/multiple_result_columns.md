@@ -146,7 +146,7 @@ assert list(result[0].columns) == ["measure~value"]
 
 If the parts depend on the feature name or options, override the classmethod `output_parts(feature_name, options)` instead.
 
-- `measure` is computed once, even if several parts are requested with the same options and data type; only the requested part columns are returned.
+- `measure` is computed once if several parts are requested with the same options and run on one framework, whatever their declared data types; the step's `FeatureSet` then holds `measure` once per declared type, each with its own `requested_parts`, so a plugin must not map `features.features` by name. A whole request shares that step only with an untyped part or parts of its own declared type. Only the requested part columns are returned.
 - An undeclared part (`measure~bogus`) fails at resolution and lists the declared parts. With `ANY_OUTPUT_PART`, a part that was not produced fails after the computation.
 - A source group whose declared name prefix claims `measure~value` reads it as `measure` plus that part when it declares the part (or `ANY_OUTPUT_PART`); literal columns, fixed declared names and undeclared parts stay whole. `Index`, `keep_index` and `Link` key columns such as `measure~value` are read the same way.
 - A name any group matches as a whole (a literal `a~b` column, or a config-based feature whose group declares no parts or `ANY_OUTPUT_PART`) is kept whole and wins over another group's part reading, except that a pointed open-route source's claim steps aside for a group computing the base of a declared part whose input chain resolves; a base whose last `__` segment contains `~` cannot have parts.

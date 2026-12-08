@@ -43,35 +43,35 @@ class PolarsMaskEngine(BaseMaskEngine):
         if is_null_or_nan(value):
             return null_or_nan(data[column], data[column].dtype)
         dtype = data[column].dtype
-        cls._require_bound_awareness(data, column, value)
+        (value,) = cls._comparable_bounds(data, column, value)
         col, value = instant_operands(data[column], dtype, value)
         return col.eq_missing(value)
 
     @classmethod
     def greater_equal(cls, data: Any, column: str, value: Any) -> Any:
         dtype = data[column].dtype
-        cls._require_bound_awareness(data, column, value)
+        (value,) = cls._comparable_bounds(data, column, value)
         col, value = instant_operands(data[column], dtype, value)
         return (nan_as_null(col, dtype) >= value).fill_null(False)
 
     @classmethod
     def less_equal(cls, data: Any, column: str, value: Any) -> Any:
         dtype = data[column].dtype
-        cls._require_bound_awareness(data, column, value)
+        (value,) = cls._comparable_bounds(data, column, value)
         col, value = instant_operands(data[column], dtype, value)
         return (col <= value).fill_null(False)
 
     @classmethod
     def less_than(cls, data: Any, column: str, value: Any) -> Any:
         dtype = data[column].dtype
-        cls._require_bound_awareness(data, column, value)
+        (value,) = cls._comparable_bounds(data, column, value)
         col, value = instant_operands(data[column], dtype, value)
         return (col < value).fill_null(False)
 
     @classmethod
     def greater_than(cls, data: Any, column: str, value: Any) -> Any:
         dtype = data[column].dtype
-        cls._require_bound_awareness(data, column, value)
+        (value,) = cls._comparable_bounds(data, column, value)
         col, value = instant_operands(data[column], dtype, value)
         return (nan_as_null(col, dtype) > value).fill_null(False)
 
@@ -80,7 +80,7 @@ class PolarsMaskEngine(BaseMaskEngine):
         require_value_collection(values, "is_in values")
         dtype = data[column].dtype
         present, has_null_or_nan = split_null_or_nan(values)
-        cls._require_bound_awareness(data, column, *present)
+        present = list(cls._comparable_bounds(data, column, *present))
         mask = data[column].is_in(is_in_values(present, dtype)).fill_null(False)
         if has_null_or_nan:
             mask = mask | null_or_nan(data[column], dtype)

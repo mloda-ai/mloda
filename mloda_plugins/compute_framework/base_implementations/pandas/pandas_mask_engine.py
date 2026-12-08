@@ -31,34 +31,34 @@ class PandasMaskEngine(BaseMaskEngine):
     def equal(cls, data: Any, column: str, value: Any) -> Any:
         if is_null_or_nan(value):
             return null_or_nan_mask(data[column])
-        cls._require_bound_awareness(data, column, value)
+        (value,) = cls._comparable_bounds(data, column, value)
         return (data[column] == value).fillna(False).astype(bool)
 
     @classmethod
     def greater_equal(cls, data: Any, column: str, value: Any) -> Any:
-        cls._require_bound_awareness(data, column, value)
+        (value,) = cls._comparable_bounds(data, column, value)
         return (data[column] >= value).fillna(False).astype(bool)
 
     @classmethod
     def less_equal(cls, data: Any, column: str, value: Any) -> Any:
-        cls._require_bound_awareness(data, column, value)
+        (value,) = cls._comparable_bounds(data, column, value)
         return (data[column] <= value).fillna(False).astype(bool)
 
     @classmethod
     def less_than(cls, data: Any, column: str, value: Any) -> Any:
-        cls._require_bound_awareness(data, column, value)
+        (value,) = cls._comparable_bounds(data, column, value)
         return (data[column] < value).fillna(False).astype(bool)
 
     @classmethod
     def greater_than(cls, data: Any, column: str, value: Any) -> Any:
-        cls._require_bound_awareness(data, column, value)
+        (value,) = cls._comparable_bounds(data, column, value)
         return (data[column] > value).fillna(False).astype(bool)
 
     @classmethod
     def is_in(cls, data: Any, column: str, values: Any) -> Any:
         require_value_collection(values, "is_in values")
         present, has_null_or_nan = split_null_or_nan(values)
-        cls._require_bound_awareness(data, column, *present)
+        present = list(cls._comparable_bounds(data, column, *present))
         mask = data[column].isin(present).astype(bool)
         if has_null_or_nan:
             mask = mask | null_or_nan_mask(data[column])

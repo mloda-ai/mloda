@@ -59,6 +59,7 @@ _DATES = (
     [datetime.date(2025, 5, 31), datetime.date(2025, 6, 1), datetime.date(2025, 6, 2), datetime.date(2025, 6, 3)],
 )
 _NAIVE_9 = datetime.datetime(2025, 6, 1, 9)
+_MIXED_TEXT = ["2025-06-02", "2025-06-01T09:00:00", None]
 
 
 def _temporal(connection: sqlite3.Connection, kind: tuple[pa.DataType, list[Any]]) -> SqliteRelation:
@@ -105,15 +106,43 @@ class TestSqliteTemporalMasks:
         [
             (["2025-06-01T08:00:00+00:00", "2025-06-01T09:00:00+00:00", None], _NAIVE_9),
             (["2025-06-01T08:00:00", "2025-06-01T09:00:00", None], _utc(6, 1, 9)),
+            (["2025-06-01", "2025-06-02", None], _NAIVE_9),
+            (["2025-06-01T08:00:00", "2025-06-01T09:00:00", None], datetime.date(2025, 6, 1)),
+            (["2025-06-01", "2025-06-02", None], "np_day"),
+            (_MIXED_TEXT, _NAIVE_9),
+            (_MIXED_TEXT, datetime.date(2025, 6, 1)),
         ],
-        ids=["aware_text_naive_bound", "naive_text_aware_bound"],
+        ids=[
+            "aware_text_naive_bound",
+            "naive_text_aware_bound",
+            "date_text_datetime_bound",
+            "datetime_text_date_bound",
+            "date_text_numpy_day_bound",
+            "mixed_text_datetime_bound",
+            "mixed_text_date_bound",
+        ],
     )
     def test_mismatched_bound_awareness_raises(
-        self, connection: sqlite3.Connection, op: str, text: list[str | None], bound: datetime.datetime
+        self, connection: sqlite3.Connection, op: str, text: list[str | None], bound: Any
     ) -> None:
+        if bound == "np_day":
+            bound = pytest.importorskip("numpy").datetime64("2025-06-01", "D")
         rel = SqliteRelation.from_arrow(connection, pa.table({"id": [1, 2, 3], "t": pa.array(text, pa.string())}))
         with pytest.raises(TimeValueError, match="'t'"):
             getattr(SqliteMaskEngine, op)(rel, "t", [bound] if op == "is_in" else bound)
+
+    def test_numpy_day_bound_on_naive_text_compares_as_midnight(self, connection: sqlite3.Connection) -> None:
+        text = pa.array(["2025-06-01T09:00:00", "2025-06-02T00:00:00", "2025-06-02T09:00:00"], pa.string())
+        rel = SqliteRelation.from_arrow(connection, pa.table({"id": [1, 2, 3], "t": text}))
+        bound = pytest.importorskip("numpy").datetime64("2025-06-02", "D")
+        mask = SqliteMaskEngine.greater_equal(rel, "t", bound)
+        assert sorted(rel.filter(mask).to_arrow_table().column("id").to_pylist()) == [2, 3]
+
+    def test_date_bound_on_date_text_selects_rows(self, connection: sqlite3.Connection) -> None:
+        text = pa.array(["2025-06-01", "2025-06-02"], pa.string())
+        rel = SqliteRelation.from_arrow(connection, pa.table({"id": [1, 2], "t": text}))
+        mask = SqliteMaskEngine.greater_equal(rel, "t", datetime.date(2025, 6, 2))
+        assert rel.filter(mask).to_arrow_table().column("id").to_pylist() == [2]
 
     @pytest.mark.parametrize(
         ("values", "expected"),
@@ -143,7 +172,6 @@ class TestSqliteTemporalMasks:
             pytest.param(_BERLIN, "pd_timestamp_sub_microsecond", id="berlin-pd"),
             pytest.param(_NAIVE, "np_datetime64", id="naive-np"),
             pytest.param(_NAIVE, "pd_timestamp_sub_microsecond", id="naive-pd"),
-            pytest.param(_DATES, "np_datetime64_day", id="date-np-day"),
         ],
     )
     def test_numpy_and_sub_microsecond_pandas_bounds_raise(
@@ -151,8 +179,6 @@ class TestSqliteTemporalMasks:
     ) -> None:
         if bound_kind == "np_datetime64":
             bound: Any = pytest.importorskip("numpy").datetime64("2025-06-01T09:00:00", "us")
-        elif bound_kind == "np_datetime64_day":
-            bound = pytest.importorskip("numpy").datetime64("2025-06-01", "D")
         else:
             bound = pytest.importorskip("pandas").Timestamp("2025-06-01 09:00:00.000000001", tz="UTC")
         rel = _temporal(connection, kind)

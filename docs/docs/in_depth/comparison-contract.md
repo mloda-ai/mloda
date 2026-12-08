@@ -55,9 +55,10 @@ These raise `TimeValueError`, a `ValueError` subclass exported from `mloda.provi
   read it from there.
 - Text is never ordered, also when every value parses as ISO-8601. It does not promise that the
   engine's as-of join accepts every ordered column. SQLite stores date and timestamp columns as
-  text; its classifier reads the Arrow type hint, and ISO-8601 text is `text`. SQLite's merge and
-  filter engines additionally sample the values of text columns to apply the timezone check to ISO-8601
-  text. Filters, masks, joins, as-of joins and unions compare date and timestamp columns by instant, as does
+  text; its classifier reads the Arrow type hint, and ISO-8601 text is `text`. SQLite's merge, filter
+  and mask engines additionally sample the values of text columns to apply the timezone check; filters
+  and masks also apply the date versus datetime check, and text mixing dates and datetimes rejects a
+  date or datetime bound. Filters, masks, joins, as-of joins and unions compare date and timestamp columns by instant, as does
   ordering (`order`, window `order_by` and `partition_by`). A RANGE frame with a numeric offset counts
   days on a date key and is rejected on a timestamp key. Columns without a date or timestamp type hint
   (such as raw SQL projection outputs) still order as text, as do aggregates written as raw SQL
@@ -74,7 +75,7 @@ These raise `TimeValueError`, a `ValueError` subclass exported from `mloda.provi
 | As-of joins | time columns must be as-of keys (opt-in `coerce_time_columns` coerces `text`); the two time columns must be of one kind and timezone-compatible |
 | Equi-joins (inner/left/right/outer) | when **both** join keys are temporal, they must be timezone-compatible and a date key never meets a timestamp key; string / numeric / id keys are never affected |
 | Range / min / max / equal / categorical-inclusion filters | when a bound (or any categorical value) is a native `datetime`, its timezone-awareness must match the filtered column; a `datetime` bound on a date column and a `date` bound on a timestamp column raise (with a `column_classifier`); a day-unit `numpy.datetime64` bound fits both; an ISO-8601 text bound (`value`, `values`, `min`, `max`) on a date or timestamp column is parsed with `parse_iso` by its own shape and then checked like the matching native bound, so date text on a timestamp column, datetime text on a date column, an awareness mismatch or text outside the ISO profile raises `TimeValueError` |
-| Masks (`equal`, comparisons, `is_in`) | a native `datetime` bound's timezone-awareness must match the column, and a `date` bound needs a date column and a `datetime` bound a timestamp column, as for filters; a `numpy.datetime64` bound counts as naive, except a day-unit one on a date column, which passes the check; masks do not convert a day-unit bound as filters do, so an engine may fail to compare it |
+| Masks (`equal`, comparisons, `is_in`) | a native `datetime` bound's timezone-awareness must match the column, and a `date` bound needs a date column and a `datetime` bound a timestamp column, as for filters; a `numpy.datetime64` bound counts as naive, except a day-unit one, which compares as a date on a date column and as a naive midnight on a naive timestamp column (an aware column still raises) |
 | Time-window / forecasting | the reference time column must be a point in time (instant, wall time or date); forecasting additionally rejects a date |
 
 The timezone check only fires when both sides are genuinely temporal, so ordinary non-temporal

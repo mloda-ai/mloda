@@ -17,6 +17,7 @@ from mloda.core.abstract_plugins.components.contract.comparison_contract import 
 from mloda.core.abstract_plugins.components.contract.value_inspection import (
     is_iso8601_string,
     iso8601_text_awareness,
+    iso8601_text_kind,
     values_semantics,
 )
 from tests.helpers.time_zones import NoOffsetZone
@@ -58,6 +59,19 @@ class TestTimezoneAwareness:
     )
     def test_awareness(self, values: list[str], expected: bool | None) -> None:
         assert iso8601_text_awareness(values) is expected
+
+    @pytest.mark.parametrize(
+        "values, expected",
+        [
+            pytest.param(["2024-01-01", "2024-06-01"], ColumnKind.DATE, id="date_only"),
+            pytest.param(["2024-01-01T00:00:00", "2024-06-01 12:30:00"], ColumnKind.WALL_TIME, id="naive"),
+            pytest.param(["2024-01-01", "2024-06-01T12:00:00"], ColumnKind.OTHER, id="date_and_naive"),
+            pytest.param(["2024-01-01T00:00:00Z", "2024-06-01T00:00:00+02:00"], ColumnKind.INSTANT, id="aware"),
+            pytest.param(["2024-01-01T00:00:00Z", "2024-06-01"], None, id="aware_and_date"),
+        ],
+    )
+    def test_text_kind(self, values: list[Any], expected: ColumnKind | None) -> None:
+        assert iso8601_text_kind(values) is expected
 
 
 class TestNoneSkipping:

@@ -1,6 +1,7 @@
 from typing import Any
 
-from mloda.core.abstract_plugins.components.contract.time_value import datetime_bounds
+from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnKind
+from mloda.core.abstract_plugins.components.contract.value_inspection import iso8601_text_kind
 from mloda_plugins.compute_framework.base_implementations.sql import sql_type_semantics
 from mloda_plugins.compute_framework.base_implementations.sql.sql_utils import quote_ident
 from mloda_plugins.compute_framework.base_implementations.sqlite.sqlite_instant import (
@@ -16,6 +17,7 @@ from mloda_plugins.compute_framework.base_implementations.sqlite.sqlite_text_awa
 from mloda_plugins.compute_framework.base_implementations.sql.sql_base_mask_engine import (
     SqlBaseMaskEngine,
 )
+from mloda_plugins.compute_framework.base_implementations.sqlite.sqlite_value_sample import sample_string_values
 
 
 class SqliteMaskEngine(SqlBaseMaskEngine):
@@ -26,7 +28,14 @@ class SqliteMaskEngine(SqlBaseMaskEngine):
         """Also check a datetime bound against the awareness of an ISO-8601 text column."""
         super()._require_bound_awareness(data, column, *bounds)
         if data is not None:
-            require_text_bound_awareness(data, column, datetime_bounds(bounds), "mask bound")
+            require_text_bound_awareness(data, column, list(bounds), "mask bound")
+
+    @classmethod
+    def _bound_column_kind(cls, data: Any, column: str) -> ColumnKind | None:
+        """On ISO-8601 text, the kind of its sampled values."""
+        if sql_type_semantics.is_string_like_arrow_type(data.types[data.columns.index(column)]):
+            return iso8601_text_kind(sample_string_values(data, column))
+        return super()._bound_column_kind(data, column)
 
     @classmethod
     def supported_data_type(cls) -> type[Any]:

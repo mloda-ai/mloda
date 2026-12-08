@@ -42,31 +42,31 @@ class PythonDictMaskEngine(BaseMaskEngine):
     def equal(cls, data: Any, column: str, value: Any) -> list[Any]:
         if is_null_or_nan(value):
             return cls._mask(data, column, is_null_or_nan)
-        cls._require_bound_awareness(data, column, value)
+        (value,) = cls._comparable_bounds(data, column, value)
         value = instant_key(value)
         return cls._mask(data, column, lambda v: instant_key(v) == value)
 
     @classmethod
     def greater_equal(cls, data: Any, column: str, value: Any) -> list[Any]:
-        cls._require_bound_awareness(data, column, value)
+        (value,) = cls._comparable_bounds(data, column, value)
         value = instant_key(value)
         return cls._mask(data, column, lambda v: v is not None and instant_key(v) >= value)
 
     @classmethod
     def less_equal(cls, data: Any, column: str, value: Any) -> list[Any]:
-        cls._require_bound_awareness(data, column, value)
+        (value,) = cls._comparable_bounds(data, column, value)
         value = instant_key(value)
         return cls._mask(data, column, lambda v: v is not None and instant_key(v) <= value)
 
     @classmethod
     def less_than(cls, data: Any, column: str, value: Any) -> list[Any]:
-        cls._require_bound_awareness(data, column, value)
+        (value,) = cls._comparable_bounds(data, column, value)
         value = instant_key(value)
         return cls._mask(data, column, lambda v: v is not None and instant_key(v) < value)
 
     @classmethod
     def greater_than(cls, data: Any, column: str, value: Any) -> list[Any]:
-        cls._require_bound_awareness(data, column, value)
+        (value,) = cls._comparable_bounds(data, column, value)
         value = instant_key(value)
         return cls._mask(data, column, lambda v: v is not None and instant_key(v) > value)
 
@@ -75,7 +75,7 @@ class PythonDictMaskEngine(BaseMaskEngine):
         require_value_collection(values, "is_in values")
         allowed = set(values)
         present, has_null_or_nan = split_null_or_nan(allowed)
-        cls._require_bound_awareness(data, column, *present)
+        present = list(cls._comparable_bounds(data, column, *present))
         present_set = {instant_key(p) for p in present}
         if has_null_or_nan:
             return cls._mask(data, column, lambda v: instant_key(v) in present_set or is_null_or_nan(v))

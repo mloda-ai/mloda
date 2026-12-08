@@ -93,6 +93,7 @@ from mloda.core.abstract_plugins.components.credential_handle import (
     validate_credential_handles,
 )
 from mloda.core.abstract_plugins.components.link import JoinType, Link
+from mloda.core.abstract_plugins.components.constants import ANY_OUTPUT_PART
 from mloda.core.abstract_plugins.components.match_hook import call_match_hook
 from mloda.core.abstract_plugins.components.validators.link_validator import LinkValidator
 from mloda.core.abstract_plugins.components.feature_chainer.feature_chain_parser import (
@@ -1466,13 +1467,26 @@ class Engine:
         if feature.input_data_match is None or not is_nominal_subclass(group, SourceFeatureGroup):
             return None
         reader, match = feature.input_data_match
-        return probe_source_group(
-            group,
-            lambda: None if not read or reader._declared_name(column) else reader.has_column(match, column),
-            self.data_access_collection,
-            column,
-            feature.options._fork(),
-        )
+
+        def probe(name: str) -> SourceProbeOutcome:
+            return probe_source_group(
+                group,
+                lambda: None if not read or reader._declared_name(name) else reader.has_column(match, name),
+                self.data_access_collection,
+                name,
+                feature.options._fork(),
+            )
+
+        outcome = probe(column)
+        if outcome.refused is not None or outcome.result is not False:
+            return outcome
+        split = group.split_output_part(column)
+        if split is None:
+            return outcome
+        declared = group.output_parts(split[0], feature.options._fork())
+        if declared is None or not (ANY_OUTPUT_PART in declared or split[1] in declared):
+            return outcome
+        return probe(split[0])
 
     def _root_column_rank(self, group: type[FeatureGroup], root: Feature, column: str) -> int | None:
         """0 if the root may confirm the column, 1 if its source cannot list columns, None if excluded."""

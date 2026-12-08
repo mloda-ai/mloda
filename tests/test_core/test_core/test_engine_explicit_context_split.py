@@ -800,9 +800,17 @@ def test_a_written_form_request_that_also_differs_in_an_unbound_key_does_not_mer
     assert excinfo.value.option_keys == ("u",)
 
 
+CONTRADICTING_REQUESTS: dict[str, list[str | None]] = {
+    "name_first": [None, "6"],
+    "contradicting_first": ["6", None],
+    "both_contradicting": ["6", "7"],
+}
+
+
+@pytest.mark.parametrize("order", list(CONTRADICTING_REQUESTS))
 @pytest.mark.parametrize("declared, replaces_rows", WRITTEN_SHAPES, ids=WRITTEN_SHAPE_IDS)
-def test_a_value_contradicting_the_name_does_not_merge(
-    declared: bool, replaces_rows: bool, monkeypatch: pytest.MonkeyPatch
+def test_a_value_contradicting_the_name_splits_when_declared_and_is_refused_otherwise(
+    declared: bool, replaces_rows: bool, order: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("MLODA_ALLOW_FORWARDED_NAME_MISMATCH", "1")
     calls: list[list[str]] = []
@@ -819,12 +827,23 @@ def test_a_value_contradicting_the_name_does_not_merge(
         split_keys=("w",) if declared else (),
     )
     source = make_root_fg("SplitKeyWrittenMismatch", __name__, NB_SOURCE, [1, 2, 3])
-    requests: list[Feature | str] = [Feature(NB_NAME), Feature(NB_NAME, Options(context={"w": "6"}))]
+    requests: list[Feature | str] = [
+        Feature(NB_NAME) if value is None else Feature(NB_NAME, Options(context={"w": value}))
+        for value in CONTRADICTING_REQUESTS[order]
+    ]
+
+    if not declared:
+        with pytest.raises(ColumnCollisionError) as excinfo:
+            _run(requests, {provider, source}, [PythonDictFramework])
+        assert excinfo.value.option_keys == ("w",)
+        assert "contradicts" in str(excinfo.value)
+        assert NB_NAME in str(excinfo.value)
+        return
 
     results = _run(requests, {provider, source}, [PythonDictFramework])
 
-    assert calls == ([[NB_NAME], [NB_NAME]] if declared else [[NB_NAME, NB_NAME]])
-    if declared and not replaces_rows:
+    assert calls == [[NB_NAME], [NB_NAME]]
+    if not replaces_rows:
         assert len(results) == 2
         assert [_values(frame, NB_NAME) for frame in results] == [[1, 2, 3], [1, 2, 3]]
 
@@ -840,6 +859,37 @@ class WrittenFormConsumer(FeatureGroup):
     @classmethod
     def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
         return {"written_form_consumer": _values(data, NB_NAME)}
+
+
+@pytest.mark.parametrize("direct_first", [True, False], ids=["direct_first", "consumer_first"])
+def test_a_consumer_input_contradicting_the_name_next_to_a_direct_request_is_refused(
+    direct_first: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("MLODA_ALLOW_FORWARDED_NAME_MISMATCH", "1")
+    monkeypatch.setattr(
+        WrittenFormConsumer,
+        "input_features",
+        lambda self, options, feature_name: {Feature(NB_NAME, Options(context={"w": "6"}))},
+    )
+    provider = make_name_bound_fg(
+        "SplitKeyWrittenConsumerMismatch",
+        __name__,
+        "splitkc",
+        ("w",),
+        converters={"w": int},
+        capture="[0-9]",
+        input_column=NB_SOURCE,
+    )
+    source = make_root_fg("SplitKeyWrittenConsumerMismatch", __name__, NB_SOURCE, [1, 2, 3])
+    requests: list[Feature | str] = [Feature(NB_NAME), Feature("written_form_consumer")]
+    if not direct_first:
+        requests.reverse()
+
+    with pytest.raises(ColumnCollisionError) as excinfo:
+        _run(requests, {provider, source, WrittenFormConsumer}, [PythonDictFramework])
+
+    assert excinfo.value.option_keys == ("w",)
+    assert "contradicts" in str(excinfo.value)
 
 
 @pytest.mark.parametrize("direct_first", [True, False], ids=["direct_first", "consumer_first"])

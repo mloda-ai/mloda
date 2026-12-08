@@ -100,6 +100,7 @@ from mloda.core.abstract_plugins.components.feature_chainer.feature_chain_parser
     FeatureChainParser,
 )
 from mloda.core.abstract_plugins.components.feature_chainer.feature_chain_parser_mixin import FeatureChainParserMixin
+from mloda.core.abstract_plugins.components.feature_chainer.parsed_feature_name import NameResolution
 from mloda.core.abstract_plugins.components.utils import is_nominal_subclass, safe_field
 
 
@@ -1095,6 +1096,14 @@ class Engine:
                         str(f.uuid),
                     )
                 )
+                resolution = (
+                    None
+                    if is_nominal_subclass(group_class, SourceFeatureGroup)
+                    or not FeatureChainParserMixin._name_mismatch_allowed()
+                    else self._name_resolution(group_class, name)
+                ) or NameResolution.miss()
+                bindings = resolution.bindings
+                name_derived = self._name_derived_keys(group_class, name)
                 for i, a in enumerate(members):
                     parents = self.feature_link_parents.get(a.uuid)
                     framework = a.get_compute_framework()
@@ -1111,14 +1120,22 @@ class Engine:
                             and a._split_context_hashable(split_keys) == b._split_context_hashable(split_keys)
                         ):
                             continue
-                        name_derived = self._name_derived_keys(group_class, name)
                         explicit = (
                             a.options.explicit_split_context_keys | b.options.explicit_split_context_keys | declared
                         )
+                        contradicting = {
+                            str(k)
+                            for k, bound in bindings.items()
+                            if any(
+                                k in m.options.context
+                                and not self._agrees_with_name(resolution, k, bound, m.options.context[k])
+                                for m in (a, b)
+                            )
+                        }
                         keys = sorted(
                             str(k)
                             for k in set(a.options.context) | set(b.options.context)
-                            if (str(k) not in name_derived or k in explicit)
+                            if (str(k) not in name_derived or k in explicit or str(k) in contradicting)
                             and (
                                 (k in a.options.context) != (k in b.options.context)
                                 or not _deep_equal(a.options.context[k], b.options.context[k])
@@ -1137,6 +1154,12 @@ class Engine:
                                     "have the feature group declare them with PropertySpec(split_key=True), "
                                     "push context keys with cascade_context_keys so the inputs split too, or make "
                                     "them group options forwarded to the inputs."
+                                )
+                            bad = [k for k in keys if k in contradicting]
+                            if bad:
+                                remedy = (
+                                    f"A value for name-bound key(s) {bad} contradicts the name '{name}': drop it "
+                                    f"or request the name that encodes it. " + remedy
                                 )
                             raise ColumnCollisionError(
                                 f"Feature '{name}' of {format_feature_group_class(group_class)} is reached twice with "
@@ -1162,6 +1185,25 @@ class Engine:
                                 planned_names=(name,),
                                 reason="context",
                             )
+
+    @staticmethod
+    def _name_resolution(group_class: type[FeatureGroup], name: str | FeatureName) -> NameResolution | None:
+        """The name's resolution, or None for an unreadable name."""
+        return safe_field(
+            lambda: FeatureChainParser.resolve_name(
+                name, group_class._get_prefix_patterns(), group_class.PROPERTY_MAPPING
+            ),
+            None,
+        )
+
+    @staticmethod
+    def _agrees_with_name(resolution: NameResolution, key: str, bound: Any, value: Any) -> bool:
+        """Whether a context value agrees with what the name binds for the key."""
+        return bool(
+            FeatureChainParserMixin._agrees_with_binding(
+                FeatureChainParser._unpack_property_value(value), bound, resolution.value_for(key)
+            )
+        )
 
     @staticmethod
     def _name_derived_keys(group_class: type[FeatureGroup], name: str) -> set[str]:
@@ -1737,12 +1779,7 @@ class Engine:
         ]
         if not members:
             return None
-        resolution = safe_field(
-            lambda: FeatureChainParser.resolve_name(
-                feature.name, group_class._get_prefix_patterns(), group_class.PROPERTY_MAPPING
-            ),
-            None,
-        )
+        resolution = self._name_resolution(group_class, feature.name)
         if resolution is None or not resolution.bindings:
             return None
         bindings = resolution.bindings
@@ -1754,12 +1791,7 @@ class Engine:
                 mine, theirs = feature.options.context[key], member.options.context[key]
                 if _deep_equal(mine, theirs):
                     continue
-                if not all(
-                    FeatureChainParserMixin._agrees_with_binding(
-                        FeatureChainParser._unpack_property_value(value), bound, resolution.value_for(key)
-                    )
-                    for value in (mine, theirs)
-                ):
+                if not all(self._agrees_with_name(resolution, key, bound, value) for value in (mine, theirs)):
                     aligned = {}
                     break
                 aligned[key] = theirs

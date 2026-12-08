@@ -141,7 +141,7 @@ for step in results.plan:
     print(step.step_kind, step.feature_names)
 ```
 
-`RunResult.frames()` pairs each result frame with the compute `PlanStep` that produced it, by `step_uuid`; the list itself is in plan order, one element per step that produced requested output, except that [twins](#twins) that differ in a group option fill their slots in request order.
+`RunResult.frames()` pairs each result frame with the compute `PlanStep` that produced it, by `step_uuid`; the list itself is in plan order, one element per step that produced requested output, except that [twins](#twins) fill their slots in request order.
 
 `RunResult.frame_for(feature)` returns the frame that holds a requested feature, matched by name, or by a `Feature` whose group options (and pinned compute framework) are a subset of the step's and whose context agrees with the step's split context values; the closest step wins. It raises `ValueError` if none or several match (the error notes a feature that was computed but not requested).
 

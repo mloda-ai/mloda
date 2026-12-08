@@ -35,7 +35,7 @@ results = mloda.run_all(
 # results is a list, all groups are already complete
 ```
 
-Both produce the same elements, but `stream_all` yields in completion order while `run_all`'s list follows plan order, [twins](mloda-api.md#twins) aside (positions can differ under THREADING/MULTIPROCESSING).
+Both produce the same elements, but `stream_all` yields in completion order while `run_all` returns plan order with [twins](mloda-api.md#twins) in request order, so the orders can differ even in SYNC.
 
 ## What "streaming" means here
 

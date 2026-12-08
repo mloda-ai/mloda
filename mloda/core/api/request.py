@@ -621,8 +621,8 @@ class mlodaAPI:
                 that worker. Also the longest a cancelled THREADING run waits for step threads.
 
         Returns:
-            ``RunResult``, a list of computed results, one per feature group, in ``result.plan``
-            order. Each element is a compute-framework object
+            ``RunResult``, a list of computed results, one per step that produced requested output, in
+            ``result.plan`` order with twins in request order. Each element is a compute-framework object
             (e.g. ``pd.DataFrame``, ``pa.Table``) containing only the columns
             for the requested features resolved by that group. When all
             requested features resolve to a single group, the list has one
@@ -688,8 +688,7 @@ class mlodaAPI:
         ``list(stream_all(...))`` carries the same elements as ``run_all(...)``. Planning happens
         eagerly at the call; the returned ``ResultStream`` exposes ``plan`` before iteration.
         ``carrier``/``child_bootstrap``/``graceful_shutdown_timeout`` behave as in ``run_all``. Unlike
-        ``run_all``, it yields in completion order, which can differ from ``run_all``'s plan order under
-        THREADING/MULTIPROCESSING.
+        ``run_all``, it yields in completion order, which can differ from ``run_all``'s list order.
 
         Returns:
             ``ResultStream`` yielding one complete result per feature group; ``stream.frames()`` pairs each
@@ -1092,7 +1091,7 @@ class mlodaAPI:
         credentials: Mapping[str, Any] | None = None,
         parameters: Mapping[str, Any] | None = None,
     ) -> RunResult:
-        """Execute the prepared session and return a ``RunResult`` (plan order, with ``run_id``/``plan_id``).
+        """Run the prepared session; return a ``RunResult`` (plan order, twins in request order, run/plan ids).
 
         Can be called multiple times on the same session with different ``api_data``
         and/or ``artifacts`` to re-run the execution plan against new inputs.

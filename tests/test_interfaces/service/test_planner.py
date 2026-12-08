@@ -66,6 +66,10 @@ from mloda_plugins.feature_group.input_data.db_sources.sqlite_fg import SqliteFG
 from mloda_plugins.feature_group.input_data.file_formats.json_fg import JsonFG
 from tests.helpers.column_twin_groups import TwinAppend, TwinConsumer, TwinConsumerBoth, TwinSource
 from tests.helpers.plugin_stubs import StubFeatureGroup
+from tests.test_core.test_abstract_plugins.test_components.test_input_data.toy_source_group import (
+    ToySourceFG,
+    toy_dac,
+)
 from tests.helpers.shared_compute_frameworks import NoSeedPyArrowTable  # noqa: F401  (named by the settings)
 from tests.test_interfaces.source_groups import (
     PASTED_UNDERSCORE,
@@ -2583,9 +2587,32 @@ class TestCredentialRuns:
         assert [row["sq_amount"] for row in _preview_rows(result)] == [3, 4, 5]
         assert explained["steps"][0]["feature_group"] == "SqliteFG"
         assert explained["lineage"] == {"sq_amount": ["database.sq_amount"]}
+        assert explained["steps"][0]["source"] is None
+        assert explained["estimate"]["sources"] == [
+            {"alias": None, "feature_group": "SqliteFG", "rows": None, "rows_exact": False}
+        ]
         _assert_value_absent(
             str(db), json.dumps(explained), _plan_text(explained["plan_id"]), json.dumps(result), caplog.text
         )
+
+    def test_max_rows_refuses_a_database_source_as_uncountable(self, tmp_path: Path) -> None:
+        db = _write_sqlite(tmp_path)
+        settings = _cred_settings(tmp_path, 'sqlite = "WH_PATH"', max_rows=1000)
+        planner, _ = _cred_services(settings, {"WH_PATH": str(db)})
+
+        error = _error(planner.explain({"features": ["sq_amount"]}), "limit_exceeded")
+
+        assert _has_detail(error, source=None, feature_group="SqliteFG", reason="uncountable")
+
+    def test_a_credential_bound_source_that_is_not_a_database_has_no_lineage(self, tmp_path: Path) -> None:
+        settings = _cred_settings(tmp_path, default_classification="public")
+        base = toy_dac(h1={"toy_lineage_col": [1, 2, 3]})
+        planner, _ = _cred_services(settings, {"TOK_VAR": TOKEN}, base=base, extra_groups=frozenset({ToySourceFG}))
+
+        explained = _success(planner.explain({"features": ["toy_lineage_col"]}))
+
+        assert explained["steps"][0]["feature_group"] == "ToySourceFG"
+        assert explained["lineage"] == {"toy_lineage_col": []}
 
     def test_read_credential_group_gets_the_registered_value(
         self, tmp_path: Path, caplog: pytest.LogCaptureFixture

@@ -46,7 +46,7 @@ from mloda.interfaces.service.request import (
     validate_request,
 )
 from mloda.interfaces.service.sources import READER_ERRORS, ServiceCredentials, source_columns
-from mloda.provider import ApiDataFG, ReadFileFG, SourceMatch
+from mloda.provider import ApiDataFG, ReadDBFG, ReadFileFG, SourceMatch
 from mloda.steward import DeniedNameGate, verified_context
 from mloda.user import (
     Feature,
@@ -145,8 +145,8 @@ def _inline_alias(step: PlanStep, inline: Mapping[str, Mapping[str, Any]]) -> st
 
 
 def _database_alias(step: PlanStep) -> str | None:
-    """A fixed generic origin for a credential-bound database step; the handle never appears in it."""
-    return "database" if step.bound_credential_handle is not None else None
+    """A fixed label for a database source step; it never carries the handle or connection detail."""
+    return "database" if is_nominal_subclass(step.feature_group, ReadDBFG) else None
 
 
 def _is_plugin_root(step: PlanStep, alias: str | None) -> bool:
@@ -376,10 +376,7 @@ class Planner:
         unmatched = self._unmatched_filters(parsed, plan_filter, filters)
         if unmatched is not None:
             return unmatched
-        aliases = tuple(
-            _alias_of(step, sources) or _inline_alias(step, parsed.inline_data) or _database_alias(step)
-            for step in steps
-        )
+        aliases = tuple(_alias_of(step, sources) or _inline_alias(step, parsed.inline_data) for step in steps)
         producers = _producers(steps, aliases)
         withheld = None if self._settings.trusted_caller else self._withheld_filters(filters, producers)
         if withheld is not None:
@@ -753,8 +750,9 @@ class Planner:
         if name in seen or name not in producers:
             return set()
         step, alias = producers[name]
-        if alias is not None:
-            return {f"{alias}.{name}"}
+        origin = alias or _database_alias(step)
+        if origin is not None:
+            return {f"{origin}.{name}"}
         found: set[str] = set()
         for source in _inputs(step, name):
             found |= self._lineage(source, producers, seen | {name})

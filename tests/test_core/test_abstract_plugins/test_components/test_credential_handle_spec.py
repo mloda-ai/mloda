@@ -37,6 +37,7 @@ from mloda.core.api.plan_lock import _lock_text
 from mloda.core.core.step.feature_group_step import FeatureGroupStep
 from mloda.core.runtime.run import ExecutionOrchestrator
 from tests.helpers.bound_credential_cases import bound_case, write_bound_sqlite
+from tests.helpers.subclass_walks import count_public_key_walks, gc_paused
 from tests.helpers.credential_handle_stubs import HANDLE_KEY, ChsRawSecretFG, ChsSource, ChsVaultFG
 from tests.test_core.test_tooling.runner_recorder import record_runners
 from mloda.provider import (
@@ -1220,26 +1221,12 @@ class TestFreshRunRecord:
             assert value not in repr(run)
 
     def test_a_warm_run_walks_the_registry_for_public_keys_zero_times(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        from mloda.core.abstract_plugins.components import credential_handle
-
         session = _vault_session()
-        session.run(credentials={"vault-a": _FRESH})
-        gc.collect()
-        walks: list[int] = []
-        real_walk = credential_handle._walk_public_credential_keys
-
-        def counting_walk() -> frozenset[str]:
-            walks.append(1)
-            return real_walk()
-
-        monkeypatch.setattr(credential_handle, "_walk_public_credential_keys", counting_walk)
-        was_enabled = gc.isenabled()
-        gc.disable()
-        try:
+        with gc_paused():
+            gc.collect()
             session.run(credentials={"vault-a": _FRESH})
-        finally:
-            if was_enabled:
-                gc.enable()
+            walks = count_public_key_walks(monkeypatch)
+            session.run(credentials={"vault-a": _FRESH})
 
         assert walks == []
 

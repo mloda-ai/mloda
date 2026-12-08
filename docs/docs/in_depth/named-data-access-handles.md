@@ -226,7 +226,7 @@ key, then everything public. Keys are compared lowercased with `_` and `-` remov
 public, list it in `secret_credential_keys`. Credential-shaped keys and the connection-string keys `dsn`, `url`, `uri`, `conn`, `connection_string` and `engine` can never be declared public, nor can credential-shaped names in raw or normalized form (`pass_word`,
 `PASS-WORD`).
 
-The public keys are reread when a feature group is loaded or collected, so reassigning `PUBLIC_CREDENTIAL_KEYS` or a handle spec's `public_fields` on an already loaded group is not seen.
+The public keys are reread only when a feature group is loaded or collected, so declare them in the class body: reassigning `PUBLIC_CREDENTIAL_KEYS` or a handle spec's `public_fields` on a loaded group takes effect at an unpredictable later point.
 
 Steward secret keys (`secret_credential_keys`) and everything under them are masked in the published data access
 identity (`PlanStep.data_access_identity`, `HookContext.data_access_identity`), so identity-keyed extenders cannot tell

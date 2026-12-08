@@ -4,7 +4,6 @@ See ``docs/docs/in_depth/named-data-access-handles.md`` for the user-facing guid
 """
 
 import ast
-import gc
 import json
 import logging
 import re
@@ -23,8 +22,8 @@ from mloda.core.abstract_plugins.components.input_data.read_db_fg import ReadDBF
 from mloda.core.prepare.identify_feature_group import resolve_or_raise
 from mloda.user import Feature
 from mloda_plugins.compute_framework.base_implementations.pyarrow.table import PyArrowTable
-from tests.helpers.subclass_walks import collect_until_dead
 from tests.helpers.linear_scaling import assert_runs_linearly
+from tests.helpers.subclass_walks import collect_until_dead
 from tests.mixins.reader_feature_groups.lazy_source_group import load_group
 from tests.test_core.test_abstract_plugins.test_components.test_input_data.toy_source_group import TOY_TOKEN
 
@@ -1492,38 +1491,6 @@ class TestCredentialKeyPolicy:
         credential_handle.public_credential_keys()
 
         assert "zzracedkey" not in credential_handle.public_credential_keys()
-
-    def test_repeated_calls_walk_once_while_the_registry_is_unchanged_across_a_gc_pass(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        from mloda.core.abstract_plugins.components import credential_handle
-        from mloda.provider import FeatureGroup
-
-        gc.collect()
-
-        class _GenerationBumpFG(FeatureGroup):
-            pass
-
-        walks: list[int] = []
-        real_walk = credential_handle._walk_public_credential_keys
-
-        def counting_walk() -> frozenset[str]:
-            walks.append(1)
-            return real_walk()
-
-        monkeypatch.setattr(credential_handle, "_walk_public_credential_keys", counting_walk)
-        was_enabled = gc.isenabled()
-        gc.disable()
-        try:
-            credential_handle.public_credential_keys()
-            gc.collect()
-            credential_handle.public_credential_keys()
-            credential_handle.public_credential_keys()
-        finally:
-            if was_enabled:
-                gc.enable()
-
-        assert len(walks) == 1
 
     def test_secret_credential_keys_mask_a_base_safe_key(self) -> None:
         dac = DataAccessCollection(

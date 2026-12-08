@@ -26,16 +26,16 @@ def count_root_walks(monkeypatch: pytest.MonkeyPatch, root: type[Any]) -> list[i
     return walks
 
 
-def count_public_key_walks(monkeypatch: pytest.MonkeyPatch) -> list[int]:
-    """Wrap the public credential key walk; the returned list gains one entry per walk."""
+def count_key_walks(monkeypatch: pytest.MonkeyPatch, walk_name: str) -> list[int]:
+    """Wrap the named credential_handle key walk; the returned list gains one entry per walk."""
     walks: list[int] = []
-    real_walk = credential_handle._walk_public_credential_keys
+    real_walk: Callable[[], frozenset[str]] = getattr(credential_handle, walk_name)
 
     def counting_walk() -> frozenset[str]:
         walks.append(1)
         return real_walk()
 
-    monkeypatch.setattr(credential_handle, "_walk_public_credential_keys", counting_walk)
+    monkeypatch.setattr(credential_handle, walk_name, counting_walk)
     return walks
 
 

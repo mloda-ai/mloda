@@ -10,6 +10,7 @@ import re
 import sqlite3
 import threading
 import weakref
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -1452,32 +1453,47 @@ class TestCredentialKeyPolicy:
         assert {"zzpubgamma", "zzpubdelta"} <= keys
 
     def test_a_group_collected_after_the_keys_were_cached_drops_its_keys(self) -> None:
-        from mloda.core.abstract_plugins.components.credential_handle import public_credential_keys
+        from mloda.core.abstract_plugins.components.credential_handle import (
+            declared_handle_option_keys,
+            public_credential_keys,
+        )
 
         group = _define_collectable_key_group()
         assert {"zzcollkey", "zzcollfield"} <= public_credential_keys()
+        assert "zz_coll_handle" in declared_handle_option_keys()
         ref = weakref.ref(group)
         del group
 
         assert collect_until_dead(ref)
 
         assert not {"zzcollkey", "zzcollfield"} & public_credential_keys()
+        assert "zz_coll_handle" not in declared_handle_option_keys()
         masked = DataAccessCollection(credentials={"a": {"zz_coll_key": _VAL, "zz_coll_field": _PW}})
         assert masked.secret_literals() == frozenset({_VAL, _PW})
 
+    @pytest.mark.parametrize(
+        ("reader", "walk_name", "key"),
+        [
+            pytest.param("public_credential_keys", "_walk_public_credential_keys", "zzracedkey", id="public_keys"),
+            pytest.param(
+                "declared_handle_option_keys", "_walk_declared_handle_option_keys", "zz_raced_handle", id="handle_keys"
+            ),
+        ],
+    )
     def test_a_group_collected_between_the_walk_and_the_store_is_not_cached(
-        self, monkeypatch: pytest.MonkeyPatch
+        self, monkeypatch: pytest.MonkeyPatch, reader: str, walk_name: str, key: str
     ) -> None:
         from mloda.core.abstract_plugins.components import credential_handle
-        from mloda.provider import FeatureGroup
+        from mloda.provider import FeatureGroup, credential_handle_spec
 
         class _RacedFG(FeatureGroup):
             PUBLIC_CREDENTIAL_KEYS = ("ZZ_Raced_Key",)
+            PROPERTY_MAPPING = {"zz_raced_handle": credential_handle_spec("H.")}
 
         held: list[type[Any]] = [_RacedFG]
         ref = weakref.ref(_RacedFG)
         del _RacedFG
-        real_walk = credential_handle._walk_public_credential_keys
+        real_walk: Callable[[], frozenset[str]] = getattr(credential_handle, walk_name)
 
         def walk_then_drop() -> frozenset[str]:
             keys = real_walk()
@@ -1486,11 +1502,12 @@ class TestCredentialKeyPolicy:
                 assert collect_until_dead(ref)
             return keys
 
-        monkeypatch.setattr(credential_handle, "_walk_public_credential_keys", walk_then_drop)
+        monkeypatch.setattr(credential_handle, walk_name, walk_then_drop)
+        read = getattr(credential_handle, reader)
 
-        credential_handle.public_credential_keys()
+        read()
 
-        assert "zzracedkey" not in credential_handle.public_credential_keys()
+        assert key not in read()
 
     def test_secret_credential_keys_mask_a_base_safe_key(self) -> None:
         dac = DataAccessCollection(

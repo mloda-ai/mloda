@@ -58,7 +58,7 @@ rename, and the mixin `_build_effective_options` pass-through.
 | `name_converter` applies to named captures, runs before validation, and a raising one is a rejected value | `tests/.../feature_chainer/test_parsed_name_bindings.py` |
 | A name-bound value written in another form (`5` and `"5"`) merges into one feature that keeps the first-listed value and warns once | `tests/.../test_core/test_engine_explicit_context_split.py`, `tests/.../test_abstract_plugins/test_intake_default_canonicalization.py` |
 | Under `MLODA_ALLOW_FORWARDED_NAME_MISMATCH`, same-named copies whose name-bound value contradicts the name are refused at plan time; a declared `split_key` splits them | `tests/.../test_core/test_engine_explicit_context_split.py` |
-| For a group whose match skips the agreement check, same-named copies whose name-bound value contradicts the name compute in separate calls when a consumer reads one (forked on an appending group) and are refused when all are direct requests or one consumer reads both | `tests/.../test_core/test_engine_explicit_context_split.py` |
+| For a group whose match skips the agreement check, same-named copies contradicting the name compute separately when a consumer reads one, and are refused when all are direct requests or one consumer reads both | `tests/.../test_core/test_engine_explicit_context_split.py` |
 | Unknown or mistyped field caught by mypy at author time | `tests/.../feature_chainer/test_property_spec_author_time.py` |
 | `PROPERTY_MAPPING` accepts nothing but `PropertySpec` | `tests/.../feature_chainer/test_property_spec_hard_break.py` |
 | The constructor IS the schema (no key set left to curate) | `tests/.../feature_chainer/test_property_mapping_spec_schema.py` |

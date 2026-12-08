@@ -46,7 +46,7 @@ def make_name_bound_fg(
     makes the group append one pyarrow column per feature instead of returning a dict; ``replaces_rows``
     makes the group declare ``replaces_rows()`` True; ``input_compute_framework`` pins each input feature
     to that framework; ``split_keys`` lists keys declared with ``split_key=True``; ``skip_agreement_check``
-    makes the match call only the chain parser, so a value contradicting the name is accepted.
+    makes the match call only the chain parser.
     """
     pattern = rf".*__{tag}_" + "_".join(rf"(?P<{key}>{capture})" for key in bound_keys) + "$"
     keys = (*bound_keys, *unbound_keys)

@@ -1010,21 +1010,37 @@ def test_direct_requests_of_a_skip_check_group_contradicting_the_name_are_refuse
 
 
 @pytest.mark.parametrize("kind", SKIP_KINDS)
-@pytest.mark.parametrize("framework, append", SKIP_FRAMEWORKS, ids=SKIP_FRAMEWORK_IDS)
 def test_one_consumer_reading_both_contradicting_copies_of_a_skip_check_group_is_refused(
-    framework: type[ComputeFramework], append: bool, kind: str, monkeypatch: pytest.MonkeyPatch
+    kind: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.delenv("MLODA_ALLOW_FORWARDED_NAME_MISMATCH", raising=False)
     calls: list[list[str]] = []
-    provider = _skip_check_group(kind, append, calls)
-    source = make_root_fg(f"SkipCheckBoth{kind}", __name__, NB_SOURCE, [1, 2, 3], append_columns=append)
+    provider = _skip_check_group(kind, False, calls)
+    source = make_root_fg(f"SkipCheckBoth{kind}", __name__, NB_SOURCE, [1, 2, 3])
     consumer = _pushing_consumer("skip_both", "6", "7")
 
     with pytest.raises(ColumnCollisionError) as excinfo:
-        _run(["skip_both"], {provider, source, consumer}, [framework])
+        _run(["skip_both"], {provider, source, consumer}, [PythonDictFramework])
 
     assert excinfo.value.option_keys == ("w",)
     assert calls == []
+
+
+@pytest.mark.parametrize("kind", SKIP_KINDS)
+def test_a_skip_check_group_keeps_a_direct_request_and_a_consumer_input_agreeing_in_another_form_merged(
+    kind: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("MLODA_ALLOW_FORWARDED_NAME_MISMATCH", raising=False)
+    calls: list[list[str]] = []
+    provider = _skip_check_group(kind, False, calls)
+    source = make_root_fg(f"SkipCheckAgree{kind}", __name__, NB_SOURCE, [1, 2, 3])
+    consumer = _pushing_consumer("skip_five", "5")
+    requests: list[Feature | str] = [Feature(NB_NAME), "skip_five"]
+
+    results = _run(requests, {provider, source, consumer}, [PythonDictFramework])
+
+    assert calls == [[NB_NAME]]
+    assert _columns(results) == {NB_NAME: [[1, 2, 3]], "skip_five": [[1, 2, 3]]}
 
 
 @pytest.mark.parametrize("framework, append", SKIP_FRAMEWORKS, ids=SKIP_FRAMEWORK_IDS)

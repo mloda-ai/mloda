@@ -5,7 +5,7 @@ With PYARROW_IGNORE_TIMEZONE=1 plain pyarrow reads the wall time of an aware dat
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterator, Mapping
 from datetime import UTC, date, datetime, tzinfo
 from typing import Any
 from mloda.core.abstract_plugins.components.contract.comparison_contract import (
@@ -109,7 +109,7 @@ def is_gap(v: Any) -> bool:
     return v is None or (type(v) not in _FAST_TYPES and is_nat(v))
 
 
-def has_gap(values: Any) -> bool:
+def has_gap(values: Collection[Any]) -> bool:
     """True if a non-None gap sits at any list or tuple depth or in a dict value."""
     if isinstance(values, dict):
         values = values.values()

@@ -1109,7 +1109,7 @@ def test_has_gap_plain_cells_skip_the_cell_scan(monkeypatch: pytest.MonkeyPatch)
     assert calls == []
 
     assert builders.has_gap(["a", pd.NaT]) is True
-    assert calls
+    assert pd.NaT in calls
 
 
 @pytest.mark.parametrize(

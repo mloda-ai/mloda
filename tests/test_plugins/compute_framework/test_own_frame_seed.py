@@ -799,27 +799,32 @@ _HOP_SHAPES: dict[str, list[tuple[str, str, str]]] = {
 
 
 _HOP_CONTEXT_SHAPES = ["h0", "h1", "h1r"]  # direct twins only; a consumer would need a pushed key
+_HOP_TWO_FRAMEWORK_SHAPES = ["h1", "h1r"]  # h0 puts both copies on one framework, which the engine refuses
 
 
-def _hop_features(spec: _HopSet, shape: str, split_context: bool = False) -> list[Feature]:
+def _hop_features(spec: _HopSet, shape: str, kind: str = "group") -> list[Feature]:
+    """kind: group, split_context, plain_context or identical (every twin gets mode "a")."""
     features: list[Feature] = []
-    for kind, mode, where in _HOP_SHAPES[shape]:
-        if kind == "consumer":
+    for request, mode, where in _HOP_SHAPES[shape]:
+        if request == "consumer":
             features.append(twin(spec.consumer, mode))
         else:
             framework = spec.here if where == "here" else spec.other
-            options = Options(context={"mode": mode}) if split_context else Options(group={"mode": mode})
-            keys = {"mode"} if split_context else set()
+            if kind == "identical":
+                mode = "a"
+            as_context = kind in ("split_context", "plain_context")
+            options = Options(context={"mode": mode}) if as_context else Options(group={"mode": mode})
+            keys = {"mode"} if kind == "split_context" else set()
             features.append(Feature(spec.twin, options, compute_framework=framework, split_context_keys=keys))
     return features
 
 
 def _run_hop(
-    hop_set: str, shape: str, modes: set[ParallelizationMode], flight_server: Any = None, split_context: bool = False
+    hop_set: str, shape: str, modes: set[ParallelizationMode], flight_server: Any = None, kind: str = "group"
 ) -> list[tuple[str, str, list[Any]]]:
     """Run the shape; return (name, mode, column) per request."""
     spec = _HOP_SETS[hop_set]
-    features = _hop_features(spec, shape, split_context)
+    features = _hop_features(spec, shape, kind)
     named = [(str(f.name), str(f.options.get("mode"))) for f in features]
     results = mloda.run_all(
         features,
@@ -840,14 +845,17 @@ class TestForkedTwinsOverAHop:
     @pytest.mark.parametrize("mode", [_SYNC, ParallelizationMode.THREADING], ids=lambda m: m.name)
     @pytest.mark.parametrize(
         ("kind", "shape"),
-        [("group", shape) for shape in _HOP_SHAPES] + [("split_context", shape) for shape in _HOP_CONTEXT_SHAPES],
+        [("group", shape) for shape in _HOP_SHAPES]
+        + [("split_context", shape) for shape in _HOP_CONTEXT_SHAPES]
+        + [("plain_context", shape) for shape in _HOP_TWO_FRAMEWORK_SHAPES]
+        + [("identical", shape) for shape in _HOP_TWO_FRAMEWORK_SHAPES],
         ids=lambda v: str(v),
     )
     @pytest.mark.parametrize("hop_set", list(_HOP_SETS))
     def test_forked_twins_across_a_hop_keep_their_values(
         self, hop_set: str, kind: str, shape: str, mode: ParallelizationMode
     ) -> None:
-        columns = _run_hop(hop_set, shape, {mode}, split_context=kind == "split_context")
+        columns = _run_hop(hop_set, shape, {mode}, kind=kind)
 
         _assert_hop_values(columns)
         assert twins.CALLS == [_HOP_SOURCES[hop_set]]

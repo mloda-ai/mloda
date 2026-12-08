@@ -68,7 +68,12 @@ def _error(
     framework = twins[0].compute_framework.get_class_name()
     nodes = graph.get_nodes()
     inputs = sorted({str(nodes[p].feature.name) for f in features for p in fmap.direct_parents(f.uuid) if p in nodes})
-    if reason == "options":
+    if reason == "options" and not group and not context:
+        message = (
+            f"Feature '{name}' of {group_class} is requested on two compute frameworks, and both steps would "
+            f"write the column '{column}' into one frame. {detail}"
+        )
+    elif reason == "options":
         message = (
             f"Feature '{name}' of {group_class} is requested under two option sets that differ in "
             f"{_keys_text(group, context)}. Both steps would write the column '{column}' into one frame on "
@@ -241,8 +246,8 @@ def _resolve_twins(
         split = declared_split_keys(twins[0].feature_group).union(
             *(t.features.grouping_split_keys for t in twins), *(f.options.split_context_keys for f in features)
         )
-        if not split.intersection(context_keys):
-            return  # the engine refuses same-framework plain context twins only (_reject_twins_sharing_a_frame)
+        if not split.intersection(context_keys) and len({t.compute_framework for t in twins}) == 1:
+            return  # the engine refuses same-framework plain context twins (_reject_twins_sharing_a_frame)
     shape = _shape(twins, steps, graph, fmap, _REMEDY if group_keys else _CONTEXT_REMEDY)
     if shape not in _FORKABLE_SHAPES:
         detail = shape

@@ -289,14 +289,12 @@ def _wall_where(column: str | None, path: tuple[str, ...]) -> str:
 _GAP_TYPE_NAMES = frozenset({"NaTType", "NAType"})
 _PLAIN_CELL_TYPES = frozenset({int, str, bool, bytes})
 _NON_TIME_CELL_TYPES = _PLAIN_CELL_TYPES | {float, type(None)}
+_CONTAINER_TYPES = frozenset({list, tuple, dict})
 
 
 def _plain_column(values: Iterable[Any]) -> bool:
     """True when every cell is exactly a plain scalar or None, so no time cell can hide in it."""
     return _NON_TIME_CELL_TYPES.issuperset(map(type, values))
-
-
-_CONTAINER_TYPES = frozenset({list, tuple, dict})
 
 
 def _is_time_cell_type(t: type) -> bool:

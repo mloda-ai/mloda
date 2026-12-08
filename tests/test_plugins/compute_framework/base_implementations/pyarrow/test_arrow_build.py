@@ -1137,30 +1137,25 @@ ENTRY_POINTS = pytest.mark.parametrize("entry", ["table", "array"])
 
 @ENTRY_POINTS
 @pytest.mark.parametrize(
-    "values, container",
+    "values",
     [
-        pytest.param(["a", "b"], False, id="strings"),
-        pytest.param([None, None, "a"], False, id="leading_none_strings"),
-        pytest.param(("a", None), False, id="tuple_strings"),
-        pytest.param([1, 2.5, None], False, id="ints_and_floats"),
-        pytest.param([b"x", None], False, id="bytes"),
-        pytest.param([True, False, None], False, id="bools"),
-        pytest.param([1.5, float("nan")], False, id="float_nan"),
-        pytest.param([None, None], False, id="all_none"),
-        pytest.param([], False, id="empty"),
-        pytest.param(pd.Series([None, "a", "b"], dtype=object), True, id="series_object"),
-        pytest.param(np.array([None, 1, 2], dtype=object), True, id="ndarray_object"),
+        pytest.param(["a", "b"], id="strings"),
+        pytest.param([None, None, "a"], id="leading_none_strings"),
+        pytest.param(("a", None), id="tuple_strings"),
+        pytest.param([1, 2.5, None], id="ints_and_floats"),
+        pytest.param([b"x", None], id="bytes"),
+        pytest.param([True, False, None], id="bools"),
+        pytest.param([1.5, float("nan")], id="float_nan"),
+        pytest.param([None, None], id="all_none"),
+        pytest.param([], id="empty"),
+        pytest.param(pd.Series([None, "a", "b"], dtype=object), id="series_object"),
+        pytest.param(np.array([None, 1, 2], dtype=object), id="ndarray_object"),
     ],
 )
-def test_plain_columns_skip_the_time_scans(
-    monkeypatch: pytest.MonkeyPatch, entry: str, values: Any, container: bool
-) -> None:
+def test_plain_columns_skip_the_time_scans(monkeypatch: pytest.MonkeyPatch, entry: str, values: Any) -> None:
     calls = _spy_time_scans(monkeypatch)
     got = _build_via(entry, values)
-    if container:
-        assert not {"check_time_column", "reject_time_cell_mix"}.intersection(calls)
-    else:
-        assert calls == []
+    assert calls == []
     want = pa.array(values)
     assert got.type == want.type
     assert got.null_count == want.null_count

@@ -1,7 +1,7 @@
 from abc import ABC
 from copy import copy
 from dataclasses import replace
-from typing import Any, ClassVar, cast
+from typing import Any, ClassVar
 
 from mloda.core.abstract_plugins.components.contract.comparison_contract import (
     ColumnClassifier,
@@ -11,30 +11,28 @@ from mloda.core.abstract_plugins.components.contract.comparison_contract import 
     _REMOVED_HOOKS,
     classify,
 )
-from mloda.core.abstract_plugins.components.contract.time_value import TimeKind, datetime_bounds, time_kind
+from mloda.core.abstract_plugins.components.contract.time_value import (
+    TimeKind,
+    bound_semantics,
+    datetime_bounds,
+    is_numpy_day,
+    time_kind,
+)
 from mloda.core.filter.single_filter import SingleFilter
 
 TEMPORAL_GUARD_FILTER_TYPES = frozenset({"range", "min", "max", "equal", "categorical_inclusion"})
 
 
 def _is_date_bound(bound: Any) -> bool:
-    if time_kind(bound) is TimeKind.DATE:
-        return True
-    return (
-        type(bound).__module__ == "numpy" and type(bound).__name__ == "datetime64" and bound.dtype.str.endswith("[D]")
-    )
-
-
-def _is_numpy_day(bound: Any) -> bool:
-    return time_kind(bound) is not TimeKind.DATE and _is_date_bound(bound)
+    return time_kind(bound) is TimeKind.DATE or is_numpy_day(bound)
 
 
 def _has_numpy_day(value: Any) -> bool:
-    return isinstance(value, (tuple, frozenset)) and any(_is_numpy_day(v) for v in value)
+    return isinstance(value, (tuple, frozenset)) and any(is_numpy_day(v) for v in value)
 
 
 def _midnight(value: Any) -> Any:
-    if _is_numpy_day(value):
+    if is_numpy_day(value):
         return value.astype("datetime64[us]").item()
     if isinstance(value, (tuple, frozenset)):
         return type(value)(_midnight(v) for v in value)
@@ -188,7 +186,7 @@ class BaseFilterEngine(ABC):
     def _day_bounds_as_midnight(cls, data: Any, filter_feature: SingleFilter) -> SingleFilter:
         """On a timestamp column, a day-unit numpy bound becomes a naive midnight datetime."""
         raw = filter_feature.parameter._raw
-        if cls.column_classifier is None or not any(_is_numpy_day(v) or _has_numpy_day(v) for _, v in raw):
+        if cls.column_classifier is None or not any(is_numpy_day(v) or _has_numpy_day(v) for _, v in raw):
             return filter_feature
         col_sem = cls._classify(data, filter_feature.name)
         if col_sem is None or col_sem.kind not in (ColumnKind.WALL_TIME, ColumnKind.INSTANT):
@@ -223,13 +221,7 @@ class BaseFilterEngine(ABC):
             return
         contract = ComparisonContract(required=frozenset())
         for bound in datetime_bounds:
-            if _is_date_bound(bound) and time_kind(bound) is not TimeKind.DATE:
-                kind = TimeKind.DATE if col_sem.kind is ColumnKind.DATE else TimeKind.WALL_TIME
-            else:
-                kind = TimeKind.DATE if _is_date_bound(bound) else cast(TimeKind, time_kind(bound))
-            contract.require_compatible(
-                col_sem, ColumnSemantics(ColumnKind.from_time_kind(kind)), column, "filter bound"
-            )
+            contract.require_compatible(col_sem, bound_semantics(bound, col_sem.kind), column, "filter bound")
 
     @classmethod
     def get_min_max_operator(cls, filter_feature: SingleFilter) -> Any:

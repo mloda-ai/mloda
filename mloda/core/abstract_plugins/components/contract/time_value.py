@@ -49,6 +49,7 @@ __all__ = [
     "format_iso",
     "instant_from_micros",
     "instant_micros",
+    "is_numpy_day",
     "localize",
     "normalize_time_value",
     "parse_iso",
@@ -101,8 +102,15 @@ def datetime_bounds(values: Iterable[Any]) -> list[Any]:
     return [b for b in values if time_kind(b) in (TimeKind.INSTANT, TimeKind.WALL_TIME) and b == b]
 
 
-def bound_semantics(bound: Any) -> ColumnSemantics:
-    """The column semantics of a datetime bound (instant or wall time)."""
+def is_numpy_day(value: object) -> bool:
+    """Whether the value is a numpy datetime64 with day unit."""
+    return _is_foreign(value, "numpy", "datetime64") and value.dtype.str.endswith("[D]")  # type: ignore[attr-defined]
+
+
+def bound_semantics(bound: Any, column_kind: ColumnKind | None = None) -> ColumnSemantics:
+    """The column semantics of a temporal bound; a day-unit numpy bound is a date on a date column."""
+    if column_kind is ColumnKind.DATE and is_numpy_day(bound):
+        return ColumnSemantics(ColumnKind.DATE)
     kind = time_kind(bound)
     assert kind is not None
     return ColumnSemantics(ColumnKind.from_time_kind(kind))

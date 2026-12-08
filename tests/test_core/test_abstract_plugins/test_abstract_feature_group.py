@@ -27,7 +27,7 @@ from mloda.core.api.plugin_docs import get_feature_group_docs
 from mloda.core.prepare.accessible_plugins import PreFilterPlugins
 from mloda.interfaces.service.catalog import plugin_collector_for
 from mloda.interfaces.service.config import Settings
-from mloda.interfaces.service.request import caller_refused_option_keys
+from mloda.interfaces.service.request import _walk_caller_refused_option_keys
 from tests.helpers.subclass_walks import count_root_walks
 
 
@@ -527,7 +527,7 @@ class TestFeatureGroupSubclassRegistry:
         [
             lambda: PreFilterPlugins.get_featuregroup_subclasses(),
             lambda: plugin_collector_for(Settings()),
-            lambda: caller_refused_option_keys(),
+            lambda: _walk_caller_refused_option_keys(),
             lambda: get_feature_group_docs(name="zz_no_such_feature_group"),
             lambda: _walk_public_credential_keys(),
             lambda: _walk_declared_handle_option_keys(),
@@ -535,7 +535,7 @@ class TestFeatureGroupSubclassRegistry:
         ids=[
             "prefilter_featuregroup_subclasses",
             "plugin_collector_for",
-            "caller_refused_option_keys",
+            "caller_refused_option_keys_walk",
             "docs",
             "public_credential_keys_walk",
             "declared_handle_option_keys_walk",

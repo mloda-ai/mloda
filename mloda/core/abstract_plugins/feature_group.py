@@ -1019,6 +1019,20 @@ def feature_group_generation() -> tuple[int, int]:
     return _registry.generation()
 
 
+_generation_cache: dict[str, tuple[tuple[int, int], frozenset[str]]] = {}
+
+
+def per_feature_group_generation(slot: str, walk: Callable[[], frozenset[str]]) -> frozenset[str]:
+    """walk()'s result under slot (one slot per walk), rewalked only after a feature group is loaded or collected."""
+    generation = feature_group_generation()  # read before the walk, so a change during it forces a rewalk
+    cached = _generation_cache.get(slot)
+    if cached is not None and cached[0] == generation:
+        return cached[1]
+    keys = walk()
+    _generation_cache[slot] = (generation, keys)
+    return keys
+
+
 def format_feature_group_class(fg_class: type[FeatureGroup]) -> str:
     """Format a single FeatureGroup class for error messages."""
     return f"{fg_class.__name__} ({fg_class.__module__})"

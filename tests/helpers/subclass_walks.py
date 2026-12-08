@@ -5,6 +5,7 @@ import gc
 import weakref
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from types import ModuleType
 from typing import Any
 
 import pytest
@@ -26,16 +27,18 @@ def count_root_walks(monkeypatch: pytest.MonkeyPatch, root: type[Any]) -> list[i
     return walks
 
 
-def count_key_walks(monkeypatch: pytest.MonkeyPatch, walk_name: str) -> list[int]:
-    """Wrap the named credential_handle key walk; the returned list gains one entry per walk."""
+def count_key_walks(
+    monkeypatch: pytest.MonkeyPatch, walk_name: str, module: ModuleType = credential_handle
+) -> list[int]:
+    """Wrap the named key walk of `module`; the returned list gains one entry per walk."""
     walks: list[int] = []
-    real_walk: Callable[[], frozenset[str]] = getattr(credential_handle, walk_name)
+    real_walk: Callable[[], frozenset[str]] = getattr(module, walk_name)
 
     def counting_walk() -> frozenset[str]:
         walks.append(1)
         return real_walk()
 
-    monkeypatch.setattr(credential_handle, walk_name, counting_walk)
+    monkeypatch.setattr(module, walk_name, counting_walk)
     return walks
 
 

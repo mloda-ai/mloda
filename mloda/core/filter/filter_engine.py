@@ -229,17 +229,19 @@ class BaseFilterEngine(ABC):
         return converted
 
     @staticmethod
-    def _datetime_bounds(filter_feature: SingleFilter) -> list[Any]:
+    def _bound_candidates(filter_feature: SingleFilter) -> list[Any]:
         param = filter_feature.parameter
-        candidates = [param.value, param.min_value, param.max_value, *(param.values or [])]
-        return datetime_bounds(candidates)
+        return [param.value, param.min_value, param.max_value, *(param.values or [])]
+
+    @staticmethod
+    def _datetime_bounds(filter_feature: SingleFilter) -> list[Any]:
+        return datetime_bounds(BaseFilterEngine._bound_candidates(filter_feature))
 
     @classmethod
     def _validate_temporal_filter_bounds(cls, data: Any, filter_feature: SingleFilter) -> None:
         """Guard that instant and wall-time filter bounds match the column's tz-awareness; needs a column_classifier."""
         datetime_bounds = cls._datetime_bounds(filter_feature)
-        param = filter_feature.parameter
-        candidates = [param.value, param.min_value, param.max_value, *(param.values or [])]
+        candidates = cls._bound_candidates(filter_feature)
         date_bounds = [b for b in candidates if _is_date_bound(b) and b == b]
         if cls.column_classifier is None:
             datetime_bounds = [b for b in datetime_bounds if not _is_date_bound(b)]

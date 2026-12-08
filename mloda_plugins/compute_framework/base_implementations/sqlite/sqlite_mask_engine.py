@@ -1,6 +1,5 @@
 from typing import Any
 
-from mloda.core.abstract_plugins.components.contract.time_value import datetime_bounds
 from mloda_plugins.compute_framework.base_implementations.sql import sql_type_semantics
 from mloda_plugins.compute_framework.base_implementations.sql.sql_utils import quote_ident
 from mloda_plugins.compute_framework.base_implementations.sqlite.sqlite_instant import (
@@ -26,7 +25,7 @@ class SqliteMaskEngine(SqlBaseMaskEngine):
         """Also check a datetime bound against the awareness of an ISO-8601 text column."""
         super()._require_bound_awareness(data, column, *bounds)
         if data is not None:
-            require_text_bound_awareness(data, column, datetime_bounds(bounds), "mask bound")
+            require_text_bound_awareness(data, column, list(bounds), "mask bound")
 
     @classmethod
     def supported_data_type(cls) -> type[Any]:

@@ -5,7 +5,13 @@ from mloda.core.abstract_plugins.components.contract.comparison_contract import 
     ColumnClassifier,
     ComparisonContract,
 )
-from mloda.core.abstract_plugins.components.contract.time_value import TimeKind, bound_semantics, time_kind
+from mloda.core.abstract_plugins.components.contract.time_value import (
+    TimeKind,
+    bound_semantics,
+    day_bound_for,
+    is_numpy_day,
+    time_kind,
+)
 
 _BOUND_KINDS = frozenset({TimeKind.INSTANT, TimeKind.WALL_TIME, TimeKind.DATE})
 
@@ -97,6 +103,20 @@ class BaseMaskEngine(ABC):
         contract = ComparisonContract(required=frozenset())
         for bound in selected:
             contract.require_compatible(col_sem, bound_semantics(bound, col_sem.kind), column, "mask bound")
+
+    @classmethod
+    def _comparable_bounds(cls, data: Any, column: str, *bounds: Any) -> tuple[Any, ...]:
+        """Check the bounds' awareness, then turn a day-unit numpy bound into what the column compares."""
+        cls._require_bound_awareness(data, column, *bounds)
+        if (
+            data is None
+            or cls.column_classifier is None
+            or not any(is_numpy_day(b) and time_kind(b) is not None for b in bounds)
+        ):
+            return bounds
+        col_sem = cls.column_classifier(data, column)
+        kind = None if col_sem is None else col_sem.kind
+        return tuple(day_bound_for(b, kind) for b in bounds)
 
     # -- Convenience methods (concrete, built from primitives above) ----------
 

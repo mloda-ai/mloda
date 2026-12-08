@@ -29,6 +29,12 @@ def is_iso8601_string(value: Any) -> bool:
 
 def iso8601_text_awareness(values: Iterable[Any], sample_size: int = 100) -> bool | None:
     """Awareness of ISO-8601 strings: True aware, False naive or date-only, None if empty, non-ISO or mixed."""
+    kind = iso8601_text_kind(values, sample_size)
+    return None if kind is None else kind is ColumnKind.INSTANT
+
+
+def iso8601_text_kind(values: Iterable[Any], sample_size: int = 100) -> ColumnKind | None:
+    """INSTANT if all aware, DATE if all date-only, else WALL_TIME; None if empty, non-ISO or aware mixed."""
     parsed: list[date | datetime] = []
     for value in values:
         if value is None:
@@ -48,7 +54,11 @@ def iso8601_text_awareness(values: Iterable[Any], sample_size: int = 100) -> boo
     aware = [isinstance(p, datetime) and p.tzinfo is not None for p in parsed]
     if any(aware) and not all(aware):
         return None
-    return all(aware)
+    if all(aware):
+        return ColumnKind.INSTANT
+    if all(not isinstance(p, datetime) for p in parsed):
+        return ColumnKind.DATE
+    return ColumnKind.WALL_TIME
 
 
 def _value_kind(value: Any) -> ColumnKind | None:

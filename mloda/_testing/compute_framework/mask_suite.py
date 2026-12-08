@@ -362,10 +362,14 @@ class MaskEngineSuite(ComputeFrameworkSuite, suite_base=True):
             pytest.param("is_in", [False, True, False], id="is_in"),
         ],
     )
+    @pytest.mark.parametrize("bound_kind", ["date", "numpy_day"])
     def test_date_bound(
-        self, engine: Any, adapter: FrameworkAdapter, date_data: Any, op: str, expected: list[bool]
+        self, engine: Any, adapter: FrameworkAdapter, date_data: Any, op: str, expected: list[bool], bound_kind: str
     ) -> None:
-        bound = date(2023, 1, 2)
+        bound: Any = date(2023, 1, 2)
+        if bound_kind == "numpy_day":
+            np = pytest.importorskip("numpy")
+            bound = np.datetime64("2023-01-02", "D")
         mask = getattr(engine, op)(date_data, "d", [bound] if op == "is_in" else bound)
         assert self.is_boolean_mask(adapter, mask, date_data)
         assert self.evaluate_mask(adapter, mask, date_data) == expected
@@ -414,6 +418,18 @@ class MaskEngineSuite(ComputeFrameworkSuite, suite_base=True):
 
         with pytest.raises(TimeValueError, match=match):
             getattr(engine, "is_in" if op == "is_in_mixed" else op)(frame, name, bound)
+
+    @pytest.mark.parametrize("op", ["equal", "greater_equal", "greater_than", "less_equal", "less_than", "is_in"])
+    def test_numpy_day_bound_on_aware_column_raises(self, engine: Any, adapter: FrameworkAdapter, op: str) -> None:
+        """A day-unit numpy bound is naive, so it raises TimeValueError on an aware column."""
+        pa = require("pyarrow", "building zoned mask columns")
+        np = pytest.importorskip("numpy")
+        bound = np.datetime64("2023-01-02", "D")
+        values = [datetime(2023, 1, 2, 12, tzinfo=UTC), None]
+        frame = adapter.from_arrow(pa.table({"ts": pa.array(values, pa.timestamp("us", tz="UTC"))}))
+
+        with pytest.raises(TimeValueError, match="'ts'"):
+            getattr(engine, op)(frame, "ts", [bound] if op == "is_in" else bound)
 
     @pytest.mark.parametrize(
         ("op", "expected"),
@@ -475,14 +491,19 @@ class MaskEngineSuite(ComputeFrameworkSuite, suite_base=True):
             pytest.param("is_in", [False, True, False, False], id="is_in"),
         ],
     )
+    @pytest.mark.parametrize("bound_kind", ["datetime", "numpy_day"])
     def test_naive_bound_on_naive_column_compares(
-        self, engine: Any, adapter: FrameworkAdapter, op: str, expected: list[bool]
+        self, engine: Any, adapter: FrameworkAdapter, op: str, expected: list[bool], bound_kind: str
     ) -> None:
-        """A naive bound compares against a naive column; the null row is False."""
+        """A naive bound (or a day-unit numpy bound, as midnight) compares against a naive column."""
         pa = require("pyarrow", "building naive mask columns")
-        bound = datetime(2023, 1, 2, 12)
-        values = [bound - timedelta(hours=1), bound, bound + timedelta(hours=1), None]
+        base = datetime(2023, 1, 2)
+        values = [base - timedelta(hours=1), base, base + timedelta(hours=1), None]
         frame = adapter.from_arrow(pa.table({"ts": pa.array(values, pa.timestamp("us"))}))
+        bound: Any = base
+        if bound_kind == "numpy_day":
+            np = pytest.importorskip("numpy")
+            bound = np.datetime64("2023-01-02", "D")
 
         mask = getattr(engine, op)(frame, "ts", [bound] if op == "is_in" else bound)
 

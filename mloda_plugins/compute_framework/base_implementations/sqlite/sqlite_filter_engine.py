@@ -22,7 +22,7 @@ class SqliteFilterEngine(SqlBaseFilterEngine):
     def _validate_temporal_filter_bounds(cls, data: Any, filter_feature: SingleFilter) -> None:
         """Also check a datetime bound against the awareness of an ISO-8601 text column."""
         super()._validate_temporal_filter_bounds(data, filter_feature)
-        require_text_bound_awareness(data, filter_feature.name, cls._datetime_bounds(filter_feature), "filter bound")
+        require_text_bound_awareness(data, filter_feature.name, cls._bound_candidates(filter_feature), "filter bound")
 
     @classmethod
     def _comparison_operands(cls, data: Any, column: str, *bounds: Any) -> tuple[str, str]:

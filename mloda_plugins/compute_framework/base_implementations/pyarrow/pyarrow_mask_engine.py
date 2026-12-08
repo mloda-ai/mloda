@@ -37,34 +37,34 @@ class PyArrowMaskEngine(BaseMaskEngine):
     def equal(cls, data: Any, column: str, value: Any) -> Any:
         if is_null_or_nan(value):
             return pc.is_null(data[column], nan_is_null=True)
-        cls._require_bound_awareness(data, column, value)
+        (value,) = cls._comparable_bounds(data, column, value)
         return _no_null(pc.equal(data[column], value))
 
     @classmethod
     def greater_equal(cls, data: Any, column: str, value: Any) -> Any:
-        cls._require_bound_awareness(data, column, value)
+        (value,) = cls._comparable_bounds(data, column, value)
         return _no_null(pc.greater_equal(data[column], value))
 
     @classmethod
     def less_equal(cls, data: Any, column: str, value: Any) -> Any:
-        cls._require_bound_awareness(data, column, value)
+        (value,) = cls._comparable_bounds(data, column, value)
         return _no_null(pc.less_equal(data[column], value))
 
     @classmethod
     def less_than(cls, data: Any, column: str, value: Any) -> Any:
-        cls._require_bound_awareness(data, column, value)
+        (value,) = cls._comparable_bounds(data, column, value)
         return _no_null(pc.less(data[column], value))
 
     @classmethod
     def greater_than(cls, data: Any, column: str, value: Any) -> Any:
-        cls._require_bound_awareness(data, column, value)
+        (value,) = cls._comparable_bounds(data, column, value)
         return _no_null(pc.greater(data[column], value))
 
     @classmethod
     def is_in(cls, data: Any, column: str, values: Any) -> Any:
         require_value_collection(values, "is_in values")
         present, has_null_or_nan = split_null_or_nan(values)
-        cls._require_bound_awareness(data, column, *present)
+        present = list(cls._comparable_bounds(data, column, *present))
         mask = pc.is_in(data[column], value_set(data[column], present))
         if has_null_or_nan:
             mask = pc.or_(mask, pc.is_null(data[column], nan_is_null=True))

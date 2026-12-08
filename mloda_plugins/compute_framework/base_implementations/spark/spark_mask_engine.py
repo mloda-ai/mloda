@@ -27,7 +27,6 @@ class SparkMaskEngine(BaseMaskEngine):
 
     @classmethod
     def _values(cls, data: Any, column: str, *bounds: Any) -> list[Any]:
-        cls._require_bound_awareness(data, column, *bounds)
         if any(_is_aware(b) for b in bounds) and isinstance(data.schema[column].dataType, TimestampType):
             # The instant is read in Spark, so neither the driver zone nor datetime fold matter.
             rows = data.select(F.unix_micros(F.col(column))).collect()
@@ -48,6 +47,7 @@ class SparkMaskEngine(BaseMaskEngine):
 
     @classmethod
     def equal(cls, data: Any, column: str, value: Any) -> list[Any]:
+        (value,) = cls._comparable_bounds(data, column, value)
         values = cls._values(data, column, value)
         value = instant_key(value)
         if is_null_or_nan(value):
@@ -56,24 +56,28 @@ class SparkMaskEngine(BaseMaskEngine):
 
     @classmethod
     def greater_equal(cls, data: Any, column: str, value: Any) -> list[Any]:
+        (value,) = cls._comparable_bounds(data, column, value)
         values = cls._values(data, column, value)
         value = instant_key(value)
         return [v is not None and v >= value for v in values]
 
     @classmethod
     def less_equal(cls, data: Any, column: str, value: Any) -> list[Any]:
+        (value,) = cls._comparable_bounds(data, column, value)
         values = cls._values(data, column, value)
         value = instant_key(value)
         return [v is not None and v <= value for v in values]
 
     @classmethod
     def less_than(cls, data: Any, column: str, value: Any) -> list[Any]:
+        (value,) = cls._comparable_bounds(data, column, value)
         values = cls._values(data, column, value)
         value = instant_key(value)
         return [v is not None and v < value for v in values]
 
     @classmethod
     def greater_than(cls, data: Any, column: str, value: Any) -> list[Any]:
+        (value,) = cls._comparable_bounds(data, column, value)
         values = cls._values(data, column, value)
         value = instant_key(value)
         return [v is not None and v > value for v in values]
@@ -83,6 +87,7 @@ class SparkMaskEngine(BaseMaskEngine):
         require_value_collection(values, "is_in values")
         allowed = set(values)
         present, has_null_or_nan = split_null_or_nan(allowed)
+        present = list(cls._comparable_bounds(data, column, *present))
         present_set = {instant_key(p) for p in present}
         col_values = cls._values(data, column, *present_set)
         if has_null_or_nan:

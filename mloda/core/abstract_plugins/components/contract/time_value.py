@@ -42,6 +42,7 @@ __all__ = [
     "check_time_column",
     "date_from_epoch_days",
     "datetime_bounds",
+    "day_bound_for",
     "duration_from_micros",
     "duration_micros",
     "elapsed",
@@ -114,6 +115,17 @@ def bound_semantics(bound: Any, column_kind: ColumnKind | None = None) -> Column
     kind = time_kind(bound)
     assert kind is not None
     return ColumnSemantics(ColumnKind.from_time_kind(kind))
+
+
+def day_bound_for(bound: Any, column_kind: ColumnKind | None) -> Any:
+    """A non-NaT day-unit numpy bound as a date on a date column or a naive midnight on a timestamp column."""
+    if not is_numpy_day(bound) or _is_nat(bound):
+        return bound
+    if column_kind not in (ColumnKind.DATE, ColumnKind.WALL_TIME):
+        return bound
+    wall = normalize_time_value(bound)
+    assert isinstance(wall, datetime)
+    return wall.date() if column_kind is ColumnKind.DATE else wall
 
 
 _MIN_WALL_MICROS = (datetime.min - EPOCH_WALL) // _MICRO

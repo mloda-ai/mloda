@@ -112,6 +112,11 @@ class TestBoundAwarenessGuard:
 
         data = {"ts": [datetime(2023, 1, 2, 12, tzinfo=UTC)]}
         NoClassifierEngine._require_bound_awareness(data, "ts", datetime(2023, 1, 2, 12))
+        day = np.datetime64("2023-01-02", "D")
+        assert NoClassifierEngine._comparable_bounds(data, "ts", day, datetime(2023, 1, 2, 12)) == (
+            day,
+            datetime(2023, 1, 2, 12),
+        )
 
     @pytest.mark.parametrize("data", [{"x": ["a"]}, {"x": [1]}], ids=["string", "int"])
     @pytest.mark.parametrize("bound", [datetime(2023, 1, 2, 12, tzinfo=UTC), date(2023, 1, 2)], ids=["aware", "date"])
@@ -121,14 +126,39 @@ class TestBoundAwarenessGuard:
     def test_nat_bound_is_ignored(self) -> None:
         data = {"ts": [datetime(2023, 1, 2, 12, tzinfo=UTC)]}
         PythonDictMaskEngine._require_bound_awareness(data, "ts", pd.NaT)
+        (bound,) = PythonDictMaskEngine._comparable_bounds(data, "ts", pd.NaT)
+        assert bound is pd.NaT
+        nat_day = np.datetime64("NaT", "D")
+        (bound,) = PythonDictMaskEngine._comparable_bounds({"c": [date(2023, 1, 2)]}, "c", nat_day)
+        assert np.isnat(bound)
 
     @pytest.mark.parametrize(
-        "data",
-        [{"c": [date(2023, 1, 2)]}, {"c": [datetime(2023, 1, 2, 12)]}],
+        ("data", "expected"),
+        [
+            ({"c": [date(2023, 1, 2)]}, date(2023, 1, 2)),
+            ({"c": [datetime(2023, 1, 2, 12)]}, datetime(2023, 1, 2)),
+        ],
         ids=["date_column", "naive_datetime_column"],
     )
-    def test_day_unit_numpy_bound_passes(self, data: dict[str, list[Any]]) -> None:
-        PythonDictMaskEngine._require_bound_awareness(data, "c", np.datetime64("2023-01-02", "D"))
+    def test_day_unit_numpy_bound_is_converted(self, data: dict[str, list[Any]], expected: Any) -> None:
+        (bound,) = PythonDictMaskEngine._comparable_bounds(data, "c", np.datetime64("2023-01-02", "D"))
+        assert type(bound) is type(expected)
+        assert bound == expected
+
+    def test_mixed_bounds_pass_through_unchanged(self) -> None:
+        data = {"c": [date(2023, 1, 2)]}
+        day = np.datetime64("2023-01-02", "D")
+        bounds = PythonDictMaskEngine._comparable_bounds(data, "c", date(2023, 1, 3), day)
+        assert bounds[0] == date(2023, 1, 3)
+        assert bounds[1] == date(2023, 1, 2)
+        assert type(bounds[1]) is date
+        unchanged = PythonDictMaskEngine._comparable_bounds({"x": ["a"]}, "x", date(2023, 1, 3), 5)
+        assert unchanged == (date(2023, 1, 3), 5)
+
+    def test_year_10000_day_bound_raises(self) -> None:
+        data = {"c": [date(2023, 1, 2)]}
+        with pytest.raises(TimeValueError):
+            PythonDictMaskEngine._comparable_bounds(data, "c", np.datetime64("10000-01-01", "D"))
 
     def test_microsecond_numpy_bound_on_date_column_raises(self) -> None:
         data = {"d": [date(2023, 1, 2)]}

@@ -6,13 +6,17 @@ equi-join and filter guards additionally check the awareness of ISO text against
 
 import logging
 import sqlite3
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Any
 
 import numpy as np
 import pytest
 
-from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnKind, ColumnSemantics
+from mloda.core.abstract_plugins.components.contract.comparison_contract import (
+    ColumnKind,
+    ColumnSemantics,
+    TimeValueError,
+)
 from mloda.user import Feature, FilterType, Index, JoinType, SingleFilter
 from mloda._testing.compute_framework.merge_suite import make_merge_link
 from mloda_plugins.compute_framework.base_implementations.sqlite.sqlite_filter_engine import SqliteFilterEngine
@@ -133,6 +137,25 @@ class TestSqliteIsoTextFilterGuard:
         rel = SqliteRelation.from_dict(connection, {"ts": values})
         with pytest.raises(ValueError, match=_TZ_MISMATCH):
             SqliteFilterEngine.do_filter(rel, self._min(bound))
+
+    @pytest.mark.parametrize(
+        "values, bound",
+        [
+            (["2024-01-01", "2024-06-01"], datetime(2024, 3, 1)),
+            (NAIVE, date(2024, 3, 1)),
+            (["2024-01-01", "2024-06-01"], np.datetime64("2024-03-01", "D")),
+        ],
+        ids=["date_text_datetime_bound", "datetime_text_date_bound", "date_text_numpy_day_bound"],
+    )
+    def test_date_datetime_mismatch_raises(self, connection: sqlite3.Connection, values: list[str], bound: Any) -> None:
+        rel = SqliteRelation.from_dict(connection, {"ts": values})
+        with pytest.raises(TimeValueError, match="'ts'"):
+            SqliteFilterEngine.do_filter(rel, self._min(bound))
+
+    def test_date_bound_on_date_text_selects_rows(self, connection: sqlite3.Connection) -> None:
+        rel = SqliteRelation.from_dict(connection, {"ts": ["2024-01-01", "2024-06-01"]})
+        result = SqliteFilterEngine.do_filter(rel, self._min(date(2024, 3, 1)))
+        assert result.to_arrow_table().column("ts").to_pylist() == ["2024-06-01"]
 
     @pytest.mark.parametrize(
         "values, bound",

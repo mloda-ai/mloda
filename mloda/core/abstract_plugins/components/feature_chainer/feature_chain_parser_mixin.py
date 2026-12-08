@@ -569,10 +569,15 @@ class FeatureChainParserMixin:
         )
         return numeric and bool(declared == bound)
 
+    @staticmethod
+    def name_mismatch_allowed() -> bool:
+        """Whether MLODA_ALLOW_FORWARDED_NAME_MISMATCH lets a value contradicting the name through."""
+        return os.environ.get("MLODA_ALLOW_FORWARDED_NAME_MISMATCH", "").lower() in ("1", "true")
+
     @classmethod
     def _name_mismatch_downgraded(cls, message: str) -> bool:
         """Warn and return True when MLODA_ALLOW_FORWARDED_NAME_MISMATCH downgrades the mismatch error."""
-        if os.environ.get("MLODA_ALLOW_FORWARDED_NAME_MISMATCH", "").lower() not in ("1", "true"):
+        if not cls.name_mismatch_allowed():
             return False
         logger.warning(message)
         return True

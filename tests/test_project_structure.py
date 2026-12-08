@@ -259,6 +259,79 @@ class TestPackagingConfig:
         assert "3.11" in spec, "requires-python must admit 3.11"
 
 
+_INSTALLATION_DOC = "docs/docs/chapter1/installation.md"
+_NON_USER_EXTRAS = {"all", "test", "docs", "nopyarrow_test"}
+
+
+def _table_rows(text: str, header_match: str) -> list[list[str]]:
+    """Body rows (cells) of the first markdown table whose header row contains header_match."""
+    lines = text.splitlines()
+    for i, line in enumerate(lines):
+        if line.startswith("|") and header_match in line:
+            rows: list[list[str]] = []
+            for row in lines[i + 2 :]:
+                if not row.startswith("|"):
+                    break
+                rows.append([c.strip() for c in row.strip().strip("|").split("|")])
+            return rows
+    pytest.fail(f"no markdown table with header containing {header_match!r}")
+
+
+class TestCompatibilityDocs:
+    """Docs version statements stay in sync with pyproject.toml."""
+
+    @pytest.mark.parametrize("doc", [_INSTALLATION_DOC, "docs/docs/faq.md"])
+    def test_python_range_is_stated(self, doc: str) -> None:
+        spec = SpecifierSet(_load_project()["requires-python"])
+        minors = [m for m in range(31) if spec.contains(f"3.{m}")]
+        expected = f"Python 3.{minors[0]} to 3.{minors[-1]}"
+        assert expected in _read_text(PROJECT_ROOT / doc), f"{doc} must state {expected!r}"
+
+    def test_installation_table_matches_extras(self) -> None:
+        rows = _table_rows(_read_text(PROJECT_ROOT / _INSTALLATION_DOC), "| Extra |")
+        by_name = {_normalize_extra_name(r[0].strip("`")): r[0] + " " + " ".join(r[1:]) for r in rows}
+        extras = {_normalize_extra_name(k): v for k, v in _load_extras().items() if k not in _NON_USER_EXTRAS}
+        assert set(by_name) == set(extras), f"{_INSTALLATION_DOC} extras table rows differ from pyproject extras"
+        problems: list[str] = []
+        for extra, reqs in extras.items():
+            text = by_name[extra].lower()
+            for raw in reqs:
+                if raw.startswith("mloda["):
+                    continue
+                req = Requirement(raw)
+                name = canonicalize_name(req.name)
+                for spec in req.specifier:
+                    if spec.operator == ">=":
+                        want = f"{name} {spec.version}+"
+                    elif spec.operator == "<":
+                        want = f"below {spec.version}"
+                    else:
+                        continue
+                    if want not in text:
+                        problems.append(f"{extra}: {raw} needs {want!r}")
+        assert not problems, "\n".join(problems)
+
+    def test_compute_framework_dependency_versions_are_declared(self) -> None:
+        rows = _table_rows(_read_text(PROJECT_ROOT / "docs/docs/chapter1/compute-frameworks.md"), "Dependencies")
+        declared: set[tuple[str, str]] = set()
+        packages: set[str] = set()
+        for reqs in _load_extras().values():
+            for raw in reqs:
+                if raw.startswith("mloda["):
+                    continue
+                req = Requirement(raw)
+                packages.add(canonicalize_name(req.name))
+                declared |= {(canonicalize_name(req.name), s.version) for s in req.specifier if s.operator == ">="}
+        checked = 0
+        for row in rows:
+            for name, version in re.findall(r"([A-Za-z][A-Za-z0-9_.-]*) (\d+(?:\.\d+)*)\+", row[-1]):
+                canon = canonicalize_name(name)
+                if canon in packages:
+                    checked += 1
+                    assert (canon, version) in declared, f"{name} {version}+ is not a declared >= bound"
+        assert checked, "no versioned dependency token found in the compute-frameworks table"
+
+
 class TestToxConfig:
     """Validate the tox settings the CI and release workflows depend on."""
 

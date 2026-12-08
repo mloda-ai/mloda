@@ -32,7 +32,7 @@ Installation is straightforward via pip or by cloning the repository. [Installat
 
 #### What are the prerequisites for using mloda? 
 
-You'll need Python and a bit of time to understand the framework. mloda introduces a different way of thinking compared to standard approaches, but it builds on standard practices while bridging multiple disciplines such as data engineering, software engineering, data science, machine learning, and business analysis. 
+You'll need Python 3.11 to 3.14 (see [Requirements and compatibility](chapter1/installation.md#requirements-and-compatibility)) and a bit of time to understand the framework. mloda introduces a different way of thinking compared to standard approaches, but it builds on standard practices while bridging multiple disciplines such as data engineering, software engineering, data science, machine learning, and business analysis. 
 
 #### How do I create my first feature group using mloda? 
 

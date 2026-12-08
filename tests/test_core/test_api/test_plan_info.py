@@ -902,9 +902,9 @@ def _explain_toy_group(group: type[FeatureGroup]) -> PlanStep:
     return compute[0]
 
 
-_PANDAS_TEMPORAL_LIMITS = ["nanosecond_range", "time_of_day"]
-_PYTHON_DICT_TEMPORAL_LIMITS = ["nanosecond_timestamps", "timestamp_units", "time_of_day", "durations"]
-_PYARROW_TEMPORAL_LIMITS = ["nanosecond_range"]
+_PANDAS_TEMPORAL_LIMITS = [r.name or "" for r in PandasDataFrame.divergence_records() if r.name != "nan_is_null"]
+_PYTHON_DICT_TEMPORAL_LIMITS = [r.name or "" for r in PythonDictFramework.divergence_records()]
+_PYARROW_TEMPORAL_LIMITS = [r.name or "" for r in PyArrowTable.divergence_records()]
 
 
 class TestPlanStepImplementation:
@@ -1025,7 +1025,7 @@ class TestPlanStepImplementation:
         assert with_record == without_record
         assert with_record
 
-    def test_a_plain_group_step_has_no_records_and_no_contract_version(self) -> None:
+    def test_a_plain_group_step_carries_only_the_frameworks_records_and_no_contract_version(self) -> None:
         step = _explain_toy_group(ToyWorkerFG)
 
         assert [(r.source.value if r.source else None, r.name) for r in step.divergences] == [

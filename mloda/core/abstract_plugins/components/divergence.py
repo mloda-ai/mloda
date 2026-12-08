@@ -41,8 +41,8 @@ class TemporalLimit(Enum):
 
     NANOSECOND_TIMESTAMPS = "nanosecond_timestamps"
     NANOSECOND_RANGE = "nanosecond_range"
-    TIMESTAMP_UNITS = "timestamp_units"
-    DATE_UNITS = "date_units"
+    TIMESTAMP_UNITS = "timestamp_units"  # a timestamp is not held at its own unit (widened, narrowed or raises)
+    DATE_UNITS = "date_units"  # a date column is not held at its own type
     TIME_OF_DAY = "time_of_day"
     DURATIONS = "durations"
     NON_UTC_ZONES = "non_utc_zones"
@@ -269,6 +269,12 @@ def validate_divergences(
 _FRAMEWORK_RECORD_NAMES = ["nan_is_null", *(limit.value for limit in TemporalLimit)]
 
 
+def _name_rank(r: Divergence) -> int:
+    if r.source is DivergenceSource.COMPUTE_FRAMEWORK and r.name in _FRAMEWORK_RECORD_NAMES:
+        return _FRAMEWORK_RECORD_NAMES.index(r.name)
+    return len(_FRAMEWORK_RECORD_NAMES)
+
+
 def divergence_order(r: Divergence) -> tuple[Any, ...]:
     """Total deterministic sort key for stamped records."""
     return (
@@ -278,7 +284,7 @@ def divergence_order(r: Divergence) -> tuple[Any, ...]:
         list(Cause).index(r.cause),
         sorted(r.subtypes),
         sorted(r.outputs),
-        _FRAMEWORK_RECORD_NAMES.index(r.name) if r.name in _FRAMEWORK_RECORD_NAMES else len(_FRAMEWORK_RECORD_NAMES),
+        _name_rank(r),
         r.reason,
         r.variant or "",
         r.docs or "",

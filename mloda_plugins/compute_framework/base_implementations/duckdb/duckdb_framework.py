@@ -21,7 +21,7 @@ from mloda_plugins.compute_framework.base_implementations.duckdb.duckdb_relation
 from mloda_plugins.compute_framework.base_implementations.pyarrow.arrow_build import arrow_table as arrow_table_from
 
 try:
-    import duckdb as duckdb
+    import duckdb
 except ImportError:
     duckdb = None  # type: ignore[assignment]
 
@@ -31,6 +31,12 @@ except ImportError:
     pa = None  # type: ignore[assignment, unused-ignore]
 
 logger = logging.getLogger(__name__)
+
+
+def holds_aware_nanoseconds_at_microseconds() -> bool:
+    """True when duckdb is installed and below major version 2."""
+    return duckdb is not None and int(duckdb.__version__.split(".")[0]) < 2
+
 
 _DUCKDB_MISSING_COLUMN_FRAGMENTS = ("not found in FROM clause", "does not have a column named")
 
@@ -107,7 +113,7 @@ class DuckDBFramework(ComputeFramework):
             TemporalLimit.DURATIONS: "an INTERVAL column has no unit",
             TemporalLimit.NANOSECOND_RANGE: "aligning a key to nanoseconds raises outside years 1677 to 2262",
         }
-        if duckdb is not None and duckdb.__version__.startswith("1."):
+        if holds_aware_nanoseconds_at_microseconds():
             limits[TemporalLimit.NANOSECOND_TIMESTAMPS] = "an aware nanosecond timestamp is held at microseconds"
         return limits
 

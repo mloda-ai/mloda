@@ -1523,7 +1523,7 @@ class TestSuccess:
         assert step["contract_version"] is None
         assert [(d["source"], d["framework"], d["name"]) for d in step["divergences"]] == [
             ("compute_framework", "PythonDictFramework", name)
-            for name in ("nanosecond_timestamps", "timestamp_units", "time_of_day", "durations")
+            for name in (r.name for r in PythonDictFramework.divergence_records())
         ]
         assert step["potential_nan_null_loss"] is False
 

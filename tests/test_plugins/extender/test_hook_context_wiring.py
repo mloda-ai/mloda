@@ -121,7 +121,7 @@ def _build_feature_set() -> FeatureSet:
     return FeatureSet([Feature("col")])
 
 
-_PYTHON_DICT_TEMPORAL_LIMITS = ["nanosecond_timestamps", "timestamp_units", "time_of_day", "durations"]
+_PYTHON_DICT_TEMPORAL_LIMITS = [r.name or "" for r in PythonDictFramework.divergence_records()]
 
 
 def _build_framework(extenders: set[Extender]) -> PythonDictFramework:
@@ -1191,12 +1191,10 @@ class TestImplementationIdentityOnCalculateFeature:
         expected = group_only + (
             [
                 ("implementation", "PandasDataFrame", "skips NaN in sum"),
-                ("compute_framework", "PandasDataFrame", "nan_is_null"),
-                ("compute_framework", "PandasDataFrame", "nanosecond_range"),
-                ("compute_framework", "PandasDataFrame", "time_of_day"),
+                *[("compute_framework", "PandasDataFrame", r.name) for r in PandasDataFrame.divergence_records()],
             ]
             if framework_name == "PandasDataFrame"
-            else [("compute_framework", "PyArrowTable", "nanosecond_range")]
+            else [("compute_framework", "PyArrowTable", r.name) for r in PyArrowTable.divergence_records()]
         )
         for captured in (extender.captured, validate_output.captured):
             assert captured.contract_version == 3

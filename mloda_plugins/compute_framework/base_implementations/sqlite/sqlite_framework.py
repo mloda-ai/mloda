@@ -2,12 +2,12 @@ import logging
 import re
 import sqlite3
 import sys
-from mloda.core.abstract_plugins.components.divergence import TemporalLimit
 from collections.abc import Mapping, Sequence
 from typing import Any
 
 from mloda_plugins.compute_framework.base_implementations.sql import sql_type_semantics
 from mloda.core.abstract_plugins.components.data_types import DataType
+from mloda.core.abstract_plugins.components.divergence import TemporalLimit
 from mloda.core.abstract_plugins.components.handle_option_names import CONNECTION_HANDLE_OPTION
 from mloda.provider import BaseMergeEngine
 from mloda.provider import ComputeFramework, ConnectionRequirement

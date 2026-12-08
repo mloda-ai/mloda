@@ -1,10 +1,10 @@
 from collections.abc import Mapping, Sequence
-from mloda.core.abstract_plugins.components.divergence import TemporalLimit
 from typing import Any
 
 from mloda_plugins.compute_framework.base_implementations.pandas import pandas_type_semantics
 from mloda.core.abstract_plugins.components.contract.time_value import check_time_column
 from mloda.core.abstract_plugins.components.data_types import DataType
+from mloda.core.abstract_plugins.components.divergence import TemporalLimit
 from mloda.provider import BaseFilterEngine, BaseMaskEngine, BaseMergeEngine, ComputeFramework, OutputSchema
 from mloda.user import FeatureName
 from mloda_plugins.compute_framework.base_implementations.attribute_column_read import is_attribute_column_read

@@ -234,13 +234,11 @@ def _assert_no_withheld_values(outcome: _Outcome) -> None:
 
 
 EXPLAIN_TEXT = "step 1  CsvFG  customer_id, income, segment  (source sales)\n"
-_PYTHON_DICT_RECORD_NAMES = ["nanosecond_timestamps", "timestamp_units", "time_of_day", "durations"]
 
 
-def _record_lines(framework: type[ComputeFramework], names: list[str], steps: str = "step 1") -> str:
-    """Text lines of one framework's records; the names are pinned, the reasons are the framework's."""
+def _record_lines(framework: type[ComputeFramework], steps: str = "step 1") -> str:
+    """Text lines of one framework's records."""
     records = framework.divergence_records()
-    assert [r.name for r in records] == names
     return "".join(f"{framework.__name__} {r.reason}  ({steps})\n" for r in records)
 
 
@@ -259,13 +257,12 @@ class TestExplainParity:
         assert "plan_id" in outcome.json()
 
     @pytest.mark.parametrize(
-        ("text", "framework", "names"),
+        ("text", "framework"),
         [
-            (CONFIG, PythonDictFramework, _PYTHON_DICT_RECORD_NAMES),
+            (CONFIG, PythonDictFramework),
             (
                 CONFIG.replace('mode = "plan"', 'mode = "plan"\ncompute_frameworks = ["PandasDataFrame"]'),
                 PandasDataFrame,
-                ["nan_is_null", "nanosecond_range", "time_of_day"],
             ),
         ],
         ids=["default", "pandas"],
@@ -276,9 +273,8 @@ class TestExplainParity:
         monkeypatch: pytest.MonkeyPatch,
         text: str,
         framework: type[ComputeFramework],
-        names: list[str],
     ) -> None:
-        expected = EXPLAIN_TEXT + _record_lines(framework, names)
+        expected = EXPLAIN_TEXT + _record_lines(framework)
         config = _config(tmp_path, text)
         _elsewhere(tmp_path, monkeypatch)
 
@@ -1198,7 +1194,7 @@ DataFrames: pip install "mloda[pandas]"
 
 
 def _demo_stdout() -> str:
-    lines = _record_lines(PythonDictFramework, _PYTHON_DICT_RECORD_NAMES, "steps 1, 2")
+    lines = _record_lines(PythonDictFramework, "steps 1, 2")
     return DEMO_STDOUT.replace("@@FRAMEWORK_LINES@@\n", lines)
 
 

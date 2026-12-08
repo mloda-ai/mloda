@@ -379,9 +379,13 @@ class ComputeFramework(ABC):
                 )
             )
         limits = cls.temporal_limits()
-        for key in limits:
+        if not isinstance(limits, Mapping):
+            raise TypeError(f"{framework}.temporal_limits() must return a Mapping, got {type(limits).__name__}")
+        for key, reason in limits.items():
             if not isinstance(key, TemporalLimit):
                 raise TypeError(f"{framework} temporal_limits keys must be TemporalLimit, got {key!r}")
+            if not isinstance(reason, str) or not reason:
+                raise TypeError(f"{framework} temporal_limits reason for {key.name} must be a non-empty str")
         for limit in TemporalLimit:
             if limit in limits:
                 records.append(

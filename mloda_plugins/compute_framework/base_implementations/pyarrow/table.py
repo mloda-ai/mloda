@@ -1,8 +1,8 @@
 from collections.abc import Mapping, Sequence
-from mloda.core.abstract_plugins.components.divergence import TemporalLimit
 from typing import Any
 from mloda_plugins.compute_framework.base_implementations.pyarrow import pyarrow_type_semantics
 from mloda.core.abstract_plugins.components.data_types import DataType
+from mloda.core.abstract_plugins.components.divergence import TemporalLimit
 from mloda.provider import BaseMergeEngine
 from mloda.provider import BaseFilterEngine, BaseMaskEngine
 from mloda.provider import OutputSchema

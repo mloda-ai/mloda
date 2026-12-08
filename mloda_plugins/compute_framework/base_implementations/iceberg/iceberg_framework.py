@@ -1,8 +1,8 @@
 from collections.abc import Mapping, Sequence
-from mloda.core.abstract_plugins.components.divergence import TemporalLimit
 from typing import Any
 from mloda_plugins.compute_framework.base_implementations.iceberg import iceberg_type_semantics
 from mloda.core.abstract_plugins.components.data_types import DataType
+from mloda.core.abstract_plugins.components.divergence import TemporalLimit
 from mloda.provider import BaseMergeEngine
 from mloda.user import FeatureName, ParallelizationMode
 from mloda_plugins.compute_framework.base_implementations.pyarrow.arrow_build import arrow_table

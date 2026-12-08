@@ -113,13 +113,14 @@ class ComputeFrameworkSuite(ConformanceSuite, suite_base=True):
         declared = self.declared_temporal_limits()
         if not declared:
             return
-        published = {r.name for r in self.adapter_class().compute_framework().divergence_records()}
+        framework = self.adapter_class().compute_framework()
+        published = {r.name for r in framework.divergence_records()}
         missing = [
-            f"{label} needs one of {sorted(limit.value for limit in limits)}"
+            f"{label} needs one of {', '.join(f'TemporalLimit.{limit.name}' for limit in sorted(limits, key=lambda x: x.name))}"
             for label, limits in declared.items()
             if not {limit.value for limit in limits} & published
         ]
-        assert not missing, "; ".join(missing) + ": return them from the framework's temporal_limits()"
+        assert not missing, "; ".join(missing) + f"; return one from {framework.get_class_name()}.temporal_limits()"
 
     @classmethod
     def unsupported_error_types(cls) -> tuple[type[BaseException], ...]:

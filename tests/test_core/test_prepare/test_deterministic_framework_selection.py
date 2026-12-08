@@ -333,7 +333,7 @@ def _shipped_records(framework: type[ComputeFramework], name: str, monkeypatch: 
     if name == "DuckDBFramework":
         from mloda_plugins.compute_framework.base_implementations.duckdb import duckdb_framework
 
-        monkeypatch.setattr(duckdb_framework.duckdb, "__version__", "2.1.0")
+        monkeypatch.setattr(duckdb_framework, "holds_aware_nanoseconds_at_microseconds", lambda: False)
     return tuple(framework.divergence_records())
 
 
@@ -348,6 +348,9 @@ def test_nan_is_null_and_temporal_limits_per_shipped_framework(
 
     records = _shipped_records(framework, name, monkeypatch)
     assert [r.name for r in records][: int(has_nan)] == ["nan_is_null"] * int(has_nan)
+    assert {r.reason for r in records if r.name == "nan_is_null"} <= {
+        "holds NaN as null: a float column that holds both reads them as one"
+    }
     assert {r.name for r in records[int(has_nan) :]} == _EXPECTED_TEMPORAL_LIMITS[name]
     assert len(records) == int(has_nan) + len(_EXPECTED_TEMPORAL_LIMITS[name])
     for record in records:
@@ -359,18 +362,32 @@ def test_nan_is_null_and_temporal_limits_per_shipped_framework(
         assert record.docs == "https://mloda-ai.github.io/mloda/in_depth/divergence-records/"
 
 
-@pytest.mark.parametrize(("version", "held"), [("1.4.2", False), ("2.0.0", True)])
+@pytest.mark.parametrize(("helper", "published"), [(True, True), (False, False)])
 def test_duckdb_publishes_nanosecond_timestamps_only_on_1x(
-    version: str, held: bool, monkeypatch: pytest.MonkeyPatch
+    helper: bool, published: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from mloda_plugins.compute_framework.base_implementations.duckdb import duckdb_framework
     from mloda_plugins.compute_framework.base_implementations.duckdb.duckdb_framework import DuckDBFramework
 
-    monkeypatch.setattr(duckdb_framework.duckdb, "__version__", version)
+    monkeypatch.setattr(duckdb_framework, "holds_aware_nanoseconds_at_microseconds", lambda: helper)
 
     names = {r.name for r in DuckDBFramework.divergence_records()}
 
-    assert names == _DUCKDB_COMMON | (set() if held else {"nanosecond_timestamps"})
+    assert names == _DUCKDB_COMMON | ({"nanosecond_timestamps"} if published else set())
+
+
+@pytest.mark.parametrize(("version", "expected"), [("1.4.2", True), ("0.10.3", True), ("2.0.0", False), (None, False)])
+def test_the_aware_nanosecond_helper_follows_the_duckdb_major_version(
+    version: str | None, expected: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from types import SimpleNamespace
+
+    from mloda_plugins.compute_framework.base_implementations.duckdb import duckdb_framework
+
+    module = None if version is None else SimpleNamespace(__version__=version)
+    monkeypatch.setattr(duckdb_framework, "duckdb", module)
+
+    assert duckdb_framework.holds_aware_nanoseconds_at_microseconds() is expected
 
 
 def test_nan_is_null_is_false_on_the_base_class() -> None:

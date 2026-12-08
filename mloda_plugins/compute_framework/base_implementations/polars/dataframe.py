@@ -1,5 +1,4 @@
 from collections.abc import Mapping, Sequence
-from mloda.core.abstract_plugins.components.divergence import TemporalLimit
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from mloda.core.abstract_plugins.components.contract.time_value import (
@@ -12,6 +11,7 @@ from mloda.core.abstract_plugins.components.contract.time_value import (
 )
 from mloda_plugins.compute_framework.base_implementations.polars import polars_type_semantics
 from mloda.core.abstract_plugins.components.data_types import DataType
+from mloda.core.abstract_plugins.components.divergence import TemporalLimit
 from mloda.core.abstract_plugins.hook_context import OutputSchema
 from mloda.provider import BaseMergeEngine
 from mloda_plugins.compute_framework.base_implementations.polars.polars_merge_engine import PolarsMergeEngine

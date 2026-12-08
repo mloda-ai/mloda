@@ -6,7 +6,10 @@ import pytest
 from mloda._testing.compute_framework.dtype_suite import DataTypeValidatorSuite, DtypeExtractionSuite
 from mloda._testing.compute_framework.frame_suite import AppendColumnsSuite, EmptyResultSuite, SeedSuite
 from mloda._testing.framework_adapter import DuckDBAdapter, FrameworkAdapter
-from mloda_plugins.compute_framework.base_implementations.duckdb.duckdb_framework import DuckDBFramework
+from mloda_plugins.compute_framework.base_implementations.duckdb.duckdb_framework import (
+    DuckDBFramework,
+    holds_aware_nanoseconds_at_microseconds,
+)
 from mloda_plugins.compute_framework.base_implementations.duckdb.duckdb_relation import DuckdbRelation
 from mloda.provider import Cause
 from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnKind, ColumnSemantics, TimeUnit
@@ -254,7 +257,7 @@ class TestDuckDBDtypeExtractionSuite(DtypeExtractionSuite):
                 "sem_ts_utc_ns": (Cause.BACKEND, "DuckDB 1.x holds a zoned ns timestamp at microseconds"),
                 "sem_all_null": (Cause.BACKEND, "DuckDB 1.x types an all-null column as INTEGER"),
             }
-            if duckdb is not None and duckdb.__version__.startswith("1.")
+            if holds_aware_nanoseconds_at_microseconds()
             else {}
         ),
     }
@@ -264,7 +267,7 @@ class TestDuckDBDtypeExtractionSuite(DtypeExtractionSuite):
         "sem_time32": ColumnSemantics(ColumnKind.TIME_OF_DAY, unit=TimeUnit.MICROSECOND),
         **(
             {"sem_ts_utc_ns": ColumnSemantics(ColumnKind.INSTANT, unit=TimeUnit.MICROSECOND, zone="UTC")}
-            if duckdb is not None and duckdb.__version__.startswith("1.")
+            if holds_aware_nanoseconds_at_microseconds()
             else {}
         ),
     }
@@ -296,7 +299,7 @@ class TestDuckDBAppendColumnsSuite(AppendColumnsSuite):
     adapter_class = DuckDBAdapter
     needs_pinned_frame = True
     case_folds_names = True
-    holds_aware_nanoseconds = duckdb is None or not duckdb.__version__.startswith("1.")
+    holds_aware_nanoseconds = not holds_aware_nanoseconds_at_microseconds()
 
     def single_column(self, values: list[Any]) -> Any | None:
         return values

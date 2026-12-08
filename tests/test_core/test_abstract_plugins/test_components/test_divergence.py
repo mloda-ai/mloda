@@ -767,17 +767,17 @@ class TestStepDivergences:
 
         assert [(r.source, r.framework, r.reason) for r in found] == [(DivergenceSource.FEATURE_GROUP, None, "plain")]
 
-    def test_a_plain_group_without_records_yields_nothing(self) -> None:
+    def test_a_plain_group_without_records_yields_only_the_frameworks_records(self) -> None:
         plain = type("DivTestPlainEmpty", (FeatureGroup,), {})
         assert self._call(plain, None, _feature_set(_feature("divtest_plain", None))) == ()
         arrow = self._call(plain, None, _feature_set(_feature("divtest_plain", None)), PyArrowTable)
         assert [(r.source, r.framework, r.name) for r in arrow] == [
-            (DivergenceSource.COMPUTE_FRAMEWORK, "PyArrowTable", "nanosecond_range")
+            (DivergenceSource.COMPUTE_FRAMEWORK, "PyArrowTable", r.name) for r in PyArrowTable.divergence_records()
         ]
         found = self._call(plain, None, _feature_set(_feature("divtest_plain", None)), PandasDataFrame)
         assert [(r.source, r.framework, r.name) for r in found] == [
-            (DivergenceSource.COMPUTE_FRAMEWORK, "PandasDataFrame", n)
-            for n in ("nan_is_null", "nanosecond_range", "time_of_day")
+            (DivergenceSource.COMPUTE_FRAMEWORK, "PandasDataFrame", r.name)
+            for r in PandasDataFrame.divergence_records()
         ]
 
     def test_the_framework_record_sorts_after_group_and_implementation_records(self) -> None:
@@ -799,7 +799,7 @@ class TestStepDivergences:
         found = self._call(group, None, features, PandasDataFrame)
 
         assert [(r.source, r.name) for r in found] == [
-            (DivergenceSource.COMPUTE_FRAMEWORK, n) for n in ("nan_is_null", "nanosecond_range", "time_of_day")
+            (DivergenceSource.COMPUTE_FRAMEWORK, r.name) for r in PandasDataFrame.divergence_records()
         ]
 
     def test_an_invalid_framework_record_raises_naming_the_framework(self) -> None:
@@ -881,6 +881,20 @@ class TestStepDivergences:
         ordered = sorted([unknown, durations, nan_is_null], key=divergence_order)
 
         assert ordered == [nan_is_null, durations, unknown]
+
+    def test_divergence_order_leaves_a_feature_group_record_named_like_a_limit_ordered_by_reason(self) -> None:
+        from mloda.core.abstract_plugins.components.divergence import divergence_order
+
+        named = stamped(
+            _record(kind=DivergenceKind.GAP, name="durations", reason="z reason"), DivergenceSource.FEATURE_GROUP, None
+        )
+        other = stamped(
+            _record(kind=DivergenceKind.GAP, name="a_custom_name", reason="a reason"),
+            DivergenceSource.FEATURE_GROUP,
+            None,
+        )
+
+        assert sorted([named, other], key=divergence_order) == [other, named]
 
 
 class TestDivergenceDicts:

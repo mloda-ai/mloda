@@ -77,8 +77,8 @@ The service `lineage` field is a feature graph and carries no mark; OpenLineage 
 | --- | --- | --- |
 | `nanosecond_timestamps` | sub-microsecond digits | SQLite, Spark, Iceberg, PythonDict, DuckDB 1.x |
 | `nanosecond_range` | a key aligned to nanoseconds outside years 1677 to 2262 | Pandas, Polars, PyArrow, DuckDB |
-| `timestamp_units` | a second or millisecond timestamp at its own unit | Polars, Spark, Iceberg, PythonDict |
-| `date_units` | a date64 column at its own type | Polars, Spark, Iceberg |
+| `timestamp_units` | a timestamp is not held at its own unit (widened, narrowed or raises) | Polars, Spark, Iceberg, PythonDict |
+| `date_units` | a date column is not held at its own type | Polars, Spark, Iceberg |
 | `time_of_day` | a time-of-day column at its own unit or type | every shipped framework except PyArrow |
 | `durations` | a duration column at its own unit or type | DuckDB, SQLite, Iceberg, PythonDict |
 | `non_utc_zones` | zones other than UTC | Iceberg |
@@ -86,8 +86,10 @@ The service `lineage` field is a feature graph and carries no mark; OpenLineage 
 | `nested_aware_timestamps` | aware datetimes inside list or struct cells | Spark |
 
 DuckDB declares `nanosecond_timestamps` only on 1.x, where an aware nanosecond timestamp is held at microseconds.
-A committed plan lock on a built-in framework mismatches in `check_plan_lock` until it is rewritten with `write_plan_lock`.
+A committed plan lock on a built-in framework mismatches in `check_plan_lock` until it is rewritten with `write_plan_lock`. A lock written with DuckDB 1.x mismatches on 2.x, and the reverse.
 
 ## Upgrading
+
+A third-party test host that declares a BACKEND temporal case now needs its framework to return a matching limit from `temporal_limits()`.
 
 A plugin release that marks a backend behavior as a rule variant can turn a run that worked into this error; add `allow_variants` or use a framework without the variant.

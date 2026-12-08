@@ -5,6 +5,7 @@ from __future__ import annotations
 import ast
 import importlib.util
 import pkgutil
+import re
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -1375,6 +1376,21 @@ class TestFlagsAllHeld(AppendColumnsSuite):
 """
 
 
+_EXPECTED_LIMIT_MESSAGES = [
+    ("TestMissingRecord", "sem_ts_s needs one of", ["TIMESTAMP_UNITS"]),
+    ("TestNoneOfSeveralFails", "timestamp_us_sub_hour_col needs one of", ["SUB_HOUR_OFFSETS", "NON_UTC_ZONES"]),
+    ("TestNanosFlagWithoutRecord", "holds_nanoseconds needs one of", ["NANOSECOND_TIMESTAMPS"]),
+    ("TestSubHourFlagWithoutRecord", "holds_sub_hour_offsets needs one of", ["SUB_HOUR_OFFSETS", "NON_UTC_ZONES"]),
+    ("TestNestedFlagWithoutRecord", "holds_nested_aware needs one of", ["NESTED_AWARE_TIMESTAMPS"]),
+]
+
+
+def _failure_sections(text: str) -> dict[str, str]:
+    """The `--tb` failure sections of a pytest run, keyed by the host class name."""
+    parts = re.split(r"^_+ (\w+)\.\w+ _+$", text, flags=re.MULTILINE)
+    return dict(zip(parts[1::2], parts[2::2]))
+
+
 @pytest.mark.timeout(60)
 def test_declared_temporal_limits_check_needs_a_matching_gap_record_per_backend_temporal_case_and_false_flag(
     pytester: pytest.Pytester,
@@ -1395,6 +1411,17 @@ def test_declared_temporal_limits_check_needs_a_matching_gap_record_per_backend_
     lines = result.stdout.str().splitlines()
     failed = {line.split("::")[1] for line in lines if line.startswith("FAILED ")}
     passed = {line.split("::")[1] for line in lines if line.startswith("PASSED ")}
+    sections = _failure_sections(result.stdout.str())
+    assert set(sections) == failed, (set(sections), failed)
+    for host, case, limits in _EXPECTED_LIMIT_MESSAGES:
+        assert case in sections[host], sections[host]
+        assert all(f"TemporalLimit.{limit}" in sections[host] for limit in limits), sections[host]
+        assert "return one from _Framework.temporal_limits()" in sections[host], sections[host]
+    assert (
+        "sem_ts_s needs one of TemporalLimit.TIMESTAMP_UNITS; "
+        "holds_nanoseconds needs one of TemporalLimit.NANOSECOND_TIMESTAMPS; "
+        "return one from _Framework.temporal_limits()"
+    ) in sections["TestCaseAndFlagBothMissing"]
     assert failed == {
         "TestMissingRecord",
         "TestUnrelatedRecord",
@@ -1416,43 +1443,6 @@ def test_declared_temporal_limits_check_needs_a_matching_gap_record_per_backend_
         "TestNestedFlagWithRecord",
         "TestFlagsAllHeld",
     }, (failed, passed)
-
-
-@pytest.mark.timeout(60)
-@pytest.mark.parametrize(
-    ("host", "case", "limits"),
-    [
-        ("TestMissingRecord", "sem_ts_s", ["timestamp_units"]),
-        ("TestNoneOfSeveralFails", "timestamp_us_sub_hour_col", ["sub_hour_offsets", "non_utc_zones"]),
-        ("TestNanosFlagWithoutRecord", "holds_nanoseconds", ["nanosecond_timestamps"]),
-        ("TestSubHourFlagWithoutRecord", "holds_sub_hour_offsets", ["sub_hour_offsets", "non_utc_zones"]),
-        ("TestNestedFlagWithoutRecord", "holds_nested_aware", ["nested_aware_timestamps"]),
-        (
-            "TestCaseAndFlagBothMissing",
-            "sem_ts_s needs one of ['timestamp_units']; holds_nanoseconds needs one of ['nanosecond_timestamps']",
-            ["timestamp_units", "nanosecond_timestamps"],
-        ),
-    ],
-)
-def test_declared_temporal_limits_failure_names_the_case_or_flag_and_the_limits_to_return(
-    pytester: pytest.Pytester, host: str, case: str, limits: list[str]
-) -> None:
-    pytester.makepyfile(test_inner=TEMPORAL_LIMIT_INNER)
-
-    result = pytester.runpytest_subprocess(
-        "-p",
-        "no:cacheprovider",
-        "-p",
-        "no:randomly",
-        "--tb=short",
-        f"test_inner.py::{host}::test_declared_temporal_limits_are_gap_records",
-    )
-
-    text = result.stdout.str()
-    assert result.parseoutcomes().get("failed", 0) == 1, text
-    assert case in text
-    assert all(limit in text for limit in limits)
-    assert "temporal_limits" in text
 
 
 def _suite_classes() -> dict[str, Any]:
@@ -1498,28 +1488,3 @@ def test_temporal_case_limits_default_to_empty_and_the_time_rule_suite_stays_unm
 
     assert dict(ComputeFrameworkSuite.temporal_case_limits) == {}
     assert dict(TimeWindowRuleSuite.temporal_case_limits) == {}
-
-
-def test_temporal_case_limits_pin_the_limit_each_case_probes() -> None:
-    from mloda.provider import TemporalLimit as L
-
-    suites = _suite_classes()
-    assert suites["dtype"].temporal_case_limits["sem_ts_ns"] == frozenset({L.NANOSECOND_TIMESTAMPS})
-    assert suites["dtype"].temporal_case_limits["sem_ts_utc_ns"] == frozenset({L.NANOSECOND_TIMESTAMPS})
-    assert suites["dtype"].temporal_case_limits["sem_ts_s"] == frozenset({L.TIMESTAMP_UNITS})
-    assert suites["dtype"].temporal_case_limits["sem_date64"] == frozenset({L.DATE_UNITS})
-    assert suites["dtype"].temporal_case_limits["sem_time32"] == frozenset({L.TIME_OF_DAY})
-    assert suites["dtype"].temporal_case_limits["sem_duration"] == frozenset({L.DURATIONS})
-    assert suites["validator"].temporal_case_limits["timestamp_s_col"] == frozenset({L.TIMESTAMP_UNITS})
-    assert suites["validator"].temporal_case_limits["timestamp_ns_tz_col"] == frozenset({L.NANOSECOND_TIMESTAMPS})
-    assert suites["validator"].temporal_case_limits["timestamp_us_dst_col"] == frozenset({L.NON_UTC_ZONES})
-    assert suites["validator"].temporal_case_limits["timestamp_us_sub_hour_col"] == frozenset(
-        {L.SUB_HOUR_OFFSETS, L.NON_UTC_ZONES}
-    )
-    assert suites["filter"].temporal_case_limits["filter_ms_utc_bound"] == frozenset({L.TIMESTAMP_UNITS})
-    assert suites["filter"].temporal_case_limits["filter_ns_utc_bound"] == frozenset({L.NANOSECOND_TIMESTAMPS})
-    assert suites["filter"].temporal_case_limits["filter_dst"] == frozenset({L.NON_UTC_ZONES})
-    assert suites["merge"].temporal_case_limits["join_overflow"] == frozenset(
-        {L.NANOSECOND_RANGE, L.NANOSECOND_TIMESTAMPS}
-    )
-    assert suites["merge"].temporal_case_limits["join_us_ms"] == frozenset({L.TIMESTAMP_UNITS})

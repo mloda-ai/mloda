@@ -701,7 +701,7 @@ class MergeEngineSuite(ComputeFrameworkSuite, suite_base=True):
     aspect = "merge"
     case_ids = _EQUI_CASE_IDS
     temporal_case_limits = {
-        "join_differing_key_names": frozenset({TemporalLimit.NON_UTC_ZONES}),
+        "join_differing_key_names": frozenset({TemporalLimit.NON_UTC_ZONES, TemporalLimit.TIMESTAMP_UNITS}),
         "join_dst_repeated_hour": frozenset({TemporalLimit.NON_UTC_ZONES}),
         "join_dst_utc_vs_berlin": frozenset({TemporalLimit.NON_UTC_ZONES}),
         "join_overflow": frozenset({TemporalLimit.NANOSECOND_RANGE, TemporalLimit.NANOSECOND_TIMESTAMPS}),

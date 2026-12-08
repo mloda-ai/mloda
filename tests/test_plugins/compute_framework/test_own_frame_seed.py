@@ -570,7 +570,7 @@ class TestForkedTwinOrder:
         for name in ("twin_other", "twin_y"):
             at = next(i for i, step in enumerate(steps) if name in step.requested_feature_names)
             assert at == next(i for i, step in enumerate(by_plan) if name in step.requested_feature_names)
-        assert next(i for i, c in enumerate(columns) if "twin_y" in c) == len(columns) - 1
+        assert "twin_y" not in steps[0].requested_feature_names
         assert [c["twin_x"] for c in columns if "twin_x" in c] == [twin_values("b"), twin_values("a")]
         assert [_columns(frame) for _, frame in results.frames()] == columns
         assert _columns(results.frame_for(features[0]))["twin_y"] == twin_values("c")

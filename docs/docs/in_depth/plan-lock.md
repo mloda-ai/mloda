@@ -126,7 +126,7 @@ required fields) under each declared handle. A credential value in an option is 
 - A mapping option value other than a plain dict (for example `OrderedDict` or `MappingProxyType`) hashes as a plain dict in `plan_content_hash`, so its content hash changed once when masking started to walk it.
 - Context values count in `plan_content_hash`, so the content hash of a plan holding one changed once. An upgrade of Python or of the library that owns a value's type can change the digest of a frame, array or other object in context.
 - A `Feature`, `Index` or `Domain` option value hashes by its content, so the content hash of a plan holding one changed once.
-- Credential-shaped keys inside a `Feature` or `Options` option value are masked, so the content hash and twin key of a plan holding one changed once.
+- Credential-shaped keys inside a `Feature`, `Options` or set option value are masked, so the content hash and twin key of a plan holding one changed once.
 - A `date` or `datetime` option value renders as ISO text of its normal form (aware values in UTC) instead of its repr, so the content hash of a plan holding one changed once.
 
 A corrupt lock file raises `json.JSONDecodeError`.

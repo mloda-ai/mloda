@@ -420,7 +420,7 @@ def _content_form(value: Any, ancestors: frozenset[int] = frozenset()) -> Any:
             }
         items = [_content_form(item, inner) for item in value]
         if isinstance(value, (set, frozenset)):
-            return ("<set>", tuple(sorted(stable_text(item) for item in items)))
+            return ("<set>", tuple(sorted(stable_text(_mask_secret_keys(item)) for item in items)))
         if isinstance(value, tuple):
             if hasattr(value, "_fields"):
                 return (f"{type(value).__module__}.{type(value).__qualname__}", tuple(items))

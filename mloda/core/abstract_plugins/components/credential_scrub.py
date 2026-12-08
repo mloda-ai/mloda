@@ -5,6 +5,7 @@ import json
 import os
 import re
 from collections.abc import Iterable, Iterator, Mapping
+from copy import copy
 from contextvars import ContextVar, Token
 from typing import Any
 from urllib.parse import unquote
@@ -1533,8 +1534,7 @@ _SECRET_KEY = re.compile(r"[\w.-]*" + _SECRET_NAME, re.IGNORECASE)
 
 
 def _mask_secret_keys(value: Any, ancestors: frozenset[int] = frozenset()) -> Any:
-    """Mask the value under every credential-shaped key, walking mappings, sequences, sets, Feature and Options."""
-    from copy import copy
+    """Mask the value under every credential-shaped key, walking mappings, lists, tuples, sets, Feature and Options."""
 
     from mloda.core.abstract_plugins.components.credential import RegisteredCredential  # credential imports us
     from mloda.core.abstract_plugins.components.credential_access import ResolvedCredential

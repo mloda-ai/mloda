@@ -1398,8 +1398,12 @@ def test_a_runtime_key_context_value_leaves_the_content_hash_equal() -> None:
             {"cfg": Feature("inner", options={"password": "s3cret-A"})},  # nosec B106
             {"cfg": Feature("inner", options={"password": "s3cret-B"})},  # nosec B106
         ),
+        (
+            {"cfg": frozenset({Feature("inner", options={"password": "s3cret-A"})})},  # nosec B106
+            {"cfg": frozenset({Feature("inner", options={"password": "s3cret-B"})})},  # nosec B106
+        ),
     ],
-    ids=["top-level", "nested", "in-feature"],
+    ids=["top-level", "nested", "in-feature", "feature-in-frozenset"],
 )
 def test_a_secret_shaped_context_key_hashes_equal_and_never_reaches_the_lock(
     first: dict[str, Any], second: dict[str, Any]

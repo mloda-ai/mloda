@@ -3,6 +3,7 @@
 Guards prepare_execute_step (ComputeFrameworkExecutor) and _cfw_to_occupy
 (ExecutionOrchestrator): if two tfs_ids resolve to two DIFFERENT registered
 compute frameworks, resolution must raise instead of picking one via set order.
+It also covers the frames a step occupies (_cfw_to_occupy and _can_run_step).
 """
 
 from __future__ import annotations
@@ -15,10 +16,12 @@ import pytest
 from mloda.core.abstract_plugins.components.parallelization_modes import ParallelizationMode
 from mloda.core.core.cfw_manager import CfwManager
 from mloda.core.core.step.feature_group_step import FeatureGroupStep
+from mloda.core.core.step.join_step import JoinStep
 from mloda.core.prepare.execution_plan import ExecutionPlan
 from mloda.core.runtime.compute_framework_executor import ComputeFrameworkExecutor
 from mloda.core.runtime.run import ExecutionOrchestrator
 from mloda.core.runtime.worker_manager import WorkerManager
+from mloda_plugins.compute_framework.base_implementations.pandas.dataframe import PandasDataFrame
 
 CLASS_NAME = "TestCFW"
 
@@ -149,7 +152,7 @@ class TestCfwToOccupyTfsIdsAmbiguity:
 
         result = orchestrator._cfw_to_occupy(step)
 
-        assert result == cfw_uuid
+        assert result == {cfw_uuid}
 
     def test_returns_cfw_uuid_when_only_one_tfs_id_resolves(self) -> None:
         cfw_register = CfwManager({ParallelizationMode.SYNC})
@@ -163,7 +166,7 @@ class TestCfwToOccupyTfsIdsAmbiguity:
 
         result = orchestrator._cfw_to_occupy(step)
 
-        assert result == cfw_uuid
+        assert result == {cfw_uuid}
 
     def test_falls_through_to_any_uuid_when_no_tfs_id_resolves(self) -> None:
         cfw_register = CfwManager({ParallelizationMode.SYNC})
@@ -179,7 +182,7 @@ class TestCfwToOccupyTfsIdsAmbiguity:
 
         result = orchestrator._cfw_to_occupy(step)
 
-        assert result == cfw_uuid
+        assert result == {cfw_uuid}
 
     def test_worker_run_step_occupies_its_frame(self) -> None:
         cfw_register = CfwManager({ParallelizationMode.MULTIPROCESSING})
@@ -193,4 +196,80 @@ class TestCfwToOccupyTfsIdsAmbiguity:
         step = _feature_group_step({tfs_id})
         step.get_parallelization_mode.return_value = {ParallelizationMode.MULTIPROCESSING}
 
-        assert orchestrator._cfw_to_occupy(step) == cfw_uuid
+        assert orchestrator._cfw_to_occupy(step) == {cfw_uuid}
+
+    def test_returns_empty_set_when_nothing_resolves(self) -> None:
+        orchestrator = self._orchestrator(CfwManager({ParallelizationMode.SYNC}))
+        step = _feature_group_step({uuid4()})
+        step.features.any_uuid = uuid4()
+
+        assert orchestrator._cfw_to_occupy(step) == set()
+
+    def test_returns_empty_set_for_no_step(self) -> None:
+        orchestrator = self._orchestrator(CfwManager({ParallelizationMode.SYNC}))
+
+        assert orchestrator._cfw_to_occupy(None) == set()
+
+
+def _join_step(destination_uuid: UUID, token: UUID) -> JoinStep:
+    return JoinStep(
+        link=Mock(),
+        destination_framework=PandasDataFrame,
+        source_framework=PandasDataFrame,
+        required_uuids=set(),
+        destination_framework_uuids={destination_uuid},
+        source_framework_uuids=set(),
+        token=token,
+    )
+
+
+class TestJoinStepFrameHold:
+    """A JoinStep holds its destination and source frames like a feature group step does."""
+
+    def _setup(self) -> tuple[ExecutionOrchestrator, JoinStep, UUID, UUID, UUID, UUID]:
+        cfw_register = CfwManager({ParallelizationMode.SYNC})
+        orchestrator = ExecutionOrchestrator(Mock(spec=ExecutionPlan))
+        orchestrator.cfw_register = cfw_register
+        dest_id, token, dest_cfw, source_cfw = uuid4(), uuid4(), uuid4(), uuid4()
+        cfw_register.add_cfw_to_compute_frameworks(dest_cfw, "PandasDataFrame", {dest_id})
+        cfw_register.add_cfw_to_compute_frameworks(source_cfw, "PandasDataFrame", {token})
+        return orchestrator, _join_step(dest_id, token), dest_id, token, dest_cfw, source_cfw
+
+    def _holder(self, tfs_id: UUID) -> Mock:
+        step = _feature_group_step({tfs_id})
+        step.compute_framework.get_class_name.return_value = "PandasDataFrame"
+        return step
+
+    def test_occupies_destination_and_source_frames(self) -> None:
+        orchestrator, join, _, _, dest_cfw, source_cfw = self._setup()
+
+        assert orchestrator._cfw_to_occupy(join) == {dest_cfw, source_cfw}
+
+    def test_occupies_only_the_destination_when_the_source_token_resolves_to_no_frame(self) -> None:
+        orchestrator, _, dest_id, _, dest_cfw, _ = self._setup()
+        join = _join_step(dest_id, uuid4())
+
+        assert orchestrator._cfw_to_occupy(join) == {dest_cfw}
+
+    @pytest.mark.parametrize("held", ["destination", "source"])
+    def test_is_refused_while_a_feature_group_step_holds_either_frame(self, held: str) -> None:
+        orchestrator, join, dest_id, token, dest_cfw, source_cfw = self._setup()
+        held_cfw = dest_cfw if held == "destination" else source_cfw
+        holder = self._holder(dest_id if held == "destination" else token)
+        holder_uuids, finished, running = {uuid4()}, set[UUID](), set[UUID]()
+
+        assert orchestrator._can_run_step(set(), holder_uuids, finished, running, step=holder)
+        assert not orchestrator._can_run_step(set(), join.get_uuids(), finished, running, step=join)
+        assert orchestrator._occupied_cfws == {held_cfw: frozenset(holder_uuids)}
+
+        orchestrator._mark_step_as_finished(holder_uuids, finished, running)
+
+        assert orchestrator._can_run_step(set(), join.get_uuids(), finished, running, step=join)
+        assert orchestrator._occupied_cfws == {
+            dest_cfw: frozenset(join.get_uuids()),
+            source_cfw: frozenset(join.get_uuids()),
+        }
+
+        orchestrator._mark_step_as_finished(join.get_uuids(), finished, running)
+
+        assert not orchestrator._occupied_cfws

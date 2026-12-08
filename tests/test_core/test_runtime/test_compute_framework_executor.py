@@ -33,7 +33,7 @@ from mloda.core.abstract_plugins.components.input_data.read_db_fg import DBQuery
 from mloda.core.abstract_plugins.run_context import RunContext
 from mloda.core.core.cfw_manager import CfwManager
 from mloda.core.core.step.feature_group_step import FeatureGroupStep
-from mloda.core.core.step.join_step import JoinStep, resolve_join_source_cfw
+from mloda.core.core.step.join_step import JoinStep, resolve_join_destination_cfw, resolve_join_source_cfw
 from mloda.core.core.step.transform_frame_work_step import TransformFrameworkStep
 from mloda.core.runtime.compute_framework_executor import ComputeFrameworkExecutor
 from mloda.core.runtime.worker.thread_worker import thread_worker
@@ -720,6 +720,25 @@ class TestPrepareExecuteStep:
 
         assert executor.prepare_execute_step(step, ParallelizationMode.SYNC) == frame_uuid
         assert resolve_join_source_cfw(join_step, cfw_register) == frame_uuid
+
+    @pytest.mark.parametrize("case", ["hop_wins", "framework_uuid", "nothing_registered"])
+    def test_resolve_join_destination_cfw(self, case: str) -> None:
+        cfw_register = CfwManager({ParallelizationMode.SYNC})
+        cls_name = "TestCFW"
+        hop_uuid, dest_uuid = uuid4(), uuid4()
+        hop_frame, dest_frame = uuid4(), uuid4()
+        if case != "nothing_registered":
+            cfw_register.add_cfw_to_compute_frameworks(dest_frame, cls_name, {dest_uuid})
+        if case == "hop_wins":
+            cfw_register.add_cfw_to_compute_frameworks(hop_frame, cls_name, {hop_uuid})
+        join_step = Mock(spec=JoinStep)
+        join_step.destination_hop_uuid = hop_uuid if case == "hop_wins" else None
+        join_step.destination_framework_uuids = {dest_uuid}
+        join_step.destination_framework = Mock()
+        join_step.destination_framework.get_class_name.return_value = cls_name
+
+        expected = {"hop_wins": hop_frame, "framework_uuid": dest_frame, "nothing_registered": None}[case]
+        assert resolve_join_destination_cfw(join_step, cfw_register) == expected
 
     def test_creates_new_cfw_for_feature_group_step_without_existing(self) -> None:
         """Should create new CFW for FeatureGroupStep when none exists."""

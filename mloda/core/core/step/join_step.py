@@ -27,6 +27,14 @@ def resolve_join_source_cfw(step: "JoinStep", cfw_register: CfwManager) -> UUID:
     return from_cfw_uuid
 
 
+def resolve_join_destination_cfw(step: "JoinStep", cfw_register: CfwManager) -> UUID | None:
+    """Find the frame a join merges into."""
+    return cfw_register.get_cfw_uuid(
+        step.destination_framework.get_class_name(),
+        step.destination_hop_uuid or next(iter(step.destination_framework_uuids)),
+    )
+
+
 class JoinStep(Step):
     destination_hop_uuid: UUID | None = None
     split_consumers: frozenset[UUID] | None = None  # set only for parts of a carrier-frame split

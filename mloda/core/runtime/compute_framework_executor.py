@@ -39,7 +39,7 @@ from mloda.core.abstract_plugins.components.parallelization_modes import Paralle
 from mloda.core.abstract_plugins.function_extender import Extender, ExtenderHook
 from mloda.core.core.cfw_manager import CfwManager
 from mloda.core.core.step.feature_group_step import FeatureGroupStep
-from mloda.core.core.step.join_step import JoinStep, resolve_join_source_cfw
+from mloda.core.core.step.join_step import JoinStep, resolve_join_destination_cfw, resolve_join_source_cfw
 from mloda.core.core.step.transform_frame_work_step import TransformFrameworkStep
 from mloda.core.runtime.validate_multiprocessing_link import refuse_unpicklable_credentials
 from mloda.core.runtime.worker_manager import WorkerManager
@@ -328,10 +328,7 @@ class ComputeFrameworkExecutor:
                 cfw_uuid = self.init_compute_framework(step.to_framework, parallelization_mode, childrens, step.uuid)
 
         elif isinstance(step, JoinStep):
-            cfw_uuid = self.cfw_register.get_cfw_uuid(
-                step.destination_framework.get_class_name(),
-                step.destination_hop_uuid or next(iter(step.destination_framework_uuids)),
-            )
+            cfw_uuid = resolve_join_destination_cfw(step, self.cfw_register)
 
         if cfw_uuid is None:
             raise ValueError(

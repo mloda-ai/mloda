@@ -800,13 +800,6 @@ def test_a_written_form_request_that_also_differs_in_an_unbound_key_does_not_mer
     assert excinfo.value.option_keys == ("u",)
 
 
-CONTRADICTING_SHAPES = [(False, False), (False, True), (True, False), (True, True)]
-CONTRADICTING_SHAPE_IDS = [
-    "undeclared_appending",
-    "undeclared_replaces_rows",
-    "declared_appending",
-    "declared_replaces_rows",
-]
 CONTRADICTING_REQUESTS: dict[str, list[str | None]] = {
     "name_first": [None, "6"],
     "contradicting_first": ["6", None],
@@ -815,7 +808,7 @@ CONTRADICTING_REQUESTS: dict[str, list[str | None]] = {
 
 
 @pytest.mark.parametrize("order", list(CONTRADICTING_REQUESTS))
-@pytest.mark.parametrize("declared, replaces_rows", CONTRADICTING_SHAPES, ids=CONTRADICTING_SHAPE_IDS)
+@pytest.mark.parametrize("declared, replaces_rows", WRITTEN_SHAPES, ids=WRITTEN_SHAPE_IDS)
 def test_a_value_contradicting_the_name_splits_when_declared_and_is_refused_otherwise(
     declared: bool, replaces_rows: bool, order: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -878,7 +871,6 @@ def test_a_consumer_input_contradicting_the_name_next_to_a_direct_request_is_ref
         "input_features",
         lambda self, options, feature_name: {Feature(NB_NAME, Options(context={"w": "6"}))},
     )
-    calls: list[list[str]] = []
     provider = make_name_bound_fg(
         "SplitKeyWrittenConsumerMismatch",
         __name__,
@@ -887,7 +879,6 @@ def test_a_consumer_input_contradicting_the_name_next_to_a_direct_request_is_ref
         converters={"w": int},
         capture="[0-9]",
         input_column=NB_SOURCE,
-        calls=calls,
     )
     source = make_root_fg("SplitKeyWrittenConsumerMismatch", __name__, NB_SOURCE, [1, 2, 3])
     requests: list[Feature | str] = [Feature(NB_NAME), Feature("written_form_consumer")]

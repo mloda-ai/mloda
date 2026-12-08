@@ -100,6 +100,7 @@ from mloda.core.abstract_plugins.components.feature_chainer.feature_chain_parser
     FeatureChainParser,
 )
 from mloda.core.abstract_plugins.components.feature_chainer.feature_chain_parser_mixin import FeatureChainParserMixin
+from mloda.core.abstract_plugins.components.feature_chainer.parsed_feature_name import NameResolution
 from mloda.core.abstract_plugins.components.utils import is_nominal_subclass, safe_field
 
 
@@ -1098,10 +1099,11 @@ class Engine:
                 resolution = (
                     None
                     if is_nominal_subclass(group_class, SourceFeatureGroup)
-                    or not FeatureChainParserMixin.name_mismatch_allowed()
+                    or not FeatureChainParserMixin._name_mismatch_allowed()
                     else self._name_resolution(group_class, name)
-                )
-                bindings = resolution.bindings if resolution is not None else {}
+                ) or NameResolution.miss()
+                bindings = resolution.bindings
+                name_derived = self._name_derived_keys(group_class, name)
                 for i, a in enumerate(members):
                     parents = self.feature_link_parents.get(a.uuid)
                     framework = a.get_compute_framework()
@@ -1118,15 +1120,13 @@ class Engine:
                             and a._split_context_hashable(split_keys) == b._split_context_hashable(split_keys)
                         ):
                             continue
-                        name_derived = self._name_derived_keys(group_class, name)
                         explicit = (
                             a.options.explicit_split_context_keys | b.options.explicit_split_context_keys | declared
                         )
                         contradicting = {
                             str(k)
                             for k, bound in bindings.items()
-                            if resolution is not None
-                            and any(
+                            if any(
                                 k in m.options.context
                                 and not self._agrees_with_name(resolution, k, bound, m.options.context[k])
                                 for m in (a, b)
@@ -1187,7 +1187,7 @@ class Engine:
                             )
 
     @staticmethod
-    def _name_resolution(group_class: type[FeatureGroup], name: Any) -> Any:
+    def _name_resolution(group_class: type[FeatureGroup], name: str | FeatureName) -> NameResolution | None:
         """The name's resolution, or None for an unreadable name."""
         return safe_field(
             lambda: FeatureChainParser.resolve_name(
@@ -1197,7 +1197,7 @@ class Engine:
         )
 
     @staticmethod
-    def _agrees_with_name(resolution: Any, key: str, bound: Any, value: Any) -> bool:
+    def _agrees_with_name(resolution: NameResolution, key: str, bound: Any, value: Any) -> bool:
         """Whether a context value agrees with what the name binds for the key."""
         return bool(
             FeatureChainParserMixin._agrees_with_binding(

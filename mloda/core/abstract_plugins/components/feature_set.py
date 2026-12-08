@@ -340,9 +340,7 @@ class FeatureSet:
         return tuple(sorted(FeatureName(name) for name in names))
 
     def get_result_index_columns(self) -> dict[str, tuple[str, ...]]:
-        """Key columns kept next to each initially requested feature, by feature name; only non-empty.
-
-        Same-named features (one per declared type) union their columns, in a deterministic order."""
+        """Key columns kept next to each initially requested feature, by feature name; only non-empty, unioned."""
         columns: dict[str, list[str]] = {}
         for feature in sorted(self.features, key=lambda f: (str(f.name), f.result_index_columns)):
             if feature.initial_requested_data and feature.result_index_columns:

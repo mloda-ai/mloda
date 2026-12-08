@@ -194,6 +194,8 @@ def _shape(twins: Sequence[FeatureGroupStep], steps: Sequence[Any], graph: Graph
         if not join.destination_framework_uuids & own and any(join.reads_join_frame(visible[r.uuid]) for r in readers):
             if not join.destination_framework_uuids & lineage:
                 return cannot
+            if any(join.reads_join_frame(fmap.visible_uuids(t)) for t in twins):
+                return cannot
             group = twins[0].feature_group.get_class_name()
             return f"The join over the twins' consumer needs the Link to name {group} so the join runs on each twin's frame."
     joined = any(j.destination_framework_uuids & own for j in joins)
@@ -303,9 +305,6 @@ class _Stamper:
             or j.link.jointype in (JoinType.APPEND, JoinType.UNION)
             for j in joins
         ):
-            return None
-        own_hops = {t.uuid for t in self.hops if t.uuid in step.tfs_ids} - {j.destination_hop_uuid for j in joins}
-        if own_hops:  # the run puts a reader fed by its own hop on the hop's frame
             return None
         found = {self._destination_uuid(j) for j in joins}
         return next(iter(found)) if len(found) == 1 else None

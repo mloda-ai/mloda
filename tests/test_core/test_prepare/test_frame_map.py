@@ -16,6 +16,18 @@ from mloda.provider import ComputeFramework, FeatureGroup
 from mloda.user import ColumnCollisionError, Feature, Index, JoinSpec, Link, Options, PluginCollector, mloda
 from mloda_plugins.compute_framework.base_implementations.pandas.dataframe import PandasDataFrame
 from mloda_plugins.compute_framework.base_implementations.pyarrow.table import PyArrowTable
+from tests.test_core.test_prepare.link_side_paths_probe import (
+    HD_DIAMOND_LINK_GROUPS,
+    HD_LINK,
+    XP_LINK,
+    HdC,
+    HdP,
+    HdRootA,
+    XpP,
+    XpRootA,
+    XpRootB,
+    XpX,
+)
 from tests.helpers.column_twin_groups import (
     TwinAppend,
     TwinArrowSource,
@@ -72,13 +84,16 @@ def planned(monkeypatch: pytest.MonkeyPatch) -> Planned:
     monkeypatch.setattr(ExecutionPlan, "add_joinstep", spy)
 
     def plan(
-        features: list[Feature], frameworks: list[type[ComputeFramework]] | None = None, links: set[Link] | None = None
+        features: list[Feature],
+        frameworks: list[type[ComputeFramework]] | None = None,
+        links: set[Link] | None = None,
+        groups: set[type[FeatureGroup]] = _ALL,
     ) -> tuple[list[Any], FrameMap]:
         with suppress(ColumnCollisionError):
             mloda.prepare(
                 features,
                 compute_frameworks=frameworks or [PyArrowTable],
-                plugin_collector=PluginCollector.enabled_feature_groups(_ALL),
+                plugin_collector=PluginCollector.enabled_feature_groups(groups),
                 links=links,
             )
         steps, graph = seen[-1]
@@ -147,6 +162,28 @@ class TestFrames:
         (joined,) = _steps(steps, TwinJoinedInput)
 
         (frame,) = frame_map.frames_of(joined)
+        assert frame[0] == "join"
+
+    def test_a_join_reader_fed_by_its_own_hop_is_on_the_hop_frame(self, planned: Planned) -> None:
+        steps, frame_map = planned(
+            [Feature("hd_c")], [PandasDataFrame, PyArrowTable], links={HD_LINK}, groups=HD_DIAMOND_LINK_GROUPS
+        )
+
+        root = _one(steps, HdRootA)
+        feeder = frame_map.frames_of(_one(steps, HdP))
+        assert feeder == frozenset({("hop", ("step", root.uuid), PandasDataFrame)})
+        (feeder_frame,) = feeder
+        assert frame_map.frames_of(_one(steps, HdC)) == frozenset({("hop", feeder_frame, PyArrowTable)})
+
+    def test_a_join_consumer_that_also_reads_a_hopped_parent_is_on_the_join_frame(self, planned: Planned) -> None:
+        steps, frame_map = planned(
+            [Feature("xp_x")],
+            [PandasDataFrame, PyArrowTable],
+            links={XP_LINK},
+            groups={XpRootA, XpRootB, XpP, XpX},
+        )
+
+        (frame,) = frame_map.frames_of(_one(steps, XpX))
         assert frame[0] == "join"
 
     def test_a_reader_of_a_join_behind_an_own_frame_parent_is_on_the_parent_frame(self, planned: Planned) -> None:

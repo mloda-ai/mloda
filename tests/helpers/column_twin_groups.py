@@ -469,6 +469,70 @@ class TwinPandasHopConsumer(TwinHopConsumer):
         return {Feature("twin_ph")}
 
 
+class TwinHopFedJoinReader(_TwinBase):
+    """PyArrow reader of 'hd_q' (a join) and 'hd_p' (a hop), appending 'hd_ct'."""
+
+    SOURCE = "hd_q"
+    INPUTS = ("hd_q", "hd_p")
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"hd_ct"}
+
+    @classmethod
+    def compute_framework_rule(cls) -> set[type[ComputeFramework]] | None:
+        return {PyArrowTable}
+
+
+class TwinHopFedJoinReaderSplit(TwinHopFedJoinReader):
+    """Mode 'a' reads 'hd_q' and 'hd_p'; any other mode reads only 'hd_q'."""
+
+    def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
+        names = ("hd_q", "hd_p") if options.get("mode") == "a" else ("hd_q",)
+        return {Feature(name, forward_group=False) for name in names}
+
+
+class TwinHopFedJoinReaderConsumer(_TwinBase):
+    """PyArrow copy of 'hd_ct' read under the consumer's own options (default forwarding)."""
+
+    SOURCE = "hd_ct"
+    INPUTS = ("hd_ct",)
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"hd_cc"}
+
+    @classmethod
+    def compute_framework_rule(cls) -> set[type[ComputeFramework]] | None:
+        return {PyArrowTable}
+
+    def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
+        return {Feature("hd_ct")}
+
+
+class TwinFedJoinConsumer(_TwinBase):
+    """PyArrow reader of 'xp_a', 'xp_b' (a join) and 'xp_p' (a hop), appending 'xp_t'."""
+
+    SOURCE = "xp_b"
+    INPUTS = ("xp_a", "xp_b", "xp_p")
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"xp_t"}
+
+    @classmethod
+    def compute_framework_rule(cls) -> set[type[ComputeFramework]] | None:
+        return {PyArrowTable}
+
+
+class TwinFedJoinConsumerSplit(TwinFedJoinConsumer):
+    """Mode 'a' reads all three inputs; any other mode reads 'xp_a' and 'xp_b' only."""
+
+    def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
+        names = self.INPUTS if options.get("mode") == "a" else ("xp_a", "xp_b")
+        return {Feature(name, forward_group=False) for name in names}
+
+
 class TwinPartsGroup(FeatureGroup):
     """Appending group with the output part 'part': a whole writes 'twin_w' and 'twin_w~part', a part only the latter."""
 

@@ -27,7 +27,12 @@ from tests.helpers.column_twin_groups import (
     TwinConsumerBoth,
     TwinConsumerBothContext,
     TwinDiamond,
+    TwinFedJoinConsumer,
+    TwinFedJoinConsumerSplit,
     TwinHop,
+    TwinHopFedJoinReader,
+    TwinHopFedJoinReaderConsumer,
+    TwinHopFedJoinReaderSplit,
     TwinJoinConsumer,
     TwinJoinedInput,
     TwinKeyedG,
@@ -48,6 +53,15 @@ from tests.helpers.column_twin_groups import (
     twin_steps,
 )
 from tests.helpers.shared_compute_frameworks import NoSeedPandasDataFrame, NoSeedPyArrowTable
+from tests.test_core.test_prepare.link_side_paths_probe import (
+    HD_DIAMOND_LINK_GROUPS,
+    HD_LINK,
+    XP_LINK,
+    HdC,
+    XpP,
+    XpRootA,
+    XpRootB,
+)
 
 _INDEX = Index(("idx",))
 
@@ -109,11 +123,12 @@ def _request(
     features: list[Feature],
     frameworks: list[type[ComputeFramework]],
     links: Callable[[], set[Link]] | None = None,
+    groups: set[type[FeatureGroup]] = _ALL,
 ) -> dict[str, Any]:
     return {
         "features": features,
         "compute_frameworks": frameworks,
-        "plugin_collector": PluginCollector.enabled_feature_groups(_ALL),
+        "plugin_collector": PluginCollector.enabled_feature_groups(groups),
         "links": None if links is None else links(),
     }
 
@@ -140,6 +155,30 @@ SHAPES: dict[str, Callable[[], dict[str, Any]]] = {
     ),
     "twins_over_a_joined_input": lambda: _request(
         [twin("twin_jx", "a"), twin("twin_jx", "b")], [PyArrowTable], _inner_link
+    ),
+    "twins_on_a_hop_frame_and_its_join_frame": lambda: _request(
+        [twin("hd_ct", "b"), twin("hd_ct", "a")],
+        [PyArrowTable, PandasDataFrame],
+        lambda: {HD_LINK},
+        (HD_DIAMOND_LINK_GROUPS - {HdC}) | {TwinHopFedJoinReaderSplit},
+    ),
+    "twins_on_a_hop_frame_and_its_join_frame_reversed": lambda: _request(
+        [twin("hd_ct", "a"), twin("hd_ct", "b")],
+        [PyArrowTable, PandasDataFrame],
+        lambda: {HD_LINK},
+        (HD_DIAMOND_LINK_GROUPS - {HdC}) | {TwinHopFedJoinReaderSplit},
+    ),
+    "twins_of_a_join_consumer_one_fed_by_a_hop": lambda: _request(
+        [twin("xp_t", "a"), twin("xp_t", "b")],
+        [PyArrowTable, PandasDataFrame],
+        lambda: {XP_LINK},
+        {XpRootA, XpRootB, XpP, TwinFedJoinConsumerSplit},
+    ),
+    "twins_of_a_join_consumer_fed_by_a_hop": lambda: _request(
+        [twin("xp_t", "a"), twin("xp_t", "b")],
+        [PyArrowTable, PandasDataFrame],
+        lambda: {XP_LINK},
+        {XpRootA, XpRootB, XpP, TwinFedJoinConsumer},
     ),
 }
 
@@ -219,6 +258,21 @@ def test_a_link_on_the_source_group_is_refused_naming_the_twin_group(shape: str)
     assert "Link" in str(raised.value)
     assert "TwinLeftAppend" in str(raised.value)
     assert raised.value.reason == "options"
+    assert groups.CALLS == []
+
+
+def test_a_consumer_of_a_hop_fed_join_reader_twin_is_refused_as_an_unforkable_shape() -> None:
+    request = _request(
+        [twin("hd_cc", "a"), twin("hd_ct", "b")],
+        [PyArrowTable, PandasDataFrame],
+        lambda: {HD_LINK},
+        (HD_DIAMOND_LINK_GROUPS - {HdC}) | {TwinHopFedJoinReader, TwinHopFedJoinReaderConsumer},
+    )
+
+    with pytest.raises(ColumnCollisionError, match="cannot fork this consumer shape") as raised:
+        mloda.prepare(**request)
+
+    assert "Link to name" not in str(raised.value)
     assert groups.CALLS == []
 
 

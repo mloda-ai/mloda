@@ -533,11 +533,11 @@ class Options:
         return self.rebuild(safe_deepcopy_dict(self.group), safe_deepcopy_dict(self.context))
 
     def __str__(self) -> str:
-        from mloda.core.abstract_plugins.components.input_data.source_feature_group import concrete_source_groups
+        from mloda.core.abstract_plugins.components.input_data.source_feature_group import concrete_source_group_names
 
         from mloda.core.abstract_plugins.components.credential_handle import handle_option_keys
 
-        names = concrete_source_groups().keys()
+        names = concrete_source_group_names()
         handle_keys = handle_option_keys()
         parts = (
             f"Options(group={_display_option_dict(self.group, names, self.registered_handle_options, handle_keys)}, "

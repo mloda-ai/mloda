@@ -3,6 +3,7 @@
 import difflib
 import inspect
 import types
+import weakref
 from abc import abstractmethod
 from collections.abc import Callable, Collection, Iterable, Mapping
 from typing import TYPE_CHECKING, Any, ClassVar
@@ -47,7 +48,7 @@ from mloda.core.abstract_plugins.components.utils import (
     stamp_decline_code,
 )
 from mloda.core.abstract_plugins.compute_framework import ComputeFramework
-from mloda.core.abstract_plugins.feature_group import FeatureGroup
+from mloda.core.abstract_plugins.feature_group import FeatureGroup, feature_group_generation, feature_group_subclasses
 from mloda.core.abstract_plugins.components.data_types import DataType
 
 if TYPE_CHECKING:
@@ -164,16 +165,42 @@ class SourcePointerError(ValueError):
     """A class-name pointer or feature_group= scope that cannot be served; validated before matching."""
 
 
-def concrete_source_groups() -> dict[str, type["SourceFeatureGroup"]]:
-    """Loaded concrete source groups by class name, including ones a run's filters dropped."""
-    found: dict[str, type[SourceFeatureGroup]] = {}
+_source_group_cache: (
+    tuple[tuple[int, int], frozenset[str], weakref.WeakValueDictionary[str, type["SourceFeatureGroup"]]] | None
+) = None
+
+
+def _source_group_entry() -> tuple[
+    tuple[int, int], frozenset[str], weakref.WeakValueDictionary[str, type["SourceFeatureGroup"]]
+]:
+    global _source_group_cache
+    # Generation is read before the walk so a change during it forces a rewalk; skipping unregistered
+    # classes keeps the result a function of the generation.
+    generation = feature_group_generation()
+    cached = _source_group_cache
+    if cached is not None and cached[0] == generation:
+        return cached
+    registered = feature_group_subclasses()
+    found: weakref.WeakValueDictionary[str, type["SourceFeatureGroup"]] = weakref.WeakValueDictionary()
     stack: list[Any] = list(SourceFeatureGroup.__subclasses__())
     while stack:
         current = stack.pop()
         stack.extend(current.__subclasses__())
-        if not inspect.isabstract(current):
+        if current in registered and not inspect.isabstract(current):
             found[current.__name__] = current
-    return found
+    entry = (generation, frozenset(found), found)
+    _source_group_cache = entry
+    return entry
+
+
+def concrete_source_groups() -> dict[str, type["SourceFeatureGroup"]]:
+    """Registered concrete source groups by class name, including ones a run's filters dropped."""
+    return dict(_source_group_entry()[2].items())
+
+
+def concrete_source_group_names() -> frozenset[str]:
+    """Class names of the loaded concrete source groups."""
+    return _source_group_entry()[1]
 
 
 class SourceFeatureGroup(FeatureGroup):
@@ -338,7 +365,7 @@ class SourceFeatureGroup(FeatureGroup):
         keys = sorted(key for key in options.keys() if isinstance(key, str))
         if not keys:
             return None
-        groups = concrete_source_groups()
+        groups = concrete_source_group_names()
         own = cls.pointer_keys()
         return next((key for key in keys if key in groups and key not in own), None)
 

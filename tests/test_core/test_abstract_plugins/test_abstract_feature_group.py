@@ -28,7 +28,12 @@ from mloda.core.prepare.accessible_plugins import PreFilterPlugins
 from mloda.interfaces.service.catalog import plugin_collector_for
 from mloda.interfaces.service.config import Settings
 from mloda.interfaces.service.request import _walk_caller_refused_option_keys
-from tests.helpers.subclass_walks import count_root_walks
+from mloda.core.abstract_plugins.components.input_data.source_feature_group import (
+    concrete_source_group_names,
+    concrete_source_groups,
+)
+from tests.helpers.subclass_walks import collect_until_dead, count_root_walks
+from tests.test_core.test_abstract_plugins.test_components.test_input_data.toy_source_group import ToySourceBase
 
 
 class BaseTestFeatureGroup1(FeatureGroup):
@@ -410,11 +415,11 @@ class TestFeatureGroupSubclassRegistry:
         assert collected
         assert name not in names
 
-    @pytest.mark.parametrize("reader", [feature_group_subclasses, compute_framework_subclasses])
-    def test_mutating_a_returned_set_does_not_change_the_next_read(self, reader: Callable[[], set[Any]]) -> None:
+    @pytest.mark.parametrize("reader", [feature_group_subclasses, compute_framework_subclasses, concrete_source_groups])
+    def test_mutating_a_returned_collection_does_not_change_the_next_read(self, reader: Callable[[], Any]) -> None:
         PluginLoader.all()
         before = reader()
-        expected = set(before)
+        expected = before.copy()
         before.clear()
 
         assert reader() == expected
@@ -490,13 +495,14 @@ class TestFeatureGroupSubclassRegistry:
         assert "ZzRejectedRegistryGroup" in walk_names
         assert "ZzRejectedRegistryGroup" not in registry_names
 
-    def test_group_skipping_registration_is_invisible_to_registry_readers(self) -> None:
+    @pytest.mark.parametrize("base", [FeatureGroup, ToySourceBase])
+    def test_group_skipping_registration_is_invisible_to_registry_readers(self, base: type[FeatureGroup]) -> None:
         class _SkipsRegistration:
             def __init_subclass__(cls, **kwargs: Any) -> None:
                 pass
 
         def make() -> type[FeatureGroup]:
-            class ZzUnregisteredRegistryGroup(_SkipsRegistration, FeatureGroup):
+            class ZzUnregisteredRegistryGroup(_SkipsRegistration, base):  # type: ignore[valid-type,misc]
                 pass
 
             return ZzUnregisteredRegistryGroup
@@ -508,6 +514,8 @@ class TestFeatureGroupSubclassRegistry:
         registry_sees = held[0] in feature_group_subclasses()
         prefilter_sees = held[0] in PreFilterPlugins.get_featuregroup_subclasses()
         docs_names = {info.name for info in get_feature_group_docs(name=name)}
+        source_names_see = name in concrete_source_group_names()
+        source_groups_see = name in concrete_source_groups()
 
         del held[:]
         for generation in (0, 1, 2):
@@ -520,7 +528,24 @@ class TestFeatureGroupSubclassRegistry:
         assert not registry_sees
         assert not prefilter_sees
         assert name not in docs_names
+        assert not source_names_see
+        assert not source_groups_see
         assert collected
+
+    def test_collected_source_group_drops_out_of_both_readers_and_is_not_kept_alive(self) -> None:
+        def make() -> tuple[bool, bool, weakref.ref[type[FeatureGroup]]]:
+            group = type("ZzCsgCollectedSourceFG", (ToySourceBase,), {})
+            listed = "ZzCsgCollectedSourceFG" in concrete_source_group_names()
+            listed_groups = "ZzCsgCollectedSourceFG" in concrete_source_groups()
+            return listed, listed_groups, weakref.ref(group)
+
+        listed, listed_groups, ref = make()
+
+        assert listed
+        assert listed_groups
+        assert collect_until_dead(ref)
+        assert "ZzCsgCollectedSourceFG" not in concrete_source_group_names()
+        assert "ZzCsgCollectedSourceFG" not in concrete_source_groups()
 
     @pytest.mark.parametrize(
         "reader",

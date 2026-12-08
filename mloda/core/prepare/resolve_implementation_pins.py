@@ -101,14 +101,14 @@ class ResolveImplementationPins:
                     request = str(node.feature.name)
                     reached[step] = min(request, reached.get(step, request))
         allowed = {uuid: self._allowed(uuid, impl) for uuid, impl in pinned_class.items()}
-        requests: dict[UUID, str] = {}
+        pinning_request: dict[UUID, str] = {}
         for step, _, request in seen:
-            requests[step] = min(request, requests.get(step, request))
+            pinning_request[step] = min(request, pinning_request.get(step, request))
         warnings: set[tuple[str, str, type[Implementation[Any]]]] = set()
         for step, request in reached.items():
             warnings.add((str(self.graph.nodes[step].feature.name), request, pinned_class[step]))
         by_name: dict[str, list[UUID]] = defaultdict(list)
-        for step in sorted(pinned_class, key=lambda u: (requests[u], str(u))):
+        for step in sorted(pinned_class, key=lambda u: (pinning_request[u], str(u))):
             by_name[str(self.graph.nodes[step].feature.name)].append(step)
         for uuid, free in self.graph.nodes.items():
             if uuid in pinned_class:
@@ -121,7 +121,7 @@ class ResolveImplementationPins:
                 twin.implementation_pin = pinned_node.feature.implementation_pin
                 if twin.equals_ignoring_child_options(pinned_node.feature):
                     allowed[uuid] = allowed[step]
-                    warnings.add((str(free.feature.name), requests[step], pinned_class[step]))
+                    warnings.add((str(free.feature.name), pinning_request[step], pinned_class[step]))
                     break
         for name, request, impl in sorted(warnings, key=lambda w: (w[0], w[1], w[2].__name__)):
             _warn_unpinned_use(name, request, impl)

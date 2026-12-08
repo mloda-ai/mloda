@@ -231,7 +231,8 @@ inputs:
 {"lineage": {"customer_id": ["sales.customer_id"], "income_band": ["sales.income"], "scored": []}}
 ```
 
-Columns loaded by a FeatureGroup itself map to an empty list, as does a feature derived only from them.
+Columns from any other source group, or loaded by a FeatureGroup itself, map to an empty list, as does a feature
+derived only from them.
 
 `mloda run FEATURE ... -o KEY=VALUE -c KEY=VALUE` builds the request from feature names: `-o` sets group options and
 `-c` context options on every feature, and both repeat. A value is `KEY=VALUE` (string), `KEY:=JSON` (parsed JSON) or

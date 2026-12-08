@@ -66,11 +66,11 @@ from mloda_plugins.feature_group.input_data.db_sources.sqlite_fg import SqliteFG
 from mloda_plugins.feature_group.input_data.file_formats.json_fg import JsonFG
 from tests.helpers.column_twin_groups import TwinAppend, TwinConsumer, TwinConsumerBoth, TwinSource
 from tests.helpers.plugin_stubs import StubFeatureGroup
+from tests.helpers.shared_compute_frameworks import NoSeedPyArrowTable  # noqa: F401  (named by the settings)
 from tests.test_core.test_abstract_plugins.test_components.test_input_data.toy_source_group import (
     ToySourceFG,
     toy_dac,
 )
-from tests.helpers.shared_compute_frameworks import NoSeedPyArrowTable  # noqa: F401  (named by the settings)
 from tests.test_interfaces.source_groups import (
     PASTED_UNDERSCORE,
     CALLER_LOCKED_FEATURE,

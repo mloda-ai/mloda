@@ -530,7 +530,11 @@ class ExecutionOrchestrator:
                 cfw = self.executor.cfw_collection[step.uuid]
             else:
                 cfw = self.executor.get_cfw(
-                    step.compute_framework, step.features.any_uuid, step.tfs_ids, step.reads_join_result
+                    step.compute_framework,
+                    step.features.any_uuid,
+                    step.tfs_ids,
+                    step.reads_join_result,
+                    step.planned_frame,
                 )
             self.add_to_result_data_collection(cfw, step.features, step.uuid)
             self._drop_data_if_possible(cfw, step)
@@ -771,7 +775,7 @@ class ExecutionOrchestrator:
 
         # See CfwManager.resolve_cfw_uuid_by_tfs_ids for the shared fallback chain.
         return self.cfw_register.resolve_cfw_uuid_by_tfs_ids(
-            class_name, step.tfs_ids, step.features.any_uuid, step.reads_join_result
+            class_name, step.tfs_ids, step.features.any_uuid, step.reads_join_result, step.planned_frame
         )
 
     def _can_run_step(

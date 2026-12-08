@@ -31,8 +31,6 @@ from tests.helpers.column_twin_groups import (
     TwinFedJoinConsumer,
     TwinFedJoinConsumerSplit,
     TwinHop,
-    TwinHopFedJoinReader,
-    TwinHopFedJoinReaderConsumer,
     TwinHopFedJoinReaderSplit,
     TwinJoinConsumer,
     TwinJoinedInput,
@@ -273,21 +271,6 @@ def test_a_link_on_the_source_group_is_refused_naming_the_twin_group(shape: str)
     assert "Link" in str(raised.value)
     assert "TwinLeftAppend" in str(raised.value)
     assert raised.value.reason == "options"
-    assert groups.CALLS == []
-
-
-def test_a_consumer_of_a_hop_fed_join_reader_twin_is_refused_as_an_unforkable_shape() -> None:
-    request = _request(
-        [twin("hd_cc", "a"), twin("hd_ct", "b")],
-        [PyArrowTable, PandasDataFrame],
-        lambda: {HD_LINK},
-        (HD_DIAMOND_LINK_GROUPS - {HdC}) | {TwinHopFedJoinReader, TwinHopFedJoinReaderConsumer},
-    )
-
-    with pytest.raises(ColumnCollisionError, match="cannot fork this consumer shape") as raised:
-        mloda.prepare(**request)
-
-    assert "Link to name" not in str(raised.value)
     assert groups.CALLS == []
 
 

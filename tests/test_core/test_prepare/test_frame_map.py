@@ -19,8 +19,11 @@ from mloda_plugins.compute_framework.base_implementations.pyarrow.table import P
 from tests.test_core.test_prepare.link_side_paths_probe import (
     HD_DIAMOND_LINK_GROUPS,
     HD_LINK,
+    HD_LINK_MIRROR_GROUPS,
     XP_LINK,
     HdC,
+    HdCPandas,
+    HdD,
     HdP,
     HdRootA,
     XpP,
@@ -174,6 +177,27 @@ class TestFrames:
         assert feeder == frozenset({("hop", ("step", root.uuid), PandasDataFrame)})
         (feeder_frame,) = feeder
         assert frame_map.frames_of(_one(steps, HdC)) == frozenset({("hop", feeder_frame, PyArrowTable)})
+
+    def test_a_redirected_consumer_reading_a_join_is_on_the_hop_frame_of_its_parent(self, planned: Planned) -> None:
+        steps, frame_map = planned(
+            [Feature("hd_c")], [PandasDataFrame, PyArrowTable], links={HD_LINK}, groups=HD_LINK_MIRROR_GROUPS
+        )
+
+        (parent_frame,) = frame_map.frames_of(_one(steps, HdP))
+        assert parent_frame[0] == "hop"
+        assert frame_map.frames_of(_one(steps, HdCPandas)) == frozenset({parent_frame})
+
+    def test_a_consumer_of_a_hop_fed_join_reader_is_on_the_hop_frame(self, planned: Planned) -> None:
+        steps, frame_map = planned(
+            [Feature("hd_d")],
+            [PandasDataFrame, PyArrowTable],
+            links={HD_LINK},
+            groups=HD_DIAMOND_LINK_GROUPS | {HdD},
+        )
+
+        (reader_frame,) = frame_map.frames_of(_one(steps, HdC))
+        assert reader_frame[0] == "hop"
+        assert frame_map.frames_of(_one(steps, HdD)) == frozenset({reader_frame})
 
     def test_a_join_consumer_that_also_reads_a_hopped_parent_is_on_the_join_frame(self, planned: Planned) -> None:
         steps, frame_map = planned(

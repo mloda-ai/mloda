@@ -185,6 +185,7 @@ class ComputeFrameworkExecutor:
         feature_uuid: UUID,
         tfs_ids: set[UUID] | None = None,
         reads_join_result: bool = True,
+        planned_frame: UUID | None = None,
     ) -> ComputeFramework:
         """
         Retrieves a compute framework based on its type and a feature UUID.
@@ -198,15 +199,20 @@ class ComputeFrameworkExecutor:
             compute_framework: The type of compute framework to retrieve.
             feature_uuid: The UUID of the feature associated with the compute framework.
             tfs_ids: The step's own tfs_ids, tried first when given.
+            planned_frame: Breaks a tie only when its cfw holds the looked-up uuid.
         """
         cfw_uuid: UUID | None = None
         cls_name = compute_framework.get_class_name()
         if tfs_ids:
             # See CfwManager.resolve_cfw_uuid_by_tfs_ids for the shared fallback chain.
-            cfw_uuid = self.cfw_register.resolve_cfw_uuid_by_tfs_ids(cls_name, tfs_ids, feature_uuid, reads_join_result)
+            cfw_uuid = self.cfw_register.resolve_cfw_uuid_by_tfs_ids(
+                cls_name, tfs_ids, feature_uuid, reads_join_result, planned_frame
+            )
 
         if cfw_uuid is None:
             cfw_uuid = self.cfw_register.get_cfw_uuid(cls_name, feature_uuid)
+        if cfw_uuid is None and planned_frame is not None:
+            cfw_uuid = self.cfw_register.tied_planned_frame(cls_name, planned_frame, {feature_uuid, *(tfs_ids or ())})
         if cfw_uuid is None:
             raise ValueError(f"cfw_uuid should not be none: {compute_framework}.")
         return self.cfw_collection[cfw_uuid]
@@ -275,7 +281,7 @@ class ComputeFrameworkExecutor:
             # join's final destination) wins over creating a brand new, empty cfw for a step that
             # really has an existing home.
             resolved_uuid = self.cfw_register.resolve_cfw_uuid_by_tfs_ids(
-                cls_name, step.tfs_ids, step.features.any_uuid, step.reads_join_result
+                cls_name, step.tfs_ids, step.features.any_uuid, step.reads_join_result, step.planned_frame
             )
 
             if step.own_frame:

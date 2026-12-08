@@ -39,6 +39,7 @@ from mloda.core.runtime.compute_framework_executor import ComputeFrameworkExecut
 from mloda.core.runtime.worker.thread_worker import thread_worker
 from mloda.core.runtime.worker_manager import WorkerManager
 from tests.helpers.credential_handle_stubs import ChsConsumerFG
+from tests.test_core.test_prepare.link_side_paths_probe import HdC, HdD
 from tests.test_core.test_abstract_plugins.test_components.test_input_data.toy_source_group import ToySourceFG
 from mloda_plugins.compute_framework.base_implementations.duckdb.duckdb_framework import DuckDBFramework
 from mloda_plugins.compute_framework.base_implementations.python_dict.python_dict_framework import PythonDictFramework
@@ -500,6 +501,27 @@ class TestGetCfw:
 
         with pytest.raises(ValueError, match="cfw_uuid should not be none"):
             executor.get_cfw(mock_cfw_class, uuid4())
+
+    @pytest.mark.parametrize("registered", ["tied", "not_holding", "unregistered"])
+    def test_falls_back_to_the_planned_frame_when_the_feature_lookup_gives_none(self, registered: str) -> None:
+        cfw_register = CfwManager({ParallelizationMode.SYNC})
+        executor = ComputeFrameworkExecutor(cfw_register, _worker_manager_mock())
+        planned_frame, other_frame, feature_uuid = uuid4(), uuid4(), uuid4()
+        mock_cfw = Mock(spec=ComputeFramework)
+        executor.cfw_collection[planned_frame] = mock_cfw
+        if registered == "tied":
+            cfw_register.add_cfw_to_compute_frameworks(planned_frame, "PandasDataFrame", {feature_uuid})
+            cfw_register.add_cfw_to_compute_frameworks(other_frame, "PandasDataFrame", {feature_uuid})
+        elif registered == "not_holding":
+            cfw_register.add_cfw_to_compute_frameworks(planned_frame, "PandasDataFrame", {uuid4()})
+        mock_cfw_class = Mock()
+        mock_cfw_class.get_class_name.return_value = "PandasDataFrame"
+
+        if registered == "tied":
+            assert executor.get_cfw(mock_cfw_class, feature_uuid, set(), planned_frame=planned_frame) is mock_cfw
+        else:
+            with pytest.raises(ValueError, match="cfw_uuid should not be none"):
+                executor.get_cfw(mock_cfw_class, feature_uuid, set(), planned_frame=planned_frame)
 
 
 class TestGetExecutionFunction:
@@ -2858,33 +2880,46 @@ class TestPlannedFrameStamp:
             assert consumer.planned_frame == twin_a.uuid
         assert len(session.run()) == len(features)
 
-    def test_a_join_reader_fed_by_a_hop_is_stamped_with_its_hop_and_runs(self) -> None:
+    @pytest.mark.parametrize(
+        "reader_group, column, with_join_reader",
+        [(HdC, "hd_c", True), (HdD, "hd_d", True), (HdC, "hd_c", False)],
+        ids=["hd_c_with_hd_k", "hd_d_with_hd_k", "hd_c_alone"],
+    )
+    def test_a_join_reader_fed_by_a_hop_is_stamped_with_its_hop_and_runs(
+        self, reader_group: type, column: str, with_join_reader: bool
+    ) -> None:
         from mloda.user import Feature, PluginCollector, mloda
         from mloda_plugins.compute_framework.base_implementations.pandas.dataframe import PandasDataFrame
         from mloda_plugins.compute_framework.base_implementations.pyarrow.table import PyArrowTable
         from tests.test_core.test_prepare import link_side_paths_probe as probe
 
         session = mloda.prepare(
-            [Feature("hd_c")],
+            [Feature(column), Feature("hd_k")] if with_join_reader else [Feature(column)],
             compute_frameworks=[PandasDataFrame, PyArrowTable],
             links={probe.HD_LINK},
-            plugin_collector=PluginCollector.enabled_feature_groups(probe.HD_DIAMOND_LINK_GROUPS),
+            plugin_collector=PluginCollector.enabled_feature_groups(
+                probe.HD_DIAMOND_LINK_GROUPS | {probe.HdD, probe.HdK}
+            ),
             parallelization_modes={ParallelizationMode.SYNC},
         )
         steps = self._feature_group_steps(session)
-        (reader,) = [s for s in steps if s.feature_group is probe.HdC]
+        (reader,) = [s for s in steps if s.feature_group is reader_group]
         assert session.engine is not None
-        (hop,) = [
-            s
-            for s in session.engine.execution_planner
-            if isinstance(s, TransformFrameworkStep) and s.to_framework is PyArrowTable
-        ]
+        planner = session.engine.execution_planner
+        (hop,) = [s for s in planner if isinstance(s, TransformFrameworkStep) and s.to_framework is PyArrowTable]
+        (join,) = [s for s in planner if isinstance(s, JoinStep)]
+        destination = join.destination_hop_uuid or next(
+            s.uuid for s in steps if set(s.get_uuids()) & set(join.destination_framework_uuids)
+        )
 
         assert reader.planned_frame == hop.uuid
         assert hop.link_id is None
         assert not hop.private_copy
         assert hop.uuid in reader.tfs_ids
-        values = [probe._column_list(r, "hd_c") for r in session.run()]
+        if with_join_reader:
+            (join_reader,) = [s for s in steps if s.feature_group is probe.HdK]
+            assert join_reader.planned_frame == destination
+        values = [probe._column_list(r, column) for r in session.run()]
         assert [v for v in values if v is not None] == [[21, 42, 63]]
 
 

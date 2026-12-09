@@ -795,11 +795,3 @@ class TestDuckdbRelation(SqlRelationWindowSuite):
 
         assert len(frame) == 0
         assert frame["ts"].dt.tz is not None
-
-
-@pytest.mark.parametrize("values", [[10, 20, 30], [10]], ids=["longer", "shorter"])
-def test_append_columns_refuses_length_mismatch(connection: Any, values: list[int]) -> None:
-    base = DuckdbRelation.from_dict(connection, {"id": [1, 2]})
-
-    with pytest.raises(ValueError, match=f"'c' has length {len(values)}, but the relation has 2 rows"):
-        base.append_columns({"c": values})

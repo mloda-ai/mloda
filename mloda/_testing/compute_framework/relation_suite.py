@@ -245,6 +245,14 @@ class RelationSuite(ComputeFrameworkSuite, suite_base=True):
         assert arrow.column("x").to_pylist() == [7, 8, 9]
         assert arrow.column("y").to_pylist() == [True, False, True]
 
+    @pytest.mark.parametrize("values", [[7, 8, 9, 10], [7]], ids=["longer", "shorter"])
+    def test_append_columns_raises_on_length_mismatch(
+        self, connection: Any, relation_class: Any, values: list[int]
+    ) -> None:
+        rel = relation_class.from_dict(connection, {"a": [1, 2, 3]})
+        with pytest.raises(ValueError, match=f"'c' has length {len(values)}, but the relation has 3 rows"):
+            rel.append_columns({"c": values})
+
     # --- append_column: helper-name collision and name-collision contract ---
 
     def test_append_column_when_name_param_collides_with_helper_candidate(

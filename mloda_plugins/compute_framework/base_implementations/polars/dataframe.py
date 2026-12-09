@@ -150,7 +150,8 @@ def _collect_kinds(seq: Any, path: tuple[str, ...], kinds: dict[tuple[str, ...],
     types = set(map(type, seq))
     found = kinds.setdefault(path, set())
     found.update(k for t in types if (k := _kind(t)) is not None)
-    if "decimal" in found and _beyond_polars_decimal([c for c in seq if isinstance(c, Decimal)]):
+    decimals = [c for c in seq if isinstance(c, Decimal)]
+    if decimals and _beyond_polars_decimal(decimals):
         found.add("wide")
     arrays = {t for t in types if "ndarray" in _numpy_names(t)}
     if not arrays and not any(_CONTAINER_TYPES.intersection(t.__mro__) for t in types):

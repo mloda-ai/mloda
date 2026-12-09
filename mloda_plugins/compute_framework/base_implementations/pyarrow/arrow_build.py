@@ -502,7 +502,7 @@ def _gaps_to_none(values: Any) -> list[Any]:
 def reject_wide_decimal(dtype: Any, name: str, holder: str) -> None:
     """Raise when an Arrow type holds decimals wider than the 38 digits ``holder`` stores."""
     if pa.types.is_decimal256(dtype):
-        raise ValueError(f"Column {name!r}: {holder} holds at most 38 decimal digits, this column needs more.")
+        raise ValueError(f"Column {name!r}: {holder} holds decimals of at most 38 digits, not decimal256.")
     if pa.types.is_list(dtype) or pa.types.is_large_list(dtype):
         reject_wide_decimal(dtype.value_type, name, holder)
     elif pa.types.is_struct(dtype):

@@ -2373,7 +2373,7 @@ class TestMixedIntFloatCells:
             ),
         ],
     )
-    def test_numpy_duration_cells_build_as_duration(
+    def test_duration_cells_build_as_duration(
         self,
         build: Callable[[dict[str, list[Any]]], Any],
         values: list[Any],
@@ -2407,6 +2407,7 @@ class TestMixedIntFloatCells:
             pytest.param([[[1]], [2]], id="nested_list_beside_list"),
             pytest.param([[{"a": 1}], [2]], id="list_of_struct_beside_list"),
             pytest.param([{"a": [1]}, {"a": 2}], id="struct_field_list_scalar"),
+            pytest.param([Decimal("1"), [2]], id="decimal_beside_list"),
             pytest.param([_TD_MS, 2], id="np_duration_int"),
             pytest.param([timedelta(1), 2.5], id="timedelta_float"),
             pytest.param([timedelta(1), 2], id="timedelta_int"),

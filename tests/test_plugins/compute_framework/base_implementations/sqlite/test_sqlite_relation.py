@@ -1324,3 +1324,11 @@ class TestSqliteDatetimeAdapter:
     def test_all_null_ns_column_builds_without_raising(self, connection: sqlite3.Connection) -> None:
         rel = SqliteRelation.from_arrow(connection, pa.table({"ts": pa.array([None, None], pa.timestamp("ns"))}))
         assert rel.to_arrow_table().column("ts").to_pylist() == [None, None]
+
+
+@pytest.mark.parametrize("values", [[10, 20, 30], [10]], ids=["longer", "shorter"])
+def test_append_columns_refuses_length_mismatch(values: list[int]) -> None:
+    base = SqliteRelation.from_dict(sqlite3.connect(":memory:"), {"id": [1, 2]})
+
+    with pytest.raises(ValueError, match=f"'c' has length {len(values)}, but the relation has 2 rows"):
+        base.append_columns({"c": values})

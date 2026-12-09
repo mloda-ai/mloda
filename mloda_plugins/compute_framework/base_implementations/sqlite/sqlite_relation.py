@@ -28,6 +28,7 @@ from mloda_plugins.compute_framework.base_implementations.pyarrow.arrow_build im
 )
 from mloda_plugins.compute_framework.base_implementations.sql.sql_base_relation import SqlBaseRelation
 from mloda_plugins.compute_framework.base_implementations.sql.sql_utils import (
+    ensure_append_lengths,
     ensure_distinct_identifiers,
     quote_ident,
 )
@@ -865,6 +866,7 @@ class SqliteRelation(SqlBaseRelation):
             self._ensure_column_absent(name)
         current_types = self._types_for_current_columns()
         new_col_rel = SqliteRelation.from_dict(self._connection, columns)
+        ensure_append_lengths(columns, len(self))
         new_col_types = new_col_rel._types_for_current_columns()
         rn = self._pick_helper_column(*columns)
         qrn = quote_ident(rn)

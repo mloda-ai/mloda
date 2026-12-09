@@ -20,6 +20,8 @@ verified once. Every run is traceable and auditable, and everything runs on your
   <a href="https://github.com/mloda-ai/mloda/actions/workflows/ci.yaml"><img alt="CI" src="https://github.com/mloda-ai/mloda/actions/workflows/ci.yaml/badge.svg?branch=main"></a>
   <a href="https://github.com/mloda-ai/mloda/blob/main/LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-blue"></a>
   <a href="https://github.com/mloda-ai/mloda/tree/main/tests"><img alt="Tests: 32,000+" src="https://img.shields.io/badge/tests-32%2C000%2B-brightgreen"></a>
+  <a href="https://github.com/mloda-ai/mloda/graphs/contributors"><img alt="Contributors" src="https://img.shields.io/github/contributors/mloda-ai/mloda"></a>
+  <a href="https://github.com/mloda-ai/mloda/commits/main"><img alt="Last commit" src="https://img.shields.io/github/last-commit/mloda-ai/mloda/main"></a>
 </p>
 
 <p align="center">
@@ -157,6 +159,14 @@ If nothing can produce a name, mloda stops and says why instead of guessing.
 - [rag_integration](https://github.com/mloda-ai/rag_integration): RAG pipelines
 - [mloda-plugin-govdata](https://github.com/mloda-ai/mloda-plugin-govdata): German open government data
 - [open-kgo](https://github.com/mloda-ai/open-kgo): knowledge graphs and ontologies
+
+---
+
+## Project status and maintainers
+
+- Open source (Apache-2.0) since January 2025, with more than 60 releases as of December 2026, about 40 of them in the past year.
+- Maintained by Tom Kaltofen ([@TomKaltofen](https://github.com/TomKaltofen)), with contributions from more than 50 outside contributors.
+- Reach the maintainers through [GitHub issues](https://github.com/mloda-ai/mloda/issues); report vulnerabilities privately as the [security policy](https://github.com/mloda-ai/mloda/blob/main/SECURITY.md) describes.
 
 ---
 

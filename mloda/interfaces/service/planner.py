@@ -81,6 +81,16 @@ _UNPLANNABLE_MESSAGE = "The request cannot be planned under the service policy a
 _WITHHELD_FILTER_MESSAGE = "Filters on columns the preview withholds are refused; row counts would reveal their values."
 
 
+def _inline_name_problem(name: str, sources: Mapping[str, SourceConfig]) -> str | None:
+    if name in sources:
+        return "An inline set may not reuse a source alias."
+    if name.startswith(RESERVED_NAME_PREFIX):
+        return f"Names starting with '{RESERVED_NAME_PREFIX}' are reserved for database lineage."
+    if "." in name:
+        return "'.' is reserved: it separates a set from its column in lineage."
+    return None
+
+
 def _root_pointer(root: str, names: Sequence[str]) -> tuple[str, str]:
     if root in names:
         return f"/features/{names.index(root)}", f"'{sanitize_text(root, MAX_NAME_LENGTH)}'"
@@ -484,18 +494,11 @@ class Planner:
         over = self._inline_over_limit(request["data"])
         if over:
             return error_result("limit_exceeded", "Inline data is over the configured limit.", over)
+        problems = {name: _inline_name_problem(name, self._settings.sources) for name in request["data"]}
         details = [
-            {
-                "path": _pointer("data", name),
-                "problem": "invalid",
-                "message": (
-                    "An inline set may not reuse a source alias."
-                    if name in self._settings.sources
-                    else f"Names starting with '{RESERVED_NAME_PREFIX}' are reserved for database lineage."
-                ),
-            }
-            for name in request["data"]
-            if name in self._settings.sources or name.startswith(RESERVED_NAME_PREFIX)
+            {"path": _pointer("data", name), "problem": "invalid", "message": message}
+            for name, message in problems.items()
+            if message is not None
         ]
         if not details:
             return None

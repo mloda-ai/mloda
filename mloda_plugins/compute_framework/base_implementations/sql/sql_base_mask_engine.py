@@ -2,7 +2,6 @@ from abc import abstractmethod
 from typing import Any
 
 from mloda.core.abstract_plugins.components.mask.base_mask_engine import BaseMaskEngine
-from mloda.core.abstract_plugins.components.mask.null_or_nan import is_null_or_nan, split_null_or_nan
 from mloda.core.abstract_plugins.components.utils import require_value_collection
 from mloda_plugins.compute_framework.base_implementations.sql.sql_utils import (
     null_or_nan_condition,
@@ -63,19 +62,20 @@ class SqlBaseMaskEngine(BaseMaskEngine):
     @classmethod
     def equal(cls, data: Any, column: str, value: Any) -> str:
         cls._require_column(data, column)
-        if is_null_or_nan(value):
+        present, has_gap = cls._split_gaps(data, column, value)
+        if has_gap:
             cls._check_nan_data(data, "equal")
             return cls._null_or_nan_condition(data, column)
-        (value,) = cls._comparable_bounds(data, column, value)
+        (value,) = present
         col, tmpl = cls._comparison_sql(data, column, value)
-        return f"{col} = {tmpl.format(quote_value(value))}"
+        return f"{col} = {tmpl.format(quote_value(value, column=column))}"
 
     @classmethod
     def greater_equal(cls, data: Any, column: str, value: Any) -> str:
         cls._require_column(data, column)
         (value,) = cls._comparable_bounds(data, column, value)
         col, tmpl = cls._comparison_sql(data, column, value)
-        cond = f"{col} >= {tmpl.format(quote_value(value))}"
+        cond = f"{col} >= {tmpl.format(quote_value(value, column=column))}"
         cls._check_nan_data(data, "greater_equal")
         nan_cond = cls._nan_condition(data, column)
         if nan_cond is not None:
@@ -87,21 +87,21 @@ class SqlBaseMaskEngine(BaseMaskEngine):
         cls._require_column(data, column)
         (value,) = cls._comparable_bounds(data, column, value)
         col, tmpl = cls._comparison_sql(data, column, value)
-        return f"{col} <= {tmpl.format(quote_value(value))}"
+        return f"{col} <= {tmpl.format(quote_value(value, column=column))}"
 
     @classmethod
     def less_than(cls, data: Any, column: str, value: Any) -> str:
         cls._require_column(data, column)
         (value,) = cls._comparable_bounds(data, column, value)
         col, tmpl = cls._comparison_sql(data, column, value)
-        return f"{col} < {tmpl.format(quote_value(value))}"
+        return f"{col} < {tmpl.format(quote_value(value, column=column))}"
 
     @classmethod
     def greater_than(cls, data: Any, column: str, value: Any) -> str:
         cls._require_column(data, column)
         (value,) = cls._comparable_bounds(data, column, value)
         col, tmpl = cls._comparison_sql(data, column, value)
-        cond = f"{col} > {tmpl.format(quote_value(value))}"
+        cond = f"{col} > {tmpl.format(quote_value(value, column=column))}"
         cls._check_nan_data(data, "greater_than")
         nan_cond = cls._nan_condition(data, column)
         if nan_cond is not None:
@@ -116,14 +116,13 @@ class SqlBaseMaskEngine(BaseMaskEngine):
             value_list = sorted(values, key=repr)
         else:
             value_list = list(values)
-        present, has_null_or_nan = split_null_or_nan(value_list)
-        present = list(cls._comparable_bounds(data, column, *present))
+        present, has_null_or_nan = cls._split_gaps(data, column, *value_list)
         if not present and not has_null_or_nan:
             return "1 = 0"
         parts = []
         if present:
             col, tmpl = cls._comparison_sql(data, column, *present)
-            quoted = ", ".join(tmpl.format(quote_value(v)) for v in present)
+            quoted = ", ".join(tmpl.format(quote_value(v, column=column)) for v in present)
             parts.append(f"{col} IN ({quoted})")
         if has_null_or_nan:
             cls._check_nan_data(data, "is_in")

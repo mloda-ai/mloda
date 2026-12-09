@@ -3,7 +3,7 @@ from typing import Any
 
 from mloda.core.abstract_plugins.components.contract.time_value import instant_from_micros
 from mloda.core.abstract_plugins.components.mask.base_mask_engine import BaseMaskEngine
-from mloda.core.abstract_plugins.components.mask.null_or_nan import is_null_or_nan, split_null_or_nan
+from mloda.core.abstract_plugins.components.mask.null_or_nan import is_null_or_nan
 from mloda.core.abstract_plugins.components.utils import require_value_collection
 from mloda_plugins.compute_framework.base_implementations.spark import spark_type_semantics
 from mloda_plugins.compute_framework.base_implementations.python_dict.python_dict_utils import instant_key, is_nat
@@ -47,11 +47,12 @@ class SparkMaskEngine(BaseMaskEngine):
 
     @classmethod
     def equal(cls, data: Any, column: str, value: Any) -> list[Any]:
-        (value,) = cls._comparable_bounds(data, column, value)
+        present, has_gap = cls._split_gaps(data, column, value)
+        if has_gap:
+            return [is_null_or_nan(v) for v in cls._values(data, column)]
+        (value,) = present
         values = cls._values(data, column, value)
         value = instant_key(value)
-        if is_null_or_nan(value):
-            return [is_null_or_nan(v) for v in values]
         return [v == value for v in values]
 
     @classmethod
@@ -86,8 +87,7 @@ class SparkMaskEngine(BaseMaskEngine):
     def is_in(cls, data: Any, column: str, values: Any) -> list[Any]:
         require_value_collection(values, "is_in values")
         allowed = set(values)
-        present, has_null_or_nan = split_null_or_nan(allowed)
-        present = list(cls._comparable_bounds(data, column, *present))
+        present, has_null_or_nan = cls._split_gaps(data, column, *allowed)
         present_set = {instant_key(p) for p in present}
         col_values = cls._values(data, column, *present_set)
         if has_null_or_nan:

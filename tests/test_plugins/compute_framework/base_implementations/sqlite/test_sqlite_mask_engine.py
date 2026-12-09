@@ -99,46 +99,6 @@ class TestSqliteTemporalMasks:
         mask = getattr(SqliteMaskEngine, op)(rel, "t", bound)
         assert sorted(rel.filter(mask).to_arrow_table().column("id").to_pylist()) == expected
 
-    @pytest.mark.parametrize("op", ["greater_equal", "is_in"])
-    @pytest.mark.parametrize(
-        ("text", "bound", "encode"),
-        [
-            (["2025-06-02 09:00:00", None], datetime.datetime(2025, 6, 2, 8, 30), False),
-            (["2025-06-01T08:00:00+00:00", "2025-06-01T09:00:00+00:00", None], _NAIVE_9, False),
-            (["2025-06-01T08:00:00", "2025-06-01T09:00:00", None], _utc(6, 1, 9), False),
-            (["2025-06-01", "2025-06-02", None], datetime.date(2025, 6, 1), False),
-            (["2025-06-01", "2025-06-02", None], "np_day", False),
-            (["2025-06-02 09:00:00", None], datetime.datetime(2025, 6, 2, 8, 30), True),
-            (["2025-06-01", "2025-06-02", None], "pd_nat", False),
-            (["2025-06-01", "2025-06-02", None], "np_nat", False),
-        ],
-        ids=[
-            "space_separated_naive_bound",
-            "aware_text_naive_bound",
-            "naive_text_aware_bound",
-            "date_text_date_bound",
-            "date_text_numpy_day_bound",
-            "dictionary_encoded_text",
-            "pandas_nat_bound",
-            "numpy_nat_bound",
-        ],
-    )
-    def test_time_bound_on_text_raises(
-        self, connection: sqlite3.Connection, op: str, text: list[str | None], bound: Any, encode: bool
-    ) -> None:
-        if bound == "np_day":
-            bound = pytest.importorskip("numpy").datetime64("2025-06-01", "D")
-        elif bound == "pd_nat":
-            bound = pytest.importorskip("pandas").NaT
-        elif bound == "np_nat":
-            bound = pytest.importorskip("numpy").datetime64("NaT")
-        column = pa.array(text, pa.string())
-        if encode:
-            column = column.dictionary_encode()
-        rel = SqliteRelation.from_arrow(connection, pa.table({"id": list(range(1, len(text) + 1)), "t": column}))
-        with pytest.raises(TimeValueError, match="'t'"):
-            getattr(SqliteMaskEngine, op)(rel, "t", [bound] if op == "is_in" else bound)
-
     @pytest.mark.parametrize(
         ("op", "bound", "expected"),
         [("greater_equal", "2025-06-02", [2, 3]), ("is_in", ["2025-06-02"], [2])],
@@ -189,21 +149,6 @@ class TestSqliteTemporalMasks:
             bound: Any = pytest.importorskip("numpy").datetime64("2025-06-01T09:00:00", "us")
         else:
             bound = pytest.importorskip("pandas").Timestamp("2025-06-01 09:00:00.000000001", tz="UTC")
-        rel = _temporal(connection, kind)
-        with pytest.raises(TimeValueError) as error:
-            getattr(SqliteMaskEngine, op)(rel, "t", [bound] if op == "is_in" else bound)
-        assert "'t'" in str(error.value)
-
-    @pytest.mark.parametrize("op", ["greater_equal", "is_in"])
-    @pytest.mark.parametrize("kind", [_BERLIN, _DATES], ids=["berlin", "date"])
-    @pytest.mark.parametrize("bound_kind", ["np_nat", "pd_na"])
-    def test_unquotable_gap_bound_raises_naming_column(
-        self, connection: sqlite3.Connection, op: str, kind: tuple[pa.DataType, list[Any]], bound_kind: str
-    ) -> None:
-        if bound_kind == "np_nat":
-            bound: Any = pytest.importorskip("numpy").datetime64("NaT")
-        else:
-            bound = pytest.importorskip("pandas").NA
         rel = _temporal(connection, kind)
         with pytest.raises(TimeValueError) as error:
             getattr(SqliteMaskEngine, op)(rel, "t", [bound] if op == "is_in" else bound)

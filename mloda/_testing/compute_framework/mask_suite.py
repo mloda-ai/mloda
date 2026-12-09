@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from mloda._testing.compute_framework.filter_suite import NON_COLLECTION_VALUES
+from mloda._testing.compute_framework.filter_suite import GAP_KINDS, NON_COLLECTION_VALUES, gap_value
 from mloda._testing.compute_framework.host import ComputeFrameworkSuite
 from mloda._testing.framework_adapter import FrameworkAdapter
 from mloda._testing.typed_data import TypedTestData
@@ -28,6 +28,7 @@ __all__ = [
     "EMPTY_DATA",
     "MaskEngineSuite",
     "NULL_DATA",
+    "NULL_TIME_DATA",
     "REPEATED_DST_CASES",
     "SAMPLE_DATA",
     "SqlMaskEngineSuite",
@@ -51,6 +52,18 @@ NULL_DATA = TypedTestData(
     }
 )
 
+NULL_TIME_DATA = TypedTestData(
+    {
+        "value": (DataType.INT64, [10, 20, 30, 40]),
+        "ts": (DataType.TIMESTAMP_MICROS, [datetime(2023, 1, 1), None, datetime(2023, 1, 3), None]),
+        "ts_utc": (
+            DataType.TIMESTAMP_MICROS_TZ,
+            [datetime(2023, 1, 1, tzinfo=UTC), None, datetime(2023, 1, 3, tzinfo=UTC), None],
+        ),
+        "d": (DataType.DATE, [date(2023, 1, 1), None, date(2023, 1, 3), None]),
+    }
+)
+
 DECIMAL_DATA = TypedTestData({"d": (DataType.DECIMAL, [Decimal("12.34"), Decimal("5.50"), None])})
 
 DATE_DATA = TypedTestData({"d": (DataType.DATE, [date(2023, 1, 1), date(2023, 1, 2), date(2023, 1, 3)])})
@@ -68,6 +81,35 @@ REPEATED_DST_CASES = [
 
 def _float32_nan() -> Any:
     return pytest.importorskip("numpy").float32("nan")
+
+
+def _gap_bound(op: str, gap: str, present: Any, mixed: bool) -> Any:
+    def make() -> Any:
+        value = gap_value(gap)
+        if op == "equal":
+            return value
+        return [present, value] if mixed else [value]
+
+    return make
+
+
+_NULL_GAP_CASES: list[Any] = [
+    pytest.param(
+        op,
+        column,
+        _gap_bound(op, gap, present, mixed),
+        [True, True, False, True] if mixed else [False, True, False, True],
+        id=f"{op}-{column}-{gap}{'-mixed' if mixed else ''}",
+    )
+    for column, present in (
+        ("score", 1),
+        ("ts", datetime(2023, 1, 1)),
+        ("ts_utc", datetime(2023, 1, 1, tzinfo=UTC)),
+        ("d", date(2023, 1, 1)),
+    )
+    for gap in ("pd_na", "pandas_nat", "numpy_nat", "numpy_nat_day")
+    for op, mixed in (("equal", False), ("is_in", False), ("is_in", True))
+]
 
 
 class MaskEngineSuite(ComputeFrameworkSuite, suite_base=True):
@@ -91,6 +133,10 @@ class MaskEngineSuite(ComputeFrameworkSuite, suite_base=True):
     @pytest.fixture
     def null_data(self, adapter: FrameworkAdapter) -> Any:
         return self.frame(adapter, "null", NULL_DATA)
+
+    @pytest.fixture
+    def null_time_data(self, adapter: FrameworkAdapter) -> Any:
+        return self.frame(adapter, "null_time", NULL_TIME_DATA)
 
     @pytest.fixture
     def decimal_data(self, adapter: FrameworkAdapter) -> Any:
@@ -277,40 +323,23 @@ class MaskEngineSuite(ComputeFrameworkSuite, suite_base=True):
     @pytest.mark.parametrize(
         "method,column,arg,expected_mask",
         [
-            ("equal", "status", None, [False, True, False, True]),
-            ("equal", "score", None, [False, True, False, True]),
-            ("equal", "status", "active", [True, False, False, False]),
-            ("is_in", "status", ["active"], [True, False, False, False]),
-            ("greater_equal", "score", 1, [True, False, True, False]),
-            ("less_equal", "score", 3, [True, False, True, False]),
-            ("less_than", "score", 3, [True, False, False, False]),
-            ("greater_than", "score", 1, [False, False, True, False]),
-            ("equal", "ratio", None, [False, True, False, True]),
-            ("equal", "ratio", float("nan"), [False, True, False, True]),
-            ("equal", "ratio", _float32_nan, [False, True, False, True]),
-            ("greater_equal", "ratio", 1.0, [True, False, True, False]),
-            ("greater_than", "ratio", 1.0, [False, False, True, False]),
-            ("is_in", "ratio", [None], [False, True, False, True]),
-            ("is_in", "ratio", [float("nan")], [False, True, False, True]),
-            ("is_in", "status", ["active", None], [True, True, False, True]),
-        ],
-        ids=[
-            "equal-status-none",
-            "equal-score-none",
-            "equal-status-active",
-            "is_in-status-active",
-            "greater_equal-score-1",
-            "less_equal-score-3",
-            "less_than-score-3",
-            "greater_than-score-1",
-            "equal-ratio-none",
-            "equal-ratio-nan",
-            "equal-ratio-float32-nan",
-            "greater_equal-ratio-1",
-            "greater_than-ratio-1",
-            "is_in-ratio-none",
-            "is_in-ratio-nan",
-            "is_in-status-active-none",
+            pytest.param("equal", "status", None, [False, True, False, True], id="equal-status-none"),
+            pytest.param("equal", "score", None, [False, True, False, True], id="equal-score-none"),
+            pytest.param("equal", "status", "active", [True, False, False, False], id="equal-status-active"),
+            pytest.param("is_in", "status", ["active"], [True, False, False, False], id="is_in-status-active"),
+            pytest.param("greater_equal", "score", 1, [True, False, True, False], id="greater_equal-score-1"),
+            pytest.param("less_equal", "score", 3, [True, False, True, False], id="less_equal-score-3"),
+            pytest.param("less_than", "score", 3, [True, False, False, False], id="less_than-score-3"),
+            pytest.param("greater_than", "score", 1, [False, False, True, False], id="greater_than-score-1"),
+            pytest.param("equal", "ratio", None, [False, True, False, True], id="equal-ratio-none"),
+            pytest.param("equal", "ratio", float("nan"), [False, True, False, True], id="equal-ratio-nan"),
+            pytest.param("equal", "ratio", _float32_nan, [False, True, False, True], id="equal-ratio-float32-nan"),
+            pytest.param("greater_equal", "ratio", 1.0, [True, False, True, False], id="greater_equal-ratio-1"),
+            pytest.param("greater_than", "ratio", 1.0, [False, False, True, False], id="greater_than-ratio-1"),
+            pytest.param("is_in", "ratio", [None], [False, True, False, True], id="is_in-ratio-none"),
+            pytest.param("is_in", "ratio", [float("nan")], [False, True, False, True], id="is_in-ratio-nan"),
+            pytest.param("is_in", "status", ["active", None], [True, True, False, True], id="is_in-status-active-none"),
+            *_NULL_GAP_CASES,
         ],
     )
     def test_null_row_matches_only_none(
@@ -318,13 +347,15 @@ class MaskEngineSuite(ComputeFrameworkSuite, suite_base=True):
         engine: Any,
         adapter: FrameworkAdapter,
         null_data: Any,
+        null_time_data: Any,
         method: str,
         column: str,
         arg: Any,
         expected_mask: list[bool],
     ) -> None:
-        if arg is _float32_nan:
+        if callable(arg):
             arg = arg()
+        null_data = null_time_data if column in ("ts", "ts_utc", "d") else null_data
         mask = getattr(engine, method)(null_data, column, arg)
         assert self.is_boolean_mask(adapter, mask, null_data)
         assert self.evaluate_mask(adapter, mask, null_data) == expected_mask
@@ -418,6 +449,84 @@ class MaskEngineSuite(ComputeFrameworkSuite, suite_base=True):
 
         with pytest.raises(TimeValueError, match=match):
             getattr(engine, "is_in" if op == "is_in_mixed" else op)(frame, name, bound)
+
+    @pytest.mark.parametrize("dictionary", [False, True], ids=["plain_text", "dictionary_text"])
+    @pytest.mark.parametrize(
+        "bound_kind", ["date", "datetime", "aware_datetime", "numpy_day", "pandas_nat", "numpy_nat"]
+    )
+    @pytest.mark.parametrize("op", ["greater_equal", "less_than", "equal", "is_in", "is_in_mixed"])
+    def test_temporal_bound_on_text_column_raises(
+        self, engine: Any, adapter: FrameworkAdapter, op: str, bound_kind: str, dictionary: bool
+    ) -> None:
+        """A date, datetime or NaT bound on a plain or dictionary-encoded text column raises TimeValueError."""
+        pa = require("pyarrow", "building text mask columns")
+        bound: Any = {
+            "date": date(2023, 1, 2),
+            "datetime": datetime(2023, 1, 2),
+            "aware_datetime": datetime(2023, 1, 3, tzinfo=UTC),
+        }.get(bound_kind)
+        if bound_kind == "numpy_day":
+            bound = pytest.importorskip("numpy").datetime64("2023-01-02", "D")
+        elif bound_kind.endswith("_nat"):
+            bound = gap_value(bound_kind)
+        frame = adapter.from_arrow(pa.table({"t": self._text_column(dictionary)}))
+
+        with pytest.raises(TimeValueError, match="'t'"):
+            getattr(engine, "is_in" if op.startswith("is_in") else op)(
+                frame, "t", ["x", bound] if op == "is_in_mixed" else [bound] if op == "is_in" else bound
+            )
+
+    @pytest.mark.parametrize("dictionary", [False, True], ids=["plain_text", "dictionary_text"])
+    @pytest.mark.parametrize("gap", ["none", "pd_na", "numpy_timedelta_nat"])
+    @pytest.mark.parametrize("op", ["equal", "is_in"])
+    def test_gap_bound_on_text_column_match_null_rows(
+        self, engine: Any, adapter: FrameworkAdapter, op: str, gap: str, dictionary: bool
+    ) -> None:
+        pa = require("pyarrow", "building text mask columns")
+        frame = adapter.from_arrow(pa.table({"t": self._text_column(dictionary)}))
+        bound = pytest.importorskip("numpy").timedelta64("NaT") if gap == "numpy_timedelta_nat" else gap_value(gap)
+
+        mask = getattr(engine, op)(frame, "t", [bound] if op == "is_in" else bound)
+
+        assert self.evaluate_mask(adapter, mask, frame) == [False, False, True]
+
+    @staticmethod
+    def _text_column(dictionary: bool) -> Any:
+        column = require("pyarrow", "building text mask columns").array(["2023-01-01", "2023-01-02", None])
+        return column.dictionary_encode() if dictionary else column
+
+    @pytest.mark.parametrize("column", ["score", "ts", "ts_utc", "d"])
+    @pytest.mark.parametrize("gap", GAP_KINDS)
+    @pytest.mark.parametrize(
+        "op", ["greater_equal", "greater_than", "less_equal", "less_than", "between_min", "between_max"]
+    )
+    def test_ordered_comparison_with_gap_bound_raises(
+        self,
+        engine: Any,
+        adapter: FrameworkAdapter,
+        null_data: Any,
+        null_time_data: Any,
+        op: str,
+        gap: str,
+        column: str,
+    ) -> None:
+        """A gap (None, NaN, pd.NA, NaT) is no ordered bound: it raises ValueError naming the column."""
+        frame = null_time_data if column in ("ts", "ts_utc", "d") else null_data
+        present = {
+            "score": 2,
+            "ts": datetime(2023, 1, 2),
+            "ts_utc": datetime(2023, 1, 2, tzinfo=UTC),
+            "d": date(2023, 1, 2),
+        }[column]
+        bound = gap_value(gap)
+
+        with pytest.raises(ValueError, match=f"'{column}'"):
+            if op == "between_min":
+                engine.between(frame, column, bound, present)
+            elif op == "between_max":
+                engine.between(frame, column, present, bound)
+            else:
+                getattr(engine, op)(frame, column, bound)
 
     @pytest.mark.parametrize(
         ("op", "expected"),
@@ -653,6 +762,26 @@ class SqlMaskEngineSuite(MaskEngineSuite, suite_base=True):
     ) -> None:
         result = engine.is_in(sample_data, "status", values)
         assert result == "1 = 0"
+
+    @pytest.mark.parametrize("gap", GAP_KINDS)
+    def test_condition_string_mode_rejects_gap_bound(self, engine: Any, gap: str) -> None:
+        with pytest.raises(ValueError, match="'t'"):
+            engine.greater_equal(None, "t", gap_value(gap))
+
+    @pytest.mark.parametrize("with_data", [True, False], ids=["frame", "condition_string"])
+    @pytest.mark.parametrize("op", ["equal", "greater_equal", "is_in"])
+    def test_unrenderable_bound_raises_naming_column(
+        self, engine: Any, sample_data: Any, op: str, with_data: bool
+    ) -> None:
+        bound: Any = object()
+        with pytest.raises(TypeError, match="'value'"):
+            getattr(engine, op)(sample_data if with_data else None, "value", [bound] if op == "is_in" else bound)
+
+    @pytest.mark.parametrize("with_data", [True, False], ids=["frame", "condition_string"])
+    @pytest.mark.parametrize("op", ["equal", "greater_equal"])
+    def test_infinite_bound_raises_naming_column(self, engine: Any, sample_data: Any, op: str, with_data: bool) -> None:
+        with pytest.raises(ValueError, match="'value'"):
+            getattr(engine, op)(sample_data if with_data else None, "value", float("inf"))
 
     def test_is_in_set_values_deterministic_order(self, engine: Any, sample_data: Any) -> None:
         """A mixed-type set has no inherent order; pin that rendering sorts by repr for deterministic SQL."""

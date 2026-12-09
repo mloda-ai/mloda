@@ -38,19 +38,20 @@ def quote_ident(name: str) -> str:
     return f'"{name.replace(chr(34), chr(34) + chr(34))}"'
 
 
-def quote_value(value: Any) -> str:
-    """Quote a SQL literal value. Fallback for backends without PEP 249 parameter support."""
+def quote_value(value: Any, *, column: str | None = None) -> str:
+    """Quote a SQL literal value, naming ``column`` in errors. Fallback for backends without PEP 249 parameters."""
+    where = "" if column is None else f"Column {column!r}: "
     if value is None:
         return "NULL"
     if isinstance(value, bool):
         return "1" if value else "0"
     if isinstance(value, (int, float)):
         if not math.isfinite(value):
-            raise ValueError(f"Cannot convert non-finite float to SQL: {value!r}")
+            raise ValueError(f"{where}Cannot convert non-finite float to SQL: {value!r}")
         return str(value)
     if isinstance(value, Decimal):
         if not value.is_finite():
-            raise ValueError(f"Cannot convert non-finite Decimal to SQL: {value!r}")
+            raise ValueError(f"{where}Cannot convert non-finite Decimal to SQL: {value!r}")
         return format(value, "f")
     if isinstance(value, date):
         # ISO 8601 literal, auto-cast against a temporal column; isoformat() emits no quotes to escape.
@@ -58,7 +59,7 @@ def quote_value(value: Any) -> str:
     if isinstance(value, str):
         escaped = value.replace("'", "''")
         return f"'{escaped}'"
-    raise TypeError(f"Unsupported type for SQL literal: {type(value).__name__}")
+    raise TypeError(f"{where}Unsupported type for SQL literal: {type(value).__name__}")
 
 
 def fold_identifier(name: str) -> str:

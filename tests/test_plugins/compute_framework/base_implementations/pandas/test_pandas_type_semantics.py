@@ -145,7 +145,10 @@ class TestPandasColumnKind:
                 id="arrow_float",
             ),
             pytest.param(
-                lambda: pd.Series(["a", "b"], dtype="category"), ColumnSemantics(ColumnKind.OTHER), id="category"
+                lambda: pd.Series(["a", "b"], dtype="category"), ColumnSemantics(ColumnKind.TEXT), id="category_text"
+            ),
+            pytest.param(
+                lambda: pd.Series([1, 2], dtype="category"), ColumnSemantics(ColumnKind.OTHER), id="category_int"
             ),
         ],
     )

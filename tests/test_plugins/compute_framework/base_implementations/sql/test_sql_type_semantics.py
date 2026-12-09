@@ -78,7 +78,22 @@ class TestSqlColumnSemanticsFromArrow:
             pytest.param(lambda: pa.binary(), ColumnSemantics(ColumnKind.OTHER), id="binary"),
             pytest.param(lambda: pa.list_(pa.int64()), ColumnSemantics(ColumnKind.OTHER), id="list"),
             pytest.param(lambda: pa.struct([("a", pa.int64())]), ColumnSemantics(ColumnKind.OTHER), id="struct"),
-            pytest.param(lambda: pa.dictionary(pa.int32(), pa.string()), ColumnSemantics(ColumnKind.OTHER), id="dict"),
+            pytest.param(
+                lambda: pa.dictionary(pa.int32(), pa.string()), ColumnSemantics(ColumnKind.TEXT), id="dict_string"
+            ),
+            pytest.param(
+                lambda: pa.dictionary(pa.int32(), pa.large_string()),
+                ColumnSemantics(ColumnKind.TEXT),
+                id="dict_large_string",
+            ),
+            pytest.param(
+                lambda: pa.dictionary(pa.int32(), pa.int64()), ColumnSemantics(ColumnKind.OTHER), id="dict_int64"
+            ),
+            pytest.param(
+                lambda: pa.dictionary(pa.int32(), pa.timestamp("us")),
+                ColumnSemantics(ColumnKind.OTHER),
+                id="dict_timestamp",
+            ),
             pytest.param(lambda: pa.null(), None, id="null"),
         ],
     )

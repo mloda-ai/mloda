@@ -1,7 +1,6 @@
 from typing import Any
 
 from mloda.core.abstract_plugins.components.mask.base_mask_engine import BaseMaskEngine
-from mloda.core.abstract_plugins.components.mask.null_or_nan import is_null_or_nan, split_null_or_nan
 from mloda.core.abstract_plugins.components.utils import require_value_collection
 from mloda_plugins.compute_framework.base_implementations.polars import polars_type_semantics
 from mloda_plugins.compute_framework.base_implementations.polars.polars_type_semantics import (
@@ -50,10 +49,10 @@ class PolarsExprMaskEngine(BaseMaskEngine):
     def equal(cls, data: Any, column: str, value: Any) -> Any:
         cls._require_data(data, "equal")
         dtype = data.collect_schema().get(column)
-        if is_null_or_nan(value):
+        present, has_gap = cls._split_gaps(data, column, value)
+        if has_gap:
             return null_or_nan(_require_polars().col(column), dtype)
-        if dtype is not None:
-            (value,) = cls._comparable_bounds(data, column, value)
+        (value,) = present
         col, value = instant_operands(_require_polars().col(column), dtype, value)
         return col.eq_missing(value)
 
@@ -61,8 +60,7 @@ class PolarsExprMaskEngine(BaseMaskEngine):
     def greater_equal(cls, data: Any, column: str, value: Any) -> Any:
         cls._require_data(data, "greater_equal")
         dtype = data.collect_schema().get(column)
-        if dtype is not None:
-            (value,) = cls._comparable_bounds(data, column, value)
+        (value,) = cls._comparable_bounds(data, column, value)
         col, value = instant_operands(_require_polars().col(column), dtype, value)
         return (nan_as_null(col, dtype) >= value).fill_null(False)
 
@@ -70,8 +68,7 @@ class PolarsExprMaskEngine(BaseMaskEngine):
     def less_equal(cls, data: Any, column: str, value: Any) -> Any:
         cls._require_data(data, "less_equal")
         dtype = data.collect_schema().get(column)
-        if dtype is not None:
-            (value,) = cls._comparable_bounds(data, column, value)
+        (value,) = cls._comparable_bounds(data, column, value)
         col, value = instant_operands(_require_polars().col(column), dtype, value)
         return (col <= value).fill_null(False)
 
@@ -79,8 +76,7 @@ class PolarsExprMaskEngine(BaseMaskEngine):
     def less_than(cls, data: Any, column: str, value: Any) -> Any:
         cls._require_data(data, "less_than")
         dtype = data.collect_schema().get(column)
-        if dtype is not None:
-            (value,) = cls._comparable_bounds(data, column, value)
+        (value,) = cls._comparable_bounds(data, column, value)
         col, value = instant_operands(_require_polars().col(column), dtype, value)
         return (col < value).fill_null(False)
 
@@ -88,8 +84,7 @@ class PolarsExprMaskEngine(BaseMaskEngine):
     def greater_than(cls, data: Any, column: str, value: Any) -> Any:
         cls._require_data(data, "greater_than")
         dtype = data.collect_schema().get(column)
-        if dtype is not None:
-            (value,) = cls._comparable_bounds(data, column, value)
+        (value,) = cls._comparable_bounds(data, column, value)
         col, value = instant_operands(_require_polars().col(column), dtype, value)
         return (nan_as_null(col, dtype) > value).fill_null(False)
 
@@ -98,9 +93,7 @@ class PolarsExprMaskEngine(BaseMaskEngine):
         require_value_collection(values, "is_in values")
         cls._require_data(data, "is_in")
         dtype = data.collect_schema().get(column)
-        present, has_null_or_nan = split_null_or_nan(values)
-        if dtype is not None:
-            present = list(cls._comparable_bounds(data, column, *present))
+        present, has_null_or_nan = cls._split_gaps(data, column, *values)
         mask = _require_polars().col(column).is_in(is_in_values(present, dtype)).fill_null(False)
         if has_null_or_nan:
             mask = mask | null_or_nan(_require_polars().col(column), dtype)

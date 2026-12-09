@@ -30,6 +30,7 @@ __all__ = [
     "EXPECTED_IDS_MIN",
     "EXPECTED_IDS_RANGE_EXCLUSIVE",
     "FilterEngineSuite",
+    "GAP_KINDS",
     "MAX_BOUND",
     "MIN_BOUND",
     "NAIVE_TIME_DATA",
@@ -40,6 +41,7 @@ __all__ = [
     "SAMPLE_DATA",
     "TEXT_DATE_DATA",
     "TIME_DATA",
+    "gap_value",
 ]
 
 # Zero-arg factories so a fresh generator is produced per test run.
@@ -101,6 +103,24 @@ TEXT_DATE_DATA = TypedTestData(
         "d": (DataType.STRING, [f"2023-01-0{day}" for day in range(1, 7)]),
     }
 )
+
+GAP_KINDS = ["none", "nan", "pd_na", "pandas_nat", "numpy_nat", "numpy_nat_day"]
+
+
+def gap_value(kind: str) -> Any:
+    """A gap bound by name: None, NaN, pd.NA, pandas NaT, numpy NaT or day-unit numpy NaT, built lazily so optional imports stay optional."""
+    if kind == "none":
+        return None
+    if kind == "nan":
+        return float("nan")
+    if kind == "pd_na":
+        return pytest.importorskip("pandas").NA
+    if kind == "pandas_nat":
+        return pytest.importorskip("pandas").NaT
+    if kind == "numpy_nat_day":
+        return pytest.importorskip("numpy").datetime64("NaT", "D")
+    return pytest.importorskip("numpy").datetime64("NaT")
+
 
 RANGE_MIN = datetime(2023, 1, 2, tzinfo=UTC)
 RANGE_MAX = datetime(2023, 1, 5, tzinfo=UTC)
@@ -176,9 +196,16 @@ class FilterEngineSuite(ComputeFrameworkSuite, suite_base=True):
     def date_data(self, adapter: FrameworkAdapter) -> Any:
         return self.frame(adapter, "date", DATE_DATA)
 
+    @pytest.fixture
+    def dict_text_date_data(self, adapter: FrameworkAdapter) -> Any:
+        return self.frame(adapter, "dict_text_date", TEXT_DATE_DATA)
+
     def arrow_types(self, name: str) -> Mapping[str, pa.DataType] | None:
+        pa = require("pyarrow", "building test tables")
         if name == "decimal":
-            return {"d": require("pyarrow", "building decimal test tables").decimal128(10, 2)}
+            return {"d": pa.decimal128(10, 2)}
+        if name == "dict_text_date":
+            return {"d": pa.dictionary(pa.int32(), pa.string())}
         return None
 
     def per_filter_frame(self, adapter: FrameworkAdapter, frame: Any) -> Any:
@@ -382,12 +409,16 @@ class FilterEngineSuite(ComputeFrameworkSuite, suite_base=True):
             pytest.param("score", [1, None], id="numeric_score"),
             pytest.param("ratio", [1.0, None], id="float_ratio"),
             pytest.param("ratio", [1.0, float("nan")], id="float_ratio_nan"),
+            pytest.param("score", lambda: [1, gap_value("pd_na")], id="numeric_score_pd_na"),
+            pytest.param("score", lambda: [1, gap_value("pandas_nat")], id="numeric_score_pandas_nat"),
+            pytest.param("ratio", lambda: [1.0, gap_value("pd_na")], id="float_ratio_pd_na"),
         ],
     )
     def test_do_categorical_inclusion_keeps_null_when_none_present(
-        self, filter_engine: Any, adapter: FrameworkAdapter, nullable_data: Any, column: str, values: list[Any]
+        self, filter_engine: Any, adapter: FrameworkAdapter, nullable_data: Any, column: str, values: Any
     ) -> None:
-        """When None is in the allowed-values list, null rows must be KEPT."""
+        """When a gap (None, NaN, pd.NA, NaT) is in the allowed-values list, null rows must be KEPT."""
+        values = values() if callable(values) else values
         feature = Feature(column)
         filter_type = FilterType.CATEGORICAL_INCLUSION
         parameter = {"values": values}
@@ -429,12 +460,17 @@ class FilterEngineSuite(ComputeFrameworkSuite, suite_base=True):
             pytest.param("category", [None], id="string_category"),
             pytest.param("score", [None], id="numeric_score"),
             pytest.param("ratio", [None], id="float_ratio"),
+            pytest.param("score", lambda: [gap_value("pd_na")], id="numeric_score_pd_na"),
+            pytest.param("score", lambda: [gap_value("pandas_nat")], id="numeric_score_pandas_nat"),
+            pytest.param("score", lambda: [gap_value("numpy_nat")], id="numeric_score_numpy_nat"),
+            pytest.param("ratio", lambda: [gap_value("pd_na")], id="float_ratio_pd_na"),
         ],
     )
     def test_do_categorical_inclusion_only_none_keeps_only_nulls(
-        self, filter_engine: Any, adapter: FrameworkAdapter, nullable_data: Any, column: str, values: list[Any]
+        self, filter_engine: Any, adapter: FrameworkAdapter, nullable_data: Any, column: str, values: Any
     ) -> None:
-        """An allowed-values list of only [None] keeps exactly the null rows."""
+        """An allowed-values list of only gaps (None, pd.NA, NaT) keeps exactly the null rows."""
+        values = values() if callable(values) else values
         feature = Feature(column)
         filter_type = FilterType.CATEGORICAL_INCLUSION
         parameter = {"values": values}
@@ -952,6 +988,7 @@ class FilterEngineSuite(ComputeFrameworkSuite, suite_base=True):
         filter_type, parameter = parameters[kind]
         return SingleFilter(Feature("d"), filter_type, parameter)
 
+    @pytest.mark.parametrize("column_kind", ["plain_text", "dictionary_text"])
     @pytest.mark.parametrize("kind", _FILTER_KINDS)
     @pytest.mark.parametrize(
         "bound",
@@ -959,9 +996,17 @@ class FilterEngineSuite(ComputeFrameworkSuite, suite_base=True):
         ids=["date_bound", "datetime_bound", "pandas_nat", "numpy_nat", "numpy_nat_day"],
     )
     def test_do_filter_rejects_temporal_bound_on_text_column(
-        self, filter_engine: Any, adapter: FrameworkAdapter, text_date_data: Any, kind: str, bound: Any
+        self,
+        filter_engine: Any,
+        adapter: FrameworkAdapter,
+        text_date_data: Any,
+        dict_text_date_data: Any,
+        kind: str,
+        bound: Any,
+        column_kind: str,
     ) -> None:
-        """A date, datetime or NaT bound on a text column raises TimeValueError naming the column."""
+        """A date, datetime or NaT bound on a plain or dictionary-encoded text column raises TimeValueError."""
+        frame = text_date_data if column_kind == "plain_text" else dict_text_date_data
         if bound == "pandas_nat":
             bound = pytest.importorskip("pandas").NaT
         elif bound == "numpy_nat":
@@ -971,7 +1016,7 @@ class FilterEngineSuite(ComputeFrameworkSuite, suite_base=True):
         single_filter = self._text_filter(kind, bound)
 
         with pytest.raises(TimeValueError, match="'d'"):
-            filter_engine.do_filter(self.per_filter_frame(adapter, text_date_data), single_filter)
+            filter_engine.do_filter(self.per_filter_frame(adapter, frame), single_filter)
 
     def test_do_filter_rejects_mixed_string_and_date_bound_on_text_column(
         self, filter_engine: Any, adapter: FrameworkAdapter, text_date_data: Any

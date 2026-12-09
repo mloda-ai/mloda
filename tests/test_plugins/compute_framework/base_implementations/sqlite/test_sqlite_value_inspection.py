@@ -86,17 +86,20 @@ class TestSqliteIsoTextEquiJoinGuard:
         with pytest.raises(TimeValueError, match="'lk'.*'rk'"):
             _join(connection, left, right)
 
+    @pytest.mark.parametrize("dictionary", [False, True], ids=["plain", "dictionary"])
     @pytest.mark.parametrize("text_side", ["left", "right"])
     @pytest.mark.parametrize(("values", "kind"), _TYPED_KEYS)
     def test_text_vs_typed_time_key_raises(
-        self, connection: sqlite3.Connection, text_side: str, values: list[Any], kind: str
+        self, connection: sqlite3.Connection, text_side: str, values: list[Any], kind: str, dictionary: bool
     ) -> None:
+        text = pa.array(NAIVE[:1], pa.string())
+        text = text.dictionary_encode() if dictionary else text
         if text_side == "left":
-            left = SqliteRelation.from_dict(connection, {"lk": NAIVE[:1]})
+            left = SqliteRelation.from_arrow(connection, pa.table({"lk": text}))
             right = _typed(connection, "rk", values, _arrow_type(kind))
         else:
             left = _typed(connection, "lk", values, _arrow_type(kind))
-            right = SqliteRelation.from_dict(connection, {"rk": NAIVE[:1]})
+            right = SqliteRelation.from_arrow(connection, pa.table({"rk": text}))
         with pytest.raises(TimeValueError, match="'lk'.*'rk'"):
             _join(connection, left, right)
 

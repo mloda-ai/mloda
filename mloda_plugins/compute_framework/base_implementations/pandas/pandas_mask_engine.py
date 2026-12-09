@@ -1,7 +1,6 @@
 from typing import Any
 
 from mloda.core.abstract_plugins.components.mask.base_mask_engine import BaseMaskEngine
-from mloda.core.abstract_plugins.components.mask.null_or_nan import is_null_or_nan, split_null_or_nan
 from mloda.core.abstract_plugins.components.utils import require_value_collection
 from mloda_plugins.compute_framework.base_implementations.pandas import pandas_type_semantics
 from mloda_plugins.compute_framework.base_implementations.pandas.pandas_type_semantics import null_or_nan_mask
@@ -29,9 +28,10 @@ class PandasMaskEngine(BaseMaskEngine):
 
     @classmethod
     def equal(cls, data: Any, column: str, value: Any) -> Any:
-        if is_null_or_nan(value):
+        present, has_gap = cls._split_gaps(data, column, value)
+        if has_gap:
             return null_or_nan_mask(data[column])
-        (value,) = cls._comparable_bounds(data, column, value)
+        (value,) = present
         return (data[column] == value).fillna(False).astype(bool)
 
     @classmethod
@@ -57,8 +57,7 @@ class PandasMaskEngine(BaseMaskEngine):
     @classmethod
     def is_in(cls, data: Any, column: str, values: Any) -> Any:
         require_value_collection(values, "is_in values")
-        present, has_null_or_nan = split_null_or_nan(values)
-        present = list(cls._comparable_bounds(data, column, *present))
+        present, has_null_or_nan = cls._split_gaps(data, column, *values)
         mask = data[column].isin(present).astype(bool)
         if has_null_or_nan:
             mask = mask | null_or_nan_mask(data[column])

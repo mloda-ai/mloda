@@ -6,7 +6,6 @@ from mloda_plugins.compute_framework.base_implementations.sqlite.sqlite_instant 
     INSTANT_FN,
     is_date_or_timestamp,
     register_instant_function,
-    reject_text_time_bounds,
     require_instant_bounds,
 )
 from mloda_plugins.compute_framework.base_implementations.sqlite.sqlite_relation import SqliteRelation
@@ -17,13 +16,6 @@ from mloda_plugins.compute_framework.base_implementations.sql.sql_base_mask_engi
 
 class SqliteMaskEngine(SqlBaseMaskEngine):
     column_classifier = sql_type_semantics.column_semantics
-
-    @classmethod
-    def _require_bound_awareness(cls, data: Any, column: str, *bounds: Any) -> None:
-        """Also reject a date or datetime bound on a text column."""
-        super()._require_bound_awareness(data, column, *bounds)
-        if data is not None:
-            reject_text_time_bounds(data, column, bounds, "mask bound")
 
     @classmethod
     def supported_data_type(cls) -> type[Any]:

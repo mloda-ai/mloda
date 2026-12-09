@@ -29,23 +29,23 @@ Every `BaseMaskEngine` subclass implements these abstract classmethods:
 | Method | Returns mask where... |
 |--------|----------------------|
 | `supported_data_type()` | (not a mask) the data container type this engine handles, e.g. `pd.DataFrame` |
-| `equal(data, column, value)` | `data[column] == value`; `None` matches null and NaN rows |
+| `equal(data, column, value)` | `data[column] == value`; a gap matches null and NaN rows |
 | `greater_equal(data, column, value)` | `data[column] >= value` |
 | `greater_than(data, column, value)` | `data[column] > value` |
 | `less_equal(data, column, value)` | `data[column] <= value` |
 | `less_than(data, column, value)` | `data[column] < value` |
-| `is_in(data, column, values)` | `data[column]` is in `values` (list, tuple, set or frozenset); any other type (a string, a generator, a NumPy array or pandas Series) raises `TypeError`; an empty `values` matches nothing, and a `None` in `values` matches null and NaN rows |
+| `is_in(data, column, values)` | `data[column]` is in `values` (list, tuple, set or frozenset); any other type (a string, a generator, a NumPy array or pandas Series) raises `TypeError`; an empty `values` matches nothing, and a gap in `values` matches null and NaN rows |
 | `combine(mask1, mask2)` | logical AND of two masks |
 | `all_true(data)` | all `True` (no filtering), boolean-typed even at zero rows |
 
 A null or NaN row never matches (a mask holds `False` there) unless the call targets them, as
-`equal(..., None)` and `is_in` with `None` do; a NaN value counts as `None`; SQL conditions yield
+`equal` and `is_in` with a gap do. A gap is `None`, NaN, `pd.NA` or NaT and counts as `None`, except that a NaT other than a timedelta NaT on a text column raises like any date bound; as an ordered bound (`greater_equal`, `greater_than`, `less_equal`, `less_than`, so also `between`) it raises `ValueError` naming the column, and a SQL bound with no literal form raises `TypeError` naming the column; SQL conditions yield
 NULL, which is treated as no match. The engines do not tell NaN from null, so use the framework's
 native API directly when that distinction matters. `data` is the frame or relation being masked,
 never `None`; the Polars lazy and DuckDB engines raise `TypeError` on `None` in the calls that
 read its column types. When `data` is given, SQL mask engines raise `ValueError` if `column` is not an exact entry of `data.columns` (the check is skipped for `None`).
 
-A native `datetime` bound whose timezone awareness differs from a timestamp column's raises `TimeValueError` naming the column; on SQLite, a `date` or `datetime` bound on a text column raises too; on date and timestamp typed columns, a `date` bound on a timestamp column or a `datetime` bound on a date column raises too, as for filters. A `numpy.datetime64` bound counts as naive, except a day-unit one, which compares as a date on a date column and as a naive midnight on a naive timestamp column (an aware column still raises).
+A native `datetime` bound whose timezone awareness differs from a timestamp column's raises `TimeValueError` naming the column; on every engine, a `date`, `datetime`, `numpy.datetime64` or NaT bound on a text column (plain or dictionary text, a pandas categorical of text, a Polars `Categorical` or `Enum`, a DuckDB `ENUM`) raises `TimeValueError` too; on date and timestamp typed columns, a `date` bound on a timestamp column or a `datetime` bound on a date column raises too, as for filters. A `numpy.datetime64` bound counts as naive, except a day-unit one, which compares as a date on a date column and as a naive midnight on a naive timestamp column (an aware column still raises).
 
 ### Convenience methods
 

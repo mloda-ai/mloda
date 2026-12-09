@@ -25,7 +25,6 @@ from mloda_plugins.compute_framework.base_implementations.sqlite.sqlite_instant 
     IN_ZONE_FN,
     INSTANT_FN,
     is_date_or_timestamp,
-    is_text_type,
     register_instant_function,
 )
 from mloda_plugins.compute_framework.base_implementations.sqlite.sqlite_relation import (
@@ -302,8 +301,8 @@ class SqliteMergeEngine(SqlBaseMergeEngine):
             right_sem = self._classify(right_data, right_col)
             if left_sem is None or right_sem is None:
                 continue
-            left_text = is_text_type(left_data.types[left_data.columns.index(left_col)])
-            right_text = is_text_type(right_data.types[right_data.columns.index(right_col)])
+            left_text = left_sem.kind is ColumnKind.TEXT
+            right_text = right_sem.kind is ColumnKind.TEXT
             for text_col, is_text, other_sem in (
                 (left_col, left_text, right_sem),
                 (right_col, right_text, left_sem),

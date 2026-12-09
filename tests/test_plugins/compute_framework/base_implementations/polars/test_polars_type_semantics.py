@@ -78,6 +78,8 @@ class TestPolarsColumnKind:
                 id="duration_ns",
             ),
             pytest.param(lambda: pl.String, ColumnSemantics(ColumnKind.TEXT), id="text"),
+            pytest.param(lambda: pl.Categorical, ColumnSemantics(ColumnKind.TEXT), id="categorical"),
+            pytest.param(lambda: pl.Enum(["a", "b"]), ColumnSemantics(ColumnKind.TEXT), id="enum"),
             pytest.param(lambda: pl.Boolean, ColumnSemantics(ColumnKind.BOOLEAN), id="bool"),
             pytest.param(
                 lambda: pl.Time, ColumnSemantics(ColumnKind.TIME_OF_DAY, unit=TimeUnit.NANOSECOND), id="time_of_day"

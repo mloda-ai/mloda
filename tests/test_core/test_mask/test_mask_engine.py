@@ -118,19 +118,15 @@ class TestBoundAwarenessGuard:
             datetime(2023, 1, 2, 12),
         )
 
-    @pytest.mark.parametrize("data", [{"x": ["a"]}, {"x": [1]}], ids=["string", "int"])
+    @pytest.mark.parametrize("data", [{"x": [1]}], ids=["int"])
     @pytest.mark.parametrize("bound", [datetime(2023, 1, 2, 12, tzinfo=UTC), date(2023, 1, 2)], ids=["aware", "date"])
     def test_non_temporal_column_is_untouched(self, data: dict[str, list[Any]], bound: Any) -> None:
         PythonDictMaskEngine._require_bound_awareness(data, "x", bound)
 
-    def test_nat_bound_is_ignored(self) -> None:
+    def test_nat_bound_is_ignored_by_awareness_guard(self) -> None:
         data = {"ts": [datetime(2023, 1, 2, 12, tzinfo=UTC)]}
         PythonDictMaskEngine._require_bound_awareness(data, "ts", pd.NaT)
-        (bound,) = PythonDictMaskEngine._comparable_bounds(data, "ts", pd.NaT)
-        assert bound is pd.NaT
-        nat_day = np.datetime64("NaT", "D")
-        (bound,) = PythonDictMaskEngine._comparable_bounds({"c": [date(2023, 1, 2)]}, "c", nat_day)
-        assert np.isnat(bound)
+        PythonDictMaskEngine._require_bound_awareness({"c": [date(2023, 1, 2)]}, "c", np.datetime64("NaT", "D"))
 
     @pytest.mark.parametrize(
         ("data", "expected"),

@@ -2165,7 +2165,7 @@ class TestMixedIntFloatCells:
         assert column.type == pa.float64()
         assert column.to_pylist() == expected
 
-    # _duckdb_append_columns is a positional append onto a two-row base, so it drops the third cell.
+    # _duckdb_append_columns appends onto a two-row base, so a third cell raises a length mismatch.
     @pytest.mark.parametrize(
         "build",
         [b for b in _GAP_MIX_ENTRY_POINTS if b is not _duckdb_append_columns],

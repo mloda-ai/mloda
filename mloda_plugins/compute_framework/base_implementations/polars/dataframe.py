@@ -1,6 +1,6 @@
 from collections.abc import Mapping, Sequence
-from decimal import Decimal
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from typing import Any
 from mloda.core.abstract_plugins.components.contract.time_value import (
     _epoch_count,
@@ -146,6 +146,7 @@ def _collect_kinds(seq: Any, path: tuple[str, ...], kinds: dict[tuple[str, ...],
     nested: list[Any] = []
     keyed: dict[str, list[Any]] = {}
     shapes = set()
+    gaps = False
     for cell in seq:
         if isinstance(cell, (list, tuple)):
             shapes.add("list")
@@ -157,10 +158,12 @@ def _collect_kinds(seq: Any, path: tuple[str, ...], kinds: dict[tuple[str, ...],
                     found.add("key")
                 keyed.setdefault(str(key), []).append(item)
         elif type(cell) in arrays:
-            shapes.add("list")
-        elif not is_gap(cell):
+            shapes.add("array")
+        elif is_gap(cell):
+            gaps = True
+        else:
             shapes.add("scalar")
-    if len(shapes) > 1:
+    if len(shapes) > 1 or ("array" in shapes and gaps):
         found.add("shape")
     if nested:
         _collect_kinds(nested, path, kinds)
@@ -187,6 +190,7 @@ def _floated(cell: Any, path: tuple[str, ...], floats: set[tuple[str, ...]], nam
 
 
 def _reject_wide_decimal(dtype: Any, name: str) -> None:
+    """Raise when an Arrow type holds decimals wider than polars' 38 digits."""
     import pyarrow as pa
 
     if pa.types.is_decimal256(dtype):
@@ -289,7 +293,7 @@ class PolarsDataFrame(ComputeFramework):
 
     @staticmethod
     def _aware_series(columns: Mapping[str, Any]) -> dict[str, Any]:
-        """Series for aware, gapped and int-plus-float columns; raise on mixed, unnameable or sub-hour zones."""
+        """Series for aware, gapped, int-plus-float and Arrow-built columns; raise on mixed or unusable zones."""
         series = {}
         for name, values in columns.items():
             values = nested_cells(values)

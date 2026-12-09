@@ -2310,6 +2310,14 @@ class TestMixedIntFloatCells:
             pytest.param(np.array([_DEC, 2], dtype=object), _DEC_TYPE, [_DEC, Decimal("2.0")], id="object_ndarray"),
             pytest.param([{b"a": 1}, {b"a": 2}], pa.int64(), [{"a": 1}, {"a": 2}], id="bytes_key_struct"),
             pytest.param([[1], np.array([2])], pa.int64(), [[1], [2]], id="list_beside_ndarray"),
+            pytest.param([[1], np.array([2.5])], pa.float64(), [[1.0], [2.5]], id="list_beside_float_ndarray"),
+            pytest.param(
+                [{"a": [1]}, {"a": np.array([2.5])}],
+                pa.float64(),
+                [{"a": [1.0]}, {"a": [2.5]}],
+                id="struct_list_beside_float_ndarray",
+            ),
+            pytest.param([np.array([1]), None], pa.int64(), [[1], None], id="ndarray_with_none"),
         ],
     )
     def test_cells_build_with_the_arrow_type(
@@ -2320,6 +2328,7 @@ class TestMixedIntFloatCells:
         assert _leaf_type(column.type) == leaf
         assert column.to_pylist() == expected
 
+    # The duckdb builders read numpy durations as an interval, so they are excluded here.
     @pytest.mark.parametrize(
         "build",
         [

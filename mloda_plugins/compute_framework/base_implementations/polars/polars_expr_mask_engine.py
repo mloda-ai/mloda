@@ -60,8 +60,7 @@ class PolarsExprMaskEngine(BaseMaskEngine):
     def greater_equal(cls, data: Any, column: str, value: Any) -> Any:
         cls._require_data(data, "greater_equal")
         dtype = data.collect_schema().get(column)
-        if dtype is not None:
-            (value,) = cls._comparable_bounds(data, column, value)
+        (value,) = cls._comparable_bounds(data, column, value)
         col, value = instant_operands(_require_polars().col(column), dtype, value)
         return (nan_as_null(col, dtype) >= value).fill_null(False)
 
@@ -69,8 +68,7 @@ class PolarsExprMaskEngine(BaseMaskEngine):
     def less_equal(cls, data: Any, column: str, value: Any) -> Any:
         cls._require_data(data, "less_equal")
         dtype = data.collect_schema().get(column)
-        if dtype is not None:
-            (value,) = cls._comparable_bounds(data, column, value)
+        (value,) = cls._comparable_bounds(data, column, value)
         col, value = instant_operands(_require_polars().col(column), dtype, value)
         return (col <= value).fill_null(False)
 
@@ -78,8 +76,7 @@ class PolarsExprMaskEngine(BaseMaskEngine):
     def less_than(cls, data: Any, column: str, value: Any) -> Any:
         cls._require_data(data, "less_than")
         dtype = data.collect_schema().get(column)
-        if dtype is not None:
-            (value,) = cls._comparable_bounds(data, column, value)
+        (value,) = cls._comparable_bounds(data, column, value)
         col, value = instant_operands(_require_polars().col(column), dtype, value)
         return (col < value).fill_null(False)
 
@@ -87,8 +84,7 @@ class PolarsExprMaskEngine(BaseMaskEngine):
     def greater_than(cls, data: Any, column: str, value: Any) -> Any:
         cls._require_data(data, "greater_than")
         dtype = data.collect_schema().get(column)
-        if dtype is not None:
-            (value,) = cls._comparable_bounds(data, column, value)
+        (value,) = cls._comparable_bounds(data, column, value)
         col, value = instant_operands(_require_polars().col(column), dtype, value)
         return (nan_as_null(col, dtype) > value).fill_null(False)
 

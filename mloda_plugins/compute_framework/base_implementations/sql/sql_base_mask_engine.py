@@ -1,6 +1,4 @@
 from abc import abstractmethod
-from datetime import date
-from decimal import Decimal
 from typing import Any
 
 from mloda.core.abstract_plugins.components.mask.base_mask_engine import BaseMaskEngine
@@ -50,13 +48,6 @@ class SqlBaseMaskEngine(BaseMaskEngine):
         return quote_ident(column), "{}"
 
     @classmethod
-    def _literal(cls, column: str, value: Any) -> str:
-        """Render a bound as a SQL literal; raise TypeError naming the column when it has no rendering."""
-        if not isinstance(value, (bool, int, float, Decimal, date, str)):
-            raise TypeError(f"Column {column!r}: cannot render a {type(value).__name__} bound as a SQL literal.")
-        return quote_value(value)
-
-    @classmethod
     def _null_or_nan_condition(cls, data: Any, column: str) -> str:
         return null_or_nan_condition(quote_ident(column), cls._nan_condition(data, column))
 
@@ -77,14 +68,14 @@ class SqlBaseMaskEngine(BaseMaskEngine):
             return cls._null_or_nan_condition(data, column)
         (value,) = present
         col, tmpl = cls._comparison_sql(data, column, value)
-        return f"{col} = {tmpl.format(cls._literal(column, value))}"
+        return f"{col} = {tmpl.format(quote_value(value, column=column))}"
 
     @classmethod
     def greater_equal(cls, data: Any, column: str, value: Any) -> str:
         cls._require_column(data, column)
         (value,) = cls._comparable_bounds(data, column, value)
         col, tmpl = cls._comparison_sql(data, column, value)
-        cond = f"{col} >= {tmpl.format(cls._literal(column, value))}"
+        cond = f"{col} >= {tmpl.format(quote_value(value, column=column))}"
         cls._check_nan_data(data, "greater_equal")
         nan_cond = cls._nan_condition(data, column)
         if nan_cond is not None:
@@ -96,21 +87,21 @@ class SqlBaseMaskEngine(BaseMaskEngine):
         cls._require_column(data, column)
         (value,) = cls._comparable_bounds(data, column, value)
         col, tmpl = cls._comparison_sql(data, column, value)
-        return f"{col} <= {tmpl.format(cls._literal(column, value))}"
+        return f"{col} <= {tmpl.format(quote_value(value, column=column))}"
 
     @classmethod
     def less_than(cls, data: Any, column: str, value: Any) -> str:
         cls._require_column(data, column)
         (value,) = cls._comparable_bounds(data, column, value)
         col, tmpl = cls._comparison_sql(data, column, value)
-        return f"{col} < {tmpl.format(cls._literal(column, value))}"
+        return f"{col} < {tmpl.format(quote_value(value, column=column))}"
 
     @classmethod
     def greater_than(cls, data: Any, column: str, value: Any) -> str:
         cls._require_column(data, column)
         (value,) = cls._comparable_bounds(data, column, value)
         col, tmpl = cls._comparison_sql(data, column, value)
-        cond = f"{col} > {tmpl.format(cls._literal(column, value))}"
+        cond = f"{col} > {tmpl.format(quote_value(value, column=column))}"
         cls._check_nan_data(data, "greater_than")
         nan_cond = cls._nan_condition(data, column)
         if nan_cond is not None:
@@ -131,7 +122,7 @@ class SqlBaseMaskEngine(BaseMaskEngine):
         parts = []
         if present:
             col, tmpl = cls._comparison_sql(data, column, *present)
-            quoted = ", ".join(tmpl.format(cls._literal(column, v)) for v in present)
+            quoted = ", ".join(tmpl.format(quote_value(v, column=column)) for v in present)
             parts.append(f"{col} IN ({quoted})")
         if has_null_or_nan:
             cls._check_nan_data(data, "is_in")

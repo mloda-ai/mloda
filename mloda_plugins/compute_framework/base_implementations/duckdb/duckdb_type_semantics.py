@@ -66,7 +66,7 @@ def column_semantics(data: Any, column: str) -> ColumnSemantics | None:
         return ColumnSemantics(ColumnKind.NUMBER)
     if type_id == "boolean":
         return ColumnSemantics(ColumnKind.BOOLEAN)
-    if type_id == "varchar":
+    if type_id in ("varchar", "enum"):
         return ColumnSemantics(ColumnKind.TEXT)
     return ColumnSemantics(ColumnKind.OTHER)
 

@@ -5,10 +5,11 @@ from mloda.core.abstract_plugins.components.contract.comparison_contract import 
     ColumnClassifier,
     ColumnKind,
     ComparisonContract,
+    TimeValueError,
 )
-from mloda.core.abstract_plugins.components.contract.comparison_contract import TimeValueError
 from mloda.core.abstract_plugins.components.contract.time_value import (
     TimeKind,
+    _is_foreign,
     _is_nat,
     bound_semantics,
     day_bound_for,
@@ -100,7 +101,7 @@ class BaseMaskEngine(ABC):
     def _require_bound_awareness(cls, data: Any, column: str, *bounds: Any) -> None:
         """Raise TimeValueError for a temporal bound on a text column, or on an awareness or kind mismatch."""
         selected = [b for b in bounds if time_kind(b) in _BOUND_KINDS]
-        has_nat = any(_is_nat(b) for b in bounds)
+        has_nat = any(_is_nat(b) and not _is_foreign(b, "numpy", "timedelta64") for b in bounds)
         if not (selected or has_nat) or data is None or cls.column_classifier is None:
             return
         col_sem = cls.column_classifier(data, column)

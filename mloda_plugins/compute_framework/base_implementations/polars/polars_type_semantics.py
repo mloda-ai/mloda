@@ -13,8 +13,10 @@ def column_semantics(df: Any, column: str) -> ColumnSemantics | None:
     """Return the observed semantics of ``column`` in a polars DataFrame or LazyFrame; None for a Null column."""
     import polars as pl
 
-    dtype = df.collect_schema()[column]
+    dtype = df.collect_schema().get(column)
 
+    if dtype is None:
+        return None
     if isinstance(dtype, pl.Datetime):
         if dtype.time_zone is None:
             return ColumnSemantics(ColumnKind.WALL_TIME, unit=TimeUnit(dtype.time_unit))

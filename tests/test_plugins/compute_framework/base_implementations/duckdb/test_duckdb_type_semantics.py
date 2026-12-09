@@ -64,6 +64,11 @@ class TestDuckdbColumnKind:
     def test_semantics_per_type(self, connection: Any, expr: str, expected: ColumnSemantics | None) -> None:
         assert column_semantics(connection.sql(f"SELECT {expr} AS c"), "c") == expected
 
+    def test_native_enum_is_text(self, connection: Any) -> None:
+        connection.execute("CREATE TYPE mood AS ENUM ('sad', 'happy')")
+        relation = connection.sql("SELECT 'happy'::mood AS c")
+        assert column_semantics(relation, "c") == ColumnSemantics(ColumnKind.TEXT)
+
 
 @pytest.mark.skipif(duckdb is None, reason="DuckDB is not installed. Skipping this test.")
 class TestDuckdbNanConditionExactLookup:

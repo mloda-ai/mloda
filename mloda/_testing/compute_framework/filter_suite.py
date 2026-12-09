@@ -104,11 +104,11 @@ TEXT_DATE_DATA = TypedTestData(
     }
 )
 
-GAP_KINDS = ["none", "nan", "pd_na", "pandas_nat", "numpy_nat"]
+GAP_KINDS = ["none", "nan", "pd_na", "pandas_nat", "numpy_nat", "numpy_nat_day"]
 
 
 def gap_value(kind: str) -> Any:
-    """A gap bound by name: None, NaN, pd.NA, pandas NaT or numpy NaT, built lazily so optional imports stay optional."""
+    """A gap bound by name: None, NaN, pd.NA, pandas NaT, numpy NaT or day-unit numpy NaT, built lazily so optional imports stay optional."""
     if kind == "none":
         return None
     if kind == "nan":
@@ -117,6 +117,8 @@ def gap_value(kind: str) -> Any:
         return pytest.importorskip("pandas").NA
     if kind == "pandas_nat":
         return pytest.importorskip("pandas").NaT
+    if kind == "numpy_nat_day":
+        return pytest.importorskip("numpy").datetime64("NaT", "D")
     return pytest.importorskip("numpy").datetime64("NaT")
 
 

@@ -60,6 +60,7 @@ NULL_TIME_DATA = TypedTestData(
             DataType.TIMESTAMP_MICROS_TZ,
             [datetime(2023, 1, 1, tzinfo=UTC), None, datetime(2023, 1, 3, tzinfo=UTC), None],
         ),
+        "d": (DataType.DATE, [date(2023, 1, 1), None, date(2023, 1, 3), None]),
     }
 )
 
@@ -100,8 +101,13 @@ _NULL_GAP_CASES: list[Any] = [
         [True, True, False, True] if mixed else [False, True, False, True],
         id=f"{op}-{column}-{gap}{'-mixed' if mixed else ''}",
     )
-    for column, present in (("score", 1), ("ts", datetime(2023, 1, 1)), ("ts_utc", datetime(2023, 1, 1, tzinfo=UTC)))
-    for gap in ("pd_na", "pandas_nat", "numpy_nat")
+    for column, present in (
+        ("score", 1),
+        ("ts", datetime(2023, 1, 1)),
+        ("ts_utc", datetime(2023, 1, 1, tzinfo=UTC)),
+        ("d", date(2023, 1, 1)),
+    )
+    for gap in ("pd_na", "pandas_nat", "numpy_nat", "numpy_nat_day")
     for op, mixed in (("equal", False), ("is_in", False), ("is_in", True))
 ]
 
@@ -349,7 +355,7 @@ class MaskEngineSuite(ComputeFrameworkSuite, suite_base=True):
     ) -> None:
         if callable(arg):
             arg = arg()
-        null_data = null_time_data if column in ("ts", "ts_utc") else null_data
+        null_data = null_time_data if column in ("ts", "ts_utc", "d") else null_data
         mask = getattr(engine, method)(null_data, column, arg)
         assert self.is_boolean_mask(adapter, mask, null_data)
         assert self.evaluate_mask(adapter, mask, null_data) == expected_mask
@@ -445,14 +451,20 @@ class MaskEngineSuite(ComputeFrameworkSuite, suite_base=True):
             getattr(engine, "is_in" if op == "is_in_mixed" else op)(frame, name, bound)
 
     @pytest.mark.parametrize("dictionary", [False, True], ids=["plain_text", "dictionary_text"])
-    @pytest.mark.parametrize("bound_kind", ["date", "datetime", "numpy_day", "pandas_nat", "numpy_nat"])
+    @pytest.mark.parametrize(
+        "bound_kind", ["date", "datetime", "aware_datetime", "numpy_day", "pandas_nat", "numpy_nat"]
+    )
     @pytest.mark.parametrize("op", ["greater_equal", "less_than", "equal", "is_in", "is_in_mixed"])
     def test_temporal_bound_on_text_column_raises(
         self, engine: Any, adapter: FrameworkAdapter, op: str, bound_kind: str, dictionary: bool
     ) -> None:
         """A date, datetime or NaT bound on a plain or dictionary-encoded text column raises TimeValueError."""
         pa = require("pyarrow", "building text mask columns")
-        bound: Any = {"date": date(2023, 1, 2), "datetime": datetime(2023, 1, 2)}.get(bound_kind)
+        bound: Any = {
+            "date": date(2023, 1, 2),
+            "datetime": datetime(2023, 1, 2),
+            "aware_datetime": datetime(2023, 1, 3, tzinfo=UTC),
+        }.get(bound_kind)
         if bound_kind == "numpy_day":
             bound = pytest.importorskip("numpy").datetime64("2023-01-02", "D")
         elif bound_kind.endswith("_nat"):
@@ -465,14 +477,14 @@ class MaskEngineSuite(ComputeFrameworkSuite, suite_base=True):
             )
 
     @pytest.mark.parametrize("dictionary", [False, True], ids=["plain_text", "dictionary_text"])
-    @pytest.mark.parametrize("gap", ["none", "pd_na"])
+    @pytest.mark.parametrize("gap", ["none", "pd_na", "numpy_timedelta_nat"])
     @pytest.mark.parametrize("op", ["equal", "is_in"])
-    def test_none_and_pd_na_bound_on_text_column_match_null_rows(
+    def test_gap_bound_on_text_column_match_null_rows(
         self, engine: Any, adapter: FrameworkAdapter, op: str, gap: str, dictionary: bool
     ) -> None:
         pa = require("pyarrow", "building text mask columns")
         frame = adapter.from_arrow(pa.table({"t": self._text_column(dictionary)}))
-        bound = gap_value(gap)
+        bound = pytest.importorskip("numpy").timedelta64("NaT") if gap == "numpy_timedelta_nat" else gap_value(gap)
 
         mask = getattr(engine, op)(frame, "t", [bound] if op == "is_in" else bound)
 
@@ -483,7 +495,7 @@ class MaskEngineSuite(ComputeFrameworkSuite, suite_base=True):
         column = require("pyarrow", "building text mask columns").array(["2023-01-01", "2023-01-02", None])
         return column.dictionary_encode() if dictionary else column
 
-    @pytest.mark.parametrize("column", ["score", "ts", "ts_utc"])
+    @pytest.mark.parametrize("column", ["score", "ts", "ts_utc", "d"])
     @pytest.mark.parametrize("gap", GAP_KINDS)
     @pytest.mark.parametrize(
         "op", ["greater_equal", "greater_than", "less_equal", "less_than", "between_min", "between_max"]
@@ -499,8 +511,13 @@ class MaskEngineSuite(ComputeFrameworkSuite, suite_base=True):
         column: str,
     ) -> None:
         """A gap (None, NaN, pd.NA, NaT) is no ordered bound: it raises ValueError naming the column."""
-        frame = null_time_data if column in ("ts", "ts_utc") else null_data
-        present = {"score": 2, "ts": datetime(2023, 1, 2), "ts_utc": datetime(2023, 1, 2, tzinfo=UTC)}[column]
+        frame = null_time_data if column in ("ts", "ts_utc", "d") else null_data
+        present = {
+            "score": 2,
+            "ts": datetime(2023, 1, 2),
+            "ts_utc": datetime(2023, 1, 2, tzinfo=UTC),
+            "d": date(2023, 1, 2),
+        }[column]
         bound = gap_value(gap)
 
         with pytest.raises(ValueError, match=f"'{column}'"):
@@ -757,8 +774,14 @@ class SqlMaskEngineSuite(MaskEngineSuite, suite_base=True):
         self, engine: Any, sample_data: Any, op: str, with_data: bool
     ) -> None:
         bound: Any = object()
-        with pytest.raises((TypeError, ValueError), match="'value'"):
+        with pytest.raises(TypeError, match="'value'"):
             getattr(engine, op)(sample_data if with_data else None, "value", [bound] if op == "is_in" else bound)
+
+    @pytest.mark.parametrize("with_data", [True, False], ids=["frame", "condition_string"])
+    @pytest.mark.parametrize("op", ["equal", "greater_equal"])
+    def test_infinite_bound_raises_naming_column(self, engine: Any, sample_data: Any, op: str, with_data: bool) -> None:
+        with pytest.raises(ValueError, match="'value'"):
+            getattr(engine, op)(sample_data if with_data else None, "value", float("inf"))
 
     def test_is_in_set_values_deterministic_order(self, engine: Any, sample_data: Any) -> None:
         """A mixed-type set has no inherent order; pin that rendering sorts by repr for deterministic SQL."""

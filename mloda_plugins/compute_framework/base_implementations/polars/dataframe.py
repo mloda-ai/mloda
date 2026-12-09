@@ -23,7 +23,7 @@ from mloda_plugins.compute_framework.base_implementations.polars.polars_filter_e
 from mloda_plugins.compute_framework.base_implementations.polars.polars_mask_engine import PolarsMaskEngine
 from mloda_plugins.compute_framework.base_implementations.pyarrow.arrow_build import (
     _is_datetime64,
-    _plain_column,
+    _NON_TIME_CELL_TYPES,
     _with_zone,
     arrow_array,
     aware_zone,
@@ -98,6 +98,19 @@ _POLARS_EXACT: dict[Any, DataType] = (
     else {}
 )
 _POLARS_DATETIME_EXACT = {"ms": DataType.TIMESTAMP_MILLIS, "us": DataType.TIMESTAMP_MICROS}
+
+_EXACT_DOUBLE_LIMIT = 2**53
+
+
+def _float_series(name: str, values: Any) -> Any:
+    """Float64 series for int and float cells; ints a double cannot hold exactly raise."""
+    for v in values:
+        if type(v) is int and abs(v) > _EXACT_DOUBLE_LIMIT:
+            raise ValueError(
+                f"Column {name!r}: integer {v} is outside the range a double holds exactly, "
+                "so it cannot share a column with float cells."
+            )
+    return pl.Series(name, list(values), dtype=pl.Float64)
 
 
 class PolarsDataFrame(ComputeFramework):
@@ -181,7 +194,10 @@ class PolarsDataFrame(ComputeFramework):
         for name, values in columns.items():
             values = nested_cells(values)
             scannable = is_object_container(values) or isinstance(values, (list, tuple))
-            if scannable and _plain_column(values):
+            types = set(map(type, values)) if scannable else set()
+            if scannable and types <= _NON_TIME_CELL_TYPES:
+                if types <= {int, float, type(None)} and {int, float} <= types:
+                    series[name] = _float_series(name, values)
                 continue
             unit = check_time_column(values, name) if scannable else None
             if scannable:

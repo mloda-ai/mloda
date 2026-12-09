@@ -7,6 +7,7 @@ builder must give the same instants and zone with the variable unset or set.
 import contextlib
 import importlib
 import itertools
+import math
 import sqlite3
 import time
 import zoneinfo
@@ -1181,7 +1182,12 @@ def test_plain_columns_skip_the_time_scans(monkeypatch: pytest.MonkeyPatch, entr
     calls = _spy_time_scans(monkeypatch, _scan_module(entry), _SPY_NAMES.get(entry, _ALL_SCANS))
     got = _build_via(entry, values)
     assert calls == []
-    if entry == "polars":
+    if entry == "polars" and isinstance(values, list) and values == [1, 2.5, None]:
+        pl = pytest.importorskip("polars")
+        assert list(got) == ["c"]
+        assert got["c"].dtype == pl.Float64
+        assert got["c"].to_list() == [1.0, 2.5, None]
+    elif entry == "polars":
         assert got == {}
     if entry in ("table", "array"):
         want = pa.array(values)
@@ -2105,6 +2111,62 @@ class TestBuildsDatetime64Cells:
 
         assert table.schema.field("t").type == pa.timestamp("us")
         assert table.column("t").to_pylist() == [datetime(3000, 1, 1), datetime(2024, 1, 1)]
+
+
+class TestMixedIntFloatCells:
+    @pytest.mark.parametrize("build", _DATETIME64_ENTRY_POINTS, ids=lambda f: f.__name__.lstrip("_"))
+    @pytest.mark.parametrize(
+        "values, expected",
+        [
+            pytest.param([1, 2.5], [1.0, 2.5], id="int_first"),
+            pytest.param([2.5, 1], [2.5, 1.0], id="float_first"),
+            pytest.param([2**53, 1.5], [float(2**53), 1.5], id="max_exact_int"),
+            pytest.param([-(2**53), 1.5], [-float(2**53), 1.5], id="min_exact_int"),
+            pytest.param((1, 2.5), [1.0, 2.5], id="tuple"),
+            pytest.param(np.array([1, 2.5], dtype=object), [1.0, 2.5], id="object_ndarray"),
+        ],
+    )
+    def test_int_and_float_cells_build_as_double(
+        self, build: Callable[[dict[str, list[Any]]], Any], values: Any, expected: list[float]
+    ) -> None:
+        column = _arrow_of(build({"c": values})).column("c")
+
+        assert column.type == pa.float64()
+        assert column.to_pylist() == expected
+
+    @pytest.mark.parametrize("build", _DATETIME64_ENTRY_POINTS, ids=lambda f: f.__name__.lstrip("_"))
+    def test_int_beside_nan_builds_as_double(self, build: Callable[[dict[str, list[Any]]], Any]) -> None:
+        column = _arrow_of(build({"c": [1, float("nan")]})).column("c")
+
+        values = column.to_pylist()
+        assert column.type == pa.float64()
+        assert values[0] == 1.0
+        assert math.isnan(values[1])
+
+    @pytest.mark.parametrize("build", _DATETIME64_ENTRY_POINTS, ids=lambda f: f.__name__.lstrip("_"))
+    @pytest.mark.parametrize(
+        "values",
+        [
+            pytest.param([2**53 + 1, 1.5], id="large_positive_first"),
+            pytest.param([-(2**53) - 1, 1.5], id="large_negative_first"),
+            pytest.param([1.5, 2**53 + 1], id="large_positive_last"),
+        ],
+    )
+    def test_int_beyond_exact_double_raises_naming_column(
+        self, build: Callable[[dict[str, list[Any]]], Any], values: list[Any]
+    ) -> None:
+        with pytest.raises(ValueError, match="Column 'c'"):
+            build({"c": values})
+
+    @pytest.mark.parametrize("build", _POLARS_ENTRY_POINTS, ids=lambda f: f.__name__.lstrip("_"))
+    def test_bool_beside_float_is_not_widened(self, build: Callable[[dict[str, list[Any]]], Any]) -> None:
+        with pytest.raises((TypeError, ValueError)):
+            build({"c": [True, 2.5]})
+
+    @pytest.mark.parametrize("build", [_polars_framework, _polars_lazy_framework], ids=lambda f: f.__name__.lstrip("_"))
+    def test_bool_int_and_float_is_not_widened(self, build: Callable[[dict[str, list[Any]]], Any]) -> None:
+        with pytest.raises((TypeError, ValueError)):
+            build({"c": [True, 1, 2.5]})
 
 
 class TestEntryPointsRejectUnnameableZones:

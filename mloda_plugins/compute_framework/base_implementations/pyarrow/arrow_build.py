@@ -356,7 +356,7 @@ _MIX_ERROR = "Time cells cannot be mixed with other cell types."
 
 
 def reject_time_cell_mix(values: Any, column: str | None = None) -> None:
-    """Raise TimeValueError when a leaf path holds both time and non-time cells."""
+    """Raise TimeValueError when a leaf path holds more than one cell kind (date-time, duration, time-of-day or other)."""
     kinds: dict[tuple[str, ...], set[str]] = {}
     _scan_time_kinds(values, (), kinds)
     for at, found in kinds.items():

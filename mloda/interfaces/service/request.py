@@ -311,10 +311,14 @@ def validate_request(request: Any, settings: Settings) -> list[Problem]:
     return problems
 
 
-def data_access_option_keys() -> frozenset[str]:
-    """Option keys that configure data access: reserved, query and handle keys and source pointers."""
+def _walk_data_access_option_keys() -> frozenset[str]:
     pointers = {key for group in concrete_source_groups().values() for key in group.pointer_keys()}
     return frozenset({RESERVED_READER_OPTION_KEY, QUERY_OPTION, HANDLE_OPTION, CONNECTION_HANDLE_OPTION, *pointers})
+
+
+def data_access_option_keys() -> frozenset[str]:
+    """Reserved, query and handle keys and registered groups' pointer keys, cached per feature group generation."""
+    return per_feature_group_generation("data_access", _walk_data_access_option_keys)
 
 
 def option_data_access_violations(options: Mapping[str, Any], path: str = "") -> list[Problem]:

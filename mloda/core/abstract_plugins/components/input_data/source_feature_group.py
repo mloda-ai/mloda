@@ -6,7 +6,7 @@ import types
 import weakref
 from abc import abstractmethod
 from collections.abc import Callable, Collection, Iterable, Mapping
-from typing import TYPE_CHECKING, Any, ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar, final
 
 from mloda.core.abstract_plugins.components.constants import ANY_OUTPUT_PART
 from mloda.core.abstract_plugins.components.credential_scrub import scrub_credentials
@@ -343,9 +343,10 @@ class SourceFeatureGroup(FeatureGroup):
             key in options for key in cls.pointer_keys()
         )
 
+    @final
     @classmethod
     def pointer_keys(cls) -> tuple[str, ...]:
-        """Own class name, then concrete source group ancestors, most-derived first."""
+        """Own class name, then concrete source group ancestors, most-derived first; a function of the class."""
         return tuple(
             klass.__name__
             for klass in cls.__mro__

@@ -159,15 +159,26 @@ def _unwrap_arrow_type(arrow_type: pa.DataType) -> pa.DataType:
             return arrow_type
 
 
-def _all_null(col: pa.ChunkedArray) -> bool:
-    """Whether the column holds no non-null value, reading run values of a run-end-encoded column."""
-    if not pa.types.is_run_end_encoded(col.type):
-        return bool(col.null_count == len(col))
+def _peel_chunks(col: pa.ChunkedArray) -> list[pa.Array]:
+    """Peel each chunk to its plain values, reading the physical runs of run-end-encoded chunks."""
+    peeled = []
     for chunk in col.chunks:
-        runs = chunk.values.slice(chunk.find_physical_offset(), chunk.find_physical_length())
-        if runs.null_count != len(runs):
-            return False
-    return True
+        while True:
+            if isinstance(chunk, pa.ExtensionArray):
+                chunk = chunk.storage
+            elif pa.types.is_run_end_encoded(chunk.type):
+                chunk = chunk.values.slice(chunk.find_physical_offset(), chunk.find_physical_length())
+            elif pa.types.is_dictionary(chunk.type):
+                chunk = chunk.dictionary_decode()
+            else:
+                break
+        peeled.append(chunk)
+    return peeled
+
+
+def _all_null(col: pa.ChunkedArray) -> bool:
+    """Whether every peeled chunk of the column is all null."""
+    return all(chunk.null_count == len(chunk) for chunk in _peel_chunks(col))
 
 
 def _assert_arrow_storable(arrow_table: pa.Table) -> None:
@@ -1007,12 +1018,15 @@ class SqliteRelation(SqlBaseRelation):
         cols = arrow_table.column_names
         ensure_distinct_identifiers(cols, "from_arrow")
         _assert_arrow_storable(arrow_table)
-        assert_arrow_microsecond_precision(arrow_table, "SQLite")
+        plain_types = [_unwrap_arrow_type(t) for t in arrow_table.schema.types]
+        for name, plain_type, col in zip(cols, plain_types, arrow_table.columns, strict=True):
+            peeled = pa.table({name: pa.chunked_array(_peel_chunks(col), type=plain_type)})
+            assert_arrow_microsecond_precision(peeled, "SQLite")
         _assert_arrow_storable_temporal(arrow_table)
         table_name = _next_table_name()
 
         col_defs = ", ".join(
-            f"{quote_ident(c)} {_arrow_type_to_sqlite(arrow_table.schema.field(c).type)}" for c in cols
+            f"{quote_ident(c)} {_arrow_type_to_sqlite(t)}" for c, t in zip(cols, plain_types, strict=True)
         )
         connection.execute(f"CREATE TEMP TABLE {quote_ident(table_name)} ({col_defs})")
 
@@ -1024,7 +1038,7 @@ class SqliteRelation(SqlBaseRelation):
             ]
             connection.executemany(insert_sql, rows)
 
-        return cls(connection, table_name, _types=list(arrow_table.schema.types))
+        return cls(connection, table_name, _types=plain_types)
 
     @classmethod
     def from_dict(cls, connection: sqlite3.Connection, data: dict[str, list[Any]]) -> "SqliteRelation":

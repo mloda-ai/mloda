@@ -758,7 +758,9 @@ class _EngineCtorRaises(BaseFilterEngine):
         raise NotImplementedError
 
 
-class _EngineFinalNone(BaseFilterEngine):
+class _EngineFinalNone:
+    """Duck-typed engine (no BaseFilterEngine base) so final_filters() may return None."""
+
     @classmethod
     def final_filters(cls) -> bool | None:
         return None

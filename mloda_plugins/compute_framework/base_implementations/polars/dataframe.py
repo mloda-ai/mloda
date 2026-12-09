@@ -37,6 +37,7 @@ from mloda_plugins.compute_framework.base_implementations.pyarrow.arrow_build im
     null_gaps,
     only_datetimes,
     reject_time_cell_mix,
+    reject_wide_decimal,
     utc_copy,
     _wall_where,
 )
@@ -122,7 +123,7 @@ def _kind(t: type) -> str | None:
         return "bool"
     if Decimal in mro:
         return "decimal"
-    if "timedelta64" in names:
+    if timedelta in mro or "timedelta64" in names:
         return "duration"
     if int in mro:
         return "int"
@@ -136,16 +137,28 @@ def _kind(t: type) -> str | None:
     return None
 
 
+def _beyond_polars_decimal(cells: list[Decimal]) -> bool:
+    """True when a non-finite cell, or the widest integer part plus scale, exceeds polars' 38 digits."""
+    if not all(d.is_finite() for d in cells):
+        return True
+    digits = max(max(d.adjusted() + 1, 0) for d in cells)
+    scale = max(max(-int(d.as_tuple().exponent) for d in cells), 0)
+    return digits + scale > 38
+
+
 def _collect_kinds(seq: Any, path: tuple[str, ...], kinds: dict[tuple[str, ...], set[str]]) -> None:
     types = set(map(type, seq))
     found = kinds.setdefault(path, set())
     found.update(k for t in types if (k := _kind(t)) is not None)
+    if "decimal" in found and _beyond_polars_decimal([c for c in seq if isinstance(c, Decimal)]):
+        found.add("wide")
     arrays = {t for t in types if "ndarray" in _numpy_names(t)}
     if not arrays and not any(_CONTAINER_TYPES.intersection(t.__mro__) for t in types):
         return
     nested: list[Any] = []
     keyed: dict[str, list[Any]] = {}
     shapes = set()
+    key_sets = set()
     gaps = False
     for cell in seq:
         if isinstance(cell, (list, tuple)):
@@ -153,16 +166,21 @@ def _collect_kinds(seq: Any, path: tuple[str, ...], kinds: dict[tuple[str, ...],
             nested.extend(cell)
         elif isinstance(cell, dict):
             shapes.add("dict")
+            key_sets.add(frozenset(map(str, cell)))
             for key, item in cell.items():
                 if not isinstance(key, str):
                     found.add("key")
                 keyed.setdefault(str(key), []).append(item)
         elif type(cell) in arrays:
             shapes.add("array")
+            if cell.ndim > 1:
+                found.add("shape")
         elif is_gap(cell):
             gaps = True
         else:
             shapes.add("scalar")
+    if len(key_sets) > 1:
+        found.add("key")
     if len(shapes) > 1 or ("array" in shapes and gaps):
         found.add("shape")
     if nested:
@@ -189,19 +207,6 @@ def _floated(cell: Any, path: tuple[str, ...], floats: set[tuple[str, ...]], nam
     return cell
 
 
-def _reject_wide_decimal(dtype: Any, name: str) -> None:
-    """Raise when an Arrow type holds decimals wider than polars' 38 digits."""
-    import pyarrow as pa
-
-    if pa.types.is_decimal256(dtype):
-        raise ValueError(f"Column {name!r}: polars holds at most 38 decimal digits, this column needs more.")
-    if pa.types.is_list(dtype) or pa.types.is_large_list(dtype):
-        _reject_wide_decimal(dtype.value_type, name)
-    elif pa.types.is_struct(dtype):
-        for i in range(dtype.num_fields):
-            _reject_wide_decimal(dtype.field(i).type, name)
-
-
 def _widen_numbers(name: str, values: Any) -> tuple[Any, bool]:
     """Widen int beside float leaves; return the values and whether Arrow must build them."""
     kinds: dict[tuple[str, ...], set[str]] = {}
@@ -209,7 +214,10 @@ def _widen_numbers(name: str, values: Any) -> tuple[Any, bool]:
     for path, found in kinds.items():
         if found & {"int", "float"} and found & {"bool", "text"}:
             raise ValueError(f"{_wall_where(name, path)} mixes numbers with bool or text cells, so no type holds them.")
-    if any(found & {"duration", "shape", "key"} or ("decimal" in found and len(found) > 1) for found in kinds.values()):
+    if any(
+        found & {"duration", "shape", "key", "wide"} or ("decimal" in found and len(found) > 1)
+        for found in kinds.values()
+    ):
         return values, True
     floats = {path for path, found in kinds.items() if {"int", "float"} <= found}
     if not floats:
@@ -326,7 +334,7 @@ class PolarsDataFrame(ComputeFramework):
                         via_arrow = via_arrow or any(_has_sub_microsecond(v) or _is_datetime64(v) for v in group)
                 if via_arrow:
                     built = arrow_array(values, column=name)
-                    _reject_wide_decimal(built.type, name)
+                    reject_wide_decimal(built.type, name, "polars")
                     series[name] = pl.Series(name, built.cast(_with_zone(built.type, zones)))
                     continue
                 if zones:

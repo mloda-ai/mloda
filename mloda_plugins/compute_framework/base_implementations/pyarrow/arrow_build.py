@@ -6,7 +6,7 @@ With PYARROW_IGNORE_TIMEZONE=1 plain pyarrow reads the wall time of an aware dat
 from __future__ import annotations
 
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
-from datetime import UTC, date, datetime, tzinfo
+from datetime import UTC, date, datetime, time, timedelta, tzinfo
 from typing import Any
 from mloda.core.optional_dependency import loaded
 from mloda.core.abstract_plugins.components.contract.comparison_contract import (
@@ -300,8 +300,13 @@ def _plain_column(values: Iterable[Any]) -> bool:
     return _NON_TIME_CELL_TYPES.issuperset(map(type, values))
 
 
-def _is_time_cell_type(t: type) -> bool:
-    return date in t.__mro__ or t.__name__ == "datetime64"
+def _cell_kind(t: type) -> str:
+    """The time kind of a cell type: date-time, duration, time-of-day or other."""
+    if timedelta in t.__mro__ or any(c.__name__ == "timedelta64" for c in t.__mro__):
+        return "duration"
+    if date in t.__mro__ or t.__name__ == "datetime64":
+        return "date-time"
+    return "time-of-day" if time in t.__mro__ else "other"
 
 
 def _is_seq_type(t: type) -> bool:
@@ -314,22 +319,22 @@ def _is_seq(v: Any) -> bool:
     return _is_seq_type(type(v))
 
 
-def _scan_time_kinds(seq: Any, path: tuple[str, ...], kinds: dict[tuple[str, ...], set[bool]]) -> None:
+def _scan_time_kinds(seq: Any, path: tuple[str, ...], kinds: dict[tuple[str, ...], set[str]]) -> None:
     types = {t for t in set(map(type, seq)) if t is not type(None) and t.__name__ not in _GAP_TYPE_NAMES}
     seen = kinds.setdefault(path, set())
     if types <= _PLAIN_CELL_TYPES:
         if types:
-            seen.add(False)
+            seen.add("other")
         return
-    if all(_is_time_cell_type(t) for t in types):
-        seen.add(True)
+    if all(_cell_kind(t) != "other" for t in types):
+        seen.update(_cell_kind(t) for t in types)
         return
     deep = any(
-        bool(_CONTAINER_TYPES.intersection(t.__mro__)) or _is_time_cell_type(t) or _is_seq_type(t) for t in types
+        bool(_CONTAINER_TYPES.intersection(t.__mro__)) or _cell_kind(t) != "other" or _is_seq_type(t) for t in types
     )
     if not deep:
-        if False not in seen and any(not _is_gap(v) for v in seq):
-            seen.add(False)
+        if "other" not in seen and any(not _is_gap(v) for v in seq):
+            seen.add("other")
         return
     nested: list[Any] = []
     keyed: dict[str, list[Any]] = {}
@@ -340,7 +345,7 @@ def _scan_time_kinds(seq: Any, path: tuple[str, ...], kinds: dict[tuple[str, ...
             for key, item in v.items():
                 keyed.setdefault(str(key), []).append(item)
         elif not _is_gap(v):
-            seen.add(isinstance(v, date) or _is_datetime64(v))
+            seen.add(_cell_kind(type(v)))
     if nested:
         _scan_time_kinds(nested, path, kinds)
     for key, items in keyed.items():
@@ -352,10 +357,10 @@ _MIX_ERROR = "Time cells cannot be mixed with other cell types."
 
 def reject_time_cell_mix(values: Any, column: str | None = None) -> None:
     """Raise TimeValueError when a leaf path holds both time and non-time cells."""
-    kinds: dict[tuple[str, ...], set[bool]] = {}
+    kinds: dict[tuple[str, ...], set[str]] = {}
     _scan_time_kinds(values, (), kinds)
     for at, found in kinds.items():
-        if len(found) == 2:
+        if len(found) > 1:
             where = _wall_where(column, at)
             raise TimeValueError(f"{where}: time cells cannot be mixed with other cell types." if where else _MIX_ERROR)
 
@@ -494,8 +499,19 @@ def _gaps_to_none(values: Any) -> list[Any]:
     return [None if type(v) is not datetime and _is_gap(v) else v for v in values]
 
 
+def reject_wide_decimal(dtype: Any, name: str, holder: str) -> None:
+    """Raise when an Arrow type holds decimals wider than the 38 digits ``holder`` stores."""
+    if pa.types.is_decimal256(dtype):
+        raise ValueError(f"Column {name!r}: {holder} holds at most 38 decimal digits, this column needs more.")
+    if pa.types.is_list(dtype) or pa.types.is_large_list(dtype):
+        reject_wide_decimal(dtype.value_type, name, holder)
+    elif pa.types.is_struct(dtype):
+        for i in range(dtype.num_fields):
+            reject_wide_decimal(dtype.field(i).type, name, holder)
+
+
 def _build_errors() -> tuple[type[Exception], ...]:
-    return (pa.ArrowInvalid, pa.ArrowTypeError, pa.ArrowNotImplementedError, OverflowError)
+    return (pa.ArrowInvalid, pa.ArrowTypeError, pa.ArrowNotImplementedError, OverflowError, TypeError)
 
 
 def arrow_array(values: Any, type: pa.DataType | None = None, column: str | None = None) -> pa.Array:
@@ -561,6 +577,8 @@ def _build_array(values: Any, type: pa.DataType | None, column: str | None, unit
                         return pa.array(utc_values, type=_with_unit(zoned, ns_paths))
                     arr = pa.array(utc_values)
                     return arr.cast(_with_zone(arr.type, zones))
+        if any(_cell_kind(t) == "duration" for t in {v.__class__ for v in values}):
+            values = _gaps_to_none(values)
         if has_gap(values):
             values = null_gaps(values)
     return pa.array(values, type=type)

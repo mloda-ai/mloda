@@ -190,7 +190,7 @@ class Engine:
         self.input_feature_columns: dict[UUID, tuple[str, ...]] = {}
         # Per consumer uuid, the names of its inputs declared with forward_group=False.
         self.forward_false_inputs: dict[UUID, frozenset[str]] = {}
-        # Per input uuid, (consumer, directive) that kept the connection handle off it.
+        # Per input uuid, (consumer, directive, key) of the handle option a directive kept off it.
         self.handle_kept_off: dict[UUID, tuple[str, str, str]] = {}
         # Per input uuid, the reasons its REQUIRED frameworks found no connection; refused if it is a root.
         self.handle_ambiguous: dict[UUID, str] = {}

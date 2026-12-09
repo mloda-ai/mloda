@@ -277,8 +277,9 @@ class TestSqliteDtypeExtraction:
     def test_relation_from_decimal_column_raises(self, connection: sqlite3.Connection) -> None:
         values = [Decimal("12.34"), Decimal("5.50"), Decimal("99.99"), None]
 
-        with pytest.raises((sqlite3.InterfaceError, sqlite3.ProgrammingError)):
+        with pytest.raises(UnstorableColumnError, match="'d'"):
             SqliteRelation.from_arrow(connection, pa.table({"d": pa.array(values, type=pa.decimal128(10, 2))}))
+        assert connection.execute("SELECT name FROM sqlite_temp_master WHERE type = 'table'").fetchall() == []
 
     def test_extract_raw_sql_expression_column_data_type_is_numeric(
         self, connection: sqlite3.Connection, framework_instance: SqliteFramework

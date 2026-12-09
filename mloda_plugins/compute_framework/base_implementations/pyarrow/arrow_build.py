@@ -81,6 +81,17 @@ def _ns_leaves(col: Any, aware_only: bool) -> Iterator[Any]:
     elif pa.types.is_struct(dtype):
         for index in range(dtype.num_fields):
             yield from _ns_leaves(pc.struct_field(col, [index]), aware_only)
+    elif pa.types.is_run_end_encoded(dtype):
+        yield from _ns_leaves(pc.run_end_decode(col), aware_only)
+    elif pa.types.is_dictionary(dtype):
+        yield from _ns_leaves(col.cast(dtype.value_type), aware_only)
+    elif isinstance(dtype, pa.BaseExtensionType):
+        storage = (
+            pa.chunked_array([c.storage for c in col.chunks], dtype.storage_type)
+            if isinstance(col, pa.ChunkedArray)
+            else col.storage
+        )
+        yield from _ns_leaves(storage, aware_only)
 
 
 def is_object_container(values: Any) -> bool:

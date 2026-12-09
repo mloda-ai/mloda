@@ -2625,3 +2625,41 @@ def test_sqlite_produce_rows_rejects_mixed_zones(tmp_path: Path) -> None:
         _sqlite_produce(tmp_path, Feature.not_typed("c"), zones=(NY, KOLKATA))
     for text in ["c", "America/New_York", "+05:30"]:
         assert text in str(error.value)
+
+
+class _NsExt(pa.ExtensionType):  # type: ignore[misc]
+    def __init__(self) -> None:
+        super().__init__(pa.timestamp("ns"), "test.ns_ext")
+
+    def __arrow_ext_serialize__(self) -> bytes:
+        return b""
+
+    @classmethod
+    def __arrow_ext_deserialize__(cls, storage_type: Any, serialized: bytes) -> "_NsExt":
+        return cls()
+
+
+_NS = pa.array([1_000_000_001], pa.timestamp("ns"))
+_WRAPPED_NS = {
+    "run_end_encoded": pa.RunEndEncodedArray.from_arrays([1], _NS),
+    "dictionary": _NS.dictionary_encode(),
+    "extension": pa.ExtensionArray.from_storage(_NsExt(), _NS),
+}
+
+
+@pytest.mark.parametrize("kind", ["run_end_encoded", "dictionary", "extension"])
+def test_sub_microsecond_check_descends_wrappers(kind: str) -> None:
+    for column in (_WRAPPED_NS[kind], pa.chunked_array([_WRAPPED_NS[kind]])):
+        with pytest.raises(TimeValueError, match="sub-microsecond"):
+            _builders().assert_arrow_microsecond_precision(pa.table({"c": column}), "Holder")
+
+
+@pytest.mark.parametrize("kind", ["run_end_encoded", "dictionary", "extension"])
+def test_microsecond_check_accepts_wrapped_whole_microseconds(kind: str) -> None:
+    ns = pa.array([1_000_000_000], pa.timestamp("ns"))
+    wrapped = {
+        "run_end_encoded": pa.RunEndEncodedArray.from_arrays([1], ns),
+        "dictionary": ns.dictionary_encode(),
+        "extension": pa.ExtensionArray.from_storage(_NsExt(), ns),
+    }[kind]
+    _builders().assert_arrow_microsecond_precision(pa.table({"c": wrapped}), "Holder")

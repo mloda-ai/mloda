@@ -42,8 +42,8 @@ class AggregatedFeatureGroup(FeatureChainParserMixin, OperationFeatureGroup):
 
     Reference contract: null and NaN are both missing and skipped; count counts non-missing values.
     Over no values (empty or all missing), sum and count are 0 and the other functions give a missing value.
-    Only count accepts a text column; the others raise TypeError naming it. A column with no values is
-    refused only where the frame has a schema type.
+    Only count accepts a text column (a categorical or dictionary column of strings is text); the others raise TypeError
+    naming it. A column with no values is refused only where the frame has a schema type.
 
     ## Feature Creation Methods
 

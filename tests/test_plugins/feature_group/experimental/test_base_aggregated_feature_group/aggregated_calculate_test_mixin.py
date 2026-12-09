@@ -8,6 +8,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
+import pyarrow as pa
 import pytest
 
 from mloda._testing.typed_data import TypedTestData
@@ -53,6 +54,7 @@ TEXT_PAIR_WITH_NULL = TypedTestData(
         "pair~1": (DataType.STRING, ["c", None, None]),
     }
 )
+_DICTIONARY = pa.dictionary(pa.int32(), pa.string())
 EXPECTED = {
     "sales__sum_aggr": 1500,
     "price__avg_aggr": 9.0,
@@ -103,24 +105,30 @@ class AggregatedCalculateTestMixin(ZeroRowResultTypeTestMixin):
             self.calculate(SAMPLE, Feature("sales__min_aggr"))
 
     @pytest.mark.parametrize("agg", ["sum", "avg", "mean", "std", "var", "median", "min", "max"])
+    @pytest.mark.parametrize("encoding", ["plain", "dictionary"])
     @pytest.mark.parametrize(
         ("table", "source", "text_column"),
         [(TEXT, "share", "share"), (TEXT_METRICS, "metrics", "metrics~1")],
         ids=["scalar", "row_wise"],
     )
-    def test_text_column_is_refused(self, agg: str, table: TypedTestData, source: str, text_column: str) -> None:
+    def test_text_column_is_refused(
+        self, agg: str, table: TypedTestData, source: str, text_column: str, encoding: str
+    ) -> None:
+        arrow_types = {text_column: _DICTIONARY} if encoding == "dictionary" else None
         with pytest.raises(TypeError, match=rf"(?s)(?=.*{re.escape(text_column)})(?=.*text)"):
-            self.calculate(table, Feature(f"{source}__{agg}_aggr"))
+            self.calculate(table, Feature(f"{source}__{agg}_aggr"), arrow_types=arrow_types)
 
+    @pytest.mark.parametrize("encoding", ["plain", "dictionary"])
     @pytest.mark.parametrize(
         ("table", "source", "expected"),
         [(TEXT_WITH_NULL, "share", [2, 2, 2]), (TEXT_PAIR_WITH_NULL, "pair", [2, 1, 0])],
         ids=["scalar", "row_wise"],
     )
     def test_count_of_text_counts_non_missing_values(
-        self, table: TypedTestData, source: str, expected: list[int]
+        self, table: TypedTestData, source: str, expected: list[int], encoding: str
     ) -> None:
-        result = self.calculate(table, Feature(f"{source}__count_aggr"))
+        arrow_types = {name: _DICTIONARY for name in table.types} if encoding == "dictionary" else None
+        result = self.calculate(table, Feature(f"{source}__count_aggr"), arrow_types=arrow_types)
         assert self.adapter.column_values(result, f"{source}__count_aggr") == expected
 
     def test_core_rejects_a_missing_source(self) -> None:

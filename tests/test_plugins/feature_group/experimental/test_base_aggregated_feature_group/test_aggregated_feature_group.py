@@ -1,4 +1,5 @@
 import pandas as pd
+import pyarrow as pa
 import pytest
 
 from mloda.core.abstract_plugins.components.match_rejection import MatchRejection
@@ -230,6 +231,15 @@ class TestPandasAggregatedZeroRow(PandasZeroRowAdapter, AggregatedZeroRowTestMix
 
 class TestPandasAggregationCalculate(PandasZeroRowAdapter, AggregatedCalculateTestMixin):
     feature_group_class = PandasAggregation
+
+    @pytest.mark.parametrize("agg", ["sum", "max"])
+    def test_arrow_dictionary_text_column_is_refused(self, agg: str) -> None:
+        dtype = pd.ArrowDtype(pa.dictionary(pa.int32(), pa.string()))
+        frame = pd.DataFrame({"share": pd.Series(["12%", "7%", "30%"], dtype=dtype)})
+        feature_set = FeatureSet()
+        feature_set.add(Feature(f"share__{agg}_aggr"))
+        with pytest.raises(TypeError, match=r"(?s)(?=.*share)(?=.*text)"):
+            PandasAggregation.calculate(AggregatedFeatureGroup, frame, feature_set, None)
 
 
 class TestAggPandasIntegration:

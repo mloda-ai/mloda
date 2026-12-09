@@ -10,8 +10,9 @@ import pyarrow as pa
 import pyarrow.compute as pc
 
 from mloda.core.optional_dependency import loaded, require
-from mloda.provider import ComputeFramework, FeatureSet, Implementation
+from mloda.provider import ColumnSemantics, ComputeFramework, FeatureSet, Implementation
 from mloda.user.pyarrow import PyArrowTable
+from mloda_plugins.compute_framework.base_implementations.sql.sql_type_semantics import column_semantics_from_arrow
 from mloda_plugins.feature_group.experimental.aggregated_feature_group.base import AggregatedFeatureGroup
 from mloda_plugins.feature_group.experimental.nan_safe_reduction import reduce_without_nan_warning
 
@@ -38,8 +39,16 @@ class PyArrowAggregation(Implementation[AggregatedFeatureGroup]):
             perform=cls._perform_aggregation,
             add_column=cls._add_result_to_data,
             columns=cls.compute_framework.extract_column_names,
-            column_semantics=cls.compute_framework.column_semantics,
+            column_semantics=cls._value_semantics,
         )
+
+    @classmethod
+    def _value_semantics(cls, data: Any, column: str) -> ColumnSemantics | None:
+        """Classify a dictionary column by its value type."""
+        arrow_type = data.schema.field(column).type
+        if pa.types.is_dictionary(arrow_type):
+            return column_semantics_from_arrow(arrow_type.value_type)
+        return cls.compute_framework.column_semantics(data, column)
 
     @classmethod
     def _add_result_to_data(cls, data: pa.Table, feature_name: str, result: Any) -> pa.Table:

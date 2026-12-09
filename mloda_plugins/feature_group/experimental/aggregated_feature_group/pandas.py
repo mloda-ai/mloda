@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from mloda.provider import ComputeFramework, FeatureSet, Implementation
+from mloda.provider import ColumnSemantics, ComputeFramework, FeatureSet, Implementation
 from mloda.user.pandas import PandasDataFrame
 from mloda_plugins.compute_framework.base_implementations.pandas.pandas_type_semantics import null_or_nan_mask
 from mloda_plugins.feature_group.experimental.aggregated_feature_group.base import AggregatedFeatureGroup
@@ -32,8 +32,21 @@ class PandasAggregation(Implementation[AggregatedFeatureGroup]):
             perform=cls._perform_aggregation,
             add_column=cls._add_result_to_data,
             columns=cls.compute_framework.extract_column_names,
-            column_semantics=cls.compute_framework.column_semantics,
+            column_semantics=cls._value_semantics,
         )
+
+    @classmethod
+    def _value_semantics(cls, data: Any, column: str) -> ColumnSemantics | None:
+        """Classify a categorical or dictionary column by its value type."""
+        import pandas as pd
+
+        dtype = data[column].dtype
+        if isinstance(dtype, pd.CategoricalDtype):
+            return cls.compute_framework.column_semantics(pd.DataFrame({column: dtype.categories}), column)
+        if isinstance(dtype, pd.ArrowDtype) and hasattr(dtype.pyarrow_dtype, "index_type"):
+            values = pd.DataFrame({column: pd.Series(dtype=pd.ArrowDtype(dtype.pyarrow_dtype.value_type))})
+            return cls.compute_framework.column_semantics(values, column)
+        return cls.compute_framework.column_semantics(data, column)
 
     @classmethod
     def _add_result_to_data(cls, data: Any, feature_name: str, result: Any) -> Any:

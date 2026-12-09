@@ -209,6 +209,14 @@ class TestPolarsLazyAggregatedZeroRow(PolarsLazyZeroRowAdapter, AggregatedZeroRo
 class TestPolarsLazyAggregationCalculate(PolarsLazyZeroRowAdapter, AggregatedCalculateTestMixin):
     feature_group_class = PolarsLazyAggregation
 
+    @pytest.mark.parametrize("agg", ["sum", "max"])
+    def test_enum_text_column_is_refused(self, agg: str) -> None:
+        frame = pl.LazyFrame({"share": ["12%", "7%", "30%"]}, schema={"share": pl.Enum(["12%", "30%", "7%"])})
+        feature_set = FeatureSet()
+        feature_set.add(Feature(f"share__{agg}_aggr"))
+        with pytest.raises(TypeError, match=r"(?s)(?=.*share)(?=.*text)"):
+            PolarsLazyAggregation.calculate(AggregatedFeatureGroup, frame, feature_set, None)
+
 
 @pytest.mark.skipif(pl is None, reason="Polars not available")
 class TestPolarsLazyAggregationIntegration:

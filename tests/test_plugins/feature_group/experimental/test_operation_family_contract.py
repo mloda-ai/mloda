@@ -162,10 +162,17 @@ OPERATION_FAMILIES: dict[str, tuple[type[Any], list[type[Any]], str, str, list[d
             _kwargs(
                 columns=_columns,
                 perform=_perform("_perform_aggregation"),
-                column_semantics=lambda impl: impl.compute_framework.column_semantics,
+                column_semantics=lambda impl: impl._value_semantics,
             )
         ]
-        * 4,
+        * 3
+        + [
+            _kwargs(
+                columns=_columns,
+                perform=_perform("_perform_aggregation"),
+                column_semantics=lambda impl: impl.compute_framework.column_semantics,
+            )
+        ],
     ),
     "time_window": (
         TimeWindowFeatureGroup,

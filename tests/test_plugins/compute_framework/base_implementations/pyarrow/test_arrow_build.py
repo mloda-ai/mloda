@@ -2224,24 +2224,30 @@ class TestMixedIntFloatCells:
 
     @pytest.mark.parametrize("build", _DATETIME64_ENTRY_POINTS, ids=lambda f: f.__name__.lstrip("_"))
     @pytest.mark.parametrize(
-        "values",
+        "values, polars_where",
         [
-            pytest.param([True, 2.5], id="bool_float"),
-            pytest.param([2.5, "x"], id="float_text"),
-            pytest.param([[1, "x"], None], id="nested_int_text"),
+            pytest.param([True, 2.5], "Column 'c'", id="bool_float"),
+            pytest.param([2.5, "x"], "Column 'c'", id="float_text"),
+            pytest.param([[1, "x"], None], "Column 'c'", id="nested_int_text"),
+            pytest.param([np.True_, 2.5], "Column 'c'", id="numpy_bool_float"),
+            pytest.param([2.5, b"x"], "Column 'c'", id="float_bytes"),
+            pytest.param([{"a": 1}, {"a": "x"}], "Column 'c' field 'a'", id="struct_int_text"),
         ],
     )
     def test_number_beside_bool_or_text_raises_naming_column(
-        self, build: Callable[[dict[str, list[Any]]], Any], values: list[Any]
+        self, build: Callable[[dict[str, list[Any]]], Any], values: list[Any], polars_where: str
     ) -> None:
-        with pytest.raises(ValueError, match="Column 'c'"):
+        with pytest.raises(ValueError, match="Column 'c'") as error:
             build({"c": values})
+        if build in _POLARS_ENTRY_POINTS:
+            assert polars_where in str(error.value)
 
     @pytest.mark.parametrize("build", _NESTED_ENTRY_POINTS, ids=lambda f: f.__name__.lstrip("_"))
     @pytest.mark.parametrize(
         "values, expected",
         [
             pytest.param([[1, 2.5], None], [[1.0, 2.5], None], id="list"),
+            pytest.param([(1, 2.5), None], [[1.0, 2.5], None], id="tuple_cells"),
             pytest.param([{"a": 1}, {"a": 2.5}], [{"a": 1.0}, {"a": 2.5}], id="struct"),
         ],
     )

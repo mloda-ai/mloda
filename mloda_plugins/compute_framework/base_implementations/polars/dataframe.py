@@ -109,7 +109,7 @@ def _kind(v: Any) -> str | None:
     """The numeric-mix kind of a cell: bool, int, float or text; None for anything else."""
     if isinstance(v, (str, bytes)):
         return "text"
-    if isinstance(v, bool) or _is_foreign(v, "numpy", "bool_"):
+    if isinstance(v, bool) or _is_foreign(v, "numpy", "bool", "bool_"):
         return "bool"
     if isinstance(v, Integral):
         return "int"

@@ -43,7 +43,7 @@ class PolarsLazyAggregation(Implementation[AggregatedFeatureGroup]):
     @classmethod
     def _value_semantics(cls, data: Any, column: str) -> ColumnSemantics | None:
         """Classify a Categorical or Enum column as text."""
-        if data.collect_schema()[column] in (pl.Categorical, pl.Enum):
+        if isinstance(data.collect_schema()[column], (pl.Categorical, pl.Enum)):
             return ColumnSemantics(ColumnKind.TEXT)
         return cls.compute_framework.column_semantics(data, column)
 

@@ -1225,24 +1225,34 @@ class TestSqliteDatetimeAdapter:
         assert rel.to_arrow_table().column("c").to_pylist() == [None, None]
 
     @pytest.mark.parametrize(
-        "column",
+        ("column", "fragment"),
         [
-            pa.DictionaryArray.from_arrays(
-                pa.array([0], pa.int32()), pa.array([datetime.timedelta(seconds=1)], pa.duration("us"))
+            (
+                pa.DictionaryArray.from_arrays(
+                    pa.array([0], pa.int32()), pa.array([datetime.timedelta(seconds=1)], pa.duration("us"))
+                ),
+                "durations",
             ),
-            pa.RunEndEncodedArray.from_arrays([2], pa.array([datetime.timedelta(seconds=1)], pa.duration("us"))),
-            pa.DictionaryArray.from_arrays(
-                pa.array([0], pa.int32()), pa.array([datetime.time(1, 2, 3)], pa.time64("ns"))
+            (
+                pa.RunEndEncodedArray.from_arrays([2], pa.array([datetime.timedelta(seconds=1)], pa.duration("us"))),
+                "durations",
+            ),
+            (
+                pa.DictionaryArray.from_arrays(
+                    pa.array([0], pa.int32()), pa.array([datetime.time(1, 2, 3)], pa.time64("ns"))
+                ),
+                "times of day",
             ),
         ],
         ids=["dictionary_of_duration", "run_end_duration", "dictionary_of_time64"],
     )
     def test_from_arrow_wrapped_duration_or_time_column_raises_naming_column_and_leaves_no_table(
-        self, connection: sqlite3.Connection, column: pa.Array
+        self, connection: sqlite3.Connection, column: pa.Array, fragment: str
     ) -> None:
         with pytest.raises(TimeValueError) as error:
             SqliteRelation.from_arrow(connection, pa.table({"c": column}))
         assert "'c'" in str(error.value)
+        assert fragment in str(error.value)
         assert connection.execute("SELECT name FROM sqlite_temp_master WHERE type = 'table'").fetchall() == []
 
     @pytest.mark.parametrize(

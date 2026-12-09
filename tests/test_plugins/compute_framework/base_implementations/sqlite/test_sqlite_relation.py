@@ -1384,6 +1384,16 @@ class TestSqliteUnstorableColumns:
             pa.array([None, Decimal("1.5")], pa.decimal128(10, 2)),
             pa.RunEndEncodedArray.from_arrays([2], pa.array([Decimal("1.5")], pa.decimal128(5, 2))),
             pa.RunEndEncodedArray.from_arrays([2], pa.array([[1]], pa.list_(pa.int64()))),
+            pa.RunEndEncodedArray.from_arrays([1, 2], pa.array([None, Decimal("1.5")], pa.decimal128(5, 2))),
+            pa.chunked_array(
+                [
+                    pa.RunEndEncodedArray.from_arrays([1], pa.array([None], pa.decimal128(5, 2))),
+                    pa.RunEndEncodedArray.from_arrays([1], pa.array([Decimal("1.5")], pa.decimal128(5, 2))),
+                ]
+            ),
+            pa.RunEndEncodedArray.from_arrays([1, 3], pa.array([None, Decimal("1.5")], pa.decimal128(5, 2))).slice(
+                1, 2
+            ),
             pa.ExtensionArray.from_storage(pa.opaque(_DICT_DECIMAL_ARRAY.type, "t", "v"), _DICT_DECIMAL_ARRAY),
             pa.RunEndEncodedArray.from_arrays(
                 [2],
@@ -1408,6 +1418,9 @@ class TestSqliteUnstorableColumns:
             "null_first_then_decimal",
             "run_end_decimal",
             "run_end_list",
+            "run_end_null_then_decimal",
+            "chunked_run_end_null_then_decimal",
+            "run_end_sliced_to_decimal_run",
             "extension_of_dictionary_of_decimal",
             "run_end_of_dictionary_of_decimal",
         ],
@@ -1431,6 +1444,15 @@ class TestSqliteUnstorableColumns:
             pa.array([], pa.decimal128(10, 2)),
             pa.RunEndEncodedArray.from_arrays([2], pa.array([None], pa.decimal128(10, 2))),
             pa.RunEndEncodedArray.from_arrays([2], pa.array([None], pa.duration("us"))),
+            pa.chunked_array(
+                [
+                    pa.RunEndEncodedArray.from_arrays([1], pa.array([None], pa.decimal128(5, 2))),
+                    pa.RunEndEncodedArray.from_arrays([1], pa.array([None], pa.decimal128(5, 2))),
+                ]
+            ),
+            pa.RunEndEncodedArray.from_arrays([1, 2], pa.array([None, Decimal("1.5")], pa.decimal128(5, 2))).slice(
+                0, 1
+            ),
         ],
         ids=[
             "all_null_list",
@@ -1440,6 +1462,8 @@ class TestSqliteUnstorableColumns:
             "zero_row_decimal",
             "run_end_all_null_decimal",
             "run_end_all_null_duration",
+            "chunked_run_end_all_null_decimal",
+            "run_end_sliced_to_null_run",
         ],
     )
     def test_from_arrow_storable_column_still_builds(self, connection: sqlite3.Connection, column: pa.Array) -> None:

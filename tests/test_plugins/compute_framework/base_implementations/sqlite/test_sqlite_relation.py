@@ -1,5 +1,6 @@
 import datetime
 import sqlite3
+import types
 import warnings
 from collections.abc import Callable
 from zoneinfo import ZoneInfo
@@ -30,6 +31,7 @@ from mloda_plugins.compute_framework.base_implementations.sqlite.sqlite_affinity
 from mloda_plugins.compute_framework.base_implementations.sqlite.sqlite_relation import (
     _PROBE_ROWS,
     SqliteRelation,
+    UnstorableColumnError,
     _infer_arrow_type_from_values,
     _is_numpy_scalar,
     _infer_sqlite_type_from_values,
@@ -1324,3 +1326,91 @@ class TestSqliteDatetimeAdapter:
     def test_all_null_ns_column_builds_without_raising(self, connection: sqlite3.Connection) -> None:
         rel = SqliteRelation.from_arrow(connection, pa.table({"ts": pa.array([None, None], pa.timestamp("ns"))}))
         assert rel.to_arrow_table().column("ts").to_pylist() == [None, None]
+
+
+_TEMP_TABLES_SQL = "SELECT name FROM sqlite_temp_master WHERE type = 'table'"
+
+
+class TestSqliteUnstorableColumns:
+    @pytest.mark.parametrize(
+        "nested",
+        [
+            pa.array([[1], [2]], pa.list_(pa.int64())),
+            pa.array([[1], [2]], pa.large_list(pa.int64())),
+            pa.array([[1], [2]], pa.list_(pa.int64(), 1)),
+            pa.array([{"a": 1}, {"a": 2}], pa.struct([("a", pa.int64())])),
+            pa.array([[("k", 1)], [("k", 2)]], pa.map_(pa.string(), pa.int64())),
+            pa.DictionaryArray.from_arrays(pa.array([0, 1], pa.int32()), pa.array([[1], [2]])),
+            pa.array([None, [1]], pa.list_(pa.int64())),
+            pa.UnionArray.from_dense(
+                pa.array([0, 1], pa.int8()), pa.array([0, 0], pa.int32()), [pa.array([1]), pa.array(["a"])]
+            ),
+            pa.ExtensionArray.from_storage(
+                pa.fixed_shape_tensor(pa.int64(), [1]), pa.array([[1], [2]], pa.list_(pa.int64(), 1))
+            ),
+            pa.array([[1], [2]], pa.list_(pa.timestamp("ns"))),
+        ],
+        ids=[
+            "list",
+            "large_list",
+            "fixed_size_list",
+            "struct",
+            "map",
+            "dictionary_of_list",
+            "null_first_then_list",
+            "union",
+            "extension_tensor",
+            "list_of_sub_microsecond_timestamps",
+        ],
+    )
+    def test_from_arrow_nested_column_raises_naming_column_and_leaves_no_table(
+        self, connection: sqlite3.Connection, nested: pa.Array
+    ) -> None:
+        with pytest.raises(UnstorableColumnError) as error:
+            SqliteRelation.from_arrow(connection, pa.table({"ok": [1, 2], "c": nested}))
+        assert "'c'" in str(error.value)
+        assert "'ok'" not in str(error.value)
+        assert connection.execute(_TEMP_TABLES_SQL).fetchall() == []
+
+    @pytest.mark.parametrize(
+        "column",
+        [
+            pa.array([None, None], pa.list_(pa.int64())),
+            pa.array([], pa.list_(pa.int64())),
+            pa.array(["a", "b"]).dictionary_encode(),
+        ],
+        ids=["all_null_list", "zero_row_list", "dictionary_of_string"],
+    )
+    def test_from_arrow_storable_column_still_builds(self, connection: sqlite3.Connection, column: pa.Array) -> None:
+        rel = SqliteRelation.from_arrow(connection, pa.table({"c": column}))
+        assert rel.to_arrow_table().num_rows == len(column)
+
+    @pytest.mark.parametrize(
+        "cell",
+        [
+            [1],
+            (1,),
+            np.array([1]),
+            {"a": 1},
+            {1},
+            [datetime.datetime(2024, 1, 1)],
+            frozenset({1}),
+            types.MappingProxyType({"a": 1}),
+        ],
+        ids=["list", "tuple", "ndarray", "dict", "set", "list_of_datetimes", "frozenset", "mapping_proxy"],
+    )
+    def test_from_dict_and_append_column_nested_cell_raises_naming_column_and_leaves_no_table(
+        self, connection: sqlite3.Connection, cell: Any
+    ) -> None:
+        with pytest.raises(UnstorableColumnError) as error:
+            SqliteRelation.from_dict(connection, {"ok": [1, 2], "c": [None, cell]})
+        assert "'c'" in str(error.value)
+        assert "'ok'" not in str(error.value)
+        assert connection.execute(_TEMP_TABLES_SQL).fetchall() == []
+
+        rel = SqliteRelation.from_dict(connection, {"ok": [1, 2]})
+        tables_before = connection.execute(_TEMP_TABLES_SQL).fetchall()
+        with pytest.raises(UnstorableColumnError) as error:
+            rel.append_column("c", [None, cell])
+        assert "'c'" in str(error.value)
+        assert connection.execute(_TEMP_TABLES_SQL).fetchall() == tables_before

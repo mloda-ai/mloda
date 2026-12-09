@@ -12,7 +12,10 @@ from mloda.provider import Cause
 from mloda._testing.framework_adapter import FrameworkAdapter, SqliteAdapter
 from mloda.user import DataType, FeatureName, ParallelizationMode
 from mloda_plugins.compute_framework.base_implementations.sqlite.sqlite_framework import SqliteFramework
-from mloda_plugins.compute_framework.base_implementations.sqlite.sqlite_relation import SqliteRelation
+from mloda_plugins.compute_framework.base_implementations.sqlite.sqlite_relation import (
+    SqliteRelation,
+    UnstorableColumnError,
+)
 from tests.helpers.availability_test_helper import (
     assert_unavailable_when_import_blocked,
 )
@@ -304,11 +307,10 @@ class TestSqliteDataTypeValidatorSuite(DataTypeValidatorSuite):
         "list_struct_col": _NO_LIST_STORAGE,
         "list_fixed_col": _NO_LIST_STORAGE,
     }
-    unsupported_error_names_column = False
 
     @classmethod
     def unsupported_error_types(cls) -> tuple[type[BaseException], ...]:
-        return (*super().unsupported_error_types(), sqlite3.ProgrammingError)
+        return (*super().unsupported_error_types(), UnstorableColumnError)
 
 
 class TestSqliteEmptyResultSuite(EmptyResultSuite):

@@ -1332,6 +1332,24 @@ class TestSqliteDatetimeAdapter:
 _TEMP_TABLES_SQL = "SELECT name FROM sqlite_temp_master WHERE type = 'table'"
 
 
+class _DictExtType(pa.ExtensionType):
+    def __init__(self, storage_type: pa.DataType) -> None:
+        super().__init__(storage_type, "test.dict_ext")
+
+    def __arrow_ext_serialize__(self) -> bytes:
+        return b""
+
+    @classmethod
+    def __arrow_ext_deserialize__(cls, storage_type: pa.DataType, serialized: bytes) -> "_DictExtType":
+        return cls(storage_type)
+
+
+_DICT_DECIMAL_ARRAY = pa.DictionaryArray.from_arrays(
+    pa.array([0, 1], pa.int32()),
+    pa.array([Decimal("1.5"), Decimal("2.5")], pa.decimal128(5, 2)),
+)
+
+
 class TestSqliteUnstorableColumns:
     @pytest.mark.parametrize(
         "nested",
@@ -1355,6 +1373,9 @@ class TestSqliteUnstorableColumns:
                 pa.array([0, 1], pa.int32()), pa.array([Decimal("1.5"), Decimal("2.5")], pa.decimal128(10, 2))
             ),
             pa.array([None, Decimal("1.5")], pa.decimal128(10, 2)),
+            pa.RunEndEncodedArray.from_arrays([2], pa.array([Decimal("1.5")], pa.decimal128(5, 2))),
+            pa.RunEndEncodedArray.from_arrays([2], pa.array([[1]], pa.list_(pa.int64()))),
+            pa.ExtensionArray.from_storage(_DictExtType(_DICT_DECIMAL_ARRAY.type), _DICT_DECIMAL_ARRAY),
         ],
         ids=[
             "list",
@@ -1370,6 +1391,9 @@ class TestSqliteUnstorableColumns:
             "decimal256",
             "dictionary_of_decimal",
             "null_first_then_decimal",
+            "run_end_decimal",
+            "run_end_list",
+            "extension_of_dictionary_of_decimal",
         ],
     )
     def test_from_arrow_unstorable_column_raises_naming_column_and_leaves_no_table(

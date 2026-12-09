@@ -138,18 +138,27 @@ def _unstorable_error(column: str, detail: str) -> UnstorableColumnError:
     )
 
 
+def _unwrap_arrow_type(arrow_type: pa.DataType) -> pa.DataType:
+    """Unwrap dictionary, extension, and run-end-encoded wrappers to the underlying Arrow type."""
+    while True:
+        if pa.types.is_dictionary(arrow_type):
+            arrow_type = arrow_type.value_type
+        elif isinstance(arrow_type, pa.BaseExtensionType):
+            arrow_type = arrow_type.storage_type
+        elif pa.types.is_run_end_encoded(arrow_type):
+            arrow_type = arrow_type.value_type
+        else:
+            return arrow_type
+
+
 def _assert_arrow_storable_nested(arrow_table: pa.Table) -> None:
-    """Reject columns of nested Arrow type holding any non-null value."""
+    """Reject columns of nested or decimal Arrow type holding any non-null value."""
     for column in arrow_table.column_names:
         col = arrow_table.column(column)
         if col.null_count == len(col):
             continue
-        arrow_type = col.type
-        if pa.types.is_dictionary(arrow_type):
-            arrow_type = arrow_type.value_type
-        if isinstance(arrow_type, pa.BaseExtensionType):
-            arrow_type = arrow_type.storage_type
-        if pa.types.is_nested(arrow_type):
+        arrow_type = _unwrap_arrow_type(col.type)
+        if pa.types.is_nested(arrow_type) or pa.types.is_decimal(arrow_type):
             raise _unstorable_error(column, str(arrow_type))
 
 
@@ -169,9 +178,10 @@ def _assert_arrow_storable_temporal(arrow_table: pa.Table) -> None:
         col = arrow_table.column(column)
         if col.null_count == len(col):
             continue
-        if pa.types.is_duration(col.type):
+        arrow_type = _unwrap_arrow_type(col.type)
+        if pa.types.is_duration(arrow_type):
             raise _duration_error(column)
-        if pa.types.is_time(col.type):
+        if pa.types.is_time(arrow_type):
             raise _time_of_day_error(column)
 
 

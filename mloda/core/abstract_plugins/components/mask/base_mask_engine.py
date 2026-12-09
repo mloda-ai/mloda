@@ -6,13 +6,16 @@ from mloda.core.abstract_plugins.components.contract.comparison_contract import 
     ColumnKind,
     ComparisonContract,
 )
+from mloda.core.abstract_plugins.components.contract.comparison_contract import TimeValueError
 from mloda.core.abstract_plugins.components.contract.time_value import (
     TimeKind,
+    _is_nat,
     bound_semantics,
     day_bound_for,
     is_numpy_day,
     time_kind,
 )
+from mloda.core.abstract_plugins.components.mask.null_or_nan import is_null_or_nan, split_null_or_nan
 
 _BOUND_KINDS = frozenset({TimeKind.INSTANT, TimeKind.WALL_TIME, TimeKind.DATE})
 
@@ -23,8 +26,9 @@ class BaseMaskEngine(ABC):
     Each compute framework provides a subclass implementing these primitives
     and wires it via ComputeFramework.mask_engine().
     A null or NaN row never matches (a mask holds False there) unless the call targets them, as
-    ``equal(..., None)`` and ``is_in`` with None do; a NaN value counts as None. SQL conditions
-    yield NULL, which WHERE and CASE WHEN treat as no match.
+    ``equal`` and ``is_in`` with a gap do. A gap (None, NaN, pd.NA, NaT) counts as None; as an ordered
+    bound it raises ValueError. A date, datetime or NaT bound on a text column raises TimeValueError.
+    SQL conditions yield NULL, which WHERE and CASE WHEN treat as no match.
     ``data`` is the frame or relation being masked, never None.
     """
 
@@ -51,7 +55,7 @@ class BaseMaskEngine(ABC):
     @classmethod
     @abstractmethod
     def equal(cls, data: Any, column: str, value: Any) -> Any:
-        """Return a boolean mask where data[column] == value; None or NaN matches null/NaN rows."""
+        """Return a boolean mask where data[column] == value; a gap matches null/NaN rows."""
         ...
 
     @classmethod
@@ -82,7 +86,7 @@ class BaseMaskEngine(ABC):
     @abstractmethod
     def is_in(cls, data: Any, column: str, values: Any) -> Any:
         """Boolean mask of data[column] in values (list/tuple/set/frozenset, else TypeError); empty matches
-        nothing, a None or NaN in values matches null/NaN rows."""
+        nothing, a gap in values matches null/NaN rows."""
         ...
 
     @classmethod
@@ -94,12 +98,20 @@ class BaseMaskEngine(ABC):
 
     @classmethod
     def _require_bound_awareness(cls, data: Any, column: str, *bounds: Any) -> None:
-        """Raise TimeValueError when a bound's timezone awareness or date/timestamp kind differs from the column's."""
+        """Raise TimeValueError for a temporal bound on a text column, or on an awareness or kind mismatch."""
         selected = [b for b in bounds if time_kind(b) in _BOUND_KINDS]
-        if not selected or data is None or cls.column_classifier is None:
+        has_nat = any(_is_nat(b) for b in bounds)
+        if not (selected or has_nat) or data is None or cls.column_classifier is None:
             return
         col_sem = cls.column_classifier(data, column)
-        if col_sem is None or not col_sem.is_point_in_time:
+        if col_sem is None:
+            return
+        if col_sem.kind is ColumnKind.TEXT:
+            raise TimeValueError(
+                f"Column {column!r} holds text, which does not compare with a date, datetime or NaT mask bound. "
+                "Give it a date or timestamp type, or parse it to one first."
+            )
+        if not col_sem.is_point_in_time:
             return
         contract = ComparisonContract(required=frozenset())
         for bound in selected:
@@ -115,8 +127,11 @@ class BaseMaskEngine(ABC):
 
     @classmethod
     def _comparable_bounds(cls, data: Any, column: str, *bounds: Any) -> tuple[Any, ...]:
-        """Check the bounds' awareness, then turn a day-unit numpy bound into what the column compares."""
+        """Check the bounds' awareness, reject a gap, then turn a day-unit numpy bound into what the column compares."""
         cls._require_bound_awareness(data, column, *bounds)
+        for bound in bounds:
+            if is_null_or_nan(bound):
+                raise ValueError(f"Column {column!r}: a gap bound {bound!r} cannot order rows; use equal or is_in.")
         if (
             data is None
             or cls.column_classifier is None
@@ -125,6 +140,13 @@ class BaseMaskEngine(ABC):
             return bounds
         kind = cls._bound_column_kind(data, column)
         return tuple(day_bound_for(b, kind) for b in bounds)
+
+    @classmethod
+    def _split_gaps(cls, data: Any, column: str, *values: Any) -> tuple[list[Any], bool]:
+        """Text-check the raw values, then return the comparable present ones and whether a gap was present."""
+        cls._require_bound_awareness(data, column, *values)
+        present, has_gap = split_null_or_nan(values)
+        return list(cls._comparable_bounds(data, column, *present)), has_gap
 
     # -- Convenience methods (concrete, built from primitives above) ----------
 

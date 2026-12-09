@@ -64,6 +64,8 @@ def column_semantics(df: "pd.DataFrame", column: str) -> ColumnSemantics | None:
         return ColumnSemantics(ColumnKind.TEXT)
     if pd.api.types.is_object_dtype(dtype):
         return _object_column_semantics(series)
+    if isinstance(dtype, pd.CategoricalDtype) and pd.api.types.infer_dtype(dtype.categories) == "string":
+        return ColumnSemantics(ColumnKind.TEXT)
     return ColumnSemantics(ColumnKind.OTHER)
 
 

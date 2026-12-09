@@ -1,7 +1,6 @@
 from typing import Any
 
 from mloda.core.abstract_plugins.components.mask.base_mask_engine import BaseMaskEngine
-from mloda.core.abstract_plugins.components.mask.null_or_nan import is_null_or_nan, split_null_or_nan
 from mloda.core.abstract_plugins.components.utils import require_value_collection
 from mloda_plugins.compute_framework.base_implementations.polars import polars_type_semantics
 from mloda_plugins.compute_framework.base_implementations.polars.polars_type_semantics import (
@@ -40,10 +39,11 @@ class PolarsMaskEngine(BaseMaskEngine):
 
     @classmethod
     def equal(cls, data: Any, column: str, value: Any) -> Any:
-        if is_null_or_nan(value):
+        present, has_gap = cls._split_gaps(data, column, value)
+        if has_gap:
             return null_or_nan(data[column], data[column].dtype)
         dtype = data[column].dtype
-        (value,) = cls._comparable_bounds(data, column, value)
+        (value,) = present
         col, value = instant_operands(data[column], dtype, value)
         return col.eq_missing(value)
 
@@ -79,8 +79,7 @@ class PolarsMaskEngine(BaseMaskEngine):
     def is_in(cls, data: Any, column: str, values: Any) -> Any:
         require_value_collection(values, "is_in values")
         dtype = data[column].dtype
-        present, has_null_or_nan = split_null_or_nan(values)
-        present = list(cls._comparable_bounds(data, column, *present))
+        present, has_null_or_nan = cls._split_gaps(data, column, *values)
         mask = data[column].is_in(is_in_values(present, dtype)).fill_null(False)
         if has_null_or_nan:
             mask = mask | null_or_nan(data[column], dtype)

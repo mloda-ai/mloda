@@ -2,7 +2,7 @@ from typing import Any, Callable, ClassVar
 
 from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnClassifier
 from mloda.core.abstract_plugins.components.mask.base_mask_engine import BaseMaskEngine
-from mloda.core.abstract_plugins.components.mask.null_or_nan import is_null_or_nan, split_null_or_nan
+from mloda.core.abstract_plugins.components.mask.null_or_nan import is_null_or_nan
 from mloda.core.abstract_plugins.components.utils import require_value_collection
 from mloda_plugins.compute_framework.base_implementations.python_dict import python_dict_type_semantics
 from mloda_plugins.compute_framework.base_implementations.python_dict.python_dict_utils import instant_key, row_count
@@ -40,9 +40,10 @@ class PythonDictMaskEngine(BaseMaskEngine):
 
     @classmethod
     def equal(cls, data: Any, column: str, value: Any) -> list[Any]:
-        if is_null_or_nan(value):
+        present, has_gap = cls._split_gaps(data, column, value)
+        if has_gap:
             return cls._mask(data, column, is_null_or_nan)
-        (value,) = cls._comparable_bounds(data, column, value)
+        (value,) = present
         value = instant_key(value)
         return cls._mask(data, column, lambda v: instant_key(v) == value)
 
@@ -74,8 +75,7 @@ class PythonDictMaskEngine(BaseMaskEngine):
     def is_in(cls, data: Any, column: str, values: Any) -> list[Any]:
         require_value_collection(values, "is_in values")
         allowed = set(values)
-        present, has_null_or_nan = split_null_or_nan(allowed)
-        present = list(cls._comparable_bounds(data, column, *present))
+        present, has_null_or_nan = cls._split_gaps(data, column, *allowed)
         present_set = {instant_key(p) for p in present}
         if has_null_or_nan:
             return cls._mask(data, column, lambda v: instant_key(v) in present_set or is_null_or_nan(v))

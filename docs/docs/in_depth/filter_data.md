@@ -25,7 +25,7 @@ class FilterType(Enum):
 ```
 
 A null or NaN row never passes a range, min, max or equal filter, and categorical inclusion keeps null and
-NaN rows only when its `values` contain `None` (a NaN value counts as `None`).
+NaN rows only when its `values` contain a gap (`None`, NaN, `pd.NA` or NaT; each counts as `None`).
 
 #### GlobalFilter
 

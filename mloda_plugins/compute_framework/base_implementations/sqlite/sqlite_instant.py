@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import re
 import sqlite3
-from collections.abc import Iterable
 from datetime import UTC, date, datetime, time, timedelta, timezone
 from functools import cache
 from typing import Any
@@ -10,7 +9,6 @@ from typing import Any
 from mloda.core.abstract_plugins.components.contract.comparison_contract import TimeValueError
 from mloda.core.abstract_plugins.components.contract.time_value import (
     TimeKind,
-    _is_foreign,
     instant_micros,
     normalize_time_value,
     parse_iso,
@@ -19,7 +17,6 @@ from mloda.core.abstract_plugins.components.contract.time_value import (
     zone_info,
 )
 from mloda_plugins.compute_framework.base_implementations.pyarrow.arrow_build import is_gap
-from mloda_plugins.compute_framework.base_implementations.sql import sql_type_semantics
 
 try:
     import pyarrow as pa
@@ -93,10 +90,6 @@ def register_instant_function(conn: sqlite3.Connection) -> None:
     conn.create_function(IN_ZONE_FN, 2, _in_zone, deterministic=True)
 
 
-def _is_numpy_nat(value: Any) -> bool:
-    return is_gap(value) and type(value).__module__.split(".")[0] == "numpy"
-
-
 def is_date_or_timestamp(data: Any, column: str) -> bool:
     arrow_type = data.types[data.columns.index(column)]
     return bool(pa.types.is_date(arrow_type) or pa.types.is_timestamp(arrow_type))
@@ -108,7 +101,7 @@ def require_instant_bounds(column: str, bounds: tuple[Any, ...], inline: bool = 
     ``inline`` bounds are written into the SQL text, so only date and datetime objects qualify.
     """
     for bound in bounds:
-        if is_gap(bound) and not (inline and (_is_numpy_nat(bound) or _is_foreign(bound, "pandas", "NAType"))):
+        if is_gap(bound):
             continue
         kind = time_kind(bound)
         if kind in (TimeKind.INSTANT, TimeKind.WALL_TIME, TimeKind.DATE) and (not inline or isinstance(bound, date)):
@@ -118,27 +111,3 @@ def require_instant_bounds(column: str, bounds: tuple[Any, ...], inline: bool = 
                 f"Column {column!r} is a date or timestamp column; "
                 f"the bound {bound!r} must be a date, a datetime or ISO-8601 text."
             )
-
-
-def is_text_type(arrow_type: Any) -> bool:
-    """True for a string-like Arrow type or a dictionary of one."""
-    if pa.types.is_dictionary(arrow_type):
-        arrow_type = arrow_type.value_type
-    return bool(sql_type_semantics.is_string_like_arrow_type(arrow_type))
-
-
-def _is_time_bound(bound: Any) -> bool:
-    if time_kind(bound) in (TimeKind.INSTANT, TimeKind.WALL_TIME, TimeKind.DATE):
-        return True
-    return is_gap(bound) and (_is_numpy_nat(bound) or type(bound).__name__ == "NaTType")
-
-
-def reject_text_time_bounds(data: Any, column: str, bounds: Iterable[Any], label: str) -> None:
-    """Raise TimeValueError when a date or datetime bound meets an untyped text column."""
-    if column not in data.columns or not any(_is_time_bound(b) for b in bounds):
-        return
-    if is_text_type(data.types[data.columns.index(column)]):
-        raise TimeValueError(
-            f"Column {column!r} holds text, which does not compare with a date or datetime {label}. "
-            "Give it a date or timestamp type, or parse it to one first."
-        )

@@ -54,15 +54,11 @@ def column_semantics_from_arrow(arrow_type: "pa.DataType") -> ColumnSemantics | 
         return ColumnSemantics(ColumnKind.BOOLEAN)
     if is_string_like_arrow_type(arrow_type):
         return ColumnSemantics(ColumnKind.TEXT)
+    if types.is_dictionary(arrow_type) and is_string_like_arrow_type(arrow_type.value_type):
+        return ColumnSemantics(ColumnKind.TEXT)
     return ColumnSemantics(ColumnKind.OTHER)
 
 
 def column_semantics(data: Any, column: str) -> ColumnSemantics | None:
     """Classify a column of a relation exposing ``columns`` and arrow ``types`` (sqlite)."""
-    import pyarrow as pa
-
-    arrow_type = data.types[data.columns.index(column)]
-    # SQLite stores the decoded text of a dictionary column
-    if pa.types.is_dictionary(arrow_type) and is_string_like_arrow_type(arrow_type.value_type):
-        return ColumnSemantics(ColumnKind.TEXT)
-    return column_semantics_from_arrow(arrow_type)
+    return column_semantics_from_arrow(data.types[data.columns.index(column)])

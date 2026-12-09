@@ -29,7 +29,7 @@ def column_semantics(df: Any, column: str) -> ColumnSemantics | None:
         return ColumnSemantics(ColumnKind.NUMBER, is_integer=bool(dtype.is_integer()))
     if isinstance(dtype, pl.Boolean):
         return ColumnSemantics(ColumnKind.BOOLEAN)
-    if isinstance(dtype, pl.String):
+    if isinstance(dtype, (pl.String, pl.Categorical, pl.Enum)):
         return ColumnSemantics(ColumnKind.TEXT)
     if isinstance(dtype, pl.Null):
         return None

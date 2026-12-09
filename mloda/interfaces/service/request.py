@@ -317,7 +317,7 @@ def _walk_data_access_option_keys() -> frozenset[str]:
 
 
 def data_access_option_keys() -> frozenset[str]:
-    """Reserved, query and handle keys and registered source pointer keys, cached per feature group generation."""
+    """Reserved, query and handle keys and registered groups' pointer keys, cached per feature group generation."""
     return per_feature_group_generation("data_access", _walk_data_access_option_keys)
 
 

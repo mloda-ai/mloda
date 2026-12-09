@@ -2190,6 +2190,9 @@ def _leaf_type(arrow_type: pa.DataType) -> pa.DataType:
     return arrow_type
 
 
+_WIDE_DECIMAL = Decimal("1." + "1" * 39)
+
+
 class TestMixedIntFloatCells:
     @pytest.mark.parametrize("build", _DATETIME64_ENTRY_POINTS, ids=lambda f: f.__name__.lstrip("_"))
     @pytest.mark.parametrize(
@@ -2373,11 +2376,35 @@ class TestMixedIntFloatCells:
             build({"c": values})
 
     @pytest.mark.parametrize("build", _POLARS_ENTRY_POINTS, ids=lambda f: f.__name__.lstrip("_"))
+    @pytest.mark.parametrize(
+        "values",
+        [
+            pytest.param([_WIDE_DECIMAL, 2], id="flat"),
+            pytest.param([[_WIDE_DECIMAL, 2], None], id="list_cell"),
+            pytest.param([{"a": _WIDE_DECIMAL}, {"a": 2}], id="struct_field"),
+        ],
+    )
     def test_decimal_over_38_digits_beside_int_raises_naming_column(
-        self, build: Callable[[dict[str, list[Any]]], Any]
+        self, build: Callable[[dict[str, list[Any]]], Any], values: list[Any]
     ) -> None:
         with pytest.raises(ValueError, match="Column 'c'"):
-            build({"c": [Decimal("1." + "1" * 39), 2]})
+            build({"c": values})
+
+    @pytest.mark.parametrize("build", _POLARS_ENTRY_POINTS, ids=lambda f: f.__name__.lstrip("_"))
+    @pytest.mark.parametrize(
+        "values",
+        [
+            pytest.param([Decimal("1.5"), Decimal("2")], id="plain"),
+            pytest.param([Decimal("1.5"), None], id="with_null"),
+        ],
+    )
+    def test_decimal_only_column_keeps_the_polars_decimal(
+        self, build: Callable[[dict[str, list[Any]]], Any], values: list[Any]
+    ) -> None:
+        column = _arrow_of(build({"c": values})).column("c")
+
+        assert column.type == pa.decimal128(38, 1)
+        assert column.to_pylist() == values
 
 
 class TestEntryPointsRejectUnnameableZones:

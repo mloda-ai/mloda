@@ -369,6 +369,7 @@ _CONN_ROOT_CALLS: list[str] = []
 _TAG_SQL = "SELECT v FROM tag"
 _CONN_DIRECTIVES = (
     "forward_group_false",
+    "forward_group_false_pinned",
     "forward_group_exclude",
     "forward_to_inputs_false",
     "forward_group_allowlist",
@@ -396,20 +397,20 @@ def _new_conn(framework: str, tag: int) -> Any:
     return conn
 
 
-def _conn_input(directive: str, options: Options) -> Feature:
+def _conn_input(directive: str, options: Options, key: str, framework: str) -> Feature:
     if directive == "forward_group_false":
         return Feature("conn_root", forward_group=False)
+    if directive == "forward_group_false_pinned":
+        return Feature("conn_root", compute_framework=_framework(framework).get_class_name(), forward_group=False)
     if directive == "forward_group_exclude":
-        return Feature("conn_root", forward_group_exclude={"connection_handle"})
+        return Feature("conn_root", forward_group_exclude={key})
     if directive == "forward_to_inputs_false":
         return Feature("conn_root")
     if directive == "forward_group_allowlist":
         return Feature("conn_root", forward_group=frozenset({"other"}))
     if directive == "forward_group_allowlist_with_key":
-        return Feature("conn_root", forward_group=frozenset({"connection_handle"}))
-    return Feature(
-        "conn_root", Options(group={"connection_handle": options.get("connection_handle")}), forward_group=False
-    )
+        return Feature("conn_root", forward_group=frozenset({key}))
+    return Feature("conn_root", Options(group={key: options.get(key)}), forward_group=False)
 
 
 def _conn_root(framework_name: str) -> type[FeatureGroup]:
@@ -429,7 +430,7 @@ def _conn_root(framework_name: str) -> type[FeatureGroup]:
     )
 
 
-def _conn_consumer_class(framework_name: str, replaces: bool, directive: str) -> type[FeatureGroup]:
+def _conn_consumer_class(framework_name: str, replaces: bool, directive: str, key: str) -> type[FeatureGroup]:
 
     def calculate_feature(cls: Any, data: Any, features: FeatureSet) -> Any:
         tag = data.connection.execute(_TAG_SQL).fetchall()[0][0]
@@ -438,7 +439,7 @@ def _conn_consumer_class(framework_name: str, replaces: bool, directive: str) ->
         return data.append_columns({"conn_app": [tag, tag]})
 
     def input_features(self: Any, options: Options, feature_name: FeatureName) -> set[Feature] | None:
-        return {_conn_input(directive, options)}
+        return {_conn_input(directive, options, key, framework_name)}
 
     members: dict[str, Any] = {
         "feature_names_supported": classmethod(lambda cls: {"conn_app"}),
@@ -449,33 +450,47 @@ def _conn_consumer_class(framework_name: str, replaces: bool, directive: str) ->
     }
     if directive == "forward_to_inputs_false":
         members["PROPERTY_MAPPING"] = {
-            "connection_handle": property_spec(
-                "consumer-local handle", context=False, forward_to_inputs=False, default=None
-            )
+            key: property_spec("consumer-local handle", context=False, forward_to_inputs=False, default=None)
         }
     kind = "Replace" if replaces else "Append"
-    return type(f"ConnApp{framework_name}{kind}{directive}", (FeatureGroup,), members)
+    return type(f"ConnApp{framework_name}{kind}{directive}{key}", (FeatureGroup,), members)
 
 
 _CONN_ROOTS = {name: _conn_root(name) for name in _CONN_FRAMEWORK_NAMES}
+_CONN_SELECTORS = ("connection_handle", "data_access_handle")
 _CONN_CONSUMERS = {
-    (name, replaces, directive): _conn_consumer_class(name, replaces, directive)
+    (name, replaces, directive, selector): _conn_consumer_class(name, replaces, directive, selector)
+    for selector in _CONN_SELECTORS
     for name in _CONN_FRAMEWORK_NAMES
     for replaces in (False, True)
     for directive in _CONN_DIRECTIVES
 }
 _DIRECTIVE_TEXT = {
     "forward_group_false": "forward_group=False",
+    "forward_group_false_pinned": "forward_group=False",
     "forward_group_exclude": "forward_group_exclude",
     "forward_to_inputs_false": "forward_to_inputs=False",
     "forward_group_allowlist": "a forward_group allowlist without it",
 }
 _CONN_KINDS = pytest.mark.parametrize("replaces", [False, True], ids=["append", "replace"])
 _CONN_FW = pytest.mark.parametrize("framework", _CONN_FRAMEWORK_NAMES)
+_CONN_SEL = pytest.mark.parametrize("selector", _CONN_SELECTORS)
 
 
-def _conn_arguments(framework: str, replaces: bool, directive: str) -> dict[str, Any]:
-    groups = {_CONN_ROOTS[framework], _CONN_CONSUMERS[(framework, replaces, directive)]}
+def _conn_twins(selector: str, first: Any, second: Any) -> tuple[list[Feature], dict[str, Any]]:
+    if selector == "connection_handle":
+        return [Feature("conn_app", connection=first), Feature("conn_app", connection=second)], {}
+    features = [
+        Feature("conn_app", Options(group={"data_access_handle": "h1"})),
+        Feature("conn_app", Options(group={"data_access_handle": "h2"})),
+    ]
+    return features, {"data_access_collection": DataAccessCollection(connections={"h1": first, "h2": second})}
+
+
+def _conn_arguments(
+    framework: str, replaces: bool, directive: str, selector: str = "connection_handle"
+) -> dict[str, Any]:
+    groups = {_CONN_ROOTS[framework], _CONN_CONSUMERS[(framework, replaces, directive, selector)]}
     return {
         "compute_frameworks": [_framework(framework)],
         "plugin_collector": PluginCollector.enabled_feature_groups(groups),
@@ -554,34 +569,37 @@ class TestForwardingDirectivesAndConnectionHandle:
 
     @_CONN_FW
     @_CONN_KINDS
+    @_CONN_SEL
     @pytest.mark.parametrize("directive", list(_DIRECTIVE_TEXT))
     def test_twins_on_two_connections_are_refused_at_plan_time_naming_the_directive(
-        self, new_conn: Any, framework: str, replaces: bool, directive: str
+        self, new_conn: Any, framework: str, replaces: bool, directive: str, selector: str
     ) -> None:
         first, second = new_conn(framework, 11), new_conn(framework, 22)
-        features = [Feature("conn_app", connection=first), Feature("conn_app", connection=second)]
-        consumer = _CONN_CONSUMERS[(framework, replaces, directive)]
+        features, extra = _conn_twins(selector, first, second)
+        consumer = _CONN_CONSUMERS[(framework, replaces, directive, selector)]
 
         with pytest.raises(ValueError) as raised:
-            mloda.prepare(features, **_conn_arguments(framework, replaces, directive))
+            mloda.prepare(features, **_conn_arguments(framework, replaces, directive, selector), **extra)
 
         message = str(raised.value)
         assert "conn_root" in message
         assert consumer.__name__ in message
         assert _DIRECTIVE_TEXT[directive] in message
-        assert "connection_handle" in message
+        assert f"has no '{selector}'" in message
+        assert f"Set '{selector}' on the input" in message
         assert _CONN_ROOT_CALLS == []
 
     @_CONN_FW
     @_CONN_KINDS
+    @_CONN_SEL
     @pytest.mark.parametrize("directive", ["explicit_handle", "forward_group_allowlist_with_key"])
     def test_twins_work_when_the_input_carries_the_handle(
-        self, new_conn: Any, framework: str, replaces: bool, directive: str
+        self, new_conn: Any, framework: str, replaces: bool, directive: str, selector: str
     ) -> None:
         first, second = new_conn(framework, 11), new_conn(framework, 22)
-        f1, f2 = Feature("conn_app", connection=first), Feature("conn_app", connection=second)
+        (f1, f2), extra = _conn_twins(selector, first, second)
 
-        result = mloda.run_all([f1, f2], **_conn_arguments(framework, replaces, directive))
+        result = mloda.run_all([f1, f2], **_conn_arguments(framework, replaces, directive, selector), **extra)
 
         assert len(result) == 2
         assert result.frame_for(f1).column("conn_app").to_pylist() == [11, 11]
@@ -589,12 +607,13 @@ class TestForwardingDirectivesAndConnectionHandle:
 
     @_CONN_FW
     @_CONN_KINDS
+    @pytest.mark.parametrize("directive", ["forward_group_false", "forward_group_false_pinned"])
     def test_one_request_on_one_connection_with_forward_group_false_still_works(
-        self, new_conn: Any, framework: str, replaces: bool
+        self, new_conn: Any, framework: str, replaces: bool, directive: str
     ) -> None:
         feature = Feature("conn_app", connection=new_conn(framework, 11))
 
-        result = mloda.run_all([feature], **_conn_arguments(framework, replaces, "forward_group_false"))
+        result = mloda.run_all([feature], **_conn_arguments(framework, replaces, directive))
 
         assert result.frame_for(feature).column("conn_app").to_pylist() == [11, 11]
 
@@ -627,5 +646,6 @@ class TestForwardingDirectivesAndConnectionHandle:
         assert "chain_a" in message
         assert ChainConsumer.__name__ in message
         assert "forward_group=False" in message
-        assert "connection_handle" in message
+        assert "has no 'connection_handle'" in message
+        assert "Set 'connection_handle' on the input" in message
         assert _CONN_ROOT_CALLS == []

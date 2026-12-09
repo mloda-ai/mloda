@@ -145,7 +145,7 @@ def _assert_arrow_storable_nested(arrow_table: pa.Table) -> None:
         arrow_type = col.type
         if pa.types.is_dictionary(arrow_type):
             arrow_type = arrow_type.value_type
-        if isinstance(arrow_type, pa.ExtensionType):
+        if isinstance(arrow_type, pa.BaseExtensionType):
             arrow_type = arrow_type.storage_type
         if pa.types.is_nested(arrow_type):
             raise _unstorable_error(column, str(arrow_type))

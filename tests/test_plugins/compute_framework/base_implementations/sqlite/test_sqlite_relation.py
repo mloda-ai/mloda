@@ -1344,6 +1344,9 @@ class TestSqliteUnstorableColumns:
             pa.UnionArray.from_dense(
                 pa.array([0, 1], pa.int8()), pa.array([0, 0], pa.int32()), [pa.array([1]), pa.array(["a"])]
             ),
+            pa.ExtensionArray.from_storage(
+                pa.fixed_shape_tensor(pa.int64(), [1]), pa.array([[1], [2]], pa.list_(pa.int64(), 1))
+            ),
         ],
         ids=[
             "list",
@@ -1354,6 +1357,7 @@ class TestSqliteUnstorableColumns:
             "dictionary_of_list",
             "null_first_then_list",
             "union",
+            "extension_tensor",
         ],
     )
     def test_from_arrow_nested_column_raises_naming_column_and_leaves_no_table(
@@ -1370,12 +1374,11 @@ class TestSqliteUnstorableColumns:
         [
             pa.array([None, None], pa.list_(pa.int64())),
             pa.array([], pa.list_(pa.int64())),
+            pa.array(["a", "b"]).dictionary_encode(),
         ],
-        ids=["all_null_list", "zero_row_list"],
+        ids=["all_null_list", "zero_row_list", "dictionary_of_string"],
     )
-    def test_from_arrow_all_null_or_zero_row_nested_column_still_builds(
-        self, connection: sqlite3.Connection, column: pa.Array
-    ) -> None:
+    def test_from_arrow_storable_column_still_builds(self, connection: sqlite3.Connection, column: pa.Array) -> None:
         rel = SqliteRelation.from_arrow(connection, pa.table({"c": column}))
         assert rel.to_arrow_table().num_rows == len(column)
 

@@ -1521,6 +1521,29 @@ class TestSqliteUnstorableColumns:
                 pa.timestamp("us"),
             ),
             (pa.array([datetime.date(2024, 1, 1), None], pa.date32()).dictionary_encode(), pa.date32()),
+            (
+                pa.RunEndEncodedArray.from_arrays(
+                    [1, 2],
+                    pa.array(
+                        [datetime.datetime(2024, 1, 1, tzinfo=datetime.timezone.utc), None],
+                        pa.timestamp("us", tz="UTC"),
+                    ),
+                ),
+                pa.timestamp("us", tz="UTC"),
+            ),
+            (
+                pa.RunEndEncodedArray.from_arrays([1, 2], pa.array([1, None], pa.int64()).dictionary_encode()),
+                pa.int64(),
+            ),
+            (
+                pa.ExtensionArray.from_storage(
+                    pa.opaque(
+                        pa.RunEndEncodedArray.from_arrays([1, 2], pa.array([1, None], pa.int64())).type, "t", "v"
+                    ),
+                    pa.RunEndEncodedArray.from_arrays([1, 2], pa.array([1, None], pa.int64())),
+                ),
+                pa.int64(),
+            ),
         ],
         ids=[
             "run_end_int64",
@@ -1534,6 +1557,9 @@ class TestSqliteUnstorableColumns:
             "dictionary_float64",
             "dictionary_timestamp",
             "dictionary_date32",
+            "run_end_timestamp_utc",
+            "run_end_of_dictionary_int64",
+            "extension_of_run_end_int64",
         ],
     )
     def test_from_arrow_wrapped_column_round_trips(

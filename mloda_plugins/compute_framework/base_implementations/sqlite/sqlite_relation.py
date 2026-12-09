@@ -176,18 +176,12 @@ def _peel_chunks(col: pa.ChunkedArray) -> list[pa.Array]:
     return peeled
 
 
-def _all_null(col: pa.ChunkedArray) -> bool:
-    """Whether every peeled chunk of the column is all null."""
-    return all(chunk.null_count == len(chunk) for chunk in _peel_chunks(col))
-
-
-def _assert_arrow_storable(arrow_table: pa.Table) -> None:
+def _assert_arrow_storable(peeled: dict[str, pa.ChunkedArray]) -> None:
     """Reject nested and decimal columns holding any non-null value."""
-    for column in arrow_table.column_names:
-        col = arrow_table.column(column)
-        if _all_null(col):
+    for column, col in peeled.items():
+        if col.null_count == len(col):
             continue
-        arrow_type = _unwrap_arrow_type(col.type)
+        arrow_type = col.type
         if pa.types.is_nested(arrow_type):
             raise _unstorable_error(column, str(arrow_type))
         if pa.types.is_decimal(arrow_type):
@@ -208,13 +202,12 @@ def _assert_dict_storable(data: dict[str, list[Any]]) -> None:
                 raise _unstorable_error(column, type(v).__name__)
 
 
-def _assert_arrow_storable_temporal(arrow_table: pa.Table) -> None:
+def _assert_arrow_storable_temporal(peeled: dict[str, pa.ChunkedArray]) -> None:
     """Reject duration and time-of-day columns holding any non-null value."""
-    for column in arrow_table.column_names:
-        col = arrow_table.column(column)
-        if _all_null(col):
+    for column, col in peeled.items():
+        if col.null_count == len(col):
             continue
-        arrow_type = _unwrap_arrow_type(col.type)
+        arrow_type = col.type
         if pa.types.is_duration(arrow_type):
             raise _duration_error(column)
         if pa.types.is_time(arrow_type):
@@ -1015,14 +1008,18 @@ class SqliteRelation(SqlBaseRelation):
 
     @classmethod
     def from_arrow(cls, connection: sqlite3.Connection, arrow_table: pa.Table) -> "SqliteRelation":
+        """Build a relation; wrapped (dictionary, run-end-encoded, extension) columns read back as their plain type."""
         cols = arrow_table.column_names
         ensure_distinct_identifiers(cols, "from_arrow")
-        _assert_arrow_storable(arrow_table)
-        plain_types = [_unwrap_arrow_type(t) for t in arrow_table.schema.types]
-        for name, plain_type, col in zip(cols, plain_types, arrow_table.columns, strict=True):
-            peeled = pa.table({name: pa.chunked_array(_peel_chunks(col), type=plain_type)})
-            assert_arrow_microsecond_precision(peeled, "SQLite")
-        _assert_arrow_storable_temporal(arrow_table)
+        peeled = {
+            name: pa.chunked_array(_peel_chunks(col), type=_unwrap_arrow_type(col.type))
+            for name, col in zip(cols, arrow_table.columns, strict=True)
+        }
+        _assert_arrow_storable(peeled)
+        for name, peeled_col in peeled.items():
+            assert_arrow_microsecond_precision(pa.table({name: peeled_col}), "SQLite")
+        _assert_arrow_storable_temporal(peeled)
+        plain_types = [col.type for col in peeled.values()]
         table_name = _next_table_name()
 
         col_defs = ", ".join(

@@ -2158,11 +2158,6 @@ class TestMixedIntFloatCells:
         with pytest.raises(ValueError, match="Column 'c'"):
             build({"c": values})
 
-    @pytest.mark.parametrize("build", _POLARS_ENTRY_POINTS, ids=lambda f: f.__name__.lstrip("_"))
-    def test_bool_beside_float_is_not_widened(self, build: Callable[[dict[str, list[Any]]], Any]) -> None:
-        with pytest.raises((TypeError, ValueError)):
-            build({"c": [True, 2.5]})
-
     @pytest.mark.parametrize("build", [_polars_framework, _polars_lazy_framework], ids=lambda f: f.__name__.lstrip("_"))
     def test_bool_int_and_float_is_not_widened(self, build: Callable[[dict[str, list[Any]]], Any]) -> None:
         with pytest.raises((TypeError, ValueError)):

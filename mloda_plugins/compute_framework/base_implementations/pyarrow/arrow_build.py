@@ -106,8 +106,8 @@ def _zone_name(tz: tzinfo, values: list[datetime], where: str) -> str:
 
 
 def is_gap(v: Any) -> bool:
-    """True for None, pd.NaT and NumPy NaT."""
-    return v is None or (type(v) not in _FAST_TYPES and is_nat(v))
+    """True for None, pd.NaT, NumPy NaT and pd.NA."""
+    return v is None or (type(v) not in _FAST_TYPES and (is_nat(v) or _is_foreign(v, "pandas", "NAType")))
 
 
 def has_gap(values: Collection[Any]) -> bool:

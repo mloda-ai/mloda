@@ -229,6 +229,10 @@ def _pandas_nat_bound(_: int) -> Any:
     return pytest.importorskip("pandas").NaT
 
 
+def _pandas_na_bound(_: int) -> Any:
+    return pytest.importorskip("pandas").NA
+
+
 def _bound_parameters(filter_type: FilterType, make_bound: Callable[[int], Any], low: int, high: int) -> dict[str, Any]:
     if filter_type == FilterType.RANGE:
         return {"min": make_bound(low), "max": make_bound(high), "max_exclusive": True}
@@ -343,7 +347,9 @@ class TestSqliteTemporalFilters:
         parameters = _bound_parameters(filter_type, make_bound, 2, 3)
         assert _ids(_apply(rel, SingleFilter(Feature("t"), filter_type, parameters))) == expected
 
-    @pytest.mark.parametrize("make_bound", [_numpy_nat_bound, _pandas_nat_bound], ids=["np_nat", "pd_nat"])
+    @pytest.mark.parametrize(
+        "make_bound", [_numpy_nat_bound, _pandas_nat_bound, _pandas_na_bound], ids=["np_nat", "pd_nat", "pd_na"]
+    )
     @pytest.mark.parametrize("filter_type", [FilterType.MIN, FilterType.MAX, FilterType.EQUAL])
     def test_nat_bound_binds_null_and_matches_no_row(
         self, connection: sqlite3.Connection, filter_type: FilterType, make_bound: Callable[[int], Any]

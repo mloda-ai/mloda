@@ -196,10 +196,14 @@ class TestSqliteTemporalMasks:
 
     @pytest.mark.parametrize("op", ["greater_equal", "is_in"])
     @pytest.mark.parametrize("kind", [_BERLIN, _DATES], ids=["berlin", "date"])
-    def test_numpy_nat_bound_raises_naming_column(
-        self, connection: sqlite3.Connection, op: str, kind: tuple[pa.DataType, list[Any]]
+    @pytest.mark.parametrize("bound_kind", ["np_nat", "pd_na"])
+    def test_unquotable_gap_bound_raises_naming_column(
+        self, connection: sqlite3.Connection, op: str, kind: tuple[pa.DataType, list[Any]], bound_kind: str
     ) -> None:
-        bound: Any = pytest.importorskip("numpy").datetime64("NaT")
+        if bound_kind == "np_nat":
+            bound: Any = pytest.importorskip("numpy").datetime64("NaT")
+        else:
+            bound = pytest.importorskip("pandas").NA
         rel = _temporal(connection, kind)
         with pytest.raises(TimeValueError) as error:
             getattr(SqliteMaskEngine, op)(rel, "t", [bound] if op == "is_in" else bound)

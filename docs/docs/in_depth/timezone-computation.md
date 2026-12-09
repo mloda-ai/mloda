@@ -184,10 +184,10 @@ SQLite stores date and timestamp columns as ISO text with their Arrow type hint 
 
 mloda's Arrow-based builders, Polars and Spark raise a `TimeValueError` (a `ValueError`) naming the column and zones
 when a column mixes zones or has a zone that is neither a ZoneInfo zone nor a whole-minute fixed offset. They also
-raise, naming the column, when a column mixes naive and aware datetimes (in a datetime column, `None`, `pd.NaT` and
-NumPy `NaT` count as missing, not naive). In the Arrow-based builders, Polars and DuckDB, list columns follow the same
-rules, and gaps count as missing at any list depth and in struct fields. In the Arrow-based builders, Polars and DuckDB,
-struct fields follow the same rules too, with the zone decided per field. DuckDB raises a `TimeValueError`, naming the
+raise, naming the column, when a column mixes naive and aware datetimes (in a datetime column, `None`, `pd.NaT`,
+NumPy `NaT` and `pd.NA` count as missing, not naive). In the Arrow-based builders, Polars and DuckDB, list columns
+follow the same rules, and gaps count as missing at any list depth and in struct fields. In the Arrow-based builders,
+Polars and DuckDB, struct fields follow the same rules too, with the zone decided per field. DuckDB raises a `TimeValueError`, naming the
 column, for aware datetimes under any Arrow type other than a list, large list, struct or map (a fixed-size list,
 dictionary, list view or union, for example), or in a struct field with an empty or repeated name. `DuckdbRelation.df()`
 returns struct and map fields holding aware datetimes as DuckDB converts them, in the session zone, and DuckDB needs

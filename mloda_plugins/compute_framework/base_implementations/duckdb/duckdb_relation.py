@@ -23,6 +23,7 @@ from mloda_plugins.compute_framework.base_implementations.pyarrow.arrow_build im
 from mloda_plugins.compute_framework.base_implementations.pyarrow.arrow_build import arrow_table as arrow_table_from
 from mloda_plugins.compute_framework.base_implementations.sql.sql_base_relation import SqlBaseRelation
 from mloda_plugins.compute_framework.base_implementations.sql.sql_utils import (
+    ensure_append_lengths,
     ensure_distinct_identifiers,
     inline_params,
     quote_ident,
@@ -418,6 +419,7 @@ class DuckdbRelation(SqlBaseRelation):
         for name in columns:
             self._ensure_column_absent(name)
         new_col_rel = DuckdbRelation.from_dict(self._connection, columns)
+        ensure_append_lengths(columns, len(self))
         rn = self._pick_helper_column(*columns)
         qrn = quote_ident(rn)
         left = self._relation.project(f"*, ROW_NUMBER() OVER () AS {qrn}")

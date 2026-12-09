@@ -81,6 +81,14 @@ _UNPLANNABLE_MESSAGE = "The request cannot be planned under the service policy a
 _WITHHELD_FILTER_MESSAGE = "Filters on columns the preview withholds are refused; row counts would reveal their values."
 
 
+def _inline_refusal_message(name: str, is_source: bool) -> str:
+    if is_source:
+        return "An inline set may not reuse a source alias."
+    if name.startswith(RESERVED_NAME_PREFIX):
+        return f"Names starting with '{RESERVED_NAME_PREFIX}' are reserved for database lineage."
+    return "'.' is reserved: it separates a set from its column in lineage."
+
+
 def _root_pointer(root: str, names: Sequence[str]) -> tuple[str, str]:
     if root in names:
         return f"/features/{names.index(root)}", f"'{sanitize_text(root, MAX_NAME_LENGTH)}'"
@@ -488,14 +496,10 @@ class Planner:
             {
                 "path": _pointer("data", name),
                 "problem": "invalid",
-                "message": (
-                    "An inline set may not reuse a source alias."
-                    if name in self._settings.sources
-                    else f"Names starting with '{RESERVED_NAME_PREFIX}' are reserved for database lineage."
-                ),
+                "message": _inline_refusal_message(name, name in self._settings.sources),
             }
             for name in request["data"]
-            if name in self._settings.sources or name.startswith(RESERVED_NAME_PREFIX)
+            if name in self._settings.sources or name.startswith(RESERVED_NAME_PREFIX) or "." in name
         ]
         if not details:
             return None

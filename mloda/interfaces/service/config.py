@@ -105,6 +105,10 @@ class Settings:
                 raise ConfigError(
                     f"[mcp.sources.{alias}]: names starting with '{RESERVED_NAME_PREFIX}' are reserved for database lineage"
                 )
+            if "." in alias:
+                raise ConfigError(
+                    f"[mcp.sources.\"{alias}\"]: '.' is reserved: it separates origin and column in lineage"
+                )
         shared = sorted(set(self.credentials) & set(self.sources))
         if shared:
             raise ConfigError(f"Handles are unique across kinds; {shared} is both a source and a credential")

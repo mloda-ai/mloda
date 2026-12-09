@@ -2078,6 +2078,13 @@ class TestInlineData:
         assert result["estimate"]["rows_read"] == 3
         assert result["normalized_request"]["data"] == INLINE_REQUEST["data"]
 
+    def test_lineage_origin_is_everything_before_the_first_dot(self, tmp_path: Path) -> None:
+        request = {"features": ["b.c"], "data": {"Tokens": {"b.c": ["x"]}}}
+
+        result = _success(_explain(tmp_path, request, inline_data=True))
+
+        assert result["lineage"] == {"b.c": ["Tokens.b.c"]}
+
     def test_only_api_data_fg_steps_are_inline_sets(self, tmp_path: Path) -> None:
         planned = _planner(_settings(tmp_path, inline_data=True)).plan(INLINE_REQUEST)
         assert isinstance(planned, PlannedRequest)
@@ -2119,7 +2126,12 @@ class TestInlineData:
 
     @pytest.mark.parametrize(
         ("name", "fragment"),
-        [("sales", "reuse a source alias"), ("@database", "reserved"), ("@database.x", "reserved")],
+        [
+            ("sales", "reuse a source alias"),
+            ("@database", "database lineage"),
+            ("@database.x", "database lineage"),
+            ("a.b", "'.' is reserved"),
+        ],
     )
     def test_set_with_a_taken_or_reserved_name_is_validation_failed(
         self, tmp_path: Path, name: str, fragment: str

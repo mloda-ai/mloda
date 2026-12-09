@@ -532,8 +532,15 @@ def test_credential_handle_equal_to_a_source_alias_is_config_error() -> None:
         Settings(sources={"db": SourceConfig(alias="db")}, credentials={"db": {"token": "VAR"}})
 
 
-@pytest.mark.parametrize("alias", ["@database", "@database.x"])
-def test_source_alias_starting_with_at_is_reserved(tmp_path: Path, alias: str) -> None:
+@pytest.mark.parametrize(
+    ("alias", "fragment"),
+    [
+        ("@database", "database lineage"),
+        ("@database.x", "database lineage"),
+        ("a.b", "'.' is reserved"),
+    ],
+)
+def test_reserved_source_alias_is_config_error(tmp_path: Path, alias: str, fragment: str) -> None:
     path = _write(tmp_path, f'[mcp.sources."{alias}"]\nfiles = ["a.csv"]\n')
 
     with pytest.raises(ConfigError) as raised:
@@ -543,7 +550,7 @@ def test_source_alias_starting_with_at_is_reserved(tmp_path: Path, alias: str) -
 
     for error in (raised, direct):
         assert alias in str(error.value)
-        assert "reserved" in str(error.value)
+        assert fragment in str(error.value)
 
 
 def test_source_alias_database_without_at_is_legal() -> None:

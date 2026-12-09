@@ -677,12 +677,19 @@ class TestToxConfig:
         )
         (tox_step,) = tox_steps
         timeout = str(tox_step.get("timeout-minutes", ""))
-        match = re.search(r"toxenv == '-e python312'\s*&&\s*(\d+)\s*\|\|\s*(\d+)", timeout)
-        assert match, f"tox step timeout-minutes must be `matrix.toxenv == '-e python312' && N || M`, got {timeout!r}"
+        expr = r"\$\{\{\s*matrix\.toxenv == '-e python312'\s*&&\s*(\d+)\s*\|\|\s*(\d+)\s*\}\}"
+        match = re.fullmatch(expr, timeout.strip())
+        assert match, (
+            f"tox step timeout-minutes must be `${{{{ matrix.toxenv == '-e python312' && N || M }}}}`: {timeout!r}"
+        )
         assert int(match.group(1)) > int(match.group(2)), "python312 timeout must exceed the fallback timeout"
-        spawn = self._tox_parser().get("testenv:python312", "setenv", fallback="")
-        assert re.search(r"MLODA_MP_START_METHOD\s*=\s*\{env:MLODA_MP_START_METHOD:spawn\}", spawn), (
-            "[testenv:python312] must default MLODA_MP_START_METHOD to spawn"
+        matrix = self._workflow_jobs("ci.yaml")["build"]["strategy"]["matrix"]["include"]
+        assert any(e.get("toxenv") == "-e python312" for e in matrix), (
+            f"ci.yaml build matrix needs '-e python312' for the timeout expression to apply: {matrix}"
+        )
+        setenv, defaults, _ = self._env_setenv_defaults("python312")
+        assert defaults.get("MLODA_MP_START_METHOD") == "spawn", (
+            f"[testenv:python312] must default MLODA_MP_START_METHOD to spawn: {setenv}"
         )
 
     def test_release_license_write_runs_lint_env(self) -> None:

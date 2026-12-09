@@ -1988,6 +1988,7 @@ class Engine:
                 if cfw in infeasible:
                     raise ValueError(f"Feature {feature.name} cannot use {infeasible[cfw]}")
             if feature.uuid in self.handle_kept_off:
+                # Runs only to record the ambiguity of a kept-off input.
                 self._drop_unconnected_required(
                     feature, feature.compute_frameworks & compute_frameworks, feature_group_class
                 )
@@ -2057,7 +2058,7 @@ class Engine:
             keys.append(CONNECTION_HANDLE_OPTION)
         if (
             self.data_access_collection is not None
-            and DATA_ACCESS_HANDLE_OPTION in options.group
+            and isinstance(options.group.get(DATA_ACCESS_HANDLE_OPTION), str)
             and options.group[DATA_ACCESS_HANDLE_OPTION] in self.data_access_collection.connections
         ):
             keys.append(DATA_ACCESS_HANDLE_OPTION)

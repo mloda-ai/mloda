@@ -8,6 +8,7 @@ from mloda.user import Features
 from mloda.user import DataAccessCollection, Feature, FeatureName, Options, ParallelizationMode, PluginCollector, mloda
 from mloda_plugins.compute_framework.base_implementations.sqlite.sqlite_framework import SqliteFramework
 from mloda.user import mlodaAPI
+from mloda_plugins.compute_framework.base_implementations.python_dict.python_dict_framework import PythonDictFramework
 from mloda.core.api.request import SetupConfigurationError
 from mloda.core.core.engine import Engine
 from mloda.core.runtime.run import ExecutionOrchestrator
@@ -477,12 +478,12 @@ _CONN_FW = pytest.mark.parametrize("framework", _CONN_FRAMEWORK_NAMES)
 _CONN_SEL = pytest.mark.parametrize("selector", _CONN_SELECTORS)
 
 
-def _conn_twins(selector: str, first: Any, second: Any) -> tuple[list[Feature], dict[str, Any]]:
+def _conn_twins(selector: str, first: Any, second: Any, name: str = "conn_app") -> tuple[list[Feature], dict[str, Any]]:
     if selector == "connection_handle":
-        return [Feature("conn_app", connection=first), Feature("conn_app", connection=second)], {}
+        return [Feature(name, connection=first), Feature(name, connection=second)], {}
     features = [
-        Feature("conn_app", Options(group={"data_access_handle": "h1"})),
-        Feature("conn_app", Options(group={"data_access_handle": "h2"})),
+        Feature(name, Options(group={"data_access_handle": "h1"})),
+        Feature(name, Options(group={"data_access_handle": "h2"})),
     ]
     return features, {"data_access_collection": DataAccessCollection(connections={"h1": first, "h2": second})}
 
@@ -548,6 +549,37 @@ class ChainConsumer(_ChainBase, FeatureGroup):
     @classmethod
     def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
         return data.append_columns({"chain_c": [7, 7]})
+
+
+class ListHandleRoot(DataCreatorFeatureGroup):
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"list_root"}
+
+    @classmethod
+    def compute_framework_rule(cls) -> set[type[ComputeFramework]]:
+        return {PythonDictFramework}
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        return [{"list_root": 1}, {"list_root": 2}]
+
+
+class ListHandleConsumer(FeatureGroup):
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"list_app"}
+
+    @classmethod
+    def compute_framework_rule(cls) -> set[type[ComputeFramework]]:
+        return {PythonDictFramework}
+
+    def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
+        return {Feature("list_root", forward_group=False)}
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        return {"list_app": [value * 10 for value in data["list_root"]]}
 
 
 class TestForwardingDirectivesAndConnectionHandle:
@@ -630,9 +662,12 @@ class TestForwardingDirectivesAndConnectionHandle:
 
         assert result[0].column("chain_c").to_pylist() == [7, 7]
 
-    def test_a_chain_is_refused_at_its_root_naming_the_root_input_and_the_directive(self, new_conn: Any) -> None:
+    @_CONN_SEL
+    def test_a_chain_is_refused_at_its_root_naming_the_root_input_and_the_directive(
+        self, new_conn: Any, selector: str
+    ) -> None:
         first, second = new_conn("sqlite", 11), new_conn("sqlite", 22)
-        features = [Feature("chain_c", connection=first), Feature("chain_c", connection=second)]
+        features, extra = _conn_twins(selector, first, second, "chain_c")
 
         with pytest.raises(ValueError) as raised:
             mloda.prepare(
@@ -640,12 +675,26 @@ class TestForwardingDirectivesAndConnectionHandle:
                 compute_frameworks=[SqliteFramework],
                 plugin_collector=PluginCollector.enabled_feature_groups({ChainRoot, ChainMiddle, ChainConsumer}),
                 parallelization_modes={ParallelizationMode.SYNC},
+                **extra,
             )
 
         message = str(raised.value)
         assert "chain_a" in message
         assert ChainConsumer.__name__ in message
         assert "forward_group=False" in message
-        assert "has no 'connection_handle'" in message
-        assert "Set 'connection_handle' on the input" in message
+        assert f"has no '{selector}'" in message
+        assert f"Set '{selector}' on the input" in message
         assert _CONN_ROOT_CALLS == []
+
+    def test_a_non_string_handle_on_a_connectionless_framework_does_not_crash_the_run(self, new_conn: Any) -> None:
+        feature = Feature("list_app", Options(group={"data_access_handle": ["h1", "h2"]}))
+
+        result = mloda.run_all(
+            [feature],
+            compute_frameworks=[PythonDictFramework],
+            plugin_collector=PluginCollector.enabled_feature_groups({ListHandleRoot, ListHandleConsumer}),
+            parallelization_modes={ParallelizationMode.SYNC},
+            data_access_collection=DataAccessCollection(connections={"h1": new_conn("sqlite", 11)}),
+        )
+
+        assert result[0] == {"list_app": [10, 20]}

@@ -543,7 +543,12 @@ def resolve_connection_handle(framework: Any, dac: Any, options: Any | None) -> 
         shown = "<unnamed>" if named in dac.auto_handles else named
         foreign = f"Connection handle '{shown}' holds a connection this framework does not accept."
     hint = options.get(DATA_ACCESS_HANDLE_OPTION) if options is not None else None
-    if foreign is None and hint in connections and framework._connection_matches(connections[hint]):
+    if (
+        foreign is None
+        and isinstance(hint, str)
+        and hint in connections
+        and framework._connection_matches(connections[hint])
+    ):
         return hint, True, None
     matches = [h for h, conn in connections.items() if framework._connection_matches(conn)]
     if len(matches) == 1:

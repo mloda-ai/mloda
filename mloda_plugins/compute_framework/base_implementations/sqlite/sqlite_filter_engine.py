@@ -1,6 +1,5 @@
 from typing import Any
 
-from mloda.core.filter.single_filter import SingleFilter
 from mloda_plugins.compute_framework.base_implementations.sql import sql_type_semantics
 from mloda_plugins.compute_framework.base_implementations.sql.sql_base_filter_engine import SqlBaseFilterEngine
 from mloda_plugins.compute_framework.base_implementations.sql.sql_utils import quote_ident
@@ -8,19 +7,12 @@ from mloda_plugins.compute_framework.base_implementations.sqlite.sqlite_instant 
     INSTANT_FN,
     is_date_or_timestamp,
     register_instant_function,
-    reject_text_time_bounds,
     require_instant_bounds,
 )
 
 
 class SqliteFilterEngine(SqlBaseFilterEngine):
     column_classifier = sql_type_semantics.column_semantics
-
-    @classmethod
-    def _validate_temporal_filter_bounds(cls, data: Any, filter_feature: SingleFilter) -> None:
-        """Also reject a date or datetime bound on a text column."""
-        super()._validate_temporal_filter_bounds(data, filter_feature)
-        reject_text_time_bounds(data, filter_feature.name, cls._bound_candidates(filter_feature), "filter bound")
 
     @classmethod
     def _comparison_operands(cls, data: Any, column: str, *bounds: Any) -> tuple[str, str]:

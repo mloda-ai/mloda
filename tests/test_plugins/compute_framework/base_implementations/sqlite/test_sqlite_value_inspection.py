@@ -51,6 +51,11 @@ class TestSqliteIsoTextClassification:
         rel = SqliteRelation.from_dict(connection, {"name": ["Alice", "Bob"]})
         assert SqliteFramework.column_semantics(rel, "name") == ColumnSemantics(ColumnKind.TEXT)
 
+    def test_dictionary_string_column_is_text(self, connection: sqlite3.Connection) -> None:
+        column = pa.array(["Alice", "Bob"], pa.string()).dictionary_encode()
+        rel = SqliteRelation.from_arrow(connection, pa.table({"name": column}))
+        assert SqliteFramework.column_semantics(rel, "name") == ColumnSemantics(ColumnKind.TEXT)
+
 
 def _typed(connection: sqlite3.Connection, name: str, values: list[Any], arrow_type: Any) -> SqliteRelation:
     return SqliteRelation.from_arrow(connection, pa.table({name: pa.array(values, arrow_type)}))
@@ -147,8 +152,6 @@ _BOUNDS = {
     "numpy_us": np.datetime64("2024-03-01T00:00:00", "us"),
     "numpy_day": np.datetime64("2024-03-01", "D"),
     "pandas_timestamp": "pandas",
-    "pandas_nat": "pandas_nat",
-    "numpy_nat": np.datetime64("NaT"),
 }
 _STRING_CASES = (
     [pytest.param(NAIVE, k, FilterType.MIN, id=f"naive-{k}-min") for k in _BOUNDS if k != "repro_datetime"]
@@ -163,7 +166,6 @@ _STRING_CASES = (
         if c.id != "naive"
     ]
     + [
-        pytest.param(NAIVE, "pandas_nat", FilterType.CATEGORICAL_INCLUSION, id="naive-pandas_nat-inclusion"),
         pytest.param(NAIVE, "naive_datetime", FilterType.RANGE, id="naive-naive_datetime-range"),
         pytest.param(NAIVE, "naive_datetime", FilterType.CATEGORICAL_INCLUSION, id="naive-naive_datetime-inclusion"),
     ]
@@ -201,8 +203,6 @@ class TestSqliteIsoTextFilterGuard:
     ) -> None:
         if bound_kind == "pandas_timestamp":
             bound = pytest.importorskip("pandas").Timestamp("2024-03-01")
-        elif bound_kind == "pandas_nat":
-            bound = pytest.importorskip("pandas").NaT
         else:
             bound = _BOUNDS[bound_kind]
         column = pa.array(values, pa.large_string() if arrow_type == "large_string" else pa.string())

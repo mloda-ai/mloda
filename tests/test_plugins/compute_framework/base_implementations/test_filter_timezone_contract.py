@@ -235,8 +235,9 @@ def test_leftover_text_rejects_temporal_bounds_raises_type_error(value: bool, vi
     [
         (FilterType.CATEGORICAL_INCLUSION, {"values": [datetime(2023, 1, 2, tzinfo=UTC), pd.NaT]}),
         (FilterType.EQUAL, {"value": pd.NaT}),
+        (FilterType.EQUAL, {"value": np.datetime64("NaT")}),
     ],
-    ids=["categorical_inclusion", "equal"],
+    ids=["categorical_inclusion", "equal", "numpy_nat"],
 )
 def test_temporal_guard_skips_nat_bound_on_tz_aware_column(filter_type: FilterType, parameter: dict[str, Any]) -> None:
     """pd.NaT is a missing value, not a naive bound, so the guard must not reject it."""
@@ -371,6 +372,14 @@ def test_date_only_bounds_skip_the_guard_without_classifier() -> None:
     )
     with pytest.raises(TimeValueError, match=r"column_classifier"):
         NoClassifierFilterEngine.do_filter(data, _bound_filter(FilterType.MIN, _NAIVE_BOUND))
+
+
+@pytest.mark.parametrize("filter_type", [FilterType.EQUAL, FilterType.CATEGORICAL_INCLUSION])
+def test_nat_bound_skips_the_guard_without_classifier(filter_type: FilterType) -> None:
+    class NoClassifierFilterEngine(BaseFilterEngine):
+        pass
+
+    NoClassifierFilterEngine._validate_temporal_filter_bounds({"ts": list(DATES)}, _bound_filter(filter_type, pd.NaT))
 
 
 # --------------------------------------------------------------------------- #

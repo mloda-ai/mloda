@@ -1181,14 +1181,22 @@ ENTRY_POINTS = pytest.mark.parametrize("entry", ["table", "array", "polars", "sq
         pytest.param(np.array([True, False], dtype=object), id="ndarray_object_bools"),
     ],
 )
-def test_plain_columns_skip_the_time_scans(monkeypatch: pytest.MonkeyPatch, entry: str, values: Any) -> None:
+def test_plain_columns_skip_the_time_scans(
+    monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest, entry: str, values: Any
+) -> None:
     calls = _spy_time_scans(monkeypatch, _scan_module(entry), _SPY_NAMES.get(entry, _ALL_SCANS))
     got = _build_via(entry, values)
     assert calls == []
     if entry == "polars":
         pl = pytest.importorskip("polars")
+        ndarray_dtypes = {
+            "ndarray_object": pl.Int64,
+            "ndarray_object_strings": pl.String,
+            "ndarray_object_bools": pl.Boolean,
+        }
+        param_id = request.node.callspec.id.split("-")[0]
         if isinstance(values, np.ndarray):
-            want = {"c": pl.Series(list(values)).dtype}
+            want = {"c": ndarray_dtypes[param_id]}
         else:
             want = {"c": pl.Float64} if {int, float} <= set(map(type, values)) else {}
         assert {n: s.dtype for n, s in got.items()} == want
@@ -2155,6 +2163,22 @@ class TestBuildsDatetime64Cells:
         assert table.column("t").to_pylist() == [datetime(3000, 1, 1), datetime(2024, 1, 1)]
 
 
+# The positional appends add onto a two-row base, so three-cell cases cannot run on them.
+_POSITIONAL_APPENDS = (_append_columns, _polars_append_columns, _polars_lazy_append_columns, _duckdb_append_columns)
+
+# (id, values, polars message fragment, has three cells)
+_NUMBER_BESIDE_CASES: list[tuple[str, list[Any], str, bool]] = [
+    ("bool_float", [True, 2.5], "Column 'c'", False),
+    ("float_text", [2.5, "x"], "Column 'c'", False),
+    ("nested_int_text", [[1, "x"], None], "Column 'c'", False),
+    ("numpy_bool_float", [np.True_, 2.5], "Column 'c'", False),
+    ("float_bytes", [2.5, b"x"], "Column 'c'", False),
+    ("struct_int_text", [{"a": 1}, {"a": "x"}], "Column 'c' field 'a'", False),
+    ("bool_int_float", [True, 1, 2.5], "Column 'c'", True),
+    ("int_float_text", [1, 2.5, "x"], "Column 'c'", True),
+]
+
+
 class TestMixedIntFloatCells:
     @pytest.mark.parametrize("build", _DATETIME64_ENTRY_POINTS, ids=lambda f: f.__name__.lstrip("_"))
     @pytest.mark.parametrize(
@@ -2169,6 +2193,7 @@ class TestMixedIntFloatCells:
             pytest.param(pd.Series([1, 2.5], dtype=object), [1.0, 2.5], id="object_series"),
             pytest.param([np.int64(1), 2.5], [1.0, 2.5], id="np_int"),
             pytest.param([1, np.float64(2.5)], [1.0, 2.5], id="np_float"),
+            pytest.param([np.float32(1.5), 1], [1.5, 1.0], id="np_float32_first"),
         ],
     )
     def test_int_and_float_cells_build_as_double(
@@ -2222,16 +2247,13 @@ class TestMixedIntFloatCells:
         with pytest.raises(ValueError, match="Column 'c'"):
             build({"c": values})
 
-    @pytest.mark.parametrize("build", _DATETIME64_ENTRY_POINTS, ids=lambda f: f.__name__.lstrip("_"))
     @pytest.mark.parametrize(
-        "values, polars_where",
+        "build, values, polars_where",
         [
-            pytest.param([True, 2.5], "Column 'c'", id="bool_float"),
-            pytest.param([2.5, "x"], "Column 'c'", id="float_text"),
-            pytest.param([[1, "x"], None], "Column 'c'", id="nested_int_text"),
-            pytest.param([np.True_, 2.5], "Column 'c'", id="numpy_bool_float"),
-            pytest.param([2.5, b"x"], "Column 'c'", id="float_bytes"),
-            pytest.param([{"a": 1}, {"a": "x"}], "Column 'c' field 'a'", id="struct_int_text"),
+            pytest.param(b, values, where, id=f"{b.__name__.lstrip('_')}-{case}")
+            for case, values, where, three_cells in _NUMBER_BESIDE_CASES
+            for b in _DATETIME64_ENTRY_POINTS
+            if not three_cells or b not in _POSITIONAL_APPENDS
         ],
     )
     def test_number_beside_bool_or_text_raises_naming_column(
@@ -2249,6 +2271,8 @@ class TestMixedIntFloatCells:
             pytest.param([[1, 2.5], None], [[1.0, 2.5], None], id="list"),
             pytest.param([(1, 2.5), None], [[1.0, 2.5], None], id="tuple_cells"),
             pytest.param([{"a": 1}, {"a": 2.5}], [{"a": 1.0}, {"a": 2.5}], id="struct"),
+            pytest.param([{"a": [1, 2]}, {"a": [2.5]}], [{"a": [1.0, 2.0]}, {"a": [2.5]}], id="list_in_struct"),
+            pytest.param([[1, pd.NaT], [2.5]], [[1.0, None], [2.5]], id="nested_gap"),
         ],
     )
     def test_nested_int_and_float_cells_build_as_double(
@@ -2257,10 +2281,8 @@ class TestMixedIntFloatCells:
         column = _arrow_of(build({"c": values})).column("c")
 
         leaf = column.type
-        while pa.types.is_list(leaf) or pa.types.is_large_list(leaf):
-            leaf = leaf.value_type
-        if pa.types.is_struct(leaf):
-            leaf = leaf.field("a").type
+        while pa.types.is_list(leaf) or pa.types.is_large_list(leaf) or pa.types.is_struct(leaf):
+            leaf = leaf.field("a").type if pa.types.is_struct(leaf) else leaf.value_type
         assert leaf == pa.float64()
         assert column.to_pylist() == expected
 

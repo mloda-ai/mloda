@@ -5,7 +5,6 @@ from typing import Any
 from mloda.core.abstract_plugins.components.contract.time_value import (
     _epoch_count,
     _has_sub_microsecond,
-    _is_foreign,
     _is_gap,
     TimeUnit,
     check_time_column,
@@ -105,28 +104,46 @@ _POLARS_DATETIME_EXACT = {"ms": DataType.TIMESTAMP_MILLIS, "us": DataType.TIMEST
 _EXACT_DOUBLE = 2**53
 
 
-def _kind(v: Any) -> str | None:
-    """The numeric-mix kind of a cell: bool, int, float or text; None for anything else."""
-    if isinstance(v, (str, bytes)):
+_NUMPY_TIME_NAMES = ("timedelta64", "datetime64")
+
+
+def _kind(t: type) -> str | None:
+    """The numeric-mix kind of a cell type: bool, int, float or text; None for anything else."""
+    if issubclass(t, (str, bytes)):
         return "text"
-    if isinstance(v, bool) or _is_foreign(v, "numpy", "bool", "bool_"):
+    numpy_type = t.__module__ == "numpy"
+    if issubclass(t, bool) or (numpy_type and t.__name__ in ("bool", "bool_")):
         return "bool"
-    if isinstance(v, Integral):
+    if issubclass(t, int):
         return "int"
-    if isinstance(v, Real):
+    if issubclass(t, float):
         return "float"
+    if numpy_type and t.__name__ not in _NUMPY_TIME_NAMES:
+        if issubclass(t, Integral):
+            return "int"
+        if issubclass(t, Real):
+            return "float"
     return None
 
 
-def _collect_kinds(cell: Any, path: tuple[str, ...], kinds: dict[tuple[str, ...], set[str]]) -> None:
-    if isinstance(cell, (list, tuple)):
-        for item in cell:
-            _collect_kinds(item, path, kinds)
-    elif isinstance(cell, dict):
-        for key, item in cell.items():
-            _collect_kinds(item, (*path, str(key)), kinds)
-    elif (kind := _kind(cell)) is not None:
-        kinds.setdefault(path, set()).add(kind)
+def _collect_kinds(seq: Any, path: tuple[str, ...], kinds: dict[tuple[str, ...], set[str]]) -> None:
+    types = set(map(type, seq))
+    found = kinds.setdefault(path, set())
+    found.update(k for t in types if (k := _kind(t)) is not None)
+    if not any(issubclass(t, (list, tuple, dict)) for t in types):
+        return
+    nested: list[Any] = []
+    keyed: dict[str, list[Any]] = {}
+    for cell in seq:
+        if isinstance(cell, (list, tuple)):
+            nested.extend(cell)
+        elif isinstance(cell, dict):
+            for key, item in cell.items():
+                keyed.setdefault(str(key), []).append(item)
+    if nested:
+        _collect_kinds(nested, path, kinds)
+    for key, items in keyed.items():
+        _collect_kinds(items, (*path, key), kinds)
 
 
 def _floated(cell: Any, path: tuple[str, ...], floats: set[tuple[str, ...]], name: str) -> Any:
@@ -137,8 +154,8 @@ def _floated(cell: Any, path: tuple[str, ...], floats: set[tuple[str, ...]], nam
         return {key: _floated(item, (*path, str(key)), floats, name) for key, item in cell.items()}
     if is_gap(cell):
         return None
-    if path in floats and _kind(cell) == "int":
-        if abs(cell) > _EXACT_DOUBLE:
+    if path in floats and (kind := _kind(type(cell))) in ("int", "float"):
+        if kind == "int" and abs(cell) > _EXACT_DOUBLE:
             raise ValueError(
                 f"Column {name!r}: integer {cell} is outside the range a double holds exactly, "
                 "so it cannot share a column with float cells."
@@ -150,8 +167,7 @@ def _floated(cell: Any, path: tuple[str, ...], floats: set[tuple[str, ...]], nam
 def _widen_numbers(name: str, values: Any) -> Any:
     """Cells with int leaves beside float leaves as floats; a number beside a bool or text leaf raises."""
     kinds: dict[tuple[str, ...], set[str]] = {}
-    for cell in values:
-        _collect_kinds(cell, (), kinds)
+    _collect_kinds(values, (), kinds)
     for path, found in kinds.items():
         if found & {"int", "float"} and found & {"bool", "text"}:
             raise ValueError(f"{_wall_where(name, path)} mixes numbers with bool or text cells, so no type holds them.")

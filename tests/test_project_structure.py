@@ -668,6 +668,23 @@ class TestToxConfig:
         hardcoded = [s for s in steps if "PYTEST_WORKERS" in (s.get("env") or {})]
         assert not hardcoded, "no build step may hardcode PYTEST_WORKERS in env"
 
+    def test_ci_python312_spawn_entry_gets_longer_tox_timeout(self) -> None:
+        """The spawn-default python312 entry runs much longer, so its tox step needs more headroom."""
+        steps = self._workflow_jobs("ci.yaml")["build"]["steps"]
+        tox_steps = [s for s in steps if str(s.get("run", "")).startswith("tox ")]
+        assert len(tox_steps) == 1, (
+            f"build job needs exactly one step whose run starts with `tox `, found {len(tox_steps)}"
+        )
+        (tox_step,) = tox_steps
+        timeout = str(tox_step.get("timeout-minutes", ""))
+        match = re.search(r"toxenv == '-e python312'\s*&&\s*(\d+)\s*\|\|\s*(\d+)", timeout)
+        assert match, f"tox step timeout-minutes must be `matrix.toxenv == '-e python312' && N || M`, got {timeout!r}"
+        assert int(match.group(1)) > int(match.group(2)), "python312 timeout must exceed the fallback timeout"
+        spawn = self._tox_parser().get("testenv:python312", "setenv", fallback="")
+        assert re.search(r"MLODA_MP_START_METHOD\s*=\s*\{env:MLODA_MP_START_METHOD:spawn\}", spawn), (
+            "[testenv:python312] must default MLODA_MP_START_METHOD to spawn"
+        )
+
     def test_release_license_write_runs_lint_env(self) -> None:
         steps = [s for job in self._workflow_jobs("release.yaml").values() for s in job.get("steps", [])]
         writers = [s for s in steps if "TOX_WRITE_THIRD_PARTY_LICENSES" in (s.get("env") or {})]

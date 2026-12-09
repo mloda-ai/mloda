@@ -2051,11 +2051,23 @@ class TestBuildsDatetime64Cells:
     def test_non_time_column_maps_pd_na_to_null(
         self, build: Callable[[dict[str, list[Any]]], Any], cells: list[Any], expected: list[Any]
     ) -> None:
-        assert _arrow_of(build({"t": cells})).column("t").to_pylist() == expected
+        got = _arrow_of(build({"t": cells})).column("t").to_pylist()
+        assert got == expected
+        assert [type(v) for v in got] == [type(v) for v in expected]
 
     @pytest.mark.parametrize("build", _NESTED_ENTRY_POINTS, ids=lambda f: f.__name__.lstrip("_"))
-    def test_nested_pd_na_maps_to_null(self, build: Callable[[dict[str, list[Any]]], Any]) -> None:
-        assert _arrow_of(build({"t": [[1, pd.NA], None]})).column("t").to_pylist() == [[1, None], None]
+    @pytest.mark.parametrize(
+        "cells, expected",
+        [
+            ([[1, pd.NA], None], [[1, None], None]),
+            ([{"a": 1}, {"a": pd.NA}], [{"a": 1}, {"a": None}]),
+        ],
+        ids=["list", "struct"],
+    )
+    def test_nested_pd_na_maps_to_null(
+        self, build: Callable[[dict[str, list[Any]]], Any], cells: list[Any], expected: list[Any]
+    ) -> None:
+        assert _arrow_of(build({"t": cells})).column("t").to_pylist() == expected
 
     @pytest.mark.parametrize("build", _DATETIME64_ENTRY_POINTS, ids=lambda f: f.__name__.lstrip("_"))
     def test_non_time_float_lists_still_build(self, build: Callable[[dict[str, list[Any]]], Any]) -> None:

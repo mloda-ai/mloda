@@ -11,7 +11,6 @@ from typing import Any
 from mloda.core.abstract_plugins.components.contract.comparison_contract import TimeValueError
 from mloda.core.abstract_plugins.components.contract.time_value import (
     TimeUnit,
-    _is_foreign,
     check_time_column,
     normalize_time_value,
     parse_iso,
@@ -154,10 +153,10 @@ def _time_column_names(data: dict[str, list[Any]]) -> set[str]:
 
 
 def _gaps_as_none(column: str, values: list[Any], time_columns: set[str]) -> list[Any]:
-    """Time columns turn every gap into None; other columns only pd.NA."""
+    """Time columns turn every gap into None; other columns bind gaps at insert time."""
     if column in time_columns:
         return _gaps_to_none(values)
-    return [None if _is_foreign(v, "pandas", "NAType") else v for v in values]
+    return values
 
 
 def _assert_dict_storable_temporal(data: dict[str, list[Any]]) -> None:

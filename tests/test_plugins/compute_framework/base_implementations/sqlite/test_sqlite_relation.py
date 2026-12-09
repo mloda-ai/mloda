@@ -1225,6 +1225,27 @@ class TestSqliteDatetimeAdapter:
         assert rel.to_arrow_table().column("c").to_pylist() == [None, None]
 
     @pytest.mark.parametrize(
+        "column",
+        [
+            pa.DictionaryArray.from_arrays(
+                pa.array([0], pa.int32()), pa.array([datetime.timedelta(seconds=1)], pa.duration("us"))
+            ),
+            pa.RunEndEncodedArray.from_arrays([2], pa.array([datetime.timedelta(seconds=1)], pa.duration("us"))),
+            pa.DictionaryArray.from_arrays(
+                pa.array([0], pa.int32()), pa.array([datetime.time(1, 2, 3)], pa.time64("ns"))
+            ),
+        ],
+        ids=["dictionary_of_duration", "run_end_duration", "dictionary_of_time64"],
+    )
+    def test_from_arrow_wrapped_duration_or_time_column_raises_naming_column_and_leaves_no_table(
+        self, connection: sqlite3.Connection, column: pa.Array
+    ) -> None:
+        with pytest.raises(TimeValueError) as error:
+            SqliteRelation.from_arrow(connection, pa.table({"c": column}))
+        assert "'c'" in str(error.value)
+        assert connection.execute("SELECT name FROM sqlite_temp_master WHERE type = 'table'").fetchall() == []
+
+    @pytest.mark.parametrize(
         ("cells", "fragment"),
         [
             (
@@ -1332,18 +1353,6 @@ class TestSqliteDatetimeAdapter:
 _TEMP_TABLES_SQL = "SELECT name FROM sqlite_temp_master WHERE type = 'table'"
 
 
-class _DictExtType(pa.ExtensionType):
-    def __init__(self, storage_type: pa.DataType) -> None:
-        super().__init__(storage_type, "test.dict_ext")
-
-    def __arrow_ext_serialize__(self) -> bytes:
-        return b""
-
-    @classmethod
-    def __arrow_ext_deserialize__(cls, storage_type: pa.DataType, serialized: bytes) -> "_DictExtType":
-        return cls(storage_type)
-
-
 _DICT_DECIMAL_ARRAY = pa.DictionaryArray.from_arrays(
     pa.array([0, 1], pa.int32()),
     pa.array([Decimal("1.5"), Decimal("2.5")], pa.decimal128(5, 2)),
@@ -1375,7 +1384,13 @@ class TestSqliteUnstorableColumns:
             pa.array([None, Decimal("1.5")], pa.decimal128(10, 2)),
             pa.RunEndEncodedArray.from_arrays([2], pa.array([Decimal("1.5")], pa.decimal128(5, 2))),
             pa.RunEndEncodedArray.from_arrays([2], pa.array([[1]], pa.list_(pa.int64()))),
-            pa.ExtensionArray.from_storage(_DictExtType(_DICT_DECIMAL_ARRAY.type), _DICT_DECIMAL_ARRAY),
+            pa.ExtensionArray.from_storage(pa.opaque(_DICT_DECIMAL_ARRAY.type, "t", "v"), _DICT_DECIMAL_ARRAY),
+            pa.RunEndEncodedArray.from_arrays(
+                [2],
+                pa.DictionaryArray.from_arrays(
+                    pa.array([0], pa.int32()), pa.array([Decimal("1.5")], pa.decimal128(5, 2))
+                ),
+            ),
         ],
         ids=[
             "list",
@@ -1394,6 +1409,7 @@ class TestSqliteUnstorableColumns:
             "run_end_decimal",
             "run_end_list",
             "extension_of_dictionary_of_decimal",
+            "run_end_of_dictionary_of_decimal",
         ],
     )
     def test_from_arrow_unstorable_column_raises_naming_column_and_leaves_no_table(
@@ -1413,8 +1429,18 @@ class TestSqliteUnstorableColumns:
             pa.array(["a", "b"]).dictionary_encode(),
             pa.array([None, None], pa.decimal128(10, 2)),
             pa.array([], pa.decimal128(10, 2)),
+            pa.RunEndEncodedArray.from_arrays([2], pa.array([None], pa.decimal128(10, 2))),
+            pa.RunEndEncodedArray.from_arrays([2], pa.array([None], pa.duration("us"))),
         ],
-        ids=["all_null_list", "zero_row_list", "dictionary_of_string", "all_null_decimal", "zero_row_decimal"],
+        ids=[
+            "all_null_list",
+            "zero_row_list",
+            "dictionary_of_string",
+            "all_null_decimal",
+            "zero_row_decimal",
+            "run_end_all_null_decimal",
+            "run_end_all_null_duration",
+        ],
     )
     def test_from_arrow_storable_column_still_builds(self, connection: sqlite3.Connection, column: pa.Array) -> None:
         rel = SqliteRelation.from_arrow(connection, pa.table({"c": column}))

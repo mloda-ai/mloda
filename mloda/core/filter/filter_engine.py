@@ -262,7 +262,7 @@ class BaseFilterEngine(ABC):
             return
         if col_sem.kind is ColumnKind.TEXT:
             raise TimeValueError(
-                f"Filter column {column!r} holds text, which does not compare with a date or datetime bound. "
+                f"Filter column {column!r} holds text, which does not compare with a date, datetime or NaT bound. "
                 "Parse the column to a date or datetime first (for a CSV file, set the date_format option)."
             )
         contract = ComparisonContract(required=frozenset())

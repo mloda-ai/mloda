@@ -684,8 +684,9 @@ class TestSqliteRelation(SqlRelationWindowSuite):
             ("ts", "=", np.datetime64("2024-01-02"), [2]),
             ("ts", "=", np.datetime64("2024-01-02T00:00:00"), [2]),
             ("ts", "<", np.datetime64("NaT"), []),
+            ("n", "=", pd.NA, []),
         ],
-        ids=["int64", "int32", "bool", "float32", "datetime64_day", "datetime64_second", "nat"],
+        ids=["int64", "int32", "bool", "float32", "datetime64_day", "datetime64_second", "nat", "pd_na"],
     )
     def test_filter_binds_numpy_scalar_params(
         self, connection: sqlite3.Connection, column: str, operator: str, param: Any, expected_ids: list[int]

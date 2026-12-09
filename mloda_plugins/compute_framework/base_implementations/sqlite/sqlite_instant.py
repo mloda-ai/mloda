@@ -10,6 +10,7 @@ from typing import Any
 from mloda.core.abstract_plugins.components.contract.comparison_contract import TimeValueError
 from mloda.core.abstract_plugins.components.contract.time_value import (
     TimeKind,
+    _is_foreign,
     instant_micros,
     normalize_time_value,
     parse_iso,
@@ -107,7 +108,7 @@ def require_instant_bounds(column: str, bounds: tuple[Any, ...], inline: bool = 
     ``inline`` bounds are written into the SQL text, so only date and datetime objects qualify.
     """
     for bound in bounds:
-        if is_gap(bound) and not (inline and _is_numpy_nat(bound)):
+        if is_gap(bound) and not (inline and (_is_numpy_nat(bound) or _is_foreign(bound, "pandas", "NAType"))):
             continue
         kind = time_kind(bound)
         if kind in (TimeKind.INSTANT, TimeKind.WALL_TIME, TimeKind.DATE) and (not inline or isinstance(bound, date)):

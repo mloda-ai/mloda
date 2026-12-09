@@ -304,6 +304,11 @@ class TestSqliteDataTypeValidatorSuite(DataTypeValidatorSuite):
         "list_struct_col": _NO_LIST_STORAGE,
         "list_fixed_col": _NO_LIST_STORAGE,
     }
+    unsupported_error_names_column = False
+
+    @classmethod
+    def unsupported_error_types(cls) -> tuple[type[BaseException], ...]:
+        return (*super().unsupported_error_types(), sqlite3.ProgrammingError)
 
 
 class TestSqliteEmptyResultSuite(EmptyResultSuite):

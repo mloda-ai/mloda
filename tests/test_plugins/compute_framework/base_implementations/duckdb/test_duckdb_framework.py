@@ -266,7 +266,10 @@ class TestDuckDBDtypeExtractionSuite(DtypeExtractionSuite):
         "sem_duration": ColumnSemantics(ColumnKind.DURATION),
         "sem_time32": ColumnSemantics(ColumnKind.TIME_OF_DAY, unit=TimeUnit.MICROSECOND),
         **(
-            {"sem_ts_utc_ns": ColumnSemantics(ColumnKind.INSTANT, unit=TimeUnit.MICROSECOND, zone="UTC")}
+            {
+                "sem_ts_utc_ns": ColumnSemantics(ColumnKind.INSTANT, unit=TimeUnit.MICROSECOND, zone="UTC"),
+                "sem_all_null": ColumnSemantics(ColumnKind.NUMBER, is_integer=True),
+            }
             if holds_aware_nanoseconds_at_microseconds()
             else {}
         ),

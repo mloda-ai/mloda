@@ -2,7 +2,7 @@ from typing import Any
 
 from mloda.user import ParallelizationMode
 import pytest
-from mloda.user import FeatureName
+from mloda.user import DataType, FeatureName
 from mloda_plugins.compute_framework.base_implementations.python_dict.python_dict_framework import PythonDictFramework
 from mloda._testing.compute_framework.dtype_suite import DataTypeValidatorSuite, DtypeExtractionSuite
 from mloda.provider import Cause
@@ -240,7 +240,13 @@ class TestPythonDictDataTypeValidatorSuite(DataTypeValidatorSuite):
         "uint64_col": _NO_INT_WIDTH,
         "int16_col": _NO_INT_WIDTH,
         "uint16_col": _NO_INT_WIDTH,
-        "uint32_col": _NO_INT_WIDTH,
+    }
+    stored_as = {
+        "int8_col": DataType.INT64,
+        "uint8_col": DataType.INT64,
+        "uint64_col": DataType.INT64,
+        "int16_col": DataType.INT64,
+        "uint16_col": DataType.INT64,
     }
     switched_off = {
         "test_int32_column_strict_int32_passes": Cause.BACKEND,

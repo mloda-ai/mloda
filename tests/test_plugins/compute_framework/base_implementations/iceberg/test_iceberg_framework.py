@@ -274,7 +274,7 @@ class TestIcebergDtypeExtractionSuite(DtypeExtractionSuite):
 
     @classmethod
     def unsupported_error_types(cls) -> tuple[type[BaseException], ...]:
-        return (*super().unsupported_error_types(), UnsupportedPyArrowTypeException)
+        return (*super().unsupported_error_types(), UnsupportedPyArrowTypeException, ValueError)
 
     switched_off = {
         "test_extract_duplicate_column_dtype_returns_first_occurrence": Cause.BACKEND,
@@ -332,14 +332,18 @@ class TestIcebergDataTypeValidatorSuite(DataTypeValidatorSuite):
         "int8_col": _NO_SMALL_INT,
         "uint8_col": _NO_UNSIGNED,
         "uint64_col": _NO_UNSIGNED,
-        "int16_col": _NO_SMALL_INT,
-        "uint16_col": _NO_UNSIGNED,
         "uint32_col": _NO_UNSIGNED,
         "timestamp_ns_col": _NO_NS,
         "timestamp_ns_tz_col": _NO_NS,
         "timestamp_us_dst_col": _UTC_ONLY,
         "timestamp_us_sub_hour_col": _UTC_ONLY,
         "timestamp_us_whole_hour_col": _UTC_ONLY,
+    }
+    stored_as = {
+        "int8_col": DataType.INT32,
+        "uint8_col": DataType.INT32,
+        "uint32_col": DataType.INT32,
+        "uint64_col": DataType.INT64,
     }
 
     @classmethod

@@ -98,7 +98,7 @@ _TEMPORAL_CASES = frozenset(case_id for case_id, (declared, _) in _CASES.items()
 
 # Semantics case id -> (Arrow type factory, integer values the Arrow type accepts, expected semantics). The Arrow
 # meaning is the expectation; a framework that stores a case differently lists it in unsupported_cases and the
-# stored value in stored_as, or (temporal cases) raises unsupported_error_types.
+# stored value in stored_as, or raises unsupported_error_types.
 _K = ColumnKind
 _SEMANTIC_VALUES: tuple[Any, ...] = (1, 2, None)
 _NAIVE_VALUES: tuple[Any, ...] = (*_TS[:2], None)
@@ -228,12 +228,10 @@ class DtypeExtractionSuite(ComputeFrameworkSuite, suite_base=True):
         if self.is_unsupported(case_id):
             if case_id in self.stored_as:
                 expected = self.stored_as[case_id]
-            elif case_id in _TEMPORAL_SEMANTIC_CASES:
+            else:
                 with self.declared_error(case_id, column=case_id):
                     framework_instance.column_semantics(self.frame(adapter, case_id, data), case_id)
                 return
-            else:
-                self.skip_unsupported_case(case_id)
         frame = self.frame(adapter, case_id, data)
         got = framework_instance.column_semantics(frame, case_id)
         assert got == expected, f"{case_id}: got {got}, expected {expected}"
@@ -402,13 +400,11 @@ class DataTypeValidatorSuite(ComputeFrameworkSuite, suite_base=True):
         if self.is_unsupported(case_id):
             if case_id in self.stored_as:
                 declared = self.stored_as[case_id]
-            elif case_id in _TEMPORAL_CASES:
+            else:
                 with self.declared_error(case_id, column=case_id):
                     frame = self.frame(adapter, case_id, data)
                     framework_instance._extract_column_data_type(frame, case_id)
                 return
-            else:
-                self.skip_unsupported_case(case_id)
         frame = self.frame(adapter, case_id, data)
         if case_id not in _ARROW_OVERRIDES:
             _assert_readback(adapter, frame, data)

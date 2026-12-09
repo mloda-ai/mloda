@@ -621,10 +621,17 @@ class TestSparkDataTypeValidatorSuite(DataTypeValidatorSuite):
         "uint16_col": _NO_UNSIGNED,
         "uint32_col": _NO_UNSIGNED,
     }
+    unsupported_error_names_column = False
     switched_off = {
         "test_timestamp_ms_column_strict_ms_passes": Cause.BACKEND,
         "test_timestamp_us_column_strict_ms_raises": Cause.BACKEND,
     }
+
+    @classmethod
+    def unsupported_error_types(cls) -> tuple[type[BaseException], ...]:
+        from pyspark.errors import PySparkException
+
+        return (*super().unsupported_error_types(), PySparkException)
 
     @pytest.fixture
     def adapter(self, spark_session: Any) -> Iterator[FrameworkAdapter]:

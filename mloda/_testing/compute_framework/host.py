@@ -124,7 +124,7 @@ class ComputeFrameworkSuite(ConformanceSuite, suite_base=True):
 
     @classmethod
     def unsupported_error_types(cls) -> tuple[type[BaseException], ...]:
-        """The errors a declared temporal case must raise; override when the host raises another type."""
+        """The errors a declared case must raise; override when the host raises another type."""
         return (TimeValueError,)
 
     @contextmanager
@@ -134,12 +134,6 @@ class ComputeFrameworkSuite(ConformanceSuite, suite_base=True):
             yield info
         if column is not None and self.unsupported_error_names_column:
             assert column in str(info.value), f"{case_id}: the error does not name {column!r}: {info.value}"
-
-    def skip_unsupported_case(self, case_id: str) -> None:
-        """Skip a declared non-temporal case with the host's reason; temporal cases assert stored_as or the error."""
-        entry = self.unsupported_cases.get(case_id)
-        if entry is not None:
-            pytest.skip(f"{entry[0].name}: {entry[1]}")
 
     def column_values(self, adapter: FrameworkAdapter, result: Any, column: str) -> list[Any]:
         return adapter.column_values(result, column)

@@ -1525,7 +1525,7 @@ class TestSqliteUnstorableColumns:
                 pa.RunEndEncodedArray.from_arrays(
                     [1, 2],
                     pa.array(
-                        [datetime.datetime(2024, 1, 1, tzinfo=datetime.timezone.utc), None],
+                        [datetime.datetime(2024, 1, 1, tzinfo=datetime.UTC), None],
                         pa.timestamp("us", tz="UTC"),
                     ),
                 ),

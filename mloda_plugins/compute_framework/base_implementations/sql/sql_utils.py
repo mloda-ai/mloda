@@ -121,3 +121,10 @@ def inline_params(condition: str, params: tuple[Any, ...]) -> str:
     for part, p in zip(parts[1:], params):
         result += quote_value(p) + part
     return result
+
+
+def ensure_append_lengths(columns: dict[str, list[Any]], rows: int) -> None:
+    """Raise if a column to append does not hold exactly ``rows`` values; the positional join would drop rows."""
+    for name, values in columns.items():
+        if len(values) != rows:
+            raise ValueError(f"Column {name!r} has length {len(values)}, but the relation has {rows} rows.")

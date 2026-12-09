@@ -78,7 +78,7 @@ def _utc_nested(value: Any) -> Any:
         return [_utc_nested(v) for v in value]
     if isinstance(value, dict):
         return {k: _utc_nested(v) for k, v in value.items()}
-    if isinstance(value, (int, str)):
+    if isinstance(value, (int, float, str)):
         return value
     return _utc([value])[0]
 
@@ -1177,6 +1177,8 @@ ENTRY_POINTS = pytest.mark.parametrize("entry", ["table", "array", "polars", "sq
         pytest.param([], id="empty"),
         pytest.param(pd.Series([None, "a", "b"], dtype=object), id="series_object"),
         pytest.param(np.array([None, 1, 2], dtype=object), id="ndarray_object"),
+        pytest.param(np.array(["a", "b"], dtype=object), id="ndarray_object_strings"),
+        pytest.param(np.array([True, False], dtype=object), id="ndarray_object_bools"),
     ],
 )
 def test_plain_columns_skip_the_time_scans(monkeypatch: pytest.MonkeyPatch, entry: str, values: Any) -> None:
@@ -1185,7 +1187,10 @@ def test_plain_columns_skip_the_time_scans(monkeypatch: pytest.MonkeyPatch, entr
     assert calls == []
     if entry == "polars":
         pl = pytest.importorskip("polars")
-        want = {"c": pl.Float64} if {int, float} <= set(map(type, values)) else {}
+        if isinstance(values, np.ndarray):
+            want = {"c": pl.Series(list(values)).dtype}
+        else:
+            want = {"c": pl.Float64} if {int, float} <= set(map(type, values)) else {}
         assert {n: s.dtype for n, s in got.items()} == want
     if entry in ("table", "array"):
         want = pa.array(values)
@@ -1583,11 +1588,11 @@ class TestEntryPointsKeepNonUtcInstants:
         plus5 = timezone(timedelta(hours=5))
         ny, off = NOON_NY, LATER_NY.astimezone(plus5)
 
-        def row(stamp: Any, at: Any) -> dict[str, Any]:
-            return {"ny": stamp, "off": at, "n": 1}
+        def row(stamp: Any, at: Any, n: Any) -> dict[str, Any]:
+            return {"ny": stamp, "off": at, "n": n}
 
-        rows = [row(ny, off), row(pd.NaT, None)]
-        want_rows = [row(ny, off), row(None, None)]
+        rows = [row(ny, off, 1), row(pd.NaT, None, 2.5)]
+        want_rows = [row(ny, off, 1.0), row(None, None, 2.5)]
         cells: dict[str, Callable[[list[Any]], list[Any]]] = {
             "struct": lambda r: [r[0], r[1]],
             "list_of_struct": lambda r: [r, None],
@@ -2030,12 +2035,10 @@ class TestBuildsDatetime64Cells:
     @pytest.mark.parametrize(
         "cells",
         [
-            [3, pd.NaT],
             ["x", pd.NaT],
-            [3, np.datetime64("NaT")],
             [1.5, float("nan")],
         ],
-        ids=["int_nat", "string_nat", "int_np_nat", "float_nan"],
+        ids=["string_nat", "float_nan"],
     )
     def test_non_time_column_still_builds(self, build: Callable[[dict[str, list[Any]]], Any], cells: list[Any]) -> None:
         build({"t": cells})
@@ -2048,13 +2051,22 @@ class TestBuildsDatetime64Cells:
             ([pd.NA, "a"], [None, "a"]),
             ([1.5, pd.NA], [1.5, None]),
             ([True, pd.NA], [True, None]),
+            ([3, pd.NaT], [3, None]),
+            ([3, np.datetime64("NaT")], [3, None]),
+            ([3, None], [3, None]),
+            ([None, pd.NaT], [None, None]),
         ],
-        ids=["int", "string_first", "float", "bool"],
+        ids=["int", "string_first", "float", "bool", "int_nat", "int_np_nat", "int_none", "all_gaps"],
     )
-    def test_non_time_column_maps_pd_na_to_null(
-        self, build: Callable[[dict[str, list[Any]]], Any], cells: list[Any], expected: list[Any]
+    @pytest.mark.parametrize("container", [list, lambda v: np.array(v, dtype=object)], ids=["list", "object_ndarray"])
+    def test_non_time_column_maps_gaps_to_null(
+        self,
+        build: Callable[[dict[str, list[Any]]], Any],
+        cells: list[Any],
+        expected: list[Any],
+        container: Callable[[list[Any]], Any],
     ) -> None:
-        got = _arrow_of(build({"t": cells})).column("t").to_pylist()
+        got = _arrow_of(build({"t": container(cells)})).column("t").to_pylist()
         assert got == expected
         assert [type(v) for v in got] == [type(v) for v in expected]
 
@@ -2155,6 +2167,8 @@ class TestMixedIntFloatCells:
             pytest.param((1, 2.5), [1.0, 2.5], id="tuple"),
             pytest.param(np.array([1, 2.5], dtype=object), [1.0, 2.5], id="object_ndarray"),
             pytest.param(pd.Series([1, 2.5], dtype=object), [1.0, 2.5], id="object_series"),
+            pytest.param([np.int64(1), 2.5], [1.0, 2.5], id="np_int"),
+            pytest.param([1, np.float64(2.5)], [1.0, 2.5], id="np_float"),
         ],
     )
     def test_int_and_float_cells_build_as_double(
@@ -2171,15 +2185,21 @@ class TestMixedIntFloatCells:
         [b for b in _GAP_MIX_ENTRY_POINTS if b is not _duckdb_append_columns],
         ids=lambda f: f.__name__.lstrip("_"),
     )
-    def test_int_float_and_none_cells_build_as_double(self, build: Callable[[dict[str, list[Any]]], Any]) -> None:
-        column = _arrow_of(build({"c": [1, 2.5, None]})).column("c")
+    @pytest.mark.parametrize("gap", [None, pd.NaT, pd.NA], ids=["none", "pd_nat", "pd_na"])
+    def test_int_float_and_gap_cells_build_as_double(
+        self, build: Callable[[dict[str, list[Any]]], Any], gap: Any
+    ) -> None:
+        column = _arrow_of(build({"c": [1, 2.5, gap]})).column("c")
 
         assert column.type == pa.float64()
         assert column.to_pylist() == [1.0, 2.5, None]
 
     @pytest.mark.parametrize("build", _DATETIME64_ENTRY_POINTS, ids=lambda f: f.__name__.lstrip("_"))
-    def test_int_beside_nan_builds_as_double(self, build: Callable[[dict[str, list[Any]]], Any]) -> None:
-        column = _arrow_of(build({"c": [1, float("nan")]})).column("c")
+    @pytest.mark.parametrize("container", [list, lambda v: np.array(v, dtype=object)], ids=["list", "object_ndarray"])
+    def test_int_beside_nan_builds_as_double(
+        self, build: Callable[[dict[str, list[Any]]], Any], container: Callable[[list[Any]], Any]
+    ) -> None:
+        column = _arrow_of(build({"c": container([1, float("nan")])})).column("c")
 
         values = column.to_pylist()
         assert column.type == pa.float64()
@@ -2193,6 +2213,7 @@ class TestMixedIntFloatCells:
             pytest.param([2**53 + 1, 1.5], id="large_positive_first"),
             pytest.param([-(2**53) - 1, 1.5], id="large_negative_first"),
             pytest.param([1.5, 2**53 + 1], id="large_positive_last"),
+            pytest.param([np.int64(2**53 + 1), 1.5], id="np_int64_large"),
         ],
     )
     def test_int_beyond_exact_double_raises_naming_column(
@@ -2201,10 +2222,41 @@ class TestMixedIntFloatCells:
         with pytest.raises(ValueError, match="Column 'c'"):
             build({"c": values})
 
-    @pytest.mark.parametrize("build", [_polars_framework, _polars_lazy_framework], ids=lambda f: f.__name__.lstrip("_"))
-    def test_bool_int_and_float_is_not_widened(self, build: Callable[[dict[str, list[Any]]], Any]) -> None:
-        with pytest.raises((TypeError, ValueError)):
-            build({"c": [True, 1, 2.5]})
+    @pytest.mark.parametrize("build", _DATETIME64_ENTRY_POINTS, ids=lambda f: f.__name__.lstrip("_"))
+    @pytest.mark.parametrize(
+        "values",
+        [
+            pytest.param([True, 2.5], id="bool_float"),
+            pytest.param([2.5, "x"], id="float_text"),
+            pytest.param([[1, "x"], None], id="nested_int_text"),
+        ],
+    )
+    def test_number_beside_bool_or_text_raises_naming_column(
+        self, build: Callable[[dict[str, list[Any]]], Any], values: list[Any]
+    ) -> None:
+        with pytest.raises(ValueError, match="Column 'c'"):
+            build({"c": values})
+
+    @pytest.mark.parametrize("build", _NESTED_ENTRY_POINTS, ids=lambda f: f.__name__.lstrip("_"))
+    @pytest.mark.parametrize(
+        "values, expected",
+        [
+            pytest.param([[1, 2.5], None], [[1.0, 2.5], None], id="list"),
+            pytest.param([{"a": 1}, {"a": 2.5}], [{"a": 1.0}, {"a": 2.5}], id="struct"),
+        ],
+    )
+    def test_nested_int_and_float_cells_build_as_double(
+        self, build: Callable[[dict[str, list[Any]]], Any], values: list[Any], expected: list[Any]
+    ) -> None:
+        column = _arrow_of(build({"c": values})).column("c")
+
+        leaf = column.type
+        while pa.types.is_list(leaf) or pa.types.is_large_list(leaf):
+            leaf = leaf.value_type
+        if pa.types.is_struct(leaf):
+            leaf = leaf.field("a").type
+        assert leaf == pa.float64()
+        assert column.to_pylist() == expected
 
 
 class TestEntryPointsRejectUnnameableZones:

@@ -182,6 +182,28 @@ try:
     print("STRUCT_KEEP_OK" if zone == "America/New_York" else "STRUCT_KEEP_WRONGZONE:" + str(zone))
 except Exception as e:
     print("STRUCT_KEEP_FAILED:" + type(e).__name__ + ":" + str(e))
+
+import numpy as np
+
+def numeric_probe(label, cells, want):
+    try:
+        got = framework.transform({"c": cells}, ["c"]).schema["c"]
+        print(label + "_OK" if got == want else label + "_WRONGTYPE:" + str(got))
+    except Exception as e:
+        print(label + "_FAILED:" + type(e).__name__ + ":" + str(e))
+
+numeric_probe("INT_FLOAT", [1, 2.5], pl.Float64)
+numeric_probe("NP_INT_GAP", [np.int64(1), 2.5, None], pl.Float64)
+numeric_probe("NESTED_NUMERIC", [[1, 2.5], None], pl.List(pl.Float64))
+numeric_probe("OBJECT_NDARRAY", np.array([3, None], dtype=object), pl.Int64)
+
+try:
+    framework.transform({"c": [True, 2.5]}, ["c"])
+    print("BOOL_FLOAT_NO_RAISE")
+except ValueError as e:
+    print("BOOL_FLOAT_OK" if "Column 'c'" in str(e) else "BOOL_FLOAT_WRONGMSG:" + str(e))
+except Exception as e:
+    print("BOOL_FLOAT_WRONG:" + type(e).__name__ + ":" + str(e))
 """
 )
 
@@ -215,4 +237,6 @@ def test_polars_dict_build_aware_zones_without_pyarrow() -> None:
         assert f"{label}_OK" in out, f"stdout: {out!r}"
     assert "SINGLE_OK" in out, f"stdout: {out!r}"
     for label in ["WHOLE_HOUR", "SUB_HOUR", "AWARE_NAIVE", "NAIVE_AWARE", "STRUCT_MIXED", "STRUCT_KEEP"]:
+        assert f"{label}_OK" in out, f"stdout: {out!r}"
+    for label in ["INT_FLOAT", "NP_INT_GAP", "NESTED_NUMERIC", "OBJECT_NDARRAY", "BOOL_FLOAT"]:
         assert f"{label}_OK" in out, f"stdout: {out!r}"

@@ -89,7 +89,9 @@ def is_object_container(values: Any) -> bool:
 
 
 def nested_cells(values: Any) -> Any:
-    """An object container holding list, tuple or dict cells as a list; anything else unchanged."""
+    """An object container holding list, tuple or dict cells, or a 1-D object ndarray, as a list; else unchanged."""
+    if _is_foreign(values, "numpy", "ndarray") and values.ndim == 1 and is_object_container(values):
+        return list(values)
     if is_object_container(values):
         first = next((v for v in values if not _is_gap(v)), None)
         if isinstance(first, (list, tuple, dict)):

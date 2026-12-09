@@ -1,9 +1,11 @@
 from collections.abc import Mapping, Sequence
+from numbers import Integral, Real
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from mloda.core.abstract_plugins.components.contract.time_value import (
     _epoch_count,
     _has_sub_microsecond,
+    _is_foreign,
     _is_gap,
     TimeUnit,
     check_time_column,
@@ -36,6 +38,7 @@ from mloda_plugins.compute_framework.base_implementations.pyarrow.arrow_build im
     only_datetimes,
     reject_time_cell_mix,
     utc_copy,
+    _wall_where,
 )
 from mloda_plugins.compute_framework.base_implementations.polars.polars_pyarrow_transformer import (
     reject_sub_hour_zone,
@@ -99,18 +102,63 @@ _POLARS_EXACT: dict[Any, DataType] = (
 )
 _POLARS_DATETIME_EXACT = {"ms": DataType.TIMESTAMP_MILLIS, "us": DataType.TIMESTAMP_MICROS}
 
-_EXACT_DOUBLE_LIMIT = 2**53
+_EXACT_DOUBLE = 2**53
 
 
-def _float_series(name: str, values: Any) -> Any:
-    """Float64 series for int and float cells; ints a double cannot hold exactly raise."""
-    for v in values:
-        if type(v) is int and abs(v) > _EXACT_DOUBLE_LIMIT:
+def _kind(v: Any) -> str | None:
+    """The numeric-mix kind of a cell: bool, int, float or text; None for anything else."""
+    if isinstance(v, (str, bytes)):
+        return "text"
+    if isinstance(v, bool) or _is_foreign(v, "numpy", "bool_"):
+        return "bool"
+    if isinstance(v, Integral):
+        return "int"
+    if isinstance(v, Real):
+        return "float"
+    return None
+
+
+def _collect_kinds(cell: Any, path: tuple[str, ...], kinds: dict[tuple[str, ...], set[str]]) -> None:
+    if isinstance(cell, (list, tuple)):
+        for item in cell:
+            _collect_kinds(item, path, kinds)
+    elif isinstance(cell, dict):
+        for key, item in cell.items():
+            _collect_kinds(item, (*path, str(key)), kinds)
+    elif (kind := _kind(cell)) is not None:
+        kinds.setdefault(path, set()).add(kind)
+
+
+def _floated(cell: Any, path: tuple[str, ...], floats: set[tuple[str, ...]], name: str) -> Any:
+    if isinstance(cell, (list, tuple)):
+        items = [_floated(item, path, floats, name) for item in cell]
+        return tuple(items) if isinstance(cell, tuple) else items
+    if isinstance(cell, dict):
+        return {key: _floated(item, (*path, str(key)), floats, name) for key, item in cell.items()}
+    if is_gap(cell):
+        return None
+    if path in floats and _kind(cell) == "int":
+        if abs(cell) > _EXACT_DOUBLE:
             raise ValueError(
-                f"Column {name!r}: integer {v} is outside the range a double holds exactly, "
+                f"Column {name!r}: integer {cell} is outside the range a double holds exactly, "
                 "so it cannot share a column with float cells."
             )
-    return pl.Series(name, list(values), dtype=pl.Float64)
+        return float(cell)
+    return cell
+
+
+def _widen_numbers(name: str, values: Any) -> Any:
+    """Cells with int leaves beside float leaves as floats; a number beside a bool or text leaf raises."""
+    kinds: dict[tuple[str, ...], set[str]] = {}
+    for cell in values:
+        _collect_kinds(cell, (), kinds)
+    for path, found in kinds.items():
+        if found & {"int", "float"} and found & {"bool", "text"}:
+            raise ValueError(f"{_wall_where(name, path)} mixes numbers with bool or text cells, so no type holds them.")
+    floats = {path for path, found in kinds.items() if {"int", "float"} <= found}
+    if not floats:
+        return values
+    return [_floated(cell, (), floats, name) for cell in values]
 
 
 class PolarsDataFrame(ComputeFramework):
@@ -196,12 +244,16 @@ class PolarsDataFrame(ComputeFramework):
             scannable = is_object_container(values) or isinstance(values, (list, tuple))
             types = set(map(type, values)) if scannable else set()
             if scannable and types <= _NON_TIME_CELL_TYPES:
-                if types <= {int, float, type(None)} and {int, float} <= types:
-                    series[name] = _float_series(name, values)
+                if len(types - {type(None)}) > 1:
+                    values = _widen_numbers(name, values)
+                if values is not columns[name]:
+                    series[name] = pl.Series(name, values)
                 continue
             unit = check_time_column(values, name) if scannable else None
             if scannable:
                 reject_time_cell_mix(values, name)
+                if unit is None:
+                    values = _widen_numbers(name, values)
             if unit is not None:
                 values = [None if type(v) is not datetime and _is_gap(v) else v for v in values]
             if isinstance(values, (list, tuple)):
@@ -240,6 +292,10 @@ class PolarsDataFrame(ComputeFramework):
                     series[name] = pl.Series(name, utc, dtype=pl.Datetime("us", _polars_zone(zone)))
                 elif unit is not None or has_gap(values):
                     series[name] = pl.Series(name, null_gaps(values))
+                elif values is not columns[name]:
+                    series[name] = pl.Series(name, values)
+            elif values is not columns[name]:
+                series[name] = pl.Series(name, values)
         return series
 
     def _extract_column_dtype(self, data: Any, column_name: str) -> str | None:

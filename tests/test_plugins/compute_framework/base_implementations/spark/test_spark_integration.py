@@ -27,7 +27,7 @@ import pytest
 from mloda.provider import ComputeFramework
 from mloda_plugins.compute_framework.base_implementations.pyarrow.table import PyArrowTable
 from mloda.provider import FeatureGroup
-from mloda.user import Feature
+from mloda.user import Feature, GlobalFilter
 from mloda.user import FeatureName
 from mloda.provider import FeatureSet
 from mloda.user import Options
@@ -37,7 +37,14 @@ from mloda.user import ParallelizationMode
 from mloda_plugins.compute_framework.base_implementations.spark.spark_framework import SparkFramework
 from tests.test_plugins.integration_plugins.test_data_creator import ATestDataCreator
 from mloda.user import DataAccessCollection
-from tests.helpers.column_twin_groups import TwinSparkAppend, TwinSparkConsumer, twin, twin_steps
+from tests.helpers.column_twin_groups import (
+    SparkFilterA,
+    SparkFilterB,
+    TwinSparkAppend,
+    TwinSparkConsumer,
+    twin,
+    twin_steps,
+)
 
 # Import shared fixtures and availability flags from conftest.py
 from tests.test_plugins.compute_framework.base_implementations.spark.conftest import PYSPARK_AVAILABLE
@@ -540,3 +547,31 @@ class TestSparkForkedTwins:
         rows_b = result.frame_for(features[1]).collect()
         assert sorted(row["twin_spark_c"] for row in rows_a) == [f"aa{v}" for v in values]
         assert sorted(row["twin_spark"] for row in rows_b) == [f"b{v}" for v in values]
+
+
+@pytest.mark.skipif(not PYSPARK_AVAILABLE, reason="PySpark is not installed. Skipping this test.")
+class TestSparkFilteredStepOwnsItsFrame:
+    def test_a_filtered_derived_step_returns_the_cut_rows_and_its_sibling_keeps_all(
+        self, flight_server: Any, spark_session: Any
+    ) -> None:
+        features = [Feature("spark_fa"), Feature("spark_fb")]
+        global_filter = GlobalFilter()
+        global_filter.add_filter("spark_fa", "equal", {"value": 20})
+        arguments: dict[str, Any] = {
+            "compute_frameworks": [SparkFramework],
+            "plugin_collector": PluginCollector.enabled_feature_groups(
+                {SparkTestDataCreator, SparkFilterA, SparkFilterB}
+            ),
+            "data_access_collection": DataAccessCollection(connections={spark_session}),
+            "parallelization_modes": {ParallelizationMode.SYNC},
+            "global_filter": global_filter,
+        }
+
+        steps = twin_steps(features, FeatureGroup, **arguments)
+        filtered = [step for step in steps if step.feature_group is SparkFilterA]
+        assert [step.own_frame_reason for step in filtered] == ["filter"]
+
+        result = mloda.run_all(features, flight_server=flight_server, **arguments)
+
+        assert [row["spark_fa"] for row in result.frame_for(features[0]).collect()] == [20]
+        assert sorted(row["spark_fb"] for row in result.frame_for(features[1]).collect()) == [10, 20, 30, 40, 50]

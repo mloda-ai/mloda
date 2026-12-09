@@ -11,9 +11,19 @@ import pytest
 
 from mloda.core.core.step.feature_group_step import FeatureGroupStep
 from mloda.core.prepare.execution_plan import ExecutionPlan
-from mloda.core.prepare.frame_map import FrameMap, build_frame_map, own_frame_blind
+from mloda.core.prepare.frame_map import FrameMap, build_frame_map, own_frame_blind, seeds_frame
 from mloda.provider import ComputeFramework, FeatureGroup
-from mloda.user import ColumnCollisionError, Feature, Index, JoinSpec, Link, Options, PluginCollector, mloda
+from mloda.user import (
+    ColumnCollisionError,
+    Feature,
+    GlobalFilter,
+    Index,
+    JoinSpec,
+    Link,
+    Options,
+    PluginCollector,
+    mloda,
+)
 from mloda_plugins.compute_framework.base_implementations.pandas.dataframe import PandasDataFrame
 from mloda_plugins.compute_framework.base_implementations.pyarrow.table import PyArrowTable
 from tests.test_core.test_prepare.link_side_paths_probe import (
@@ -32,6 +42,12 @@ from tests.test_core.test_prepare.link_side_paths_probe import (
     XpX,
 )
 from tests.helpers.column_twin_groups import (
+    FilterA,
+    FilterB,
+    FilterCofA,
+    FilterDofAB,
+    FilterEofSrcA,
+    FilterSource,
     TwinAppend,
     TwinArrowSource,
     TwinConsumer,
@@ -91,13 +107,17 @@ def planned(monkeypatch: pytest.MonkeyPatch) -> Planned:
         frameworks: list[type[ComputeFramework]] | None = None,
         links: set[Link] | None = None,
         groups: set[type[FeatureGroup]] = _ALL,
+        global_filter: GlobalFilter | None = None,
+        refused: bool = False,
     ) -> tuple[list[Any], FrameMap]:
-        with suppress(ColumnCollisionError):
+        # Only a plan the request is expected to refuse may raise a plain ValueError.
+        with suppress(ColumnCollisionError, *((ValueError,) if refused else ())):
             mloda.prepare(
                 features,
                 compute_frameworks=frameworks or [PyArrowTable],
                 plugin_collector=PluginCollector.enabled_feature_groups(groups),
                 links=links,
+                global_filter=global_filter,
             )
         steps, graph = seen[-1]
         return steps, build_frame_map(steps, graph)
@@ -251,6 +271,42 @@ class TestFrames:
         assert len(_steps(steps, TwinDiamond)) == 1
 
 
+_FILTER_GROUPS = {
+    FilterSource,
+    FilterA,
+    FilterB,
+    FilterCofA,
+    FilterDofAB,
+    FilterEofSrcA,
+}
+
+
+def _equal(column: str, value: int) -> GlobalFilter:
+    global_filter = GlobalFilter()
+    global_filter.add_filter(column, "equal", {"value": value})
+    return global_filter
+
+
+class TestSeedAncestorFrames:
+    def test_a_consumer_of_a_filtered_step_is_on_the_filtered_frame(self, planned: Planned) -> None:
+        steps, frame_map = planned([Feature("fc_a")], groups=_FILTER_GROUPS, global_filter=_equal("fa", 2))
+
+        root, filtered, consumer = _one(steps, FilterSource), _one(steps, FilterA), _one(steps, FilterCofA)
+
+        assert filtered.own_frame
+        assert frame_map.frames_of(filtered) == frame_map.frames_of(root)
+        assert frame_map.frames_of(consumer) == frozenset({("step", filtered.uuid)})
+
+    def test_a_reader_of_a_filtered_step_and_a_sibling_stays_on_two_frames(self, planned: Planned) -> None:
+        steps, frame_map = planned(
+            [Feature("fd_ab")], groups=_FILTER_GROUPS, global_filter=_equal("fa", 2), refused=True
+        )
+
+        filtered, root, reader = _one(steps, FilterA), _one(steps, FilterSource), _one(steps, FilterDofAB)
+
+        assert frame_map.frames_of(reader) == frozenset({("step", filtered.uuid), *frame_map.frames_of(root)})
+
+
 class TestCollisions:
     def test_two_direct_twins_collide_on_the_shared_frame(self, planned: Planned) -> None:
         steps, frame_map = planned([twin("twin_x", "a"), twin("twin_x", "b")])
@@ -330,3 +386,34 @@ class TestOwnFrameBlind:
         parents_of: dict[UUID, set[UUID]] = {step: {parent}, parent: {grandparent}}
 
         assert own_frame_blind({step}, parents_of, lambda n: False) == set()
+
+
+class TestSeedsFrame:
+    _P, _S, _M, _Q = (uuid4() for _ in range(4))
+
+    @pytest.mark.parametrize(
+        ("parent", "lineages", "own", "replacing", "expected"),
+        [
+            pytest.param("p", {}, set(), set(), False, id="parent_is_the_step"),
+            pytest.param("p", {"s": set()}, set(), set(), False, id="parent_not_in_lineage"),
+            pytest.param("p", {"s": {"p", "m"}}, {"m"}, set(), True, id="appending_own_frame_in_between"),
+            pytest.param("p", {"s": {"p", "m"}}, {"m"}, {"m"}, False, id="replaces_rows_own_frame_in_between"),
+            pytest.param("p", {"s": {"p", "m"}, "p": {"q"}}, {"m", "q"}, set(), False, id="keys_not_nested"),
+        ],
+    )
+    def test_the_step_is_a_seeded_copy_only_through_appending_own_frames(
+        self, parent: str, lineages: dict[str, set[str]], own: set[str], replacing: set[str], expected: bool
+    ) -> None:
+        ids = {"p": self._P, "s": self._S, "m": self._M, "q": self._Q}
+        step = ids["p"] if parent == "p" and not lineages else ids["s"]
+        lineage = {ids[k]: {ids[n] for n in v} for k, v in lineages.items()}
+
+        result = seeds_frame(
+            ids[parent],
+            step,
+            lambda u: lineage.get(u, set()),
+            lambda u: u in {ids[n] for n in own},
+            lambda u: u not in {ids[n] for n in replacing},
+        )
+
+        assert result is expected

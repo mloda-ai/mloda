@@ -10,7 +10,7 @@ import pyarrow as pa
 from mloda.core.abstract_plugins.components.domain import Domain
 from mloda.core.core.step.feature_group_step import FeatureGroupStep
 from mloda.provider import ComputeFramework, DataCreatorFeatureGroup, FeatureGroup, FeatureSet, property_spec
-from mloda.user import Feature, FeatureName, Index, Options, mloda
+from mloda.user import Feature, FeatureName, GlobalFilter, Index, Options, mloda
 from mloda_plugins.compute_framework.base_implementations.pandas.dataframe import PandasDataFrame
 from mloda_plugins.compute_framework.base_implementations.pyarrow.table import PyArrowTable
 from tests.helpers.shared_compute_frameworks import NoSeedPandasDataFrame
@@ -367,6 +367,19 @@ class TwinMixConsumer(_TwinBase):
         return {Feature("twin_x"), Feature("twin_other", forward_group=False)}
 
 
+class TwinSiblingMix(_TwinBase):
+    """Reads 'twin_x' (the consumer's options forward) and its sibling column 'twin_y'."""
+
+    SOURCE = "twin_x"
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"twin_sm"}
+
+    def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
+        return {Feature("twin_x"), Feature("twin_y", forward_group=False)}
+
+
 class TwinConsumerBoth(_TwinBase):
     """One consumer declaring both twins of 'twin_x' as inputs."""
 
@@ -635,6 +648,30 @@ class TwinSparkConsumer(TwinSparkAppend):
         return data
 
 
+class SparkFilterA(TwinSparkAppend):
+    """Spark group: 'spark_fa' copies the Spark test column 'value'."""
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"spark_fa"}
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        import pyspark.sql.functions as F
+
+        for feature in features.features:
+            data = data.withColumn(str(feature.name), F.col("value"))
+        return data
+
+
+class SparkFilterB(SparkFilterA):
+    """Spark group: 'spark_fb' copies the Spark test column 'value'."""
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"spark_fb"}
+
+
 class TwinJoinReplace(_TwinBase):
     """replaces_rows group over both join sides: returns a dict of its own column 'twin_jr'."""
 
@@ -833,3 +870,359 @@ class DomainPConsumer(_TwinBase):
     @classmethod
     def feature_names_supported(cls) -> set[str]:
         return {"twin_pc"}
+
+
+class FilterSource(DataCreatorFeatureGroup):
+    """Root source of 'fsrc' (1 2 3); counts its calls in CALLS."""
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"fsrc"}
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        CALLS.append("fsrc")
+        return {"fsrc": list(SOURCE_VALUES)}
+
+
+class _FilterBase(FeatureGroup):
+    """Appends each supported name as combine() of the INPUTS columns; no options involved."""
+
+    INPUTS: tuple[str, ...] = ("fsrc",)
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return set()
+
+    @classmethod
+    def match_feature_group_criteria(cls, feature_name: Any, options: Any, data_access_collection: Any = None) -> bool:
+        return str(feature_name) in cls.feature_names_supported()
+
+    def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
+        return {Feature(name) for name in self.INPUTS}
+
+    @classmethod
+    def combine(cls, name: str, columns: list[list[Any]]) -> list[Any]:
+        return list(columns[0])
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        columns = [read_column(data, name) for name in cls.INPUTS]
+        for feature in sorted(features.features, key=lambda f: str(f.name)):
+            name = str(feature.name)
+            if name in cls.feature_names_supported():
+                data = append_column(data, name, cls.combine(name, columns))
+        return data
+
+
+class FilterA(_FilterBase):
+    """'fa' copies 'fsrc'; 'fa2' doubles it (two features of one step)."""
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"fa", "fa2"}
+
+    @classmethod
+    def combine(cls, name: str, columns: list[list[Any]]) -> list[Any]:
+        return [v * (2 if name == "fa2" else 1) for v in columns[0]]
+
+
+class FilterB(_FilterBase):
+    """'fb' copies 'fsrc'."""
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"fb"}
+
+
+class FilterInline(_FilterBase):
+    """'fi' copies 'fsrc' and declares final_filters() False."""
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"fi"}
+
+    @classmethod
+    def final_filters(cls) -> bool:
+        return False
+
+
+class FilterCofA(_FilterBase):
+    """'fc_a' is ten times 'fa'."""
+
+    INPUTS = ("fa",)
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"fc_a"}
+
+    @classmethod
+    def combine(cls, name: str, columns: list[list[Any]]) -> list[Any]:
+        return [v * 10 for v in columns[0]]
+
+
+class FilterCofB(FilterCofA):
+    """'fc_b' is ten times 'fb'."""
+
+    INPUTS = ("fb",)
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"fc_b"}
+
+
+class FilterDofAB(_FilterBase):
+    """'fd_ab' is 'fa' plus 'fb'."""
+
+    INPUTS = ("fa", "fb")
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"fd_ab"}
+
+    @classmethod
+    def combine(cls, name: str, columns: list[list[Any]]) -> list[Any]:
+        return [a + b for a, b in zip(*columns)]
+
+
+class FilterEofSrcA(_FilterBase):
+    """'fe' is 'fsrc' times 100 plus 'fa'."""
+
+    INPUTS = ("fsrc", "fa")
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"fe"}
+
+    @classmethod
+    def combine(cls, name: str, columns: list[list[Any]]) -> list[Any]:
+        return [s * 100 + a for s, a in zip(*columns)]
+
+
+class FilterReplace(_FilterBase):
+    """replaces_rows group: 'fr' is 'fa' times 100, returned as a dict of its own column."""
+
+    INPUTS = ("fa",)
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"fr"}
+
+    @classmethod
+    def replaces_rows(cls) -> bool:
+        return True
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        return {"fr": [v * 100 for v in read_column(data, "fa")]}
+
+
+class FilterOfReplace(_FilterBase):
+    """'fo' is 'fr' plus one."""
+
+    INPUTS = ("fr",)
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"fo"}
+
+    @classmethod
+    def combine(cls, name: str, columns: list[list[Any]]) -> list[Any]:
+        return [v + 1 for v in columns[0]]
+
+
+class FilterGofAO(_FilterBase):
+    """'fg' is 'fa' plus 'fo' (one input behind a replaces_rows step)."""
+
+    INPUTS = ("fa", "fo")
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"fg"}
+
+    @classmethod
+    def combine(cls, name: str, columns: list[list[Any]]) -> list[Any]:
+        return [a + b for a, b in zip(*columns)]
+
+
+class FilterHopConsumer(FilterEofSrcA):
+    """Pandas-only 'fh' (like 'fe') reading 'fa' and 'fsrc' pinned to PyArrow."""
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"fh"}
+
+    @classmethod
+    def compute_framework_rule(cls) -> set[type[ComputeFramework]] | None:
+        return {PandasDataFrame}
+
+    def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
+        return {Feature(name, compute_framework="PyArrowTable") for name in self.INPUTS}
+
+
+class FilterHopConsumerAside(FilterEofSrcA):
+    """PyArrow-only 'fh2' (like 'fe') reading 'fa' pinned to pandas and 'fsrc' pinned to PyArrow."""
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"fh2"}
+
+    @classmethod
+    def compute_framework_rule(cls) -> set[type[ComputeFramework]] | None:
+        return {PyArrowTable}
+
+    def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
+        return {Feature("fsrc", compute_framework="PyArrowTable"), Feature("fa", compute_framework="PandasDataFrame")}
+
+
+class FilterLeftA(_FilterBase):
+    """'fl' copies 'twin_lsrc' (the left join source)."""
+
+    INPUTS = ("twin_lsrc",)
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"fl"}
+
+
+class FilterLeftB(FilterLeftA):
+    """'fl2' copies 'twin_lsrc'."""
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"fl2"}
+
+
+class FilterJoinConsumer(_FilterBase):
+    """'fj' is 'fl' plus 'twin_rother'; needs a Link between the sources."""
+
+    INPUTS = ("fl", "twin_rother")
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"fj"}
+
+    @classmethod
+    def combine(cls, name: str, columns: list[list[Any]]) -> list[Any]:
+        return [a + b for a, b in zip(*columns)]
+
+
+class FilterLeftKConsumer(FilterJoinConsumer):
+    """'fk' is 'fl2' plus 'twin_rother'; the unfiltered reader of the one join."""
+
+    INPUTS = ("fl2", "twin_rother")
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"fk"}
+
+
+class FilterCrossJoinConsumer(FilterJoinConsumer):
+    """PyArrow 'pj' is 'fl' (PyArrow) plus 'twin_rother' (pandas)."""
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"pj"}
+
+    @classmethod
+    def compute_framework_rule(cls) -> set[type[ComputeFramework]] | None:
+        return {PyArrowTable}
+
+    def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
+        return {
+            Feature("fl", compute_framework="PyArrowTable"),
+            Feature("twin_rother", compute_framework="PandasDataFrame"),
+        }
+
+
+# shape -> (requested names, equal-filters by column, expected rows per requested name)
+FILTER_SHAPES: dict[str, tuple[list[str], dict[str, int], list[list[int]]]] = {
+    "s1a": (["fa", "fb"], {"fa": 2}, [[2], [1, 2, 3]]),
+    "s1b": (["fa", "fb"], {"fb": 2}, [[1, 2, 3], [2]]),
+    "s1c": (["fb", "fa"], {"fa": 2}, [[1, 2, 3], [2]]),
+    "s1a_with_root": (["fa", "fb", "fsrc"], {"fa": 2}, [[2], [1, 2, 3], [1, 2, 3]]),
+    "s2": (["fa", "fc_b"], {"fa": 2}, [[2], [10, 20, 30]]),
+    "s3_with_sibling": (["fc_a", "fb"], {"fa": 2}, [[20], [1, 2, 3]]),
+    "s5": (["fa", "fb"], {"fsrc": 2}, [[2], [2]]),
+    "root_filter_consumer_of_both": (["fd_ab"], {"fsrc": 2}, [[4]]),
+    "s7": (["fe", "fb"], {"fa": 2}, [[202], [1, 2, 3]]),
+    "s8": (["fa", "fb"], {"fa": 2, "fb": 3}, [[2], [3]]),
+    "consumer_of_consumer": (["fc_a", "fa"], {"fc_a": 20}, [[20], [1, 2, 3]]),
+    "chain": (["fc_a", "fb"], {"fa": 2, "fc_a": 20}, [[20], [1, 2, 3]]),
+    "consumer_filter": (["fd_ab"], {"fd_ab": 4}, [[4]]),
+    "two_features_one_filtered": (["fa", "fa2", "fb"], {"fa": 2}, [[2], [4], [1, 2, 3]]),
+}
+
+
+def equal_filter(filters: dict[str, int]) -> GlobalFilter:
+    """A GlobalFilter with one equal-filter per column."""
+    result = GlobalFilter()
+    for column, value in filters.items():
+        result.add_filter(column, "equal", {"value": value})
+    return result
+
+
+def filter_features(names: list[str]) -> list[Feature]:
+    return [Feature(name) for name in names]
+
+
+class TwinKeyedReplace(_FilterBase):
+    """replaces_rows group over 'twin_lsrc': 'twin_rk' is 100 times it; declares the link key 'idx' and returns it."""
+
+    INPUTS = ("twin_lsrc",)
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"twin_rk"}
+
+    @classmethod
+    def replaces_rows(cls) -> bool:
+        return True
+
+    @classmethod
+    def index_columns(cls) -> list[Index] | None:
+        return [Index(("idx",))]
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        return {"idx": [0, 0, 0], "twin_rk": [v * 100 for v in read_column(data, "twin_lsrc")]}
+
+
+class TwinKeyedReplaceJoin(_FilterBase):
+    """'twin_rkj' is 'twin_rk' plus 'twin_rother'; needs a Link between the sources."""
+
+    INPUTS = ("twin_rk", "twin_rother")
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"twin_rkj"}
+
+    @classmethod
+    def combine(cls, name: str, columns: list[list[Any]]) -> list[Any]:
+        return [a + b for a, b in zip(*columns)]
+
+
+class TwinKeylessReplace(TwinKeyedReplace):
+    """Like TwinKeyedReplace but neither declares nor returns the link key."""
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"twin_rn"}
+
+    @classmethod
+    def index_columns(cls) -> list[Index] | None:
+        return None
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        return {"twin_rn": [v * 100 for v in read_column(data, "twin_lsrc")]}
+
+
+class TwinKeylessReplaceJoin(TwinKeyedReplaceJoin):
+    """'twin_rnj' is 'twin_rn' plus 'twin_rother'; needs a Link between the sources."""
+
+    INPUTS = ("twin_rn", "twin_rother")
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"twin_rnj"}

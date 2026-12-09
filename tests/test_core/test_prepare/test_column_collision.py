@@ -44,6 +44,7 @@ from tests.helpers.column_twin_groups import (
     TwinReadB,
     TwinReplace,
     TwinRight,
+    TwinSiblingMix,
     TwinSource,
     context_twin,
     pushed_twin,
@@ -73,6 +74,7 @@ _ALL = {
     TwinConsumerBothContext,
     TwinDiamond,
     TwinMixConsumer,
+    TwinSiblingMix,
     TwinReadA,
     TwinReadB,
     TwinArrowSource,
@@ -135,8 +137,12 @@ def _request(
 SHAPES: dict[str, Callable[[], dict[str, Any]]] = {
     "one_consumer_of_both": lambda: _request([Feature("twin_both")], [PyArrowTable]),
     "one_consumer_of_both_context": lambda: _request([Feature("twin_both_ctx")], [PyArrowTable]),
-    "join_consumer": lambda: _request([twin("twin_j", "a"), twin("twin_lx", "b")], [PyArrowTable], _inner_link),
-    "asof_join_consumer": lambda: _request([twin("twin_j", "a"), twin("twin_lx", "b")], [PyArrowTable], _asof_link),
+    "two_join_consumers_on_the_ancestor": lambda: _request(
+        [twin("twin_j", "a"), twin("twin_j", "b")], [PyArrowTable], _inner_link
+    ),
+    "own_frame_and_root_frame_need_one_join": lambda: _request(
+        [twin("twin_j", "a"), Feature("twin_jx"), twin("twin_lx", "b")], [PyArrowTable], _inner_link
+    ),
     "join_over_twins_with_a_framework_change": lambda: _request(
         [
             Feature("twin_j", Options(group={"mode": "a"}), compute_framework="PandasDataFrame"),
@@ -145,8 +151,8 @@ SHAPES: dict[str, Callable[[], dict[str, Any]]] = {
         [PyArrowTable, PandasDataFrame],
         _left_append_link,
     ),
-    "consumer_of_a_twin_and_a_source_column": lambda: _request(
-        [twin("twin_mix", "a"), twin("twin_x", "b")], [PyArrowTable]
+    "consumer_of_a_twin_and_a_sibling_column": lambda: _request(
+        [twin("twin_sm", "a"), twin("twin_x", "b")], [PyArrowTable]
     ),
     "diamond": lambda: _request([Feature("twin_dia")], [PyArrowTable]),
     "twin_on_the_source_side_of_a_join": lambda: _request(
@@ -222,14 +228,6 @@ def test_a_step_reading_two_twin_frames_names_the_reader_and_the_option_key(
     assert groups.CALLS == []
 
 
-def test_a_consumer_of_a_twin_and_a_source_column_names_the_consumer() -> None:
-    with pytest.raises(ColumnCollisionError) as raised:
-        mloda.prepare(**SHAPES["consumer_of_a_twin_and_a_source_column"]())
-
-    assert "twin_mix" in str(raised.value)
-    assert groups.CALLS == []
-
-
 @pytest.mark.parametrize("seeded_first", [True, False], ids=["seeded_first", "unseeded_first"])
 @pytest.mark.parametrize("entry", ["prepare", "explain"])
 @pytest.mark.parametrize("kind", ["group", "plain_context", "identical"])
@@ -263,14 +261,16 @@ def test_twins_spanning_a_seeded_and_an_unseeded_framework_are_refused_in_both_o
     assert groups.CALLS == []
 
 
-@pytest.mark.parametrize("shape", ["join_consumer", "asof_join_consumer"])
-def test_a_link_on_the_source_group_is_refused_naming_the_twin_group(shape: str) -> None:
+@pytest.mark.parametrize(
+    ("shape", "remedy"),
+    [("two_join_consumers_on_the_ancestor", "separate runs"), ("own_frame_and_root_frame_need_one_join", "Link")],
+)
+def test_a_join_that_one_own_frame_cannot_serve_alone_stays_refused(shape: str, remedy: str) -> None:
     with pytest.raises(ColumnCollisionError) as raised:
         mloda.prepare(**SHAPES[shape]())
 
-    assert "Link" in str(raised.value)
-    assert "TwinLeftAppend" in str(raised.value)
     assert raised.value.reason == "options"
+    assert remedy in str(raised.value)
     assert groups.CALLS == []
 
 
@@ -613,3 +613,28 @@ def test_domain_twins_differing_only_in_child_options_are_one_feature(case: str,
     for column, values in expected_values.items():
         assert _column_of(results, column) == values
     assert groups.CALLS == ["twin_src"]
+
+
+@pytest.mark.parametrize("entry", ["prepare", "explain"])
+def test_a_twin_consumer_reading_a_column_from_outside_the_twin_frame_says_so(entry: str) -> None:
+    call = mloda.prepare if entry == "prepare" else mloda.explain
+
+    with pytest.raises(ColumnCollisionError, match="reads a column from outside the twins' frame") as raised:
+        call(**SHAPES["consumer_of_a_twin_and_a_sibling_column"]())
+
+    assert "'twin_sm'" in str(raised.value)
+    assert groups.CALLS == []
+
+
+@pytest.mark.parametrize("entry", ["prepare", "explain"])
+def test_a_join_over_a_twin_consumer_whose_link_misses_the_twin_group_names_that_group(entry: str) -> None:
+    call = mloda.prepare if entry == "prepare" else mloda.explain
+
+    with pytest.raises(
+        ColumnCollisionError,
+        match="The join over the twins' consumer needs the Link to name TwinLeftAppend so the join runs on each twin's frame",
+    ) as raised:
+        call(**SHAPES["own_frame_and_root_frame_need_one_join"]())
+
+    assert raised.value.reason == "options"
+    assert groups.CALLS == []

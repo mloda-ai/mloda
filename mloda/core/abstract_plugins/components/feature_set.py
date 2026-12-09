@@ -1,7 +1,7 @@
 from collections import Counter
 from copy import copy
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Iterable, Mapping
+from typing import TYPE_CHECKING, Any, Callable, Iterable, Mapping, Protocol
 from uuid import UUID
 
 from mloda.core.abstract_plugins.components.divergence import Divergence
@@ -46,6 +46,39 @@ def option_split_paragraph(hint: tuple[str, frozenset[Any]] | None) -> str:
 in this run, which is the likely cause. Align the differing option(s) across the requests, or add
 a Link if the split is intentional.
 """
+
+
+class _FinalFiltersPreference(Protocol):
+    @classmethod
+    def final_filters(cls) -> bool | None: ...
+
+
+def _reapplying_engine(
+    feature_group: type[_FinalFiltersPreference] | None, engine_getter: Callable[[], Any]
+) -> BaseFilterEngine | None:
+    """The filter engine when the framework applies filters after the step's calculation, else None."""
+    preference = feature_group.final_filters() if feature_group is not None else None
+    if preference is False:
+        return None
+    try:
+        engine = engine_getter()
+        if engine is None:
+            return None
+        if preference is None:
+            preference = engine.final_filters() is not False
+    except NotImplementedError:
+        return None
+    return engine if preference else None
+
+
+def eliminates_rows(
+    feature_group: type[_FinalFiltersPreference] | None,
+    engine_getter: Callable[[], Any],
+    feature_set: "FeatureSet",
+) -> bool:
+    """Whether the step's applicable filters drop rows after its calculation; plan time and run time share it."""
+    engine = _reapplying_engine(feature_group, engine_getter)
+    return engine is not None and bool(engine.applicable_filters(feature_set))
 
 
 @dataclass(frozen=True)
@@ -135,14 +168,10 @@ class FeatureSet:
         """Whether the framework applies the filters again after this step's calculation."""
         if self.filter_engine is None:
             return False
-        if feature_group is not None:
-            fg_preference = feature_group.final_filters()
-            if fg_preference is not None:
-                return bool(fg_preference)
-        try:
-            return self.filter_engine().final_filters() is not False
-        except NotImplementedError:
-            return False
+        preference = feature_group.final_filters() if feature_group is not None else None
+        if preference is not None:
+            return bool(preference)
+        return _reapplying_engine(None, self.filter_engine) is not None
 
     def add_artifact_name(self) -> None:
         FeatureSetValidator.validate_options_initialized(self.options, "add_artifact_name")

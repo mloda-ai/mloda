@@ -1,5 +1,6 @@
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from typing import Any
 from mloda.core.abstract_plugins.components.contract.time_value import (
     _epoch_count,
@@ -112,13 +113,17 @@ def _numpy_names(t: type) -> set[str]:
 
 
 def _kind(t: type) -> str | None:
-    """The numeric-mix kind of a cell type: bool, int, float or text; None for anything else."""
+    """The mix kind of a cell type: bool, int, float, text, decimal or duration; None for anything else."""
     mro = t.__mro__
     if str in mro or bytes in mro:
         return "text"
     names = _numpy_names(t)
     if bool in mro or (t.__module__ == "numpy" and t.__name__ in ("bool", "bool_")):
         return "bool"
+    if Decimal in mro:
+        return "decimal"
+    if "timedelta64" in names:
+        return "duration"
     if int in mro:
         return "int"
     if float in mro:
@@ -135,16 +140,31 @@ def _collect_kinds(seq: Any, path: tuple[str, ...], kinds: dict[tuple[str, ...],
     types = set(map(type, seq))
     found = kinds.setdefault(path, set())
     found.update(k for t in types if (k := _kind(t)) is not None)
-    if not any(_CONTAINER_TYPES.intersection(t.__mro__) for t in types):
+    arrays = {t for t in types if "ndarray" in _numpy_names(t)}
+    if not arrays and not any(_CONTAINER_TYPES.intersection(t.__mro__) for t in types):
         return
     nested: list[Any] = []
     keyed: dict[str, list[Any]] = {}
+    shapes = set()
+    gaps = False
     for cell in seq:
         if isinstance(cell, (list, tuple)):
+            shapes.add("list")
             nested.extend(cell)
         elif isinstance(cell, dict):
+            shapes.add("dict")
             for key, item in cell.items():
+                if not isinstance(key, str):
+                    found.add("key")
                 keyed.setdefault(str(key), []).append(item)
+        elif type(cell) in arrays:
+            shapes.add("array")
+        elif is_gap(cell):
+            gaps = True
+        else:
+            shapes.add("scalar")
+    if len(shapes) > 1 or ("array" in shapes and gaps):
+        found.add("shape")
     if nested:
         _collect_kinds(nested, path, kinds)
     for key, items in keyed.items():
@@ -169,17 +189,32 @@ def _floated(cell: Any, path: tuple[str, ...], floats: set[tuple[str, ...]], nam
     return cell
 
 
-def _widen_numbers(name: str, values: Any) -> Any:
-    """Cells with int leaves beside float leaves as floats; a number beside a bool or text leaf raises."""
+def _reject_wide_decimal(dtype: Any, name: str) -> None:
+    """Raise when an Arrow type holds decimals wider than polars' 38 digits."""
+    import pyarrow as pa
+
+    if pa.types.is_decimal256(dtype):
+        raise ValueError(f"Column {name!r}: polars holds at most 38 decimal digits, this column needs more.")
+    if pa.types.is_list(dtype) or pa.types.is_large_list(dtype):
+        _reject_wide_decimal(dtype.value_type, name)
+    elif pa.types.is_struct(dtype):
+        for i in range(dtype.num_fields):
+            _reject_wide_decimal(dtype.field(i).type, name)
+
+
+def _widen_numbers(name: str, values: Any) -> tuple[Any, bool]:
+    """Widen int beside float leaves; return the values and whether Arrow must build them."""
     kinds: dict[tuple[str, ...], set[str]] = {}
     _collect_kinds(values, (), kinds)
     for path, found in kinds.items():
         if found & {"int", "float"} and found & {"bool", "text"}:
             raise ValueError(f"{_wall_where(name, path)} mixes numbers with bool or text cells, so no type holds them.")
+    if any(found & {"duration", "shape", "key"} or ("decimal" in found and len(found) > 1) for found in kinds.values()):
+        return values, True
     floats = {path for path, found in kinds.items() if {"int", "float"} <= found}
     if not floats:
-        return values
-    return [_floated(cell, (), floats, name) for cell in values]
+        return values, False
+    return [_floated(cell, (), floats, name) for cell in values], False
 
 
 class PolarsDataFrame(ComputeFramework):
@@ -258,7 +293,7 @@ class PolarsDataFrame(ComputeFramework):
 
     @staticmethod
     def _aware_series(columns: Mapping[str, Any]) -> dict[str, Any]:
-        """Series for aware, gapped and int-plus-float columns; raise on mixed, unnameable or sub-hour zones."""
+        """Series for aware, gapped, int-plus-float and Arrow-built columns; raise on mixed or unusable zones."""
         series = {}
         for name, values in columns.items():
             values = nested_cells(values)
@@ -266,21 +301,22 @@ class PolarsDataFrame(ComputeFramework):
             types = set(map(type, values)) if scannable else set()
             if scannable and types <= _NON_TIME_CELL_TYPES:
                 if len(types - {type(None)}) > 1:
-                    values = _widen_numbers(name, values)
+                    values = _widen_numbers(name, values)[0]
                 if values is not columns[name]:
                     series[name] = pl.Series(name, values)
                 continue
             unit = check_time_column(values, name) if scannable else None
+            via_arrow = False
             if scannable:
                 reject_time_cell_mix(values, name)
-                if unit is None:
-                    values = _widen_numbers(name, values)
+                values, via_arrow = _widen_numbers(name, values)
+                if via_arrow and not isinstance(values, (list, tuple)):
+                    values = list(values)
             if unit is not None:
                 values = [None if type(v) is not datetime and _is_gap(v) else v for v in values]
             if isinstance(values, (list, tuple)):
                 first = next((v for v in values if not is_gap(v)), None)
                 zones = {}
-                via_arrow = False
                 if isinstance(first, (list, tuple, dict)):
                     for path, (field, group) in datetime_fields(values).items():
                         zone = aware_zone(group, name, field)
@@ -290,6 +326,7 @@ class PolarsDataFrame(ComputeFramework):
                         via_arrow = via_arrow or any(_has_sub_microsecond(v) or _is_datetime64(v) for v in group)
                 if via_arrow:
                     built = arrow_array(values, column=name)
+                    _reject_wide_decimal(built.type, name)
                     series[name] = pl.Series(name, built.cast(_with_zone(built.type, zones)))
                     continue
                 if zones:

@@ -274,6 +274,7 @@ class TestIcebergDtypeExtractionSuite(DtypeExtractionSuite):
 
     @classmethod
     def unsupported_error_types(cls) -> tuple[type[BaseException], ...]:
+        # pyiceberg rejects the null type (sem_all_null) with a plain ValueError.
         return (*super().unsupported_error_types(), UnsupportedPyArrowTypeException, ValueError)
 
     switched_off = {

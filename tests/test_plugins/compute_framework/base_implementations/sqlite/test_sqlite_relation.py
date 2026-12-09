@@ -3,6 +3,7 @@ import sqlite3
 import types
 import warnings
 from collections.abc import Callable
+from decimal import Decimal
 from zoneinfo import ZoneInfo
 from typing import Any
 
@@ -1349,6 +1350,11 @@ class TestSqliteUnstorableColumns:
                 pa.fixed_shape_tensor(pa.int64(), [1]), pa.array([[1], [2]], pa.list_(pa.int64(), 1))
             ),
             pa.array([[1], [2]], pa.list_(pa.timestamp("ns"))),
+            pa.array([Decimal("1.5"), Decimal("2.5")], pa.decimal256(40, 2)),
+            pa.DictionaryArray.from_arrays(
+                pa.array([0, 1], pa.int32()), pa.array([Decimal("1.5"), Decimal("2.5")], pa.decimal128(10, 2))
+            ),
+            pa.array([None, Decimal("1.5")], pa.decimal128(10, 2)),
         ],
         ids=[
             "list",
@@ -1361,9 +1367,12 @@ class TestSqliteUnstorableColumns:
             "union",
             "extension_tensor",
             "list_of_sub_microsecond_timestamps",
+            "decimal256",
+            "dictionary_of_decimal",
+            "null_first_then_decimal",
         ],
     )
-    def test_from_arrow_nested_column_raises_naming_column_and_leaves_no_table(
+    def test_from_arrow_unstorable_column_raises_naming_column_and_leaves_no_table(
         self, connection: sqlite3.Connection, nested: pa.Array
     ) -> None:
         with pytest.raises(UnstorableColumnError) as error:
@@ -1378,8 +1387,10 @@ class TestSqliteUnstorableColumns:
             pa.array([None, None], pa.list_(pa.int64())),
             pa.array([], pa.list_(pa.int64())),
             pa.array(["a", "b"]).dictionary_encode(),
+            pa.array([None, None], pa.decimal128(10, 2)),
+            pa.array([], pa.decimal128(10, 2)),
         ],
-        ids=["all_null_list", "zero_row_list", "dictionary_of_string"],
+        ids=["all_null_list", "zero_row_list", "dictionary_of_string", "all_null_decimal", "zero_row_decimal"],
     )
     def test_from_arrow_storable_column_still_builds(self, connection: sqlite3.Connection, column: pa.Array) -> None:
         rel = SqliteRelation.from_arrow(connection, pa.table({"c": column}))
@@ -1396,10 +1407,11 @@ class TestSqliteUnstorableColumns:
             [datetime.datetime(2024, 1, 1)],
             frozenset({1}),
             types.MappingProxyType({"a": 1}),
+            Decimal("1.5"),
         ],
-        ids=["list", "tuple", "ndarray", "dict", "set", "list_of_datetimes", "frozenset", "mapping_proxy"],
+        ids=["list", "tuple", "ndarray", "dict", "set", "list_of_datetimes", "frozenset", "mapping_proxy", "decimal"],
     )
-    def test_from_dict_and_append_column_nested_cell_raises_naming_column_and_leaves_no_table(
+    def test_from_dict_and_append_column_unstorable_cell_raises_naming_column_and_leaves_no_table(
         self, connection: sqlite3.Connection, cell: Any
     ) -> None:
         with pytest.raises(UnstorableColumnError) as error:

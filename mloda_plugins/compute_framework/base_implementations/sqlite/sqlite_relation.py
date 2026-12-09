@@ -7,6 +7,7 @@ import sqlite3
 import uuid
 from collections.abc import Mapping, Sequence
 from collections.abc import Set as AbstractSet
+from decimal import Decimal
 from typing import Any
 
 from mloda.core.abstract_plugins.components.contract.comparison_contract import TimeValueError
@@ -128,7 +129,7 @@ def _time_of_day_error(column: str) -> TimeValueError:
 
 
 class UnstorableColumnError(ValueError):
-    """A column holds nested values SQLite cannot store."""
+    """A column holds values SQLite cannot store."""
 
 
 def _unstorable_error(column: str, detail: str) -> UnstorableColumnError:
@@ -138,8 +139,15 @@ def _unstorable_error(column: str, detail: str) -> UnstorableColumnError:
     )
 
 
-def _assert_arrow_storable_nested(arrow_table: pa.Table) -> None:
-    """Reject columns of nested Arrow type holding any non-null value."""
+def _decimal_error(column: str, detail: str) -> UnstorableColumnError:
+    return UnstorableColumnError(
+        f"Column {column!r} holds decimals ({detail}); "
+        "SQLite has no decimal type, use a float or string column instead."
+    )
+
+
+def _assert_arrow_storable(arrow_table: pa.Table) -> None:
+    """Reject nested and decimal columns holding any non-null value."""
     for column in arrow_table.column_names:
         col = arrow_table.column(column)
         if col.null_count == len(col):
@@ -151,15 +159,21 @@ def _assert_arrow_storable_nested(arrow_table: pa.Table) -> None:
             arrow_type = arrow_type.storage_type
         if pa.types.is_nested(arrow_type):
             raise _unstorable_error(column, str(arrow_type))
+        if pa.types.is_decimal(arrow_type):
+            raise _decimal_error(column, str(arrow_type))
 
 
-def _assert_dict_storable_nested(data: dict[str, list[Any]]) -> None:
-    """Reject sequence, mapping and set cells."""
+def _assert_dict_storable(data: dict[str, list[Any]]) -> None:
+    """Reject sequence, mapping, set and Decimal cells."""
     for column, values in data.items():
         if _plain_column(values):
             continue
         for v in values:
-            if not is_gap(v) and (_is_seq(v) or isinstance(v, (Mapping, AbstractSet))):
+            if is_gap(v):
+                continue
+            if isinstance(v, Decimal):
+                raise _decimal_error(column, "Decimal")
+            if _is_seq(v) or isinstance(v, (Mapping, AbstractSet)):
                 raise _unstorable_error(column, type(v).__name__)
 
 
@@ -971,7 +985,7 @@ class SqliteRelation(SqlBaseRelation):
     def from_arrow(cls, connection: sqlite3.Connection, arrow_table: pa.Table) -> "SqliteRelation":
         cols = arrow_table.column_names
         ensure_distinct_identifiers(cols, "from_arrow")
-        _assert_arrow_storable_nested(arrow_table)
+        _assert_arrow_storable(arrow_table)
         assert_arrow_microsecond_precision(arrow_table, "SQLite")
         _assert_arrow_storable_temporal(arrow_table)
         table_name = _next_table_name()
@@ -1006,7 +1020,7 @@ class SqliteRelation(SqlBaseRelation):
         ensure_distinct_identifiers(cols, "from_dict")
         _assert_dict_storable_temporal(data)
         time_columns = _time_column_names(data)
-        _assert_dict_storable_nested(data)
+        _assert_dict_storable(data)
         data = {c: _numpy_cells_as_python(c, _gaps_as_none(c, data[c], time_columns)) for c in cols}
 
         types = [_infer_arrow_type_from_values(data[column], column) for column in cols]

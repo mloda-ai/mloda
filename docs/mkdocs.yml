@@ -24,6 +24,7 @@ nav:
     - Filter data: in_depth/filter_data.md
     - Mask Engine: in_depth/mask_engine.md
     - Artifacts: in_depth/artifacts.md
+    - Lineage and Audit: in_depth/lineage.md
   - In Depth - Advanced:
     - Data quality: in_depth/data-quality.md
     - Domain concept: in_depth/domain.md

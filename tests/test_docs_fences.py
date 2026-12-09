@@ -44,6 +44,7 @@ ILLUSTRATIVE_BLOCK_ALLOWLIST: dict[str, int] = {
     "docs/docs/in_depth/filter_data.md": 1,
     "docs/docs/in_depth/framework-connection-object.md": 4,
     "docs/docs/in_depth/join_data.md": 3,
+    "docs/docs/in_depth/lineage.md": 1,
     "docs/docs/in_depth/multiple_result_columns.md": 4,
     "docs/docs/in_depth/named-data-access-handles.md": 3,
     "docs/docs/in_depth/plan-lock.md": 2,

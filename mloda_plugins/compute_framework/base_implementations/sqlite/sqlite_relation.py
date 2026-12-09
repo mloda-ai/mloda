@@ -5,7 +5,8 @@ import datetime
 import re
 import sqlite3
 import uuid
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
+from collections.abc import Set as AbstractSet
 from typing import Any
 
 from mloda.core.abstract_plugins.components.contract.comparison_contract import TimeValueError
@@ -152,12 +153,12 @@ def _assert_arrow_storable_nested(arrow_table: pa.Table) -> None:
 
 
 def _assert_dict_storable_nested(data: dict[str, list[Any]]) -> None:
-    """Reject list, tuple, ndarray, dict and set cells."""
+    """Reject sequence, mapping and set cells."""
     for column, values in data.items():
         if _plain_column(values):
             continue
         for v in values:
-            if not is_gap(v) and (_is_seq(v) or isinstance(v, (dict, set))):
+            if not is_gap(v) and (_is_seq(v) or isinstance(v, (Mapping, AbstractSet))):
                 raise _unstorable_error(column, type(v).__name__)
 
 
@@ -968,8 +969,8 @@ class SqliteRelation(SqlBaseRelation):
     def from_arrow(cls, connection: sqlite3.Connection, arrow_table: pa.Table) -> "SqliteRelation":
         cols = arrow_table.column_names
         ensure_distinct_identifiers(cols, "from_arrow")
-        assert_arrow_microsecond_precision(arrow_table, "SQLite")
         _assert_arrow_storable_nested(arrow_table)
+        assert_arrow_microsecond_precision(arrow_table, "SQLite")
         _assert_arrow_storable_temporal(arrow_table)
         table_name = _next_table_name()
 

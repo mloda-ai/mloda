@@ -1,5 +1,6 @@
 import datetime
 import sqlite3
+import types
 import warnings
 from collections.abc import Callable
 from zoneinfo import ZoneInfo
@@ -1327,7 +1328,7 @@ class TestSqliteDatetimeAdapter:
         assert rel.to_arrow_table().column("ts").to_pylist() == [None, None]
 
 
-_NO_TABLE = "SELECT name FROM sqlite_temp_master WHERE type = 'table'"
+_TEMP_TABLES_SQL = "SELECT name FROM sqlite_temp_master WHERE type = 'table'"
 
 
 class TestSqliteUnstorableColumns:
@@ -1347,6 +1348,7 @@ class TestSqliteUnstorableColumns:
             pa.ExtensionArray.from_storage(
                 pa.fixed_shape_tensor(pa.int64(), [1]), pa.array([[1], [2]], pa.list_(pa.int64(), 1))
             ),
+            pa.array([[1], [2]], pa.list_(pa.timestamp("ns"))),
         ],
         ids=[
             "list",
@@ -1358,6 +1360,7 @@ class TestSqliteUnstorableColumns:
             "null_first_then_list",
             "union",
             "extension_tensor",
+            "list_of_sub_microsecond_timestamps",
         ],
     )
     def test_from_arrow_nested_column_raises_naming_column_and_leaves_no_table(
@@ -1367,7 +1370,7 @@ class TestSqliteUnstorableColumns:
             SqliteRelation.from_arrow(connection, pa.table({"ok": [1, 2], "c": nested}))
         assert "'c'" in str(error.value)
         assert "'ok'" not in str(error.value)
-        assert connection.execute(_NO_TABLE).fetchall() == []
+        assert connection.execute(_TEMP_TABLES_SQL).fetchall() == []
 
     @pytest.mark.parametrize(
         "column",
@@ -1391,8 +1394,10 @@ class TestSqliteUnstorableColumns:
             {"a": 1},
             {1},
             [datetime.datetime(2024, 1, 1)],
+            frozenset({1}),
+            types.MappingProxyType({"a": 1}),
         ],
-        ids=["list", "tuple", "ndarray", "dict", "set", "list_of_datetimes"],
+        ids=["list", "tuple", "ndarray", "dict", "set", "list_of_datetimes", "frozenset", "mapping_proxy"],
     )
     def test_from_dict_and_append_column_nested_cell_raises_naming_column_and_leaves_no_table(
         self, connection: sqlite3.Connection, cell: Any
@@ -1401,11 +1406,11 @@ class TestSqliteUnstorableColumns:
             SqliteRelation.from_dict(connection, {"ok": [1, 2], "c": [None, cell]})
         assert "'c'" in str(error.value)
         assert "'ok'" not in str(error.value)
-        assert connection.execute(_NO_TABLE).fetchall() == []
+        assert connection.execute(_TEMP_TABLES_SQL).fetchall() == []
 
         rel = SqliteRelation.from_dict(connection, {"ok": [1, 2]})
-        tables_before = connection.execute(_NO_TABLE).fetchall()
+        tables_before = connection.execute(_TEMP_TABLES_SQL).fetchall()
         with pytest.raises(UnstorableColumnError) as error:
             rel.append_column("c", [None, cell])
         assert "'c'" in str(error.value)
-        assert connection.execute(_NO_TABLE).fetchall() == tables_before
+        assert connection.execute(_TEMP_TABLES_SQL).fetchall() == tables_before

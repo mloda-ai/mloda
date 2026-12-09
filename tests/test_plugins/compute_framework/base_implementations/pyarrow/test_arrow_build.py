@@ -1182,13 +1182,10 @@ def test_plain_columns_skip_the_time_scans(monkeypatch: pytest.MonkeyPatch, entr
     calls = _spy_time_scans(monkeypatch, _scan_module(entry), _SPY_NAMES.get(entry, _ALL_SCANS))
     got = _build_via(entry, values)
     assert calls == []
-    if entry == "polars" and isinstance(values, list) and values == [1, 2.5, None]:
+    if entry == "polars":
         pl = pytest.importorskip("polars")
-        assert list(got) == ["c"]
-        assert got["c"].dtype == pl.Float64
-        assert got["c"].to_list() == [1.0, 2.5, None]
-    elif entry == "polars":
-        assert got == {}
+        want = {"c": pl.Float64} if {int, float} <= set(map(type, values)) else {}
+        assert {n: s.dtype for n, s in got.items()} == want
     if entry in ("table", "array"):
         want = pa.array(values)
         assert got.type == want.type
@@ -2124,6 +2121,7 @@ class TestMixedIntFloatCells:
             pytest.param([-(2**53), 1.5], [-float(2**53), 1.5], id="min_exact_int"),
             pytest.param((1, 2.5), [1.0, 2.5], id="tuple"),
             pytest.param(np.array([1, 2.5], dtype=object), [1.0, 2.5], id="object_ndarray"),
+            pytest.param(pd.Series([1, 2.5], dtype=object), [1.0, 2.5], id="object_series"),
         ],
     )
     def test_int_and_float_cells_build_as_double(
@@ -2133,6 +2131,18 @@ class TestMixedIntFloatCells:
 
         assert column.type == pa.float64()
         assert column.to_pylist() == expected
+
+    # _duckdb_append_columns is a positional append onto a two-row base, so it drops the third cell.
+    @pytest.mark.parametrize(
+        "build",
+        [b for b in _GAP_MIX_ENTRY_POINTS if b is not _duckdb_append_columns],
+        ids=lambda f: f.__name__.lstrip("_"),
+    )
+    def test_int_float_and_none_cells_build_as_double(self, build: Callable[[dict[str, list[Any]]], Any]) -> None:
+        column = _arrow_of(build({"c": [1, 2.5, None]})).column("c")
+
+        assert column.type == pa.float64()
+        assert column.to_pylist() == [1.0, 2.5, None]
 
     @pytest.mark.parametrize("build", _DATETIME64_ENTRY_POINTS, ids=lambda f: f.__name__.lstrip("_"))
     def test_int_beside_nan_builds_as_double(self, build: Callable[[dict[str, list[Any]]], Any]) -> None:

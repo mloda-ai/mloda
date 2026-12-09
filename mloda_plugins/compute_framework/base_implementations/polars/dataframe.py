@@ -189,7 +189,7 @@ class PolarsDataFrame(ComputeFramework):
 
     @staticmethod
     def _aware_series(columns: Mapping[str, Any]) -> dict[str, Any]:
-        """Series for aware and gapped list columns; raise on mixed, unnameable or sub-hour zones."""
+        """Series for aware, gapped and int-plus-float columns; raise on mixed, unnameable or sub-hour zones."""
         series = {}
         for name, values in columns.items():
             values = nested_cells(values)

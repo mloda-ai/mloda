@@ -27,7 +27,7 @@ from mloda.core.abstract_plugins.components.parallelization_modes import Paralle
 from mloda.core.runtime.flight.flight_server import FlightServer
 from mloda.core.runtime.flight.runner_flight_server import ParallelRunnerFlightServer, location_publish_timeout_seconds
 from mloda.core.core.step.feature_group_step import FeatureGroupStep
-from mloda.core.core.step.join_step import JoinStep
+from mloda.core.core.step.join_step import JoinStep, resolve_join_destination_cfw
 from mloda.core.core.step.transform_frame_work_step import TransformFrameworkStep
 from mloda.core.abstract_plugins.components.feature_set import FeatureSet
 from mloda.core.abstract_plugins.components.error_utils import MlodaRunError, internal_invariant_error
@@ -766,17 +766,25 @@ class ExecutionOrchestrator:
                 release_shared_manager(self.manager)
                 self.manager = None
 
-    def _cfw_to_occupy(self, step: Any) -> UUID | None:
-        """Resolve the cfw a step needs exclusively, without creating one."""
+    def _cfw_to_occupy(self, step: Any) -> set[UUID]:
+        """Resolve the cfws a step needs exclusively, without creating any."""
+        if isinstance(step, JoinStep):
+            frames = {
+                resolve_join_destination_cfw(step, self.cfw_register),
+                self.cfw_register.get_join_source_cfw_uuid(step.destination_framework.get_class_name(), step.uuid),
+            }
+            return {f for f in frames if f is not None}
+
         if not isinstance(step, FeatureGroupStep):
-            return None
+            return set()
 
         class_name = step.compute_framework.get_class_name()
 
         # See CfwManager.resolve_cfw_uuid_by_tfs_ids for the shared fallback chain.
-        return self.cfw_register.resolve_cfw_uuid_by_tfs_ids(
+        cfw_uuid = self.cfw_register.resolve_cfw_uuid_by_tfs_ids(
             class_name, step.tfs_ids, step.features.any_uuid, step.reads_join_result, step.planned_frame
         )
+        return set() if cfw_uuid is None else {cfw_uuid}
 
     def _can_run_step(
         self,
@@ -794,6 +802,7 @@ class ExecutionOrchestrator:
         framework, so at most one feature group step may occupy it at a time, and a step run in a worker
         process holds its frame until the parent has read the result from the frame's Flight table.
         An own-frame step occupies its source frame, since its own frame does not exist yet.
+        A join holds its destination and source frames, since it rewrites the one and reads or redirects the other.
         No step occupies a frame its own dispatch creates: the plan makes every feature group step that
         resolves to such a frame wait for its creator.
         """
@@ -805,10 +814,10 @@ class ExecutionOrchestrator:
             if self._defer_ready_step(step, made_progress):
                 return False
 
-            cfw_uuid = self._cfw_to_occupy(step)
-            if cfw_uuid is not None:
-                if cfw_uuid in self._occupied_cfws:
-                    return False
+            cfw_uuids = self._cfw_to_occupy(step)
+            if any(c in self._occupied_cfws for c in cfw_uuids):
+                return False
+            for cfw_uuid in cfw_uuids:
                 self._occupied_cfws[cfw_uuid] = frozenset(step_uuid)
 
             currently_running_steps.update(step_uuid)

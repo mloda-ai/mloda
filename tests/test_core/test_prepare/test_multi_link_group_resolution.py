@@ -33,6 +33,7 @@ from mloda_plugins.compute_framework.base_implementations.pyarrow.table import P
 import mloda_plugins.compute_framework.base_implementations.pandas.pandas_pyarrow_transformer  # noqa: F401
 
 from tests.helpers.shared_compute_frameworks import SecondCfw, ThirdCfw
+from tests.test_core.test_runtime.scheduling_jitter import run_under_scheduling_jitter
 from tests.test_core.test_tooling.runner_recorder import record_runners
 
 
@@ -72,6 +73,14 @@ class MultiLinkRootBSame(DataCreatorFeatureGroup):
     @classmethod
     def compute_framework_rule(cls) -> set[type[ComputeFramework]]:
         return {PyArrowTable}
+
+
+class MultiLinkRootBSameShort(MultiLinkRootBSame):
+    """Root B on root A's framework with one row fewer (no z)."""
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        return {"mlg_b": [10, 20], "mlg_idx": ["x", "y"]}
 
 
 class MultiLinkRootBDistinct(DataCreatorFeatureGroup):
@@ -433,6 +442,162 @@ def test_a_consumer_reaching_a_link_root_by_two_paths_is_correct(
 
     values = [sorted(result[TwoPathC.get_class_name()]) for result in results if TwoPathC.get_class_name() in result]
     assert values == [[111, 222, 333]]
+
+
+def _short_b_prepare(swap_link_sides: bool, mode: ParallelizationMode) -> Any:
+    left, right = (
+        (MultiLinkRootBSameShort, MultiLinkRootA) if swap_link_sides else (MultiLinkRootA, MultiLinkRootBSameShort)
+    )
+    return mloda.prepare(
+        [Feature(TwoPathC.get_class_name()), Feature(TwoPathP.get_class_name())],
+        links={Link.inner(JoinSpec(left, MLG_INDEX), JoinSpec(right, MLG_INDEX))},
+        compute_frameworks=[PandasDataFrame, PyArrowTable],
+        parallelization_modes={mode},
+        plugin_collector=PluginCollector.enabled_feature_groups(
+            {MultiLinkRootA, MultiLinkRootBSameShort, TwoPathP, TwoPathQ, TwoPathC}
+        ),
+    )
+
+
+def _column_names(r: Any) -> list[str]:
+    return r.column_names if hasattr(r, "column_names") else list(r.columns)
+
+
+def _short_b_values(results: Any) -> tuple[list[int], list[int]]:
+    def column(name: str) -> list[int]:
+        return next(sorted(int(v) for v in r[name]) for r in results if name in _column_names(r))
+
+    return column("TwoPathP"), column("TwoPathC")
+
+
+@pytest.mark.parametrize("swap_link_sides", [False, True], ids=["a_b", "b_a"])
+def test_a_side_reader_hopped_into_a_join_consumers_child_keeps_all_its_rows_under_sync_jitter(
+    swap_link_sides: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runs = run_under_scheduling_jitter(
+        lambda: _short_b_prepare(swap_link_sides, ParallelizationMode.SYNC).run(), range(20), monkeypatch
+    )
+
+    assert [_short_b_values(results) for _, results in runs] == [([100, 200, 300], [111, 222])] * 20
+
+
+@pytest.mark.parametrize("swap_link_sides", [False, True], ids=["a_b", "b_a"])
+def test_a_side_reader_hopped_into_a_join_consumers_child_keeps_all_its_rows_under_threading(
+    swap_link_sides: bool,
+) -> None:
+    results = _short_b_prepare(swap_link_sides, ParallelizationMode.THREADING).run(
+        parallelization_modes={ParallelizationMode.THREADING}
+    )
+
+    assert _short_b_values(results) == ([100, 200, 300], [111, 222])
+
+
+class UnrelatedRootE(DataCreatorFeatureGroup):
+    """Pandas root joined to MultiLinkRootC by a link unrelated to the A-B link."""
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"mlg_e"}
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        return {"mlg_e": [10000, 20000, 30000], "mlg_idx": ["x", "y", "z"]}
+
+    @classmethod
+    def compute_framework_rule(cls) -> set[type[ComputeFramework]]:
+        return {PandasDataFrame}
+
+
+class UnrelatedConsumerS(FeatureGroup):
+    """Pandas consumer of the unrelated C-E link."""
+
+    def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
+        return {Feature("mlg_c"), Feature("mlg_e")}
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        data[cls.get_class_name()] = data["mlg_c"] + data["mlg_e"]
+        return data
+
+    @classmethod
+    def compute_framework_rule(cls) -> set[type[ComputeFramework]]:
+        return {PandasDataFrame}
+
+
+class PandasOnlyP(FeatureGroup):
+    """Pandas-only reader of root A, so it hops from the A side's PyArrow frame."""
+
+    def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
+        return {Feature("mlg_a")}
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        data[cls.get_class_name()] = data["mlg_a"] * 100
+        return data
+
+    @classmethod
+    def compute_framework_rule(cls) -> set[type[ComputeFramework]]:
+        return {PandasDataFrame}
+
+
+class PandasOnlyR(FeatureGroup):
+    """Pandas-only consumer of the A-B link child Q and the pandas-only P."""
+
+    def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
+        return {Feature("TwoPathQ"), Feature("PandasOnlyP")}
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        data[cls.get_class_name()] = data["TwoPathQ"] + data["PandasOnlyP"]
+        return data
+
+    @classmethod
+    def compute_framework_rule(cls) -> set[type[ComputeFramework]]:
+        return {PandasDataFrame}
+
+
+@pytest.mark.parametrize("mode", [ParallelizationMode.SYNC, ParallelizationMode.THREADING], ids=["sync", "threading"])
+def test_an_unrelated_join_on_the_hopped_parents_framework_does_not_break_the_plan(mode: ParallelizationMode) -> None:
+    """R = Q + P over x,y: (1+10)+100=111, (2+20)+200=222; S = c + e: 10100, 20200, 30300."""
+    results = mloda.prepare(
+        [Feature(PandasOnlyR.get_class_name()), Feature(UnrelatedConsumerS.get_class_name())],
+        links={
+            Link.inner(JoinSpec(MultiLinkRootA, MLG_INDEX), JoinSpec(MultiLinkRootBSameShort, MLG_INDEX)),
+            Link.inner(JoinSpec(MultiLinkRootC, MLG_INDEX), JoinSpec(UnrelatedRootE, MLG_INDEX)),
+        },
+        compute_frameworks=[PandasDataFrame, PyArrowTable],
+        parallelization_modes={mode},
+        plugin_collector=PluginCollector.enabled_feature_groups(
+            {
+                MultiLinkRootA,
+                MultiLinkRootBSameShort,
+                MultiLinkRootC,
+                UnrelatedRootE,
+                TwoPathQ,
+                PandasOnlyP,
+                PandasOnlyR,
+                UnrelatedConsumerS,
+            }
+        ),
+    ).run(parallelization_modes={mode})
+
+    def column(name: str) -> list[int]:
+        return next(sorted(int(v) for v in r[name]) for r in results if name in _column_names(r))
+
+    assert column(PandasOnlyR.get_class_name()) == [111, 222]
+    assert column(UnrelatedConsumerS.get_class_name()) == [10100, 20200, 30300]
+
+
+@pytest.mark.parametrize("swap_link_sides", [False, True], ids=["a_b", "b_a"])
+def test_the_join_waits_for_a_side_reader_hopped_into_a_join_consumers_child(swap_link_sides: bool) -> None:
+    session = _short_b_prepare(swap_link_sides, ParallelizationMode.SYNC)
+
+    assert session.engine is not None
+    steps = list(session.engine.execution_planner)
+    join_steps = [step for step in steps if isinstance(step, JoinStep)]
+    p_step = next(s for s in steps if isinstance(s, FeatureGroupStep) and s.feature_group is TwoPathP)
+    assert len(join_steps) == 1
+    assert p_step.get_uuids() <= join_steps[0].required_uuids
 
 
 _SIDE_PATH_P_NAMES = ("SidePathPandasP", "SidePathArrowP", "SidePathFreeP")

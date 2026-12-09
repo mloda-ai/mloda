@@ -1732,7 +1732,8 @@ Available join types:
         consumer_ancestors = set().union(*(graph.parent_to_children_mapping.get(c, set()) for c in record_consumers))
         all_carriers = set().union(*(j.carriers for j in left_join_frameworks))
         excluded_readers = record_consumers | consumer_ancestors | join_side_uuids | all_carriers
-        # A step hopped into a reader that also reads a join consumer is ordered by that hop; awaiting would cycle.
+        # A hopped parent off the frameworks of the joins on the frames it reads stays unordered, as awaiting it
+        # would cycle through its hop; otherwise the join waits for it.
         hopped_excluded: set[UUID] = set()
         for reader in execution_plan:
             if not isinstance(reader, FeatureGroupStep) or not any(
@@ -1752,7 +1753,12 @@ Available join types:
                 if isinstance(parent_step, FeatureGroupStep) and (
                     parent_step.compute_framework is not reader.compute_framework or through_hop
                 ):
-                    hopped_excluded |= parent_step.get_uuids()
+                    if parent_step.compute_framework not in {
+                        j.destination_framework
+                        for f in frames_of(parent_step.required_uuids)
+                        for j in joins_on_frame.get(f, ())
+                    }:
+                        hopped_excluded |= parent_step.get_uuids()
         excluded_readers |= hopped_excluded
         for step in execution_plan:
             if not isinstance(step, FeatureGroupStep) or not joins_on_frame:

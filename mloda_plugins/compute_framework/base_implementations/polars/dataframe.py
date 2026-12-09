@@ -1,5 +1,4 @@
 from collections.abc import Mapping, Sequence
-from numbers import Integral, Real
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from mloda.core.abstract_plugins.components.contract.time_value import (
@@ -24,6 +23,7 @@ from mloda_plugins.compute_framework.base_implementations.polars.polars_filter_e
 from mloda_plugins.compute_framework.base_implementations.polars.polars_mask_engine import PolarsMaskEngine
 from mloda_plugins.compute_framework.base_implementations.pyarrow.arrow_build import (
     _is_datetime64,
+    _CONTAINER_TYPES,
     _NON_TIME_CELL_TYPES,
     _with_zone,
     arrow_array,
@@ -107,21 +107,26 @@ _EXACT_DOUBLE = 2**53
 _NUMPY_TIME_NAMES = ("timedelta64", "datetime64")
 
 
+def _numpy_names(t: type) -> set[str]:
+    return {c.__name__ for c in t.__mro__ if c.__module__ == "numpy"}
+
+
 def _kind(t: type) -> str | None:
     """The numeric-mix kind of a cell type: bool, int, float or text; None for anything else."""
-    if issubclass(t, (str, bytes)):
+    mro = t.__mro__
+    if str in mro or bytes in mro:
         return "text"
-    numpy_type = t.__module__ == "numpy"
-    if issubclass(t, bool) or (numpy_type and t.__name__ in ("bool", "bool_")):
+    names = _numpy_names(t)
+    if bool in mro or (t.__module__ == "numpy" and t.__name__ in ("bool", "bool_")):
         return "bool"
-    if issubclass(t, int):
+    if int in mro:
         return "int"
-    if issubclass(t, float):
+    if float in mro:
         return "float"
-    if numpy_type and t.__name__ not in _NUMPY_TIME_NAMES:
-        if issubclass(t, Integral):
+    if not names.intersection(_NUMPY_TIME_NAMES):
+        if "integer" in names:
             return "int"
-        if issubclass(t, Real):
+        if "floating" in names:
             return "float"
     return None
 
@@ -130,7 +135,7 @@ def _collect_kinds(seq: Any, path: tuple[str, ...], kinds: dict[tuple[str, ...],
     types = set(map(type, seq))
     found = kinds.setdefault(path, set())
     found.update(k for t in types if (k := _kind(t)) is not None)
-    if not any(issubclass(t, (list, tuple, dict)) for t in types):
+    if not any(_CONTAINER_TYPES.intersection(t.__mro__) for t in types):
         return
     nested: list[Any] = []
     keyed: dict[str, list[Any]] = {}

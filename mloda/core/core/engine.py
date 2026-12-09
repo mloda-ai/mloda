@@ -74,7 +74,11 @@ from mloda.core.abstract_plugins.components.feature import Feature
 from mloda.core.abstract_plugins.components.feature_collection import Features
 from mloda.core.abstract_plugins.components.hashable_dict import _deep_equal, _deep_hashable
 from mloda.core.abstract_plugins.components.input_data.match_cache import run_match_cache
-from mloda.core.abstract_plugins.components.handle_option_names import CONNECTION_HANDLE_OPTION, HANDLE_OPTION_NAMES
+from mloda.core.abstract_plugins.components.handle_option_names import (
+    CONNECTION_HANDLE_OPTION,
+    DATA_ACCESS_HANDLE_OPTION,
+    HANDLE_OPTION_NAMES,
+)
 from mloda.core.abstract_plugins.components.options import Options
 from mloda.core.abstract_plugins.components.property_spec import (
     declared_split_keys,
@@ -186,8 +190,8 @@ class Engine:
         self.input_feature_columns: dict[UUID, tuple[str, ...]] = {}
         # Per consumer uuid, the names of its inputs declared with forward_group=False.
         self.forward_false_inputs: dict[UUID, frozenset[str]] = {}
-        # Per input uuid, (consumer, directive) that kept the connection handle off it.
-        self.handle_kept_off: dict[UUID, tuple[str, str]] = {}
+        # Per input uuid, (consumer, directive, key) of the handle option a directive kept off it.
+        self.handle_kept_off: dict[UUID, tuple[str, str, str]] = {}
         # Per input uuid, the reasons its REQUIRED frameworks found no connection; refused if it is a root.
         self.handle_ambiguous: dict[UUID, str] = {}
         # Per feature uuid, the cascade_context_keys it had when its inputs were resolved.
@@ -1896,13 +1900,13 @@ class Engine:
 
         if not input_features:
             if uuid in self.handle_ambiguous:
-                consumer, directive = self.handle_kept_off[uuid]
+                consumer, directive, kept_key = self.handle_kept_off[uuid]
                 raise ValueError(
-                    f"Input feature '{feature_name}' of {consumer} has no '{CONNECTION_HANDLE_OPTION}' because "
+                    f"Input feature '{feature_name}' of {consumer} has no '{kept_key}' because "
                     f"{directive} kept it off the input, so its connection is ambiguous "
-                    f"({self.handle_ambiguous[uuid]}). Set '{CONNECTION_HANDLE_OPTION}' on the input in "
+                    f"({self.handle_ambiguous[uuid]}). Set '{kept_key}' on the input in "
                     f"input_features() and keep its directive, e.g. Feature('{feature_name}', "
-                    f"Options(group={{'{CONNECTION_HANDLE_OPTION}': options.get('{CONNECTION_HANDLE_OPTION}')}}), ...)."
+                    f"Options(group={{'{kept_key}': options.get('{kept_key}')}}), ...)."
                 )
             return None
 
@@ -1936,11 +1940,14 @@ class Engine:
         for input_feature in features.collection:
             if input_feature.options.get(CONNECTION_HANDLE_OPTION) is not None:
                 continue
-            if CONNECTION_HANDLE_OPTION in options.group:
-                kept_by = self._directive_keeping_off(input_feature, consumer_local_keys)
+            recorded = False
+            for key in self._connection_hint_keys(options):
+                kept_by = self._directive_keeping_off(input_feature, consumer_local_keys, key)
                 if kept_by is not None:
-                    self.handle_kept_off[input_feature.uuid] = (consumer_name, kept_by)
-            elif uuid in self.handle_kept_off:
+                    self.handle_kept_off[input_feature.uuid] = (consumer_name, kept_by, key)
+                    recorded = True
+                    break
+            if not recorded and uuid in self.handle_kept_off:
                 self.handle_kept_off[input_feature.uuid] = self.handle_kept_off[uuid]
         consumer_property_keys = self._property_mapping_keys(feature_group_class)
         for input_feature in features.collection:
@@ -1980,6 +1987,11 @@ class Engine:
             for cfw in feature.compute_frameworks & compute_frameworks:
                 if cfw in infeasible:
                     raise ValueError(f"Feature {feature.name} cannot use {infeasible[cfw]}")
+            if feature.uuid in self.handle_kept_off:
+                # Runs only to record the ambiguity of a kept-off input.
+                self._drop_unconnected_required(
+                    feature, feature.compute_frameworks & compute_frameworks, feature_group_class
+                )
         else:
             if infeasible and not compute_frameworks - infeasible.keys():
                 raise ValueError(f"Feature {feature.name} cannot use {'; '.join(sorted(infeasible.values()))}")
@@ -2039,10 +2051,22 @@ class Engine:
         handle, explicit, _ = resolve_connection_handle(framework, self.data_access_collection, options)
         return handle, explicit
 
+    def _connection_hint_keys(self, options: Options) -> tuple[str, ...]:
+        """Group option keys of the consumer that act as a connection hint, in priority order."""
+        keys: list[str] = []
+        if CONNECTION_HANDLE_OPTION in options.group:
+            keys.append(CONNECTION_HANDLE_OPTION)
+        if (
+            self.data_access_collection is not None
+            and isinstance(options.group.get(DATA_ACCESS_HANDLE_OPTION), str)
+            and options.group[DATA_ACCESS_HANDLE_OPTION] in self.data_access_collection.connections
+        ):
+            keys.append(DATA_ACCESS_HANDLE_OPTION)
+        return tuple(keys)
+
     @staticmethod
-    def _directive_keeping_off(input_feature: Feature, consumer_local_keys: frozenset[str]) -> str | None:
-        """The directive that kept the connection handle off this input, or None if none did."""
-        key = CONNECTION_HANDLE_OPTION
+    def _directive_keeping_off(input_feature: Feature, consumer_local_keys: frozenset[str], key: str) -> str | None:
+        """The directive that kept the given handle option off this input, or None if none did."""
         forward = input_feature.forward_group
         if forward is False:
             return "forward_group=False"

@@ -164,9 +164,11 @@ If nothing can produce a name, mloda stops and says why instead of guessing.
 
 ## Project status and maintainers
 
-- Open source (Apache-2.0) since January 2025, with more than 60 releases as of December 2026, about 40 of them in the past year.
-- Maintained by Tom Kaltofen ([@TomKaltofen](https://github.com/TomKaltofen)), with contributions from more than 50 outside contributors.
-- Reach the maintainers through [GitHub issues](https://github.com/mloda-ai/mloda/issues); report vulnerabilities privately as the [security policy](https://github.com/mloda-ai/mloda/blob/main/SECURITY.md) describes.
+As of December 2026:
+
+- Open source (Apache-2.0) since January 2025, with more than 60 releases, about 40 of them in the past year.
+- Maintained by Tom Kaltofen ([@TomKaltofen](https://github.com/TomKaltofen), also [@TKaltofen](https://github.com/TKaltofen)), with contributions from more than 50 outside contributors.
+- Questions and bug reports go to [GitHub issues](https://github.com/mloda-ai/mloda/issues).
 
 ---
 

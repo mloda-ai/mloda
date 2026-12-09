@@ -1225,6 +1225,37 @@ class TestSqliteDatetimeAdapter:
         assert rel.to_arrow_table().column("c").to_pylist() == [None, None]
 
     @pytest.mark.parametrize(
+        ("column", "fragment"),
+        [
+            (
+                pa.DictionaryArray.from_arrays(
+                    pa.array([0], pa.int32()), pa.array([datetime.timedelta(seconds=1)], pa.duration("us"))
+                ),
+                "durations",
+            ),
+            (
+                pa.RunEndEncodedArray.from_arrays([2], pa.array([datetime.timedelta(seconds=1)], pa.duration("us"))),
+                "durations",
+            ),
+            (
+                pa.DictionaryArray.from_arrays(
+                    pa.array([0], pa.int32()), pa.array([datetime.time(1, 2, 3)], pa.time64("ns"))
+                ),
+                "times of day",
+            ),
+        ],
+        ids=["dictionary_of_duration", "run_end_duration", "dictionary_of_time64"],
+    )
+    def test_from_arrow_wrapped_duration_or_time_column_raises_naming_column_and_leaves_no_table(
+        self, connection: sqlite3.Connection, column: pa.Array, fragment: str
+    ) -> None:
+        with pytest.raises(TimeValueError) as error:
+            SqliteRelation.from_arrow(connection, pa.table({"c": column}))
+        assert "'c'" in str(error.value)
+        assert fragment in str(error.value)
+        assert connection.execute("SELECT name FROM sqlite_temp_master WHERE type = 'table'").fetchall() == []
+
+    @pytest.mark.parametrize(
         ("cells", "fragment"),
         [
             (
@@ -1332,6 +1363,12 @@ class TestSqliteDatetimeAdapter:
 _TEMP_TABLES_SQL = "SELECT name FROM sqlite_temp_master WHERE type = 'table'"
 
 
+_DICT_DECIMAL_ARRAY = pa.DictionaryArray.from_arrays(
+    pa.array([0, 1], pa.int32()),
+    pa.array([Decimal("1.5"), Decimal("2.5")], pa.decimal128(5, 2)),
+)
+
+
 class TestSqliteUnstorableColumns:
     @pytest.mark.parametrize(
         "nested",
@@ -1355,6 +1392,25 @@ class TestSqliteUnstorableColumns:
                 pa.array([0, 1], pa.int32()), pa.array([Decimal("1.5"), Decimal("2.5")], pa.decimal128(10, 2))
             ),
             pa.array([None, Decimal("1.5")], pa.decimal128(10, 2)),
+            pa.RunEndEncodedArray.from_arrays([2], pa.array([Decimal("1.5")], pa.decimal128(5, 2))),
+            pa.RunEndEncodedArray.from_arrays([2], pa.array([[1]], pa.list_(pa.int64()))),
+            pa.RunEndEncodedArray.from_arrays([1, 2], pa.array([None, Decimal("1.5")], pa.decimal128(5, 2))),
+            pa.chunked_array(
+                [
+                    pa.RunEndEncodedArray.from_arrays([1], pa.array([None], pa.decimal128(5, 2))),
+                    pa.RunEndEncodedArray.from_arrays([1], pa.array([Decimal("1.5")], pa.decimal128(5, 2))),
+                ]
+            ),
+            pa.RunEndEncodedArray.from_arrays([1, 3], pa.array([None, Decimal("1.5")], pa.decimal128(5, 2))).slice(
+                1, 2
+            ),
+            pa.ExtensionArray.from_storage(pa.opaque(_DICT_DECIMAL_ARRAY.type, "t", "v"), _DICT_DECIMAL_ARRAY),
+            pa.RunEndEncodedArray.from_arrays(
+                [2],
+                pa.DictionaryArray.from_arrays(
+                    pa.array([0], pa.int32()), pa.array([Decimal("1.5")], pa.decimal128(5, 2))
+                ),
+            ),
         ],
         ids=[
             "list",
@@ -1370,6 +1426,13 @@ class TestSqliteUnstorableColumns:
             "decimal256",
             "dictionary_of_decimal",
             "null_first_then_decimal",
+            "run_end_decimal",
+            "run_end_list",
+            "run_end_null_then_decimal",
+            "chunked_run_end_null_then_decimal",
+            "run_end_sliced_to_decimal_run",
+            "extension_of_dictionary_of_decimal",
+            "run_end_of_dictionary_of_decimal",
         ],
     )
     def test_from_arrow_unstorable_column_raises_naming_column_and_leaves_no_table(
@@ -1389,8 +1452,29 @@ class TestSqliteUnstorableColumns:
             pa.array(["a", "b"]).dictionary_encode(),
             pa.array([None, None], pa.decimal128(10, 2)),
             pa.array([], pa.decimal128(10, 2)),
+            pa.RunEndEncodedArray.from_arrays([2], pa.array([None], pa.decimal128(10, 2))),
+            pa.RunEndEncodedArray.from_arrays([2], pa.array([None], pa.duration("us"))),
+            pa.chunked_array(
+                [
+                    pa.RunEndEncodedArray.from_arrays([1], pa.array([None], pa.decimal128(5, 2))),
+                    pa.RunEndEncodedArray.from_arrays([1], pa.array([None], pa.decimal128(5, 2))),
+                ]
+            ),
+            pa.RunEndEncodedArray.from_arrays([1, 2], pa.array([None, Decimal("1.5")], pa.decimal128(5, 2))).slice(
+                0, 1
+            ),
         ],
-        ids=["all_null_list", "zero_row_list", "dictionary_of_string", "all_null_decimal", "zero_row_decimal"],
+        ids=[
+            "all_null_list",
+            "zero_row_list",
+            "dictionary_of_string",
+            "all_null_decimal",
+            "zero_row_decimal",
+            "run_end_all_null_decimal",
+            "run_end_all_null_duration",
+            "chunked_run_end_all_null_decimal",
+            "run_end_sliced_to_null_run",
+        ],
     )
     def test_from_arrow_storable_column_still_builds(self, connection: sqlite3.Connection, column: pa.Array) -> None:
         rel = SqliteRelation.from_arrow(connection, pa.table({"c": column}))

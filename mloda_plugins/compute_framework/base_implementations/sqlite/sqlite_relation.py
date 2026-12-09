@@ -146,17 +146,37 @@ def _decimal_error(column: str, detail: str) -> UnstorableColumnError:
     )
 
 
+def _unwrap_arrow_type(arrow_type: pa.DataType) -> pa.DataType:
+    """Unwrap dictionary, extension, and run-end-encoded wrappers to the underlying Arrow type."""
+    while True:
+        if pa.types.is_dictionary(arrow_type):
+            arrow_type = arrow_type.value_type
+        elif isinstance(arrow_type, pa.BaseExtensionType):
+            arrow_type = arrow_type.storage_type
+        elif pa.types.is_run_end_encoded(arrow_type):
+            arrow_type = arrow_type.value_type
+        else:
+            return arrow_type
+
+
+def _all_null(col: pa.ChunkedArray) -> bool:
+    """Whether the column holds no non-null value, reading run values of a run-end-encoded column."""
+    if not pa.types.is_run_end_encoded(col.type):
+        return bool(col.null_count == len(col))
+    for chunk in col.chunks:
+        runs = chunk.values.slice(chunk.find_physical_offset(), chunk.find_physical_length())
+        if runs.null_count != len(runs):
+            return False
+    return True
+
+
 def _assert_arrow_storable(arrow_table: pa.Table) -> None:
     """Reject nested and decimal columns holding any non-null value."""
     for column in arrow_table.column_names:
         col = arrow_table.column(column)
-        if col.null_count == len(col):
+        if _all_null(col):
             continue
-        arrow_type = col.type
-        if pa.types.is_dictionary(arrow_type):
-            arrow_type = arrow_type.value_type
-        if isinstance(arrow_type, pa.BaseExtensionType):
-            arrow_type = arrow_type.storage_type
+        arrow_type = _unwrap_arrow_type(col.type)
         if pa.types.is_nested(arrow_type):
             raise _unstorable_error(column, str(arrow_type))
         if pa.types.is_decimal(arrow_type):
@@ -181,11 +201,12 @@ def _assert_arrow_storable_temporal(arrow_table: pa.Table) -> None:
     """Reject duration and time-of-day columns holding any non-null value."""
     for column in arrow_table.column_names:
         col = arrow_table.column(column)
-        if col.null_count == len(col):
+        if _all_null(col):
             continue
-        if pa.types.is_duration(col.type):
+        arrow_type = _unwrap_arrow_type(col.type)
+        if pa.types.is_duration(arrow_type):
             raise _duration_error(column)
-        if pa.types.is_time(col.type):
+        if pa.types.is_time(arrow_type):
             raise _time_of_day_error(column)
 
 

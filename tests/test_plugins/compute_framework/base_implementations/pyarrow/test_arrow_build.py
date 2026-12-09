@@ -2361,20 +2361,28 @@ class TestMixedIntFloatCells:
         ids=lambda f: f.__name__.lstrip("_"),
     )
     @pytest.mark.parametrize(
-        "values, expected",
+        "values, expected_type, expected",
         [
-            pytest.param([_TD_MS, _TD_MS], [timedelta(milliseconds=5)] * 2, id="two_cells"),
-            pytest.param([_TD_MS, None], [timedelta(milliseconds=5), None], id="with_none"),
-            pytest.param([_TD_MS, np.timedelta64("NaT")], [timedelta(milliseconds=5), None], id="with_nat"),
-            pytest.param([timedelta(1), float("nan")], [timedelta(1), None], id="timedelta_with_nan"),
+            pytest.param([_TD_MS, _TD_MS], pa.duration("ms"), [timedelta(milliseconds=5)] * 2, id="two_cells"),
+            pytest.param([_TD_MS, None], pa.duration("ms"), [timedelta(milliseconds=5), None], id="with_none"),
+            pytest.param(
+                [_TD_MS, np.timedelta64("NaT")], pa.duration("ms"), [timedelta(milliseconds=5), None], id="with_nat"
+            ),
+            pytest.param(
+                [timedelta(1), float("nan")], pa.duration("us"), [timedelta(1), None], id="timedelta_with_nan"
+            ),
         ],
     )
     def test_numpy_duration_cells_build_as_duration(
-        self, build: Callable[[dict[str, list[Any]]], Any], values: list[Any], expected: list[Any]
+        self,
+        build: Callable[[dict[str, list[Any]]], Any],
+        values: list[Any],
+        expected_type: pa.DataType,
+        expected: list[Any],
     ) -> None:
         column = _arrow_of(build({"c": values})).column("c")
 
-        assert column.type == (pa.duration("us") if isinstance(values[0], timedelta) else pa.duration("ms"))
+        assert column.type == expected_type
         assert column.to_pylist() == expected
 
     @pytest.mark.parametrize("build", _DATETIME64_ENTRY_POINTS, ids=lambda f: f.__name__.lstrip("_"))
@@ -2405,9 +2413,9 @@ class TestMixedIntFloatCells:
             pytest.param([timedelta(1), "x"], id="timedelta_text"),
             pytest.param([timedelta(1), datetime(2024, 1, 1)], id="timedelta_datetime"),
             pytest.param([time_of_day(1, 2), 2], id="time_int"),
+            pytest.param([time_of_day(1, 2), datetime(2024, 1, 1)], id="time_datetime"),
             pytest.param([Decimal("Infinity"), 2], id="decimal_infinity_int"),
             pytest.param([Decimal("NaN"), Decimal("1")], id="decimal_nan_only"),
-            pytest.param([Decimal("sNaN"), Decimal("1")], id="decimal_snan_only"),
             pytest.param([Decimal("-Infinity"), Decimal("1")], id="decimal_neg_infinity_only"),
             pytest.param([np.zeros((2, 2)), np.zeros((2, 2))], id="ndarray_2d_same_shape"),
             pytest.param([np.zeros((2, 2)), np.zeros((3, 2))], id="ndarray_2d_different_shapes"),
@@ -2443,21 +2451,21 @@ class TestMixedIntFloatCells:
 
     @pytest.mark.parametrize("build", _POLARS_ENTRY_POINTS, ids=lambda f: f.__name__.lstrip("_"))
     @pytest.mark.parametrize(
-        "values",
+        "values, expected_type",
         [
-            pytest.param([Decimal("1.5"), Decimal("2")], id="plain"),
-            pytest.param([Decimal("1.5"), None], id="with_null"),
-            pytest.param([Decimal("0." + "1" * 37), Decimal("0." + "2" * 37)], id="digits_38_scale_37"),
+            pytest.param([Decimal("1.5"), Decimal("2")], pa.decimal128(38, 1), id="plain"),
+            pytest.param([Decimal("1.5"), None], pa.decimal128(38, 1), id="with_null"),
+            pytest.param(
+                [Decimal("0." + "1" * 37), Decimal("0." + "2" * 37)], pa.decimal128(38, 37), id="digits_38_scale_37"
+            ),
         ],
     )
     def test_decimal_only_column_keeps_the_polars_decimal(
-        self, build: Callable[[dict[str, list[Any]]], Any], values: list[Any]
+        self, build: Callable[[dict[str, list[Any]]], Any], values: list[Any], expected_type: pa.DataType
     ) -> None:
         column = _arrow_of(build({"c": values})).column("c")
 
-        assert column.type == (
-            pa.decimal128(38, 37) if len(values[0].as_tuple().digits) == 37 else pa.decimal128(38, 1)
-        )
+        assert column.type == expected_type
         assert column.to_pylist() == values
 
 

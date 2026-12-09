@@ -199,7 +199,7 @@ def _reject_wide_decimal(dtype: Any, name: str) -> None:
 
 
 def _widen_numbers(name: str, values: Any) -> tuple[Any, bool]:
-    """Values with int beside float leaves widened, and whether Arrow must build them; number beside bool or text raises."""
+    """Widen int beside float leaves; return the values and whether Arrow must build them."""
     kinds: dict[tuple[str, ...], set[str]] = {}
     _collect_kinds(values, (), kinds)
     for path, found in kinds.items():

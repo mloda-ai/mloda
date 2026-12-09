@@ -1038,9 +1038,29 @@ class TestDeclaredButKept(DtypeExtractionSuite):
     unsupported_cases = TS_S
 
 
-class TestNonTemporalSkips(DtypeExtractionSuite):
+class TestNonTemporalDeclaredButKept(DtypeExtractionSuite):
     adapter_class = PyArrowAdapter
     unsupported_cases = {"sem_text": (Cause.BACKEND, "text is not held here")}
+
+
+class OddError(Exception):
+    pass
+
+
+class _OddTextAdapter(PyArrowAdapter):
+    def from_arrow(self, table):
+        if any(pa.types.is_string(f.type) for f in table.schema):
+            raise OddError(f"Column '{table.column_names[0]}' holds text this backend cannot hold")
+        return table
+
+
+class TestNonTemporalRaises(DtypeExtractionSuite):
+    adapter_class = _OddTextAdapter
+    unsupported_cases = {"sem_text": (Cause.BACKEND, "text is not held here")}
+
+    @classmethod
+    def unsupported_error_types(cls):
+        return (OddError,)
 
 
 class TestDeclaredRaises(DtypeExtractionSuite):
@@ -1073,7 +1093,7 @@ class TestDeclaredUnnamedOptOut(DtypeExtractionSuite):
 """
 
 
-def test_semantics_test_asserts_stored_as_or_the_error_of_a_declared_temporal_case(
+def test_semantics_test_asserts_stored_as_or_the_error_of_a_declared_case(
     pytester: pytest.Pytester,
 ) -> None:
     pytester.makepyfile(test_inner=STRICT_DTYPE_INNER)
@@ -1092,14 +1112,14 @@ def test_semantics_test_asserts_stored_as_or_the_error_of_a_declared_temporal_ca
     lines = result.stdout.str().splitlines()
     failed = [line for line in lines if line.startswith("FAILED ")]
     passed = [line for line in lines if line.startswith("PASSED ")]
-    skipped = [line for line in lines if line.startswith("SKIPPED ")]
     assert any("TestStoredCorrect" in line and "sem_ts_s" in line for line in passed), (passed, failed)
     assert all("TestStoredCorrect" not in line for line in failed), failed
     assert any("TestStoredWrong" in line for line in failed), failed
     assert any("TestDeclaredButKept" in line for line in failed), failed
     assert any("TestDeclaredRaises" in line and "sem_ts_s" in line for line in passed), (passed, failed)
-    assert any("text is not held here" in line for line in skipped), skipped
-    assert not any("TestNonTemporalSkips" in line for line in failed), failed
+    assert any("TestNonTemporalDeclaredButKept::" in line and "sem_text" in line for line in failed), failed
+    assert any("TestNonTemporalRaises::" in line and "sem_text" in line for line in passed), (passed, failed)
+    assert all("TestNonTemporalRaises::" not in line for line in failed), failed
     assert any("TestNonTemporalStoredAs" in line and "sem_text" in line for line in passed), (passed, failed)
     assert all("TestNonTemporalStoredAs" not in line for line in failed), failed
     assert any("TestDeclaredUnnamed::" in line for line in failed), failed
@@ -1142,9 +1162,29 @@ class TestDeclaredButKept(DataTypeValidatorSuite):
     unsupported_cases = TS
 
 
-class TestNonTemporalSkips(DataTypeValidatorSuite):
+class TestNonTemporalDeclaredButKept(DataTypeValidatorSuite):
     adapter_class = PyArrowAdapter
     unsupported_cases = {"int8_col": (Cause.BACKEND, "int8 is not held here")}
+
+
+class OddError(Exception):
+    pass
+
+
+class _OddIntAdapter(PyArrowAdapter):
+    def from_arrow(self, table):
+        if any(pa.types.is_int8(f.type) for f in table.schema):
+            raise OddError(f"Column '{table.column_names[0]}' holds int8 this backend cannot hold")
+        return table
+
+
+class TestNonTemporalRaises(DataTypeValidatorSuite):
+    adapter_class = _OddIntAdapter
+    unsupported_cases = {"int8_col": (Cause.BACKEND, "int8 is not held here")}
+
+    @classmethod
+    def unsupported_error_types(cls):
+        return (OddError,)
 
 
 class TestDeclaredRaises(DataTypeValidatorSuite):
@@ -1153,7 +1193,7 @@ class TestDeclaredRaises(DataTypeValidatorSuite):
 """
 
 
-def test_validator_test_asserts_stored_as_or_the_error_of_a_declared_temporal_case(
+def test_validator_test_asserts_stored_as_or_the_error_of_a_declared_case(
     pytester: pytest.Pytester,
 ) -> None:
     pytester.makepyfile(test_inner=STRICT_VALIDATOR_INNER)
@@ -1172,13 +1212,13 @@ def test_validator_test_asserts_stored_as_or_the_error_of_a_declared_temporal_ca
     lines = result.stdout.str().splitlines()
     failed = [line for line in lines if line.startswith("FAILED ")]
     passed = [line for line in lines if line.startswith("PASSED ")]
-    skipped = [line for line in lines if line.startswith("SKIPPED ")]
     assert any("TestStoredCorrect" in line and "timestamp_s_col" in line for line in passed), (passed, failed)
     assert all("TestStoredCorrect" not in line for line in failed), failed
     assert any("TestStoredWrong" in line for line in failed), failed
     assert any("TestDeclaredButKept" in line for line in failed), failed
-    assert any("int8 is not held here" in line for line in skipped), skipped
-    assert not any("TestNonTemporalSkips" in line for line in failed), failed
+    assert any("TestNonTemporalDeclaredButKept::" in line and "int8_col" in line for line in failed), failed
+    assert any("TestNonTemporalRaises::" in line and "int8_col" in line for line in passed), (passed, failed)
+    assert all("TestNonTemporalRaises::" not in line for line in failed), failed
     assert any("TestDeclaredRaises" in line and "timestamp_s_col" in line for line in passed), (passed, failed)
     assert all("TestDeclaredRaises" not in line for line in failed), failed
 

@@ -218,12 +218,11 @@ case: an appended DST-zone column keeps instants and zone, mixed columns raise n
 are held or raise. The class variables `holds_nanoseconds`, `holds_aware_nanoseconds` and `holds_sub_hour_offsets` (all default True) declare
 the host's backend.
 
-Every declared temporal suite case asserts an outcome. Undeclared, the value is kept exactly. Declared in the host's
+Every declared suite case asserts an outcome. Undeclared, the value is kept exactly. Declared in the host's
 `unsupported_cases`, the case asserts either the error (`unsupported_error_types`, default `TimeValueError`; dtype cases
 also name the column unless `unsupported_error_names_column` is False) or, when the backend stores the value
-differently, the value the host lists in `stored_as` (case id to stored semantics or data type). Declared non-temporal
-cases skip. A host that declared a temporal case only to skip it now lists `stored_as` or its error type.
-Hosts that raise another error type on a zoned case declare it and override `unsupported_error_types`.
+differently, the value the host lists in `stored_as` (case id to stored semantics or data type; None when no type
+resolves). Hosts that raise another error type on a declared case override `unsupported_error_types`.
 A declared temporal case with cause `BACKEND`, or a `holds_*` flag set to False, also needs a matching gap record: the
 inherited check `test_declared_temporal_limits_are_gap_records` fails until the framework's `temporal_limits()` returns
 a [limit](divergence-records.md#temporal-limits) that case probes.

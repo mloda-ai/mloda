@@ -166,6 +166,11 @@ class TestPandasDataTypeValidatorSuite(DataTypeValidatorSuite):
         "list_struct_col": _NO_LIST_ELEMENT_TYPE,
         "list_fixed_col": _NO_LIST_ELEMENT_TYPE,
     }
+    stored_as = {
+        "list_str_col": None,
+        "list_struct_col": None,
+        "list_fixed_col": None,
+    }
 
 
 @pytest.mark.skipif(pd is None, reason="Pandas is not installed. Skipping this test.")

@@ -604,19 +604,29 @@ class ArrowOnlyR(FeatureGroup):
 
 
 @pytest.mark.parametrize("swap_link_sides", [False, True], ids=["a_b", "b_a"])
+# Joins keeping A's side (left with A left, right with A right, outer) are refused too:
+# duplicate or extra rows on the other side would still change P's rows.
 @pytest.mark.parametrize(
     ("reader", "link_factory"),
     [
         (PandasOnlyR, Link.inner),
         (ArrowOnlyR, Link.inner),
         (PandasOnlyR, Link.left),
+        (PandasOnlyR, Link.right),
+        (PandasOnlyR, Link.outer),
     ],
-    ids=["pandas_reader_inner", "arrow_reader_inner", "pandas_reader_left"],
+    ids=[
+        "pandas_reader_inner",
+        "arrow_reader_inner",
+        "pandas_reader_left",
+        "pandas_reader_right",
+        "pandas_reader_outer",
+    ],
 )
 def test_a_requested_side_reader_hopped_after_the_join_is_refused(
     reader: type[FeatureGroup], link_factory: Callable[..., Link], swap_link_sides: bool
 ) -> None:
-    """A left join with A on the left keeps A's rows today; it is refused too, as duplicate right keys change P."""
+    """A requested P on a hop taken after a join that changes its frame is refused at plan time."""
     left, right = (
         (MultiLinkRootBSameShort, MultiLinkRootA) if swap_link_sides else (MultiLinkRootA, MultiLinkRootBSameShort)
     )
@@ -637,30 +647,15 @@ def test_a_requested_side_reader_hopped_after_the_join_is_refused(
     assert "PyArrowTable" in message
 
 
-class EitherFrameworkP(FeatureGroup):
-    """Reader of root A allowed on pandas and PyArrow."""
-
-    def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
-        return {Feature("mlg_a")}
-
-    @classmethod
-    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
-        return _side_path_p(data, cls.get_class_name())
-
-    @classmethod
-    def compute_framework_rule(cls) -> set[type[ComputeFramework]]:
-        return {PandasDataFrame, PyArrowTable}
-
-
 class EitherFrameworkR(FeatureGroup):
-    """Pandas-only consumer of the A-B link child Q and EitherFrameworkP."""
+    """Pandas-only consumer of the A-B link child Q and SidePathFreeP."""
 
     def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
-        return {Feature("TwoPathQ"), Feature("EitherFrameworkP")}
+        return {Feature("TwoPathQ"), Feature("SidePathFreeP")}
 
     @classmethod
     def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
-        data[cls.get_class_name()] = data["TwoPathQ"] + data["EitherFrameworkP"]
+        data[cls.get_class_name()] = data["TwoPathQ"] + data["SidePathFreeP"]
         return data
 
     @classmethod
@@ -675,19 +670,19 @@ def test_a_requested_side_reader_allowed_on_the_joins_framework_keeps_all_its_ro
         (MultiLinkRootBSameShort, MultiLinkRootA) if swap_link_sides else (MultiLinkRootA, MultiLinkRootBSameShort)
     )
     results = mloda.prepare(
-        [Feature(EitherFrameworkR.get_class_name()), Feature(EitherFrameworkP.get_class_name())],
+        [Feature(EitherFrameworkR.get_class_name()), Feature(SidePathFreeP.get_class_name())],
         links={Link.inner(JoinSpec(left, MLG_INDEX), JoinSpec(right, MLG_INDEX))},
         compute_frameworks=[PandasDataFrame, PyArrowTable],
         parallelization_modes={ParallelizationMode.SYNC},
         plugin_collector=PluginCollector.enabled_feature_groups(
-            {MultiLinkRootA, MultiLinkRootBSameShort, TwoPathQ, EitherFrameworkP, EitherFrameworkR}
+            {MultiLinkRootA, MultiLinkRootBSameShort, TwoPathQ, SidePathFreeP, EitherFrameworkR}
         ),
     ).run()
 
     def column(name: str) -> list[int]:
         return next(sorted(int(v) for v in r[name]) for r in results if name in _column_names(r))
 
-    assert column(EitherFrameworkP.get_class_name()) == [100, 200, 300]
+    assert column(SidePathFreeP.get_class_name()) == [100, 200, 300]
     assert column(EitherFrameworkR.get_class_name()) == [111, 222]
 
 

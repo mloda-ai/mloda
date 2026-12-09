@@ -27,7 +27,7 @@ from mloda.core.api.plugin_docs import get_feature_group_docs
 from mloda.core.prepare.accessible_plugins import PreFilterPlugins
 from mloda.interfaces.service.catalog import plugin_collector_for
 from mloda.interfaces.service.config import Settings
-from mloda.interfaces.service.request import _walk_caller_refused_option_keys
+from mloda.interfaces.service.request import _walk_caller_refused_option_keys, data_access_option_keys
 from mloda.core.abstract_plugins.components.input_data.source_feature_group import (
     concrete_source_group_names,
     concrete_source_groups,
@@ -516,6 +516,7 @@ class TestFeatureGroupSubclassRegistry:
         docs_names = {info.name for info in get_feature_group_docs(name=name)}
         source_names_see = name in concrete_source_group_names()
         source_groups_see = name in concrete_source_groups()
+        data_access_sees = name in data_access_option_keys()
 
         del held[:]
         for generation in (0, 1, 2):
@@ -530,6 +531,7 @@ class TestFeatureGroupSubclassRegistry:
         assert name not in docs_names
         assert not source_names_see
         assert not source_groups_see
+        assert not data_access_sees
         assert collected
 
     def test_collected_source_group_drops_out_of_both_readers_and_is_not_kept_alive(self) -> None:

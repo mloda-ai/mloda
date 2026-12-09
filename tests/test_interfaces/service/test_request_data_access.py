@@ -2,6 +2,7 @@
 
 import gc
 import weakref
+from collections.abc import Callable
 from typing import Any
 
 import pytest
@@ -24,6 +25,7 @@ from mloda.interfaces.service.request import (
     refused_option_violations,
 )
 from tests.helpers.subclass_walks import collect_until_dead, count_key_walks, gc_paused
+from tests.test_core.test_abstract_plugins.test_components.test_input_data.toy_source_group import ToySourceBase
 from tests.test_interfaces.source_groups import CALLER_LOCKED_KEY, CallerLockedMcp6  # noqa: F401
 
 
@@ -216,38 +218,48 @@ def test_caller_refused_keys_contain_the_flagged_key() -> None:
 
 
 def _define_locked_key_group() -> type[FeatureGroup]:
-    class _CachedLockedFG(FeatureGroup):
+    class ZzCachedLockedSourceFG(ToySourceBase):
         PROPERTY_MAPPING = {"mcp_cached_locked": property_spec("Locked.", default=None, caller_settable=False)}
 
-    return _CachedLockedFG
+    return ZzCachedLockedSourceFG
 
 
-def test_caller_refused_keys_are_walked_once_per_registry_change(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize(
+    ("reader", "walk_name", "key"),
+    [
+        (caller_refused_option_keys, "_walk_caller_refused_option_keys", "mcp_cached_locked"),
+        (data_access_option_keys, "_walk_data_access_option_keys", "ZzCachedLockedSourceFG"),
+    ],
+    ids=["caller_refused", "data_access"],
+)
+def test_option_keys_are_walked_once_per_registry_change(
+    monkeypatch: pytest.MonkeyPatch, reader: Callable[[], frozenset[str]], walk_name: str, key: str
+) -> None:
     with gc_paused():
         gc.collect()
-        caller_refused_option_keys()
-        walks = count_key_walks(monkeypatch, "_walk_caller_refused_option_keys", request_module)
+        reader()
+        walks = count_key_walks(monkeypatch, walk_name, request_module)
 
         for _ in range(3):
-            unchanged = caller_refused_option_keys()
+            unchanged = reader()
         walks_unchanged = len(walks)
 
         group = _define_locked_key_group()
         for _ in range(3):
-            loaded = caller_refused_option_keys()
+            loaded = reader()
         walks_loaded = len(walks)
 
         ref = weakref.ref(group)
         del group
         collected = collect_until_dead(ref)
         for _ in range(3):
-            after_collect = caller_refused_option_keys()
+            after_collect = reader()
         walks_collected = len(walks)
 
     assert collected
-    assert "mcp_cached_locked" not in unchanged
-    assert "mcp_cached_locked" in loaded
-    assert "mcp_cached_locked" not in after_collect
+    assert key not in unchanged
+    assert key in loaded
+    assert key not in after_collect
     assert (walks_unchanged, walks_loaded, walks_collected) == (0, 1, 2)
 
 

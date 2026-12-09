@@ -2179,6 +2179,17 @@ _NUMBER_BESIDE_CASES: list[tuple[str, list[Any], str, bool]] = [
 ]
 
 
+_DEC = Decimal("1.5")
+_DEC_TYPE = pa.decimal128(2, 1)
+_TD_MS = np.timedelta64(5, "ms")
+
+
+def _leaf_type(arrow_type: pa.DataType) -> pa.DataType:
+    while pa.types.is_list(arrow_type) or pa.types.is_large_list(arrow_type) or pa.types.is_struct(arrow_type):
+        arrow_type = arrow_type.field("a").type if pa.types.is_struct(arrow_type) else arrow_type.value_type
+    return arrow_type
+
+
 class TestMixedIntFloatCells:
     @pytest.mark.parametrize("build", _DATETIME64_ENTRY_POINTS, ids=lambda f: f.__name__.lstrip("_"))
     @pytest.mark.parametrize(
@@ -2280,11 +2291,93 @@ class TestMixedIntFloatCells:
     ) -> None:
         column = _arrow_of(build({"c": values})).column("c")
 
-        leaf = column.type
-        while pa.types.is_list(leaf) or pa.types.is_large_list(leaf) or pa.types.is_struct(leaf):
-            leaf = leaf.field("a").type if pa.types.is_struct(leaf) else leaf.value_type
-        assert leaf == pa.float64()
+        assert _leaf_type(column.type) == pa.float64()
         assert column.to_pylist() == expected
+
+    @pytest.mark.parametrize("build", _DATETIME64_ENTRY_POINTS, ids=lambda f: f.__name__.lstrip("_"))
+    @pytest.mark.parametrize(
+        "values, leaf, expected",
+        [
+            pytest.param([_DEC, 2], _DEC_TYPE, [_DEC, Decimal("2.0")], id="decimal_int"),
+            pytest.param([2, _DEC], _DEC_TYPE, [Decimal("2.0"), _DEC], id="int_decimal"),
+            pytest.param([[_DEC, 2], None], _DEC_TYPE, [[_DEC, Decimal("2.0")], None], id="decimal_int_in_list"),
+            pytest.param(
+                [{"a": _DEC}, {"a": 2}], _DEC_TYPE, [{"a": _DEC}, {"a": Decimal("2.0")}], id="decimal_int_in_struct"
+            ),
+            pytest.param(np.array([_DEC, 2], dtype=object), _DEC_TYPE, [_DEC, Decimal("2.0")], id="object_ndarray"),
+            pytest.param([{b"a": 1}, {b"a": 2}], pa.int64(), [{"a": 1}, {"a": 2}], id="bytes_key_struct"),
+            pytest.param([[1], np.array([2])], pa.int64(), [[1], [2]], id="list_beside_ndarray"),
+        ],
+    )
+    def test_cells_build_with_the_arrow_type(
+        self, build: Callable[[dict[str, list[Any]]], Any], values: Any, leaf: pa.DataType, expected: list[Any]
+    ) -> None:
+        column = _arrow_of(build({"c": values})).column("c")
+
+        assert _leaf_type(column.type) == leaf
+        assert column.to_pylist() == expected
+
+    @pytest.mark.parametrize(
+        "build",
+        [
+            b
+            for b in _DATETIME64_ENTRY_POINTS
+            if b not in (_duckdb_from_dict, _duckdb_framework, _duckdb_append_columns)
+        ],
+        ids=lambda f: f.__name__.lstrip("_"),
+    )
+    @pytest.mark.parametrize(
+        "values, expected",
+        [
+            pytest.param([_TD_MS, _TD_MS], [timedelta(milliseconds=5)] * 2, id="two_cells"),
+            pytest.param([_TD_MS, None], [timedelta(milliseconds=5), None], id="with_none"),
+            pytest.param([_TD_MS, np.timedelta64("NaT")], [timedelta(milliseconds=5), None], id="with_nat"),
+        ],
+    )
+    def test_numpy_duration_cells_build_as_duration(
+        self, build: Callable[[dict[str, list[Any]]], Any], values: list[Any], expected: list[Any]
+    ) -> None:
+        column = _arrow_of(build({"c": values})).column("c")
+
+        assert column.type == pa.duration("ms")
+        assert column.to_pylist() == expected
+
+    @pytest.mark.parametrize("build", _DATETIME64_ENTRY_POINTS, ids=lambda f: f.__name__.lstrip("_"))
+    @pytest.mark.parametrize(
+        "values",
+        [
+            pytest.param([_DEC, 2.5], id="decimal_float"),
+            pytest.param([_DEC, True], id="decimal_bool"),
+            pytest.param([_DEC, "x"], id="decimal_text"),
+            pytest.param([_TD_MS, 2.5], id="duration_float"),
+            pytest.param([_TD_MS, np.timedelta64(1, "s")], id="duration_mixed_units"),
+            pytest.param([{1: 1}, {1: 2.5}], id="int_key_struct_float"),
+            pytest.param([{1: 1}, {1: 2}], id="int_key_struct"),
+            pytest.param([{1: datetime(2024, 1, 1)}, {1: datetime(2024, 1, 2)}], id="int_key_datetime_struct"),
+            pytest.param([[1], 2], id="list_scalar"),
+            pytest.param([2, [1]], id="scalar_list"),
+            pytest.param([[], 2], id="empty_list_scalar"),
+            pytest.param([[1.0], float("nan")], id="list_nan"),
+            pytest.param([np.array([1]), 2], id="ndarray_scalar"),
+            pytest.param([[1], {"a": 1}], id="list_dict"),
+            pytest.param([{}, [1]], id="empty_dict_list"),
+            pytest.param([[[1]], [2]], id="nested_list_beside_list"),
+            pytest.param([[{"a": 1}], [2]], id="list_of_struct_beside_list"),
+            pytest.param([{"a": [1]}, {"a": 2}], id="struct_field_list_scalar"),
+        ],
+    )
+    def test_cells_no_arrow_type_holds_raise_naming_column(
+        self, build: Callable[[dict[str, list[Any]]], Any], values: list[Any]
+    ) -> None:
+        with pytest.raises(ValueError, match="Column 'c'"):
+            build({"c": values})
+
+    @pytest.mark.parametrize("build", _POLARS_ENTRY_POINTS, ids=lambda f: f.__name__.lstrip("_"))
+    def test_decimal_over_38_digits_beside_int_raises_naming_column(
+        self, build: Callable[[dict[str, list[Any]]], Any]
+    ) -> None:
+        with pytest.raises(ValueError, match="Column 'c'"):
+            build({"c": [Decimal("1." + "1" * 39), 2]})
 
 
 class TestEntryPointsRejectUnnameableZones:
@@ -2369,7 +2462,17 @@ class TestEntryPointsRejectUnnameableZones:
 
     @pytest.mark.parametrize("build", _POLARS_ENTRY_POINTS, ids=lambda f: f.__name__.lstrip("_"))
     @pytest.mark.parametrize(
-        "shape", ["flat", "nested", "nested_ns", "struct", "list_of_struct", "struct_of_list", "struct_in_struct"]
+        "shape",
+        [
+            "flat",
+            "nested",
+            "nested_ns",
+            "struct",
+            "list_of_struct",
+            "struct_of_list",
+            "struct_in_struct",
+            "struct_decimal_int",
+        ],
     )
     def test_polars_rejects_sub_hour_offset_naming_column_and_zone(
         self, build: Callable[[dict[str, list[Any]]], Any], shape: str
@@ -2382,6 +2485,7 @@ class TestEntryPointsRejectUnnameableZones:
             "list_of_struct": [[{"a": v0}, {"a": v1}], None],
             "struct_of_list": [{"a": [v0, v1]}, None],
             "struct_in_struct": [{"s": {"a": v0}}, {"s": {"a": v1}}],
+            "struct_decimal_int": [{"a": v0, "d": Decimal("1.5")}, {"a": v1, "d": 2}],
             "nested_ns": [[pd.Timestamp(v0.replace(microsecond=1)) + pd.Timedelta(1, "ns"), pd.Timestamp(v1)], None],
         }
         values = shapes[shape]

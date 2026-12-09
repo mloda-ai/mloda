@@ -953,11 +953,21 @@ class FilterEngineSuite(ComputeFrameworkSuite, suite_base=True):
         return SingleFilter(Feature("d"), filter_type, parameter)
 
     @pytest.mark.parametrize("kind", _FILTER_KINDS)
-    @pytest.mark.parametrize("bound", [date(2023, 1, 3), datetime(2023, 1, 3)], ids=["date_bound", "datetime_bound"])
+    @pytest.mark.parametrize(
+        "bound",
+        [date(2023, 1, 3), datetime(2023, 1, 3), "pandas_nat", "numpy_nat", "numpy_nat_day"],
+        ids=["date_bound", "datetime_bound", "pandas_nat", "numpy_nat", "numpy_nat_day"],
+    )
     def test_do_filter_rejects_temporal_bound_on_text_column(
         self, filter_engine: Any, adapter: FrameworkAdapter, text_date_data: Any, kind: str, bound: Any
     ) -> None:
-        """A date or datetime bound on a text column raises TimeValueError naming the column."""
+        """A date, datetime or NaT bound on a text column raises TimeValueError naming the column."""
+        if bound == "pandas_nat":
+            bound = pytest.importorskip("pandas").NaT
+        elif bound == "numpy_nat":
+            bound = pytest.importorskip("numpy").datetime64("NaT")
+        elif bound == "numpy_nat_day":
+            bound = pytest.importorskip("numpy").datetime64("NaT", "D")
         single_filter = self._text_filter(kind, bound)
 
         with pytest.raises(TimeValueError, match="'d'"):

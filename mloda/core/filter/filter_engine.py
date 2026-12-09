@@ -18,6 +18,8 @@ from mloda.core.abstract_plugins.components.contract.time_value import (
     datetime_bounds,
     day_bound_for,
     is_numpy_day,
+    _is_foreign,
+    _is_nat,
     _read_iso,
     time_kind,
 )
@@ -248,7 +250,10 @@ class BaseFilterEngine(ABC):
             bounds = [b for b in bounds if not _is_date_bound(b)]
         else:
             bounds = [b for b in bounds if not _is_date_bound(b)] + date_bounds
-        if not bounds:
+        has_nat = cls.column_classifier is not None and any(
+            _is_nat(b) and not _is_foreign(b, "numpy", "timedelta64") for b in candidates
+        )
+        if not bounds and not has_nat:
             return
 
         column = filter_feature.name
@@ -257,7 +262,7 @@ class BaseFilterEngine(ABC):
             return
         if col_sem.kind is ColumnKind.TEXT:
             raise TimeValueError(
-                f"Filter column {column!r} holds text, which does not compare with a date or datetime bound. "
+                f"Filter column {column!r} holds text, which does not compare with a date, datetime or NaT bound. "
                 "Parse the column to a date or datetime first (for a CSV file, set the date_format option)."
             )
         contract = ComparisonContract(required=frozenset())

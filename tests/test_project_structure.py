@@ -142,6 +142,15 @@ def _normalize_extra_name(name: str) -> str:
     return name.replace("_", "-")
 
 
+def _supported_minors() -> list[int]:
+    spec = SpecifierSet(_load_project()["requires-python"])
+    return [m for m in range(31) if spec.contains(f"3.{m}")]
+
+
+def _extra_requirements(extra_deps: list[str]) -> list[Requirement]:
+    return [Requirement(d) for d in extra_deps if not d.startswith("mloda[")]
+
+
 class TestExtrasConsistency:
     # nopyarrow_test is a test-only extra that must omit pyarrow (used by the
     # nopyarrow tox env); like spark, it is intentionally not part of [all].
@@ -169,10 +178,7 @@ class TestExtrasConsistency:
         extras = _load_extras()
         sklearn_specs: dict[str, str] = {}
         for group_name, deps in extras.items():
-            for dep in deps:
-                if dep.startswith("mloda["):
-                    continue
-                req = Requirement(dep)
+            for req in _extra_requirements(deps):
                 if req.name == "scikit-learn":
                     sklearn_specs[group_name] = str(req.specifier)
 
@@ -252,11 +258,107 @@ class TestPackagingConfig:
         project = _load_project()
         spec = SpecifierSet(project["requires-python"])
         prefix = "Programming Language :: Python :: 3."
-        expected = {f"{prefix}{m}" for m in range(31) if spec.contains(f"3.{m}")}
+        expected = {f"{prefix}{m}" for m in _supported_minors()}
         actual = {c for c in project.get("classifiers", []) if re.fullmatch(re.escape(prefix) + r"\d+", c)}
         assert actual == expected
         assert "3.10" not in spec, "requires-python must exclude 3.10"
         assert "3.11" in spec, "requires-python must admit 3.11"
+
+
+_INSTALLATION_DOC = "docs/docs/chapter1/installation.md"
+_NON_USER_EXTRAS = {"all", "test", "docs", "nopyarrow_test"}
+
+
+def _table_rows(text: str, header_match: str) -> list[list[str]]:
+    """Body rows of the first markdown table whose header contains header_match."""
+    lines = text.splitlines()
+    for i, line in enumerate(lines):
+        if line.startswith("|") and header_match in line:
+            rows: list[list[str]] = []
+            for row in lines[i + 2 :]:
+                if not row.startswith("|"):
+                    break
+                rows.append([c.strip() for c in row.strip().strip("|").split("|")])
+            return rows
+    pytest.fail(f"no markdown table with header containing {header_match!r}")
+
+
+_FRAMEWORK_EXTRA: dict[str, str | None] = {
+    "PandasDataFrame": "pandas",
+    "PyArrowTable": "pyarrow",
+    "PolarsDataFrame": "polars",
+    "PolarsLazyDataFrame": "polars",
+    "DuckDBFramework": "duckdb",
+    "SqliteFramework": "sqlite",
+    "IcebergFramework": "iceberg",
+    "SparkFramework": "spark",
+    "PythonDictFramework": None,
+}
+_VERSION_TOKEN = re.compile(r"([A-Za-z][A-Za-z0-9_.-]*) (\d+(?:\.\d+)*)\+")
+
+
+def _bound_problems(label: str, cell: str, reqs: list[Requirement]) -> list[str]:
+    """Mismatches between the >= / < bounds of reqs and the lowercased docs cell."""
+    tokens = [(canonicalize_name(n), v) for n, v in _VERSION_TOKEN.findall(cell)]
+    segments = cell.split(",")
+    problems: list[str] = []
+    for req in reqs:
+        pkg = canonicalize_name(req.name)
+        word = r"(?<![\w.-])" + re.sub(r"\\?-", "[-_.]", re.escape(pkg)) + r"(?![\w.-])"
+        for spec in req.specifier:
+            ver = spec.version
+            if spec.operator == ">=":
+                if not any(n == pkg and Version(v) == Version(ver) for n, v in tokens):
+                    problems.append(f"{label}: missing '{pkg} {ver}+' for {req}")
+            elif spec.operator == "<":
+                below = rf"\bbelow {re.escape(ver)}\b"
+                if not any(re.search(word, s) and re.search(below, s) for s in segments):
+                    problems.append(f"{label}: missing 'below {ver}' tied to {pkg} for {req}")
+            else:
+                problems.append(f"{label}: unhandled operator in {req}")
+    declared = {
+        (canonicalize_name(r.name), Version(s.version)) for r in reqs for s in r.specifier if s.operator == ">="
+    }
+    packages = {canonicalize_name(r.name) for r in reqs}
+    for name, ver in tokens:
+        if name in packages and (name, Version(ver)) not in declared:
+            problems.append(f"{label}: stale bound '{name} {ver}+'")
+    return problems
+
+
+class TestCompatibilityDocs:
+    """Docs version statements stay in sync with pyproject.toml."""
+
+    @pytest.mark.parametrize("doc", [_INSTALLATION_DOC, "docs/docs/faq.md"])
+    def test_python_range_is_stated(self, doc: str) -> None:
+        minors = _supported_minors()
+        expected = f"Python 3.{minors[0]} to 3.{minors[-1]}"
+        assert expected in _read_text(PROJECT_ROOT / doc), f"{doc} must state {expected!r}"
+
+    def test_installation_table_matches_extras(self) -> None:
+        rows = _table_rows(_read_text(PROJECT_ROOT / _INSTALLATION_DOC), "| Extra |")
+        names = [_normalize_extra_name(r[0].strip("`")) for r in rows]
+        assert len(names) == len(set(names)), f"{_INSTALLATION_DOC} extras table has duplicate rows"
+        extras = {_normalize_extra_name(k): v for k, v in _load_extras().items() if k not in _NON_USER_EXTRAS}
+        assert set(names) == set(extras), f"{_INSTALLATION_DOC} extras table rows differ from pyproject extras"
+        problems: list[str] = []
+        for name, row in zip(names, rows):
+            problems += _bound_problems(name, row[-1].lower(), _extra_requirements(extras[name]))
+        assert not problems, "\n".join(problems)
+
+    def test_compute_framework_table_matches_extras(self) -> None:
+        rows = _table_rows(_read_text(PROJECT_ROOT / "docs/docs/chapter1/compute-frameworks.md"), "Dependencies")
+        frameworks = {m.group(1): row for row in rows if (m := re.search(r"\*\*(\w+)\*\*", row[0]))}
+        assert set(frameworks) == set(_FRAMEWORK_EXTRA), (
+            "compute-frameworks table rows differ from the known frameworks"
+        )
+        extras = _load_extras()
+        problems: list[str] = []
+        for framework, extra in _FRAMEWORK_EXTRA.items():
+            if extra is not None:
+                reqs = _extra_requirements(extras[extra])
+                problems += _bound_problems(framework, frameworks[framework][-1].lower(), reqs)
+        assert not problems, "\n".join(problems)
 
 
 class TestToxConfig:
@@ -535,7 +637,7 @@ class TestToxConfig:
         assert output and output.strip(), (
             "the first README example must be followed by its ```text or ```python output block"
         )
-        install_page = _read_text(PROJECT_ROOT / "docs/docs/chapter1/installation.md")
+        install_page = _read_text(PROJECT_ROOT / _INSTALLATION_DOC)
         assert code in install_page and output.strip() in install_page, (
             "the install page Quick Start must mirror the README first example"
         )

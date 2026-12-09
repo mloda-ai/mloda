@@ -1,28 +1,33 @@
+## Requirements and compatibility
+
+System requirements: Python 3.11 to 3.14. The core package has no mandatory third-party dependencies (`tzdata` on
+Windows only). Backends and integrations are optional extras; the supported platforms and versions per extra:
+
+| Extra | Enables | Supported versions |
+| --- | --- | --- |
+| `pyarrow` | PyArrow tables and file readers | pyarrow 14.0.1+ |
+| `pandas` | Pandas DataFrames | pandas 2.x and 3.x (no bound declared) |
+| `polars` | Polars DataFrames | polars 1.21+ |
+| `numpy` | NumPy for PyArrow multi-column aggregations and time windows | numpy, no bound declared |
+| `yaml` | YAML file input | pyyaml, no bound declared |
+| `duckdb` | DuckDB SQL backend | duckdb 1.x or 2.x (declared below 3), pyarrow 14.0.1+ |
+| `sqlite` | SQLite SQL backend | sqlite3 from the standard library, pyarrow 14.0.1+ |
+| `iceberg` | Apache Iceberg tables | pyiceberg, no bound declared, pyarrow 14.0.1+ |
+| `spark` | PySpark DataFrames | Spark 4.0+ only: pyspark 4.0+, pyarrow 15.0.0+, Java 17+ |
+| `sklearn` | scikit-learn transformations and pipelines | scikit-learn 1.0.0+, joblib 1.0.0+ |
+| `text_cleaning` | NLTK text cleaning | nltk 3.8+ |
+| `mcp` | Model Context Protocol (MCP) server | mcp 2.3+ (below 3) |
+
+Spark 3.x is not supported. If you supply your own pyarrow, use 14.0.1 or newer (CVE-2023-47248). The minimums are the
+bounds the extras declare; most CI jobs run the locked versions, plus pandas 2.x and DuckDB 1.x.
+
 ## 1. Install mloda via pip
 You can install mloda using either pip or by cloning the repository from Git.
 ```bash
 pip install mloda
 ```
 
-The core package has no mandatory third-party dependencies. Choose extras for the backends or integrations you need,
-for example `pip install "mloda[pyarrow]"`.
-
-| Extra | Enables |
-| --- | --- |
-| `pyarrow` | PyArrow tables and file readers |
-| `pandas` | Pandas DataFrames |
-| `polars` | Polars DataFrames |
-| `numpy` | NumPy for PyArrow multi-column aggregations and time windows |
-| `yaml` | YAML file input |
-| `duckdb` | DuckDB SQL backend |
-| `sqlite` | SQLite SQL backend |
-| `iceberg` | Apache Iceberg tables |
-| `spark` | PySpark DataFrames |
-| `sklearn` | scikit-learn transformations and pipelines |
-| `text_cleaning` | NLTK text cleaning |
-| `mcp` | Model Context Protocol (MCP) server |
-
-Extras that install pyarrow require `pyarrow>=14.0.1` (CVE-2023-47248); use that version or newer if you supply your own.
+Choose extras for the backends or integrations you need, for example `pip install "mloda[pyarrow]"`.
 
 ## 2. Install mloda via Git
 Alternatively, you can clone the repository and install from source:

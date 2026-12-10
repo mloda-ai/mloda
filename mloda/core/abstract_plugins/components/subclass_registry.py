@@ -30,12 +30,14 @@ class SubclassRegistry(Generic[T]):
 
     def members(self) -> set[T]:
         with self._lock:
-            snapshot = self._snapshot  # local copy: the gc hook may clear the attribute at any time
+            # Local copy: the gc hook may clear the attribute at any time.
+            snapshot = self._snapshot
             if snapshot is None:
                 epoch = self._gc_epoch
                 snapshot = frozenset(self._members)
                 self._snapshot = snapshot
-                if epoch != self._gc_epoch:  # checked after the store so a gc pass starting mid-build is caught
+                # Checked after the store so a gc pass starting mid-build is caught.
+                if epoch != self._gc_epoch:
                     self._snapshot = None
         return set(snapshot)
 

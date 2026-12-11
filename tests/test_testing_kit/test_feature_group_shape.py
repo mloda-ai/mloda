@@ -241,6 +241,9 @@ def make_run_group(
                 for values in data.values():
                     values.pop()
                 raise RuntimeError("broke after shrinking")
+            if kind == "changes_input_values_then_raises":
+                data["rg_src"][:] = [0 for _ in data["rg_src"]]
+                raise RuntimeError("broke after changing values")
             if kind == "raises_untouched":
                 raise RuntimeError("broke untouched")
             if kind == "removes_input_in_place":
@@ -1708,6 +1711,16 @@ def test_run_that_shrinks_its_input_and_raises_reports_the_change_not_the_error(
         for f in result.failures
     ), result.failures
     assert not any("run raised" in f for f in result.failures), result.failures
+
+
+def test_run_that_changes_input_values_and_raises_reports_both() -> None:
+    result = check_feature_group_shape(
+        make_run_group("changes_input_values_then_raises"), input_data=_run_data(), adapter=PythonDictAdapter()
+    )
+    assert any("in place" in f for f in result.failures), result.failures
+    assert any(f.startswith("outputs: run raised: ") and "broke after changing values" in f for f in result.failures), (
+        result.failures
+    )
 
 
 def test_run_that_raises_without_touching_its_input_reports_the_error() -> None:

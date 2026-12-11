@@ -214,7 +214,7 @@ off `HookContext` (`rows_in`/`rows_out`) on the `FEATURE_GROUP_CALCULATE_FEATURE
 query the data: `DuckDBFramework` and `SqliteFramework` both return `None` for their relation
 objects, since `len()` on either runs a real `COUNT(*)` query rather than reading metadata.
 
-`_exact_row_count(self, data)` defaults to `_row_count` and may run a query. mloda counts the frame with it when a dict result cannot be appended; lazy frameworks override it.
+`_exact_row_count(self, data)` defaults to `_row_count` and may run a query. mloda uses it to check a dict result against the frame, and a framework whose count is `None` skips the check. Lazy and native-table frameworks override it.
 
 ### Timezone validation (merge, filter and mask engines)
 

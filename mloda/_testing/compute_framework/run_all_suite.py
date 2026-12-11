@@ -524,7 +524,7 @@ class SiblingDictRunAllSuite(RunAllSuite, suite_base=True):
         """A dict repeating the existing column plus its output replaces the frame."""
         self._run_sibling(adapter, ["SiblingDictOverlap"], {"SiblingDictOverlap": [11, 12, 13]}, mode, flight_server)
 
-    def test_different_row_count_dict_still_replaces_frame(
+    def test_replaces_rows_dict_of_other_row_count_replaces_frame(
         self, adapter: FrameworkAdapter, mode: ParallelizationMode, flight_server: Any
     ) -> None:
         """An aggregate dict from a replaces_rows() group replaces the frame."""
@@ -543,7 +543,8 @@ class SiblingDictRunAllSuite(RunAllSuite, suite_base=True):
             ),
             expectation=PolicyRaises(
                 match_substring="SiblingDictAggregateNoReplace",
-                also_contains=("replaces_rows()", "1", "3"),
+                error_type=ValueError,
+                also_contains=("replaces_rows()", "[1] row(s)", "has 3 row(s)"),
             ),
             mode=mode,
             flight_server=flight_server,
@@ -710,16 +711,13 @@ class AsofRunAllSuite(RunAllSuite, suite_base=True):
 
         def calculate_feature(cls: Any, data: Any, features: FeatureSet) -> Any:
             rows = self.rows(adapter, data)
-            return {cls.get_class_name(): [f"{r['k']}|{r['t']}|{r['rv']}" for r in rows]}
+            repeated = {name: [r[name] for r in rows] for name in rows[0]} if rows else {}
+            return {**repeated, cls.get_class_name(): [f"{r['k']}|{r['t']}|{r['rv']}" for r in rows]}
 
         joined = _group(
             "AsofJoinedFeature",
             (FeatureGroup,),
-            {
-                "input_features": input_features,
-                "calculate_feature": classmethod(calculate_feature),
-                "replaces_rows": classmethod(lambda cls: True),
-            },
+            {"input_features": input_features, "calculate_feature": classmethod(calculate_feature)},
         )
         return left, right, link, joined
 

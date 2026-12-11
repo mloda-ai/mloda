@@ -308,8 +308,10 @@ class AppendColumnsSuite(ComputeFrameworkSuite, suite_base=True):
         result = {"new_col": list(range(rows))}
 
         if self.needs_pinned_frame:
-            with pytest.raises(ValueError, match="not pinned"):
+            with pytest.raises(ValueError) as raised:
                 framework_instance._append_dict_to_frame(_NonRootFeatureGroup, result)
+            assert "_NonRootFeatureGroup" in str(raised.value)
+            assert "not pinned" in str(raised.value)
             return
         out = framework_instance._append_dict_to_frame(_NonRootFeatureGroup, result)
         assert [r["new_col"] for r in self.rows(adapter, out)] == result["new_col"]
@@ -345,7 +347,14 @@ class AppendColumnsSuite(ComputeFrameworkSuite, suite_base=True):
             with pytest.raises(ValueError) as raised:
                 framework_instance._append_dict_to_frame(group, result)
             message = str(raised.value)
-            for fragment in ("_NonRootFeatureGroup", str(rows), str(other), "replaces_rows()", *result):
+            counts = sorted({len(values) for values in result.values()})
+            for fragment in (
+                "_NonRootFeatureGroup",
+                f"has {rows} row(s)",
+                f"{counts} row(s)",
+                "replaces_rows()",
+                *result,
+            ):
                 assert fragment in message
 
     @pytest.mark.parametrize("group", [_NonRootFeatureGroup, _RowReplacingFeatureGroup], ids=["no_replace", "replaces"])

@@ -966,7 +966,10 @@ def _first_run(
         in_place, _ = safe_field_with_error(
             lambda: _in_place_failures(cls, adapter, frame, rows, before, original, []), list[str]()
         )
-        return _FirstRun([*failures, *(in_place or [f"outputs: run raised: {error}"])], remaining, None, False)
+        run_raised = [f"outputs: run raised: {error}"]
+        if any("changed the frame it received from" in f for f in in_place):
+            run_raised = []
+        return _FirstRun([*failures, *in_place, *run_raised], remaining, None, False)
 
     def inspect_run() -> list[str]:
         reported = _check_outputs(cls, adapter, data, remaining, base, result)

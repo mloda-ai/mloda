@@ -303,6 +303,12 @@ class TestDuckDBAppendColumnsSuite(AppendColumnsSuite):
     needs_pinned_frame = True
     case_folds_names = True
     holds_aware_nanoseconds = not holds_aware_nanoseconds_at_microseconds()
+    switched_off = {"test_dict_append_on_zero_column_frame_returns_the_dict": Cause.BACKEND}
+
+    @pytest.mark.skip(reason="DuckDB cannot import a zero-column Arrow table and a relation needs a column")
+    def test_dict_append_on_zero_column_frame_returns_the_dict(
+        self, adapter: FrameworkAdapter, framework_instance: Any
+    ) -> None: ...
 
     def single_column(self, values: list[Any]) -> Any | None:
         return values

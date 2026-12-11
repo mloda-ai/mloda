@@ -310,7 +310,6 @@ class AppendColumnsSuite(ComputeFrameworkSuite, suite_base=True):
         if self.needs_pinned_frame:
             with pytest.raises(ValueError, match="not pinned"):
                 framework_instance._append_dict_to_frame(_NonRootFeatureGroup, result)
-            assert framework_instance._append_dict_to_frame(_RowReplacingFeatureGroup, result) is result
             return
         out = framework_instance._append_dict_to_frame(_NonRootFeatureGroup, result)
         assert [r["new_col"] for r in self.rows(adapter, out)] == result["new_col"]
@@ -348,6 +347,26 @@ class AppendColumnsSuite(ComputeFrameworkSuite, suite_base=True):
             message = str(raised.value)
             for fragment in ("_NonRootFeatureGroup", str(rows), str(other), "replaces_rows()", *result):
                 assert fragment in message
+
+    @pytest.mark.parametrize("group", [_NonRootFeatureGroup, _RowReplacingFeatureGroup], ids=["no_replace", "replaces"])
+    def test_dict_repeating_a_column_at_the_frame_length_replaces_the_frame(
+        self, adapter: FrameworkAdapter, framework_instance: Any, group: type[_NonRootFeatureGroup]
+    ) -> None:
+        joined = self._joined(adapter)
+        existing = next(iter(self.rows(adapter, joined)[0]))
+        result = {existing: list(range(self.row_count(adapter, joined)))}
+        for pinned in [True, False] if self.needs_pinned_frame else [True]:
+            framework_instance.data = joined
+            framework_instance._pinned_frame = joined if pinned else None
+            assert framework_instance._append_dict_to_frame(group, result) is result
+
+    def test_dict_append_on_zero_column_frame_returns_the_dict(
+        self, adapter: FrameworkAdapter, framework_instance: Any
+    ) -> None:
+        framework_instance.data = adapter.zero_column_frame()
+        result = {"new_col": [1, 2, 3]}
+
+        assert framework_instance._append_dict_to_frame(_NonRootFeatureGroup, result) is result
 
     @pytest.mark.parametrize("group_name, appends", [("_NonRootFeatureGroup", True), ("_DataCreatorStub", False)])
     def test_dict_append_on_pinned_joined_frame(

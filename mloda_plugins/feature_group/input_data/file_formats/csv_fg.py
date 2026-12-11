@@ -55,6 +55,7 @@ class CsvFG(ReadFileFG):
 
     @classmethod
     def column_names(cls, path: str) -> Collection[str]:
+        # Header discovery keeps csv's default field limit on purpose: an oversized header stays a per-file failure.
         with open(path, newline="", encoding="utf-8-sig") as f:
             try:
                 return next(csv.reader(f), [])

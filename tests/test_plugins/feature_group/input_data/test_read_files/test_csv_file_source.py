@@ -432,7 +432,7 @@ class TestCsvValueAboveFieldLimit:
 
 
 class TestCsvHeaderParseError:
-    """A header larger than csv.field_size_limit() raises csv.Error; it must be a per-file failure."""
+    """A header larger than the default csv field limit (131,072) raises csv.Error; it must be a per-file failure."""
 
     @staticmethod
     def _oversized(path: Path) -> None:

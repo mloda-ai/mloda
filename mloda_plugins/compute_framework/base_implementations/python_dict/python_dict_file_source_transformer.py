@@ -58,7 +58,7 @@ _field_limit_previous = 0
 
 @contextlib.contextmanager
 def wide_csv_field_limit() -> Iterator[None]:
-    """Raise csv's process-wide field limit, refcounted so concurrent reads keep it until the last finishes."""
+    """Raise csv's process-wide field limit; refcounted, the last exit restores the limit saved at the first entry."""
     global _field_limit_active, _field_limit_previous
     with _field_limit_lock:
         if _field_limit_active == 0:

@@ -262,9 +262,9 @@ class TestBlankAndRaggedRows:
 
 class TestWideCsvFieldLimit:
     @pytest.fixture(autouse=True)
-    def _restore_limit(self) -> Iterator[int]:
+    def _restore_limit(self) -> Iterator[None]:
         previous = csv.field_size_limit()
-        yield previous
+        yield
         csv.field_size_limit(previous)
 
     def test_nested_entries_widen_once_and_restore_on_last_exit(self) -> None:

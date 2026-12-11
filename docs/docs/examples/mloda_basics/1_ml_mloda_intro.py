@@ -201,7 +201,7 @@ def _(Feature, data_access_collection, mloda):
                 type(data),
                 "\n",
             )
-            return {"ExampleMlLifeCycleJoin": [1, 2, 3]}
+            return {"ExampleMlLifeCycleJoin": list(range(len(data)))}
 
     _result = mloda.run_all(["ExampleMlLifeCycleJoin"], data_access_collection=data_access_collection, links={link})
     print(

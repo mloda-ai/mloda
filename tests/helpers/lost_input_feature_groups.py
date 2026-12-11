@@ -8,7 +8,7 @@ from mloda.user import Feature, Options
 
 
 class SiblingDictRoot(DataCreatorFeatureGroup):
-    """Root producing the shared three-row ``sd_a`` and ``sd_b`` columns."""
+    """Root producing ``sd_a`` and ``sd_b``."""
 
     @classmethod
     def feature_names_supported(cls) -> set[str]:

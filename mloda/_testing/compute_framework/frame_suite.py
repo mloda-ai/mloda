@@ -173,7 +173,7 @@ class AppendColumnsSuite(ComputeFrameworkSuite, suite_base=True):
     holds_nested_aware: ClassVar[bool] = True
     """The backend keeps aware datetimes inside list and struct cells; otherwise it raises naming the column."""
     ragged_dict_is_malformed: ClassVar[bool] = False
-    """The frame type cannot hold a dict whose columns differ in length, so a mixed dict raises a ValueError for either group, with no row-count message."""
+    """The frame type cannot hold ragged columns, so a mixed dict raises a plain ValueError."""
     list_columns_only: ClassVar[bool] = False
     """The backend accepts only list columns; other containers raise a ValueError naming the column."""
 

@@ -1002,7 +1002,7 @@ class ComputeFramework(ABC):
         return result
 
     def _exact_row_count(self, data: Any) -> int | None:
-        """Exact row count, may run a query; defaults to the best-effort count."""
+        """Exact row count; may run a query."""
         return self._row_count(data)
 
     @final

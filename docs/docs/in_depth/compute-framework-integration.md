@@ -214,7 +214,7 @@ off `HookContext` (`rows_in`/`rows_out`) on the `FEATURE_GROUP_CALCULATE_FEATURE
 query the data: `DuckDBFramework` and `SqliteFramework` both return `None` for their relation
 objects, since `len()` on either runs a real `COUNT(*)` query rather than reading metadata.
 
-`_exact_row_count(self, data)` defaults to `_row_count` and may run a query. mloda uses it to check a dict result against the frame; DuckDB, SQLite, lazy Polars and Spark override it to count their lazy frames.
+`_exact_row_count(self, data)` defaults to `_row_count` and may run a query. mloda counts the frame with it when a dict result cannot be appended; lazy frameworks override it.
 
 ### Timezone validation (merge, filter and mask engines)
 
@@ -318,7 +318,7 @@ Framework authors declare the connection rule by overriding `connection_requirem
 
 ## Appending Results
 
-Override `_append_columns(data, columns)` to append a non-root dict result to the frame. The default returns `None`, which no longer replaces the frame: a group without `replaces_rows()` then raises on another row count. Frameworks holding a lazy plan with unstable row order override the classmethod `_positional_append_needs_pinned_frame` to return `True`, which appends only onto a frame mloda built itself.
+Override `_append_columns(data, columns)` to append a non-root dict result to the frame. The default returns `None`: a group without `replaces_rows()` then raises on another row count. Frameworks holding a lazy plan with unstable row order override the classmethod `_positional_append_needs_pinned_frame` to return `True`, which appends only onto a frame mloda built itself.
 
 A single returned column (a list or Series) follows the same rule: on such a framework `transform` raises a `ValueError` naming the feature unless the frame is pinned. The fix is to return the column inside the frame the feature group received, in the framework's own data type. A frame counts as pinned when it was built from a dict, converted by a transformer in a step or at a framework transfer, appended onto a pinned frame, filtered from one, passed unchanged through a same-framework hop from a pinned frame, or taken as the seed of a row-replacing step from a pinned frame. The output of a framework's own `transform()` for a non-native result is treated as pinned too, so it must not reorder rows. A feature group that returns its own native frame leaves it unpinned for the next feature group on that frame.
 

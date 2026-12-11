@@ -527,13 +527,13 @@ class SiblingDictRunAllSuite(RunAllSuite, suite_base=True):
     def test_different_row_count_dict_still_replaces_frame(
         self, adapter: FrameworkAdapter, mode: ParallelizationMode, flight_server: Any
     ) -> None:
-        """A one-row aggregate dict from a replaces_rows() group replaces the three-row frame."""
+        """An aggregate dict from a replaces_rows() group replaces the frame."""
         self._run_sibling(adapter, ["SiblingDictAggregate"], {"SiblingDictAggregate": [6]}, mode, flight_server)
 
     def test_different_row_count_dict_without_replaces_rows_raises(
         self, adapter: FrameworkAdapter, mode: ParallelizationMode, flight_server: Any
     ) -> None:
-        """A one-row aggregate dict from a group without replaces_rows() raises naming both row counts."""
+        """An aggregate dict from a group without replaces_rows() raises naming both row counts."""
         groups = self._sibling_groups(adapter)
         self.assert_policy_case(
             adapter,

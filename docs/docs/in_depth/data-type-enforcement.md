@@ -163,7 +163,7 @@ Naive Arrow `s` and `ns` timestamps resolve to TIMESTAMP_MICROS. Polars has no s
 | DuckDB | yes | yes | yes | yes | yes | yes |
 | Spark | yes | INT8 only (no unsigned) | yes | `TimestampNTZType` only (it resolves to TIMESTAMP_MICROS; `TimestampType` is an instant) | `TimestampType` (any recorded zone or none; a `TimestampNTZType` column does not match) | yes |
 | Iceberg | yes | no (no narrow or unsigned ints) | yes | no (only `TimestampType` exists) | yes | yes |
-| SQLite | yes (through Arrow type hints) | yes (through Arrow type hints) | yes (through Arrow type hints) | yes (through Arrow type hints) | yes (through Arrow type hints) | no (no list storage) |
+| SQLite | yes (through Arrow type hints) | yes (through Arrow type hints; a UINT64 value above the INT64 range raises `UnstorableColumnError`) | yes (through Arrow type hints) | yes (through Arrow type hints) | yes (through Arrow type hints) | no (no list storage) |
 | PythonDict | no (`type.__name__` is "int") | no | no (Python float is 64-bit) | no (`datetime.datetime` is microsecond) | yes (aware `datetime`) | yes |
 
 SQLite keeps these precisions through Arrow type hints. A relation opened on an existing table, built from Python values, or computed in raw SQL is typed from its values or column affinity instead ([details](compute-framework-integration.md#reading-column-types)).

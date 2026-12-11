@@ -1346,10 +1346,21 @@ class TestSqliteDatetimeAdapter:
             (np.datetime64("10000-01-01T00:00:00", "us"), "outside the supported datetime range"),
             (np.datetime64(300000, "Y"), "outside the supported datetime range"),
             (pd.Timestamp("2024-01-01 00:00:00.000000001"), "sub-microsecond"),
+            (2**63, "signed 64-bit"),
+            (-(2**63) - 1, "signed 64-bit"),
+            (np.uint64(2**63), "signed 64-bit"),
         ],
-        ids=["sub_microsecond", "out_of_range", "coarse_out_of_range", "pd_timestamp_sub_microsecond"],
+        ids=[
+            "sub_microsecond",
+            "out_of_range",
+            "coarse_out_of_range",
+            "pd_timestamp_sub_microsecond",
+            "int_above_int64",
+            "int_below_int64",
+            "numpy_uint64_above_int64",
+        ],
     )
-    def test_filter_invalid_timestamp_param_raises_naming_param_and_leaves_no_table(
+    def test_filter_invalid_param_raises_naming_param_and_leaves_no_table(
         self, connection: sqlite3.Connection, param: Any, fragment: str
     ) -> None:
         rel = SqliteRelation.from_dict(connection, {"id": [1, 2], "ts": [datetime.datetime(2024, 1, 1), None]})
@@ -1597,8 +1608,26 @@ class TestSqliteUnstorableColumns:
             frozenset({1}),
             types.MappingProxyType({"a": 1}),
             Decimal("1.5"),
+            2**63,
+            2**64,
+            -(2**63) - 1,
+            np.uint64(2**63),
         ],
-        ids=["list", "tuple", "ndarray", "dict", "set", "list_of_datetimes", "frozenset", "mapping_proxy", "decimal"],
+        ids=[
+            "list",
+            "tuple",
+            "ndarray",
+            "dict",
+            "set",
+            "list_of_datetimes",
+            "frozenset",
+            "mapping_proxy",
+            "decimal",
+            "int_above_int64",
+            "int_above_uint64",
+            "int_below_int64",
+            "numpy_uint64_above_int64",
+        ],
     )
     def test_from_dict_and_append_column_unstorable_cell_raises_naming_column_and_leaves_no_table(
         self, connection: sqlite3.Connection, cell: Any
@@ -1615,3 +1644,8 @@ class TestSqliteUnstorableColumns:
             rel.append_column("c", [None, cell])
         assert "'c'" in str(error.value)
         assert connection.execute(_TEMP_TABLES_SQL).fetchall() == tables_before
+
+    def test_from_dict_int64_boundaries_round_trip_and_filter(self, connection: sqlite3.Connection) -> None:
+        rel = SqliteRelation.from_dict(connection, {"c": [-(2**63), 2**63 - 1, np.uint64(2**63 - 1)]})
+        assert rel.to_arrow_table().column("c").to_pylist() == [-(2**63), 2**63 - 1, 2**63 - 1]
+        assert len(rel.filter('"c" = ?', (2**63 - 1,)).to_arrow_table()) == 2

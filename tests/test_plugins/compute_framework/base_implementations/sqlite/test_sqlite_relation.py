@@ -10,6 +10,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 import pyarrow as pa
+import pyarrow.compute as pc
 import pytest
 
 from mloda._testing.compute_framework.merge_suite import make_merge_link
@@ -1119,26 +1120,32 @@ class TestSqliteDatetimeAdapter:
         [
             ("from_arrow", None),
             ("from_arrow", "UTC"),
+            ("from_arrow_run_end", None),
+            ("from_arrow_dictionary", None),
             ("from_dict", None),
             ("from_dict_datetime64", None),
             ("from_dict_series", None),
         ],
-        ids=["arrow", "arrow_tz", "dict", "dict_datetime64", "dict_series"],
+        ids=["arrow", "arrow_tz", "arrow_run_end", "arrow_dictionary", "dict", "dict_datetime64", "dict_series"],
     )
     def test_sub_microsecond_timestamp_raises_naming_column_and_leaves_no_table(
         self, connection: sqlite3.Connection, builder: str, tz: str | None
     ) -> None:
-        if builder == "from_arrow":
+        if builder.startswith("from_arrow"):
             zone = datetime.UTC if tz else None
             values = [datetime.datetime(2024, 1, 1, tzinfo=zone), None, datetime.datetime(2024, 1, 2, tzinfo=zone)]
             arrow = pa.array(values, pa.timestamp("ns", tz))
             arrow = pa.array([arrow[0].value, None, arrow[2].value + 1], pa.int64()).cast(pa.timestamp("ns", tz))
+            if builder == "from_arrow_run_end":
+                arrow = pc.run_end_encode(arrow)
+            if builder == "from_arrow_dictionary":
+                arrow = arrow.dictionary_encode()
         cells: list[Any] = [pd.Timestamp("2024-01-01"), None, pd.Timestamp("2024-01-02 00:00:00.000000001")]
         if builder == "from_dict_datetime64":
             cells = [np.datetime64("2024-01-01"), None, np.datetime64("2024-01-02T00:00:00.000000001")]
         column: Any = pd.Series(cells, dtype="datetime64[ns]") if builder == "from_dict_series" else cells
         with pytest.raises(ValueError) as error:
-            if builder == "from_arrow":
+            if builder.startswith("from_arrow"):
                 SqliteRelation.from_arrow(connection, pa.table({"ts": arrow}))
             else:
                 SqliteRelation.from_dict(connection, {"ts": column})
@@ -1367,6 +1374,7 @@ _DICT_DECIMAL_ARRAY = pa.DictionaryArray.from_arrays(
     pa.array([0, 1], pa.int32()),
     pa.array([Decimal("1.5"), Decimal("2.5")], pa.decimal128(5, 2)),
 )
+_ALL_NULL_REE_DECIMAL = pa.RunEndEncodedArray.from_arrays([2], pa.array([None], pa.decimal128(5, 2)))
 
 
 class TestSqliteUnstorableColumns:
@@ -1411,6 +1419,9 @@ class TestSqliteUnstorableColumns:
                     pa.array([0], pa.int32()), pa.array([Decimal("1.5")], pa.decimal128(5, 2))
                 ),
             ),
+            pa.DictionaryArray.from_arrays(
+                pa.array([0, 1], pa.int32()), pa.array([None, Decimal("1.5")], pa.decimal128(5, 2))
+            ),
         ],
         ids=[
             "list",
@@ -1433,6 +1444,7 @@ class TestSqliteUnstorableColumns:
             "run_end_sliced_to_decimal_run",
             "extension_of_dictionary_of_decimal",
             "run_end_of_dictionary_of_decimal",
+            "dictionary_of_null_and_decimal",
         ],
     )
     def test_from_arrow_unstorable_column_raises_naming_column_and_leaves_no_table(
@@ -1463,6 +1475,8 @@ class TestSqliteUnstorableColumns:
             pa.RunEndEncodedArray.from_arrays([1, 2], pa.array([None, Decimal("1.5")], pa.decimal128(5, 2))).slice(
                 0, 1
             ),
+            pa.ExtensionArray.from_storage(pa.opaque(_ALL_NULL_REE_DECIMAL.type, "t", "v"), _ALL_NULL_REE_DECIMAL),
+            pa.DictionaryArray.from_arrays(pa.array([0, 0], pa.int32()), pa.array([None], pa.decimal128(5, 2))),
         ],
         ids=[
             "all_null_list",
@@ -1474,11 +1488,86 @@ class TestSqliteUnstorableColumns:
             "run_end_all_null_duration",
             "chunked_run_end_all_null_decimal",
             "run_end_sliced_to_null_run",
+            "extension_of_run_end_all_null_decimal",
+            "dictionary_pointing_at_null_decimal",
         ],
     )
     def test_from_arrow_storable_column_still_builds(self, connection: sqlite3.Connection, column: pa.Array) -> None:
         rel = SqliteRelation.from_arrow(connection, pa.table({"c": column}))
-        assert rel.to_arrow_table().num_rows == len(column)
+        assert rel.to_arrow_table().column("c").to_pylist() == column.to_pylist()
+
+    @pytest.mark.parametrize(
+        "column,expected",
+        [
+            (pa.RunEndEncodedArray.from_arrays([1, 2], pa.array([1, None], pa.int64())), pa.int64()),
+            (pa.RunEndEncodedArray.from_arrays([1, 2], pa.array([True, None], pa.bool_())), pa.bool_()),
+            (pa.RunEndEncodedArray.from_arrays([1, 2], pa.array([1.5, None], pa.float64())), pa.float64()),
+            (
+                pa.RunEndEncodedArray.from_arrays(
+                    [1, 2], pa.array([datetime.datetime(2024, 1, 1), None], pa.timestamp("us"))
+                ),
+                pa.timestamp("us"),
+            ),
+            (
+                pa.RunEndEncodedArray.from_arrays([1, 2], pa.array([datetime.date(2024, 1, 1), None], pa.date32())),
+                pa.date32(),
+            ),
+            (pa.RunEndEncodedArray.from_arrays([1, 2], pa.array(["a", None], pa.string())), pa.string()),
+            (pa.array([1, None], pa.int64()).dictionary_encode(), pa.int64()),
+            (pa.array([True, None], pa.bool_()).dictionary_encode(), pa.bool_()),
+            (pa.array([1.5, None], pa.float64()).dictionary_encode(), pa.float64()),
+            (
+                pa.array([datetime.datetime(2024, 1, 1), None], pa.timestamp("us")).dictionary_encode(),
+                pa.timestamp("us"),
+            ),
+            (pa.array([datetime.date(2024, 1, 1), None], pa.date32()).dictionary_encode(), pa.date32()),
+            (
+                pa.RunEndEncodedArray.from_arrays(
+                    [1, 2],
+                    pa.array(
+                        [datetime.datetime(2024, 1, 1, tzinfo=datetime.UTC), None],
+                        pa.timestamp("us", tz="UTC"),
+                    ),
+                ),
+                pa.timestamp("us", tz="UTC"),
+            ),
+            (
+                pa.RunEndEncodedArray.from_arrays([1, 2], pa.array([1, None], pa.int64()).dictionary_encode()),
+                pa.int64(),
+            ),
+            (
+                pa.ExtensionArray.from_storage(
+                    pa.opaque(
+                        pa.RunEndEncodedArray.from_arrays([1, 2], pa.array([1, None], pa.int64())).type, "t", "v"
+                    ),
+                    pa.RunEndEncodedArray.from_arrays([1, 2], pa.array([1, None], pa.int64())),
+                ),
+                pa.int64(),
+            ),
+        ],
+        ids=[
+            "run_end_int64",
+            "run_end_bool",
+            "run_end_float64",
+            "run_end_timestamp",
+            "run_end_date32",
+            "run_end_string",
+            "dictionary_int64",
+            "dictionary_bool",
+            "dictionary_float64",
+            "dictionary_timestamp",
+            "dictionary_date32",
+            "run_end_timestamp_utc",
+            "run_end_of_dictionary_int64",
+            "extension_of_run_end_int64",
+        ],
+    )
+    def test_from_arrow_wrapped_column_round_trips(
+        self, connection: sqlite3.Connection, column: pa.Array, expected: pa.DataType
+    ) -> None:
+        result = SqliteRelation.from_arrow(connection, pa.table({"c": column})).to_arrow_table().column("c")
+        assert result.to_pylist() == column.to_pylist()
+        assert result.type == expected
 
     @pytest.mark.parametrize(
         "cell",

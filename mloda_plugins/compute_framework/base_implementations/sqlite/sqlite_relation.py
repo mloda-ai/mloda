@@ -159,24 +159,29 @@ def _unwrap_arrow_type(arrow_type: pa.DataType) -> pa.DataType:
             return arrow_type
 
 
-def _all_null(col: pa.ChunkedArray) -> bool:
-    """Whether the column holds no non-null value, reading run values of a run-end-encoded column."""
-    if not pa.types.is_run_end_encoded(col.type):
-        return bool(col.null_count == len(col))
+def _peel_chunks(col: pa.ChunkedArray) -> list[pa.Array]:
+    """Peel each chunk to its plain values, reading the physical runs of run-end-encoded chunks."""
+    peeled = []
     for chunk in col.chunks:
-        runs = chunk.values.slice(chunk.find_physical_offset(), chunk.find_physical_length())
-        if runs.null_count != len(runs):
-            return False
-    return True
+        while True:
+            if isinstance(chunk, pa.ExtensionArray):
+                chunk = chunk.storage
+            elif pa.types.is_run_end_encoded(chunk.type):
+                chunk = chunk.values.slice(chunk.find_physical_offset(), chunk.find_physical_length())
+            elif pa.types.is_dictionary(chunk.type):
+                chunk = chunk.dictionary_decode()
+            else:
+                break
+        peeled.append(chunk)
+    return peeled
 
 
-def _assert_arrow_storable(arrow_table: pa.Table) -> None:
+def _assert_arrow_storable(peeled: dict[str, pa.ChunkedArray]) -> None:
     """Reject nested and decimal columns holding any non-null value."""
-    for column in arrow_table.column_names:
-        col = arrow_table.column(column)
-        if _all_null(col):
+    for column, col in peeled.items():
+        if col.null_count == len(col):
             continue
-        arrow_type = _unwrap_arrow_type(col.type)
+        arrow_type = col.type
         if pa.types.is_nested(arrow_type):
             raise _unstorable_error(column, str(arrow_type))
         if pa.types.is_decimal(arrow_type):
@@ -197,13 +202,12 @@ def _assert_dict_storable(data: dict[str, list[Any]]) -> None:
                 raise _unstorable_error(column, type(v).__name__)
 
 
-def _assert_arrow_storable_temporal(arrow_table: pa.Table) -> None:
+def _assert_arrow_storable_temporal(peeled: dict[str, pa.ChunkedArray]) -> None:
     """Reject duration and time-of-day columns holding any non-null value."""
-    for column in arrow_table.column_names:
-        col = arrow_table.column(column)
-        if _all_null(col):
+    for column, col in peeled.items():
+        if col.null_count == len(col):
             continue
-        arrow_type = _unwrap_arrow_type(col.type)
+        arrow_type = col.type
         if pa.types.is_duration(arrow_type):
             raise _duration_error(column)
         if pa.types.is_time(arrow_type):
@@ -1004,15 +1008,22 @@ class SqliteRelation(SqlBaseRelation):
 
     @classmethod
     def from_arrow(cls, connection: sqlite3.Connection, arrow_table: pa.Table) -> "SqliteRelation":
+        """Build a relation; wrapped (dictionary, run-end-encoded, extension) columns read back as their plain type."""
         cols = arrow_table.column_names
         ensure_distinct_identifiers(cols, "from_arrow")
-        _assert_arrow_storable(arrow_table)
-        assert_arrow_microsecond_precision(arrow_table, "SQLite")
-        _assert_arrow_storable_temporal(arrow_table)
+        peeled = {
+            name: pa.chunked_array(_peel_chunks(col), type=_unwrap_arrow_type(col.type))
+            for name, col in zip(cols, arrow_table.columns, strict=True)
+        }
+        _assert_arrow_storable(peeled)
+        for name, peeled_col in peeled.items():
+            assert_arrow_microsecond_precision(pa.table({name: peeled_col}), "SQLite")
+        _assert_arrow_storable_temporal(peeled)
+        plain_types = [col.type for col in peeled.values()]
         table_name = _next_table_name()
 
         col_defs = ", ".join(
-            f"{quote_ident(c)} {_arrow_type_to_sqlite(arrow_table.schema.field(c).type)}" for c in cols
+            f"{quote_ident(c)} {_arrow_type_to_sqlite(t)}" for c, t in zip(cols, plain_types, strict=True)
         )
         connection.execute(f"CREATE TEMP TABLE {quote_ident(table_name)} ({col_defs})")
 
@@ -1024,7 +1035,7 @@ class SqliteRelation(SqlBaseRelation):
             ]
             connection.executemany(insert_sql, rows)
 
-        return cls(connection, table_name, _types=list(arrow_table.schema.types))
+        return cls(connection, table_name, _types=plain_types)
 
     @classmethod
     def from_dict(cls, connection: sqlite3.Connection, data: dict[str, list[Any]]) -> "SqliteRelation":

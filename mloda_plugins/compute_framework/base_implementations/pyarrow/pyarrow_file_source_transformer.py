@@ -1,3 +1,4 @@
+import io
 from collections.abc import Callable, Iterator
 from typing import Any
 
@@ -27,6 +28,26 @@ def unsupported_format_error(transformer: str, file_format: str) -> ValueError:
         "Fix: override file_format() if the suffix is a supported format under another name, "
         "add an Implementation for the framework, or override load_neutral."
     )
+
+
+class _CarryTrailingCR(io.RawIOBase):
+    """Holds back a trailing CR, since PyArrow's CSV reader drops an LF that starts a buffer after a CR, even when quoted."""
+
+    def __init__(self, stream: Any) -> None:
+        self._stream = stream
+        self._carried = b""
+
+    def readable(self) -> bool:
+        return True
+
+    def read(self, size: int = -1) -> bytes:
+        if size == 0:
+            return b""
+        fresh: bytes = self._stream.read(max(size - len(self._carried), 0) if size > 0 else -1)
+        data, self._carried = self._carried + fresh, b""
+        if fresh and len(data) > 1 and data.endswith(b"\r"):
+            data, self._carried = data[:-1], b"\r"
+        return data
 
 
 def _chunked_cells(column: Any) -> Iterator[str | None]:
@@ -77,12 +98,13 @@ class FileSourcePyArrowTransformer(BaseTransformer):
         if data.format == "csv":
             from pyarrow import csv as pyarrow_csv
 
-            table = pyarrow_csv.read_csv(
-                data.path,
-                # A quoted line break can straddle PyArrow's block border.
-                parse_options=pyarrow_csv.ParseOptions(newlines_in_values=True),
-                convert_options=pyarrow_csv.ConvertOptions(include_columns=columns),
-            )
+            with pa.input_stream(data.path) as stream:
+                table = pyarrow_csv.read_csv(
+                    _CarryTrailingCR(stream),
+                    # A quoted line break can straddle PyArrow's block border.
+                    parse_options=pyarrow_csv.ParseOptions(newlines_in_values=True),
+                    convert_options=pyarrow_csv.ConvertOptions(include_columns=columns),
+                )
             from pyarrow import compute as pc
 
             for index, field in enumerate(table.schema):

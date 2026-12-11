@@ -160,15 +160,18 @@ class TestFileSourcePyArrowTransformerContract:
         assert table.column("A").to_pylist() == ["1,234.56", "5"]
 
     @pytest.mark.parametrize(
-        "break_offset,tail",
+        "break_offset,tail,line_break",
         [
-            pytest.param(-1, "tail", id="break_last_byte_before_border_no_comma"),
-            pytest.param(0, "tail", id="break_first_byte_after_border"),
-            pytest.param(-1, "9,tail", id="break_last_byte_before_border_comma_in_tail"),
+            pytest.param(-1, "tail", "\n", id="break_last_byte_before_border_no_comma"),
+            pytest.param(0, "tail", "\n", id="break_first_byte_after_border"),
+            pytest.param(-1, "9,tail", "\n", id="break_last_byte_before_border_comma_in_tail"),
+            pytest.param(-1, "tail", "\r\n", id="crlf_split_cr_last_byte_before_border"),
+            pytest.param(-2, "tail", "\r\r\n", id="cr_crlf_split_before_lf"),
+            pytest.param(-1, "tail", "\r", id="bare_cr_last_byte_before_border"),
         ],
     )
     def test_csv_quoted_line_break_at_block_border_matches_the_dict_reader(
-        self, tmp_path: Path, break_offset: int, tail: str
+        self, tmp_path: Path, break_offset: int, tail: str, line_break: str
     ) -> None:
         """A quoted line break next to pyarrow's block border reads the same rows and types as the csv-based dict reader."""
         block_size = pyarrow_csv.ReadOptions().block_size
@@ -177,14 +180,14 @@ class TestFileSourcePyArrowTransformerContract:
         head = "id,text\n" + plain_row * ((break_at - 200) // len(plain_row))
         quote_start = '777777,"'
         padding = "x" * (break_at - len(head) - len(quote_start))
-        quoted_row = f'{quote_start}{padding}\n{tail}"\n'
+        quoted_row = f'{quote_start}{padding}{line_break}{tail}"\n'
         content = "".join([head, quoted_row, plain_row * 5])
         path = tmp_path / "data.csv"
         path.write_bytes(content.encode("utf-8"))
 
         data = path.read_bytes()
         assert len(data) > block_size
-        assert data.index(f'\n{tail}"'.encode()) == break_at
+        assert data.index(f'{line_break}{tail}"'.encode()) == break_at
 
         file_source = FileSource(path=str(path), format="csv", columns=("id", "text"))
         expected = FileSourceDictTransformer.transform_fw_to_other_fw(file_source)
@@ -192,6 +195,27 @@ class TestFileSourcePyArrowTransformerContract:
 
         assert table.to_pydict() == expected
         assert pa.types.is_integer(table.schema.field("id").type)
+
+    @pytest.mark.parametrize("data", [b"", b"\r", b"a\r", b"a\r\nb", b"\r\r\r\n", b"ab\r\rc\r"])
+    def test_carry_trailing_cr_chunk_invariant(self, data: bytes) -> None:
+        """Chunks stay within size, rejoin to the input, and never split a CR from the LF after it."""
+        import io
+
+        from mloda_plugins.compute_framework.base_implementations.pyarrow.pyarrow_file_source_transformer import (
+            _CarryTrailingCR,
+        )
+
+        wrapper = _CarryTrailingCR(io.BytesIO(data))
+        chunks: list[bytes] = []
+        for _ in range(len(data) + 5):
+            chunk = wrapper.read(2)
+            if chunk == b"":
+                break
+            chunks.append(chunk)
+
+        assert all(len(c) <= 2 for c in chunks)
+        assert b"".join(chunks) == data
+        assert not any(a.endswith(b"\r") and b.startswith(b"\n") for a, b in zip(chunks, chunks[1:]))
 
     def test_reverse_direction_raises_not_implemented(self) -> None:
         """pa.Table -> FileSource makes no sense; the reverse direction must raise."""

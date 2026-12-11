@@ -219,6 +219,16 @@ class TestPandasClustering:
         assert "feature1&feature2__cluster_dbscan_auto" in result.columns
         assert "feature1&feature2__cluster_hierarchical_2" in result.columns
 
+    def test_calculate_feature_with_a_nullable_int_source_holding_a_null(self, sample_data: pd.DataFrame) -> None:
+        sample_data["feature1"] = pd.Series(np.arange(100), dtype="Int64")
+        sample_data.loc[3, "feature1"] = pd.NA
+        feature_set = FeatureSet()
+        feature_set.add(Feature("feature1&feature2__cluster_kmeans_2"))
+
+        result = PandasClustering.calculate(ClusteringFeatureGroup, sample_data, feature_set, None)
+
+        assert len(result["feature1&feature2__cluster_kmeans_2"]) == 100
+
 
 CLUSTER_KINDS = [
     ("kmeans", "2"),

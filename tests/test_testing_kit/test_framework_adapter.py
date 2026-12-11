@@ -680,6 +680,9 @@ def test_pandas_from_arrow_matches_production_dtypes_and_nulls(rows: int | None)
             "i32": pa.array([1, 2, 3], type=pa.int32()),
             "u8": pa.array([1, 2, 3], type=pa.uint8()),
             "b": pa.array([True, False, True], type=pa.bool_()),
+            "i64_null": pa.array([2**53 + 1, None, 3], type=pa.int64()),
+            "i32_null": pa.array([1, None, 3], type=pa.int32()),
+            "u8_null": pa.array([1, None, 3], type=pa.uint8()),
         }
     )
     if rows is not None:
@@ -695,13 +698,10 @@ def test_pandas_from_arrow_matches_production_dtypes_and_nulls(rows: int | None)
 @pytest.mark.parametrize(
     ("arrow_type", "values", "adapted", "production"),
     [
-        ("int64", [1, None, 3], "Int64", "float64"),
         ("bool_", [True, None, False], "boolean", "object"),
-        ("int64", [2**60 + 1, None], "Int64", "float64"),
-        ("uint8", [1, None], "UInt8", "float64"),
     ],
 )
-def test_pandas_from_arrow_nullable_deliberately_diverges_from_production(
+def test_pandas_from_arrow_nullable_bool_deliberately_diverges_from_production(
     arrow_type: str, values: list[Any], adapted: str, production: str
 ) -> None:
     pa = pytest.importorskip("pyarrow")

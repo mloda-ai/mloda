@@ -350,18 +350,8 @@ class PandasAdapter(FrameworkAdapter):
         )
         from mloda_plugins.compute_framework.base_implementations.pyarrow.arrow_build import arrow_to_pandas
 
-        # Nullable dtypes only for int/bool columns with nulls; production widens those to float64/object.
-        nullable = {
-            pa.bool_(): pd.BooleanDtype(),
-            pa.int8(): pd.Int8Dtype(),
-            pa.int16(): pd.Int16Dtype(),
-            pa.int32(): pd.Int32Dtype(),
-            pa.int64(): pd.Int64Dtype(),
-            pa.uint8(): pd.UInt8Dtype(),
-            pa.uint16(): pd.UInt16Dtype(),
-            pa.uint32(): pd.UInt32Dtype(),
-            pa.uint64(): pd.UInt64Dtype(),
-        }
+        # Production keeps int with nulls nullable; only bool with nulls is widened to object, so nullable it here.
+        nullable = {pa.bool_(): pd.BooleanDtype()}
 
         frame = PandasPyArrowTransformer.transform_other_fw_to_fw(table)
         for i, field in enumerate(table.schema):

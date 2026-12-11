@@ -1,7 +1,7 @@
 from typing import Any
 
 from mloda.provider import BaseTransformer
-from mloda_plugins.compute_framework.base_implementations.pyarrow.arrow_build import arrow_to_pandas
+from mloda_plugins.compute_framework.base_implementations.pyarrow.arrow_build import _peel_wrapped, arrow_to_pandas
 
 try:
     import pandas as pd
@@ -19,6 +19,25 @@ def _decimal_types_mapper(arrow_type: Any) -> Any | None:
     if pa.types.is_decimal(arrow_type):
         return pd.ArrowDtype(arrow_type)
     return None
+
+
+def _nullable_int_mapper(arrow_type: Any) -> Any | None:
+    if pa.types.is_integer(arrow_type):
+        return getattr(pd, str(arrow_type).replace("uint", "UInt").replace("int", "Int") + "Dtype")()
+    return _decimal_types_mapper(arrow_type)
+
+
+def _holds_integer(arrow_type: Any) -> bool:
+    """Whether a list, struct or map type has an integer child at any depth."""
+    if pa.types.is_integer(arrow_type):
+        return True
+    if pa.types.is_struct(arrow_type):
+        return any(_holds_integer(f.type) for f in arrow_type)
+    if pa.types.is_map(arrow_type):
+        return _holds_integer(arrow_type.key_type) or _holds_integer(arrow_type.item_type)
+    if pa.types.is_list(arrow_type) or pa.types.is_large_list(arrow_type) or pa.types.is_fixed_size_list(arrow_type):
+        return _holds_integer(arrow_type.value_type)
+    return False
 
 
 class PandasPyArrowTransformer(BaseTransformer):
@@ -68,4 +87,24 @@ class PandasPyArrowTransformer(BaseTransformer):
 
     @classmethod
     def transform_other_fw_to_fw(cls, data: Any, framework_connection_object: Any | None = None) -> Any:
-        return arrow_to_pandas(data, _decimal_types_mapper)
+        frame = arrow_to_pandas(data, _decimal_types_mapper)
+        for i, field in enumerate(data.schema):
+            arrow_type = field.type
+            if pa.types.is_run_end_encoded(arrow_type):
+                arrow_type = arrow_type.value_type
+            column = data.column(i)
+            if arrow_type is not field.type:
+                column = _peel_wrapped(column)
+            if pa.types.is_integer(arrow_type):
+                if column.null_count == 0:
+                    continue
+                mapper = _nullable_int_mapper
+                integer_object_nulls = False
+            elif _holds_integer(arrow_type):
+                mapper = _decimal_types_mapper
+                integer_object_nulls = True
+            else:
+                continue
+            one = pa.Table.from_arrays([column], names=[field.name])
+            frame.isetitem(i, arrow_to_pandas(one, mapper, integer_object_nulls).iloc[:, 0])
+        return frame

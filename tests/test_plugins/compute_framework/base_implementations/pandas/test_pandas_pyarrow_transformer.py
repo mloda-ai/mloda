@@ -1,4 +1,5 @@
 from decimal import Decimal
+from typing import Any
 
 import numpy as np
 import pytest
@@ -83,3 +84,98 @@ class TestPandasPyArrowTransformerZonedRoundTrip:
 
         assert back.schema.field("c").type == column.type
         assert back.column("c").combine_chunks().equals(column)
+
+
+_BIG = [2**53 + 1, None, 2**63 - 1]
+_WIDTHS = {
+    "int8": ("Int8", [-(2**7), None, 2**7 - 1]),
+    "int16": ("Int16", [-(2**15), None, 2**15 - 1]),
+    "int32": ("Int32", [-(2**31), None, 2**31 - 1]),
+    "int64": ("Int64", _BIG),
+    "uint8": ("UInt8", [0, None, 2**8 - 1]),
+    "uint16": ("UInt16", [0, None, 2**16 - 1]),
+    "uint32": ("UInt32", [0, None, 2**32 - 1]),
+    "uint64": ("UInt64", [2**64 - 1, None, 2**53 + 1]),
+}
+
+
+def _nested(shape: str) -> Any:
+    if shape == "struct":
+        return pa.array([{"v": 2**53 + 1}, {"v": None}, {"v": 2**63 - 1}], pa.struct([("v", pa.int64())]))
+    return pa.array([[2**53 + 1, None], [2**63 - 1], None], pa.list_(pa.int64()))
+
+
+@pytest.mark.skipif(pd is None or pa is None, reason="Pandas or PyArrow is not installed. Skipping this test.")
+class TestPandasPyArrowTransformerNullableInt:
+    @pytest.mark.parametrize("width", list(_WIDTHS))
+    def test_int_with_null_becomes_exact_nullable_dtype(self, width: str) -> None:
+        dtype, values = _WIDTHS[width]
+        table = pa.table({"c": pa.array(values, type=getattr(pa, width)())})
+
+        column = PandasPyArrowTransformer.transform_other_fw_to_fw(table)["c"]
+
+        assert str(column.dtype) == dtype
+        assert column.tolist()[0::2] == [values[0], values[2]]
+        assert column.isna().tolist() == [False, True, False]
+
+    @pytest.mark.parametrize("shape", ["struct", "list"])
+    def test_nested_int_children_are_exact_python_ints_and_none(self, shape: str) -> None:
+        table = pa.table({"c": _nested(shape)})
+
+        cells = PandasPyArrowTransformer.transform_other_fw_to_fw(table)["c"].tolist()
+
+        if shape == "struct":
+            children = [cell["v"] for cell in cells]
+            assert children == [2**53 + 1, None, 2**63 - 1]
+        else:
+            assert list(cells[0]) == [2**53 + 1, None]
+            assert list(cells[1]) == [2**63 - 1]
+            children = [*cells[0], *cells[1]]
+        assert all(v is None or type(v) is int for v in children)
+
+    @pytest.mark.parametrize("shape", ["int64", "struct", "list"])
+    def test_arrow_pandas_arrow_keeps_type_and_values(self, shape: str) -> None:
+        column = pa.array(_BIG, pa.int64()) if shape == "int64" else _nested(shape)
+        table = pa.table({"c": column})
+
+        back = PandasPyArrowTransformer.transform_fw_to_other_fw(
+            PandasPyArrowTransformer.transform_other_fw_to_fw(table)
+        )
+
+        assert back.schema.field("c").type == column.type
+        assert back.column("c").combine_chunks().equals(column)
+
+    def test_all_null_int_column_is_all_na_nullable(self) -> None:
+        table = pa.table({"c": pa.array([None, None], type=pa.int64())})
+
+        column = PandasPyArrowTransformer.transform_other_fw_to_fw(table)["c"]
+
+        assert str(column.dtype) == "Int64"
+        assert column.isna().tolist() == [True, True]
+
+    def test_duplicate_column_names_are_retyped_positionally(self) -> None:
+        table = pa.table([pa.array([2**53 + 1, None]), pa.array([1, 2])], names=["a", "a"])
+
+        df = PandasPyArrowTransformer.transform_other_fw_to_fw(table)
+
+        assert [str(t) for t in df.dtypes] == ["Int64", "int64"]
+        assert df.iloc[0, 0] == 2**53 + 1
+
+    def test_null_only_in_a_later_chunk_is_found(self) -> None:
+        chunked = pa.chunked_array([pa.array([2**53 + 1], pa.int64()), pa.array([None, 2**63 - 1], pa.int64())])
+
+        column = PandasPyArrowTransformer.transform_other_fw_to_fw(pa.table({"c": chunked}))["c"]
+
+        assert str(column.dtype) == "Int64"
+        assert column.tolist()[0::2] == [2**53 + 1, 2**63 - 1]
+
+    def test_run_end_encoded_int_with_null_is_exact_nullable(self) -> None:
+        ree = pa.RunEndEncodedArray.from_arrays(
+            pa.array([1, 2, 3], pa.int32()), pa.array([2**53 + 1, None, 2**63 - 1], pa.int64())
+        )
+
+        column = PandasPyArrowTransformer.transform_other_fw_to_fw(pa.table({"c": ree}))["c"]
+
+        assert str(column.dtype) == "Int64"
+        assert column.tolist()[0::2] == [2**53 + 1, 2**63 - 1]
+        assert column.isna().tolist() == [False, True, False]

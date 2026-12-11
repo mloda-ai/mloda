@@ -22,13 +22,14 @@ from tests.test_plugins.feature_group.experimental.test_missing_value_feature_gr
 from tests.test_plugins.feature_group.experimental.zero_row_result_type_test_mixin import PandasZeroRowAdapter
 
 
-@pytest.fixture
-def sample_dataframe_with_missing() -> pd.DataFrame:
-    """Create a sample pandas DataFrame with missing values for testing."""
+@pytest.fixture(params=["float64", "Int64"])
+def sample_dataframe_with_missing(request: pytest.FixtureRequest) -> pd.DataFrame:
+    """Create a sample pandas DataFrame with missing values, numeric columns as float64 or nullable Int64."""
+    dtype = request.param
     return pd.DataFrame(
         {
-            "income": [50000, None, 75000, None, 60000],
-            "age": [30, 25, None, 45, None],
+            "income": pd.Series([50000, None, 75000, None, 60000], dtype=dtype),
+            "age": pd.Series([30, 25, None, 45, None], dtype=dtype),
             "category": ["A", None, "B", "A", None],
             "temperature": [72.5, 68.3, None, None, 70.1],
             "group": ["X", "Y", "X", "Y", "X"],

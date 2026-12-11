@@ -1,6 +1,8 @@
+import contextlib
 import csv
 import re
-from collections.abc import Iterable
+import threading
+from collections.abc import Iterable, Iterator
 from typing import Any
 
 from mloda.core.abstract_plugins.components.contract.time_value import try_parse_time_text
@@ -45,6 +47,30 @@ _INT64_MIN = -(2**63)
 _INT64_MAX = 2**63 - 1
 #: An ``_INT_RE`` cell this short always fits int64, so ``int()`` needs no guard.
 _INT_FAST_LEN = 18
+
+
+# Fits a C long on every platform.
+_WIDE_FIELD_LIMIT = 2**31 - 1
+_field_limit_lock = threading.Lock()
+_field_limit_active = 0
+_field_limit_previous = 0
+
+
+@contextlib.contextmanager
+def wide_csv_field_limit() -> Iterator[None]:
+    """Raise csv's process-wide field limit, refcounted so concurrent reads keep it until the last finishes."""
+    global _field_limit_active, _field_limit_previous
+    with _field_limit_lock:
+        if _field_limit_active == 0:
+            _field_limit_previous = csv.field_size_limit(max(csv.field_size_limit(), _WIDE_FIELD_LIMIT))
+        _field_limit_active += 1
+    try:
+        yield
+    finally:
+        with _field_limit_lock:
+            _field_limit_active -= 1
+            if _field_limit_active == 0:
+                csv.field_size_limit(_field_limit_previous)
 
 
 def _as_int64(text: str) -> int | None:
@@ -221,7 +247,7 @@ class FileSourceDictTransformer(BaseTransformer):
                 raise unsupported_format_error("FileSourceDictTransformer", data.format)
             return FileSourcePyArrowTransformer.transform_fw_to_other_fw(data).to_pydict()
 
-        with open(data.path, newline="", encoding="utf-8-sig") as f:
+        with wide_csv_field_limit(), open(data.path, newline="", encoding="utf-8-sig") as f:
             reader = csv.reader(f)
             header = next(reader, [])
 

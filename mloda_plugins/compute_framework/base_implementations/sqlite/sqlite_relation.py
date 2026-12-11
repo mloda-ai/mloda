@@ -21,6 +21,7 @@ from mloda.core.abstract_plugins.components.contract.time_value import (
 from mloda_plugins.compute_framework.base_implementations.pyarrow.arrow_build import (
     _gaps_to_none,
     _is_seq,
+    _peel_wrapped,
     _plain_column,
     assert_arrow_microsecond_precision,
     arrow_to_pandas,
@@ -144,36 +145,6 @@ def _decimal_error(column: str, detail: str) -> UnstorableColumnError:
         f"Column {column!r} holds decimals ({detail}); "
         "SQLite has no decimal type, use a float or string column instead."
     )
-
-
-def _unwrap_arrow_type(arrow_type: pa.DataType) -> pa.DataType:
-    """Unwrap dictionary, extension, and run-end-encoded wrappers to the underlying Arrow type."""
-    while True:
-        if pa.types.is_dictionary(arrow_type):
-            arrow_type = arrow_type.value_type
-        elif isinstance(arrow_type, pa.BaseExtensionType):
-            arrow_type = arrow_type.storage_type
-        elif pa.types.is_run_end_encoded(arrow_type):
-            arrow_type = arrow_type.value_type
-        else:
-            return arrow_type
-
-
-def _peel_chunks(col: pa.ChunkedArray) -> list[pa.Array]:
-    """Peel each chunk to its plain values, reading the physical runs of run-end-encoded chunks."""
-    peeled = []
-    for chunk in col.chunks:
-        while True:
-            if isinstance(chunk, pa.ExtensionArray):
-                chunk = chunk.storage
-            elif pa.types.is_run_end_encoded(chunk.type):
-                chunk = chunk.values.slice(chunk.find_physical_offset(), chunk.find_physical_length())
-            elif pa.types.is_dictionary(chunk.type):
-                chunk = chunk.dictionary_decode()
-            else:
-                break
-        peeled.append(chunk)
-    return peeled
 
 
 def _assert_arrow_storable(peeled: dict[str, pa.ChunkedArray]) -> None:
@@ -1011,10 +982,7 @@ class SqliteRelation(SqlBaseRelation):
         """Build a relation; wrapped (dictionary, run-end-encoded, extension) columns read back as their plain type."""
         cols = arrow_table.column_names
         ensure_distinct_identifiers(cols, "from_arrow")
-        peeled = {
-            name: pa.chunked_array(_peel_chunks(col), type=_unwrap_arrow_type(col.type))
-            for name, col in zip(cols, arrow_table.columns, strict=True)
-        }
+        peeled = {name: _peel_wrapped(col) for name, col in zip(cols, arrow_table.columns, strict=True)}
         _assert_arrow_storable(peeled)
         for name, peeled_col in peeled.items():
             assert_arrow_microsecond_precision(pa.table({name: peeled_col}), "SQLite")

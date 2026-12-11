@@ -81,17 +81,42 @@ def _ns_leaves(col: Any, aware_only: bool) -> Iterator[Any]:
     elif pa.types.is_struct(dtype):
         for index in range(dtype.num_fields):
             yield from _ns_leaves(pc.struct_field(col, [index]), aware_only)
-    elif pa.types.is_run_end_encoded(dtype):
-        yield from _ns_leaves(pc.run_end_decode(col), aware_only)
-    elif pa.types.is_dictionary(dtype):
-        yield from _ns_leaves(col.cast(dtype.value_type), aware_only)
-    elif isinstance(dtype, pa.BaseExtensionType):
-        storage = (
-            pa.chunked_array([c.storage for c in col.chunks], dtype.storage_type)
-            if isinstance(col, pa.ChunkedArray)
-            else col.storage
-        )
-        yield from _ns_leaves(storage, aware_only)
+    elif _is_wrapped(dtype):
+        yield from _ns_leaves(_peel_wrapped(col), aware_only)
+
+
+def _is_wrapped(dtype: pa.DataType) -> bool:
+    """Whether the type is a dictionary, extension or run-end-encoded wrapper."""
+    return (
+        pa.types.is_dictionary(dtype) or isinstance(dtype, pa.BaseExtensionType) or pa.types.is_run_end_encoded(dtype)
+    )
+
+
+def _unwrap_arrow_type(arrow_type: pa.DataType) -> pa.DataType:
+    """Unwrap dictionary, extension, and run-end-encoded wrappers to the underlying Arrow type."""
+    while _is_wrapped(arrow_type):
+        if isinstance(arrow_type, pa.BaseExtensionType):
+            arrow_type = arrow_type.storage_type
+        else:
+            arrow_type = arrow_type.value_type
+    return arrow_type
+
+
+def _peel_wrapped(col: pa.ChunkedArray) -> pa.ChunkedArray:
+    """Peel each chunk to its plain values, reading the physical runs of run-end-encoded chunks."""
+    peeled = []
+    for chunk in col.chunks:
+        while True:
+            if isinstance(chunk, pa.ExtensionArray):
+                chunk = chunk.storage
+            elif pa.types.is_run_end_encoded(chunk.type):
+                chunk = chunk.values.slice(chunk.find_physical_offset(), chunk.find_physical_length())
+            elif pa.types.is_dictionary(chunk.type):
+                chunk = chunk.dictionary_decode()
+            else:
+                break
+        peeled.append(chunk)
+    return pa.chunked_array(peeled, type=_unwrap_arrow_type(col.type))
 
 
 def is_object_container(values: Any) -> bool:

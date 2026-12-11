@@ -2,7 +2,10 @@ from collections.abc import Mapping
 from typing import Any
 
 from mloda.provider import BaseTransformer, TimeValueError
-from mloda_plugins.compute_framework.base_implementations.pyarrow.arrow_build import assert_arrow_microsecond_precision
+from mloda_plugins.compute_framework.base_implementations.pyarrow.arrow_build import (
+    _unwrap_arrow_type,
+    assert_arrow_microsecond_precision,
+)
 from mloda_plugins.compute_framework.base_implementations.spark.spark_type_semantics import TIME_ZONE_METADATA_KEY
 
 try:
@@ -48,7 +51,8 @@ def nested_zone_message(column: str) -> str:
 
 
 def _has_nested_zone(dtype: Any) -> bool:
-    """True if a tz timestamp sits below the given type (list, struct or map children, any depth)."""
+    """True if a tz timestamp sits below the given type, through any nesting or wrapper type."""
+    dtype = _unwrap_arrow_type(dtype)
     if pa.types.is_list(dtype) or pa.types.is_large_list(dtype) or pa.types.is_fixed_size_list(dtype):
         children = [dtype.value_type]
     elif pa.types.is_struct(dtype):
@@ -57,7 +61,8 @@ def _has_nested_zone(dtype: Any) -> bool:
         children = [dtype.key_type, dtype.item_type]
     else:
         return False
-    return any((pa.types.is_timestamp(c) and bool(c.tz)) or _has_nested_zone(c) for c in children)
+    leaves = [_unwrap_arrow_type(c) for c in children]
+    return any((pa.types.is_timestamp(c) and bool(c.tz)) or _has_nested_zone(c) for c in leaves)
 
 
 def reject_nested_zones(schema: Any) -> None:

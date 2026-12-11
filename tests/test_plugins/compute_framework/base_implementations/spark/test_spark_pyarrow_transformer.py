@@ -419,7 +419,23 @@ class TestSparkPyArrowTransformer:
 
 
 @pytest.mark.parametrize(
-    "kind", ["list", "large_list", "fixed_size_list", "list_of_list", "list_of_struct", "struct", "map"]
+    "kind",
+    [
+        "list",
+        "large_list",
+        "fixed_size_list",
+        "list_of_list",
+        "list_of_struct",
+        "struct",
+        "map",
+        "list_of_dictionary",
+        "struct_of_extension",
+        "map_of_run_end_encoded",
+        "list_of_dictionary_of_struct",
+        "dictionary_of_list",
+        "extension_of_struct",
+        "run_end_encoded_of_list",
+    ],
 )
 def test_reject_nested_zones_names_column_jvm_free(kind: str) -> None:
     ts = pa.timestamp("us", tz="UTC")
@@ -431,6 +447,13 @@ def test_reject_nested_zones_names_column_jvm_free(kind: str) -> None:
         "list_of_struct": pa.list_(pa.struct([("ts", ts)])),
         "struct": pa.struct([("ts", ts)]),
         "map": pa.map_(pa.string(), ts),
+        "list_of_dictionary": pa.list_(pa.dictionary(pa.int32(), ts)),
+        "struct_of_extension": pa.struct([("ts", pa.opaque(ts, "t", "v"))]),
+        "map_of_run_end_encoded": pa.map_(pa.string(), pa.run_end_encoded(pa.int32(), ts)),
+        "list_of_dictionary_of_struct": pa.list_(pa.dictionary(pa.int32(), pa.struct([("ts", ts)]))),
+        "dictionary_of_list": pa.dictionary(pa.int32(), pa.list_(ts)),
+        "extension_of_struct": pa.opaque(pa.struct([("ts", ts)]), "t", "v"),
+        "run_end_encoded_of_list": pa.run_end_encoded(pa.int32(), pa.list_(ts)),
     }
     with pytest.raises(TimeValueError, match="'n'"):
         reject_nested_zones(pa.schema([("ok", pa.int64()), ("n", types[kind])]))
@@ -503,6 +526,8 @@ def test_reject_nested_zones_passes_naive_lists_and_flat_zones_jvm_free() -> Non
                 ("naive", pa.list_(pa.timestamp("us"))),
                 ("naive_struct", pa.struct([("ts", pa.timestamp("us"))])),
                 ("flat", pa.timestamp("us", tz="UTC")),
+                ("naive_wrapped", pa.list_(pa.dictionary(pa.int32(), pa.timestamp("us")))),
+                ("flat_wrapped", pa.dictionary(pa.int32(), pa.timestamp("us", tz="UTC"))),
             ]
         )
     )

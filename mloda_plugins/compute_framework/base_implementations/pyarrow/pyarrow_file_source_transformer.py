@@ -31,7 +31,7 @@ def unsupported_format_error(transformer: str, file_format: str) -> ValueError:
 
 
 class _CarryTrailingCR(io.RawIOBase):
-    """Holds back a trailing CR, since PyArrow's CSV reader drops an LF that starts a buffer after a CR, even when quoted."""
+    """Holds back a trailing CR: PyArrow's CSV reader drops an LF that opens a buffer after a CR, even if quoted."""
 
     def __init__(self, stream: Any) -> None:
         self._stream = stream
@@ -45,7 +45,7 @@ class _CarryTrailingCR(io.RawIOBase):
             return b""
         fresh: bytes = self._stream.read(max(size - len(self._carried), 0) if size > 0 else -1)
         data, self._carried = self._carried + fresh, b""
-        if fresh and len(data) > 1 and data.endswith(b"\r"):
+        if size > 0 and fresh and len(data) > 1 and data.endswith(b"\r"):
             data, self._carried = data[:-1], b"\r"
         return data
 

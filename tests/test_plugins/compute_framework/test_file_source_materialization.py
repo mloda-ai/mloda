@@ -160,27 +160,28 @@ class TestFileSourcePyArrowTransformerContract:
         assert table.column("A").to_pylist() == ["1,234.56", "5"]
 
     @pytest.mark.parametrize(
-        "break_offset,tail,line_break",
+        "break_offset,tail,line_break,row_end",
         [
-            pytest.param(-1, "tail", "\n", id="break_last_byte_before_border_no_comma"),
-            pytest.param(0, "tail", "\n", id="break_first_byte_after_border"),
-            pytest.param(-1, "9,tail", "\n", id="break_last_byte_before_border_comma_in_tail"),
-            pytest.param(-1, "tail", "\r\n", id="crlf_split_cr_last_byte_before_border"),
-            pytest.param(-2, "tail", "\r\r\n", id="cr_crlf_split_before_lf"),
-            pytest.param(-1, "tail", "\r", id="bare_cr_last_byte_before_border"),
+            pytest.param(-1, "tail", "\n", "\n", id="break_last_byte_before_border_no_comma"),
+            pytest.param(0, "tail", "\n", "\n", id="break_first_byte_after_border"),
+            pytest.param(-1, "9,tail", "\n", "\n", id="break_last_byte_before_border_comma_in_tail"),
+            pytest.param(-1, "tail", "\r\n", "\n", id="crlf_split_cr_last_byte_before_border"),
+            pytest.param(-2, "tail", "\r\r\n", "\n", id="cr_crlf_split_before_lf"),
+            pytest.param(-1, "tail", "\r", "\n", id="bare_cr_last_byte_before_border"),
+            pytest.param(-1, "tail", "\r\n", "\r\n", id="crlf_file_crlf_split_cr_last_byte_before_border"),
         ],
     )
     def test_csv_quoted_line_break_at_block_border_matches_the_dict_reader(
-        self, tmp_path: Path, break_offset: int, tail: str, line_break: str
+        self, tmp_path: Path, break_offset: int, tail: str, line_break: str, row_end: str
     ) -> None:
         """A quoted line break next to pyarrow's block border reads the same rows and types as the csv-based dict reader."""
         block_size = pyarrow_csv.ReadOptions().block_size
         break_at = block_size + break_offset
-        plain_row = "100000,plain\n"
-        head = "id,text\n" + plain_row * ((break_at - 200) // len(plain_row))
+        plain_row = f"100000,plain{row_end}"
+        head = f"id,text{row_end}" + plain_row * ((break_at - 200) // len(plain_row))
         quote_start = '777777,"'
         padding = "x" * (break_at - len(head) - len(quote_start))
-        quoted_row = f'{quote_start}{padding}{line_break}{tail}"\n'
+        quoted_row = f'{quote_start}{padding}{line_break}{tail}"{row_end}'
         content = "".join([head, quoted_row, plain_row * 5])
         path = tmp_path / "data.csv"
         path.write_bytes(content.encode("utf-8"))
@@ -213,6 +214,7 @@ class TestFileSourcePyArrowTransformerContract:
                 break
             chunks.append(chunk)
 
+        assert _CarryTrailingCR(io.BytesIO(data)).read() == data
         assert all(len(c) <= 2 for c in chunks)
         assert b"".join(chunks) == data
         assert not any(a.endswith(b"\r") and b.startswith(b"\n") for a, b in zip(chunks, chunks[1:]))

@@ -440,6 +440,7 @@ class TestDuckdbRelation(SqlRelationWindowSuite):
             pa.list_view(_NY_US),
             pa.sparse_union([pa.field("t", _NY_US), pa.field("i", pa.int64())]),
             pa.opaque(_NY_US, "zoned", "test"),
+            pa.run_end_encoded(pa.int32(), pa.timestamp("ns", tz="America/New_York")),
         ],
         ids=[
             "fixed_list",
@@ -456,6 +457,7 @@ class TestDuckdbRelation(SqlRelationWindowSuite):
             "list_view",
             "sparse_union",
             "extension",
+            "run_end_encoded",
         ],
     )
     def test_from_arrow_rejects_zones_it_cannot_keep_naming_column(self, connection: Any, arrow_type: Any) -> None:

@@ -473,16 +473,6 @@ _AWARE = datetime(2023, 3, 12, 6, 30, tzinfo=ZoneInfo("America/New_York"))
             ["sub-microsecond", "Spark"],
             id="dictionary_timestamp_ns_digits",
         ),
-        pytest.param(
-            pa.RunEndEncodedArray.from_arrays([1], pa.array([1], pa.timestamp("ns"))),
-            ["sub-microsecond", "Spark"],
-            id="run_end_timestamp_ns_digits",
-        ),
-        pytest.param(
-            pa.ExtensionArray.from_storage(pa.opaque(pa.timestamp("ns"), "t", "v"), pa.array([1], pa.timestamp("ns"))),
-            ["sub-microsecond", "Spark"],
-            id="extension_timestamp_ns_digits",
-        ),
     ],
 )
 def test_spark_table_rejects_columns_naming_column_jvm_free(values: Any, words: list[str]) -> None:

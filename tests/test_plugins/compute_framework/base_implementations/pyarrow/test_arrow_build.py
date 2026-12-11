@@ -797,6 +797,12 @@ class TestArrowBuild:
             (pa.timestamp("ns"), "fixed_size_list"),
             (pa.timestamp("ns", tz="UTC"), "fixed_size_list"),
             (pa.timestamp("ns"), "list_of_map"),
+            (pa.timestamp("ns"), "dictionary"),
+            (pa.timestamp("ns"), "run_end_encoded"),
+            (pa.timestamp("ns"), "extension"),
+            (pa.timestamp("ns"), "list_of_dictionary"),
+            (pa.timestamp("ns"), "struct_of_run_end_encoded"),
+            (pa.timestamp("ns"), "multi_chunk_dictionary"),
         ],
         ids=[
             "list_naive",
@@ -808,12 +814,32 @@ class TestArrowBuild:
             "fixed_size_list_naive",
             "fixed_size_list_aware",
             "list_of_map_naive",
+            "dictionary_naive",
+            "run_end_encoded_naive",
+            "extension_naive",
+            "list_of_dictionary_naive",
+            "struct_of_run_end_encoded_naive",
+            "multi_chunk_dictionary_naive",
         ],
     )
     def test_assert_microsecond_precision_raises_for_nested_ns_digits(self, leaf_type: pa.DataType, shape: str) -> None:
-        stamp = pa.array([1], pa.int64()).cast(leaf_type)[0]
+        leaf = pa.array([1], pa.int64()).cast(leaf_type)
+        stamp = leaf[0]
         nested: Any
-        if shape == "list":
+        if shape == "multi_chunk_dictionary":
+            whole = pa.array([1000], pa.int64()).cast(leaf_type)
+            nested = pa.chunked_array([whole.dictionary_encode(), leaf.dictionary_encode()])
+        elif shape == "dictionary":
+            nested = leaf.dictionary_encode()
+        elif shape == "run_end_encoded":
+            nested = pa.RunEndEncodedArray.from_arrays([1], leaf)
+        elif shape == "extension":
+            nested = pa.ExtensionArray.from_storage(pa.opaque(leaf_type, "t", "v"), leaf)
+        elif shape == "list_of_dictionary":
+            nested = pa.ListArray.from_arrays([0, 1], leaf.dictionary_encode())
+        elif shape == "struct_of_run_end_encoded":
+            nested = pa.StructArray.from_arrays([pa.RunEndEncodedArray.from_arrays([1], leaf)], names=["a"])
+        elif shape == "list":
             nested = pa.array([[stamp, None]], pa.list_(leaf_type))
         elif shape == "struct":
             nested = pa.array([{"a": stamp}], pa.struct([("a", leaf_type)]))
@@ -830,15 +856,17 @@ class TestArrowBuild:
         with pytest.raises(TimeValueError) as err:
             _builders().assert_arrow_microsecond_precision(table, "Holder")
 
-        assert "t" in str(err.value)
+        assert "Column 't'" in str(err.value)
         assert "sub-microsecond" in str(err.value)
 
-    @pytest.mark.parametrize("shape", ["flat", "struct_sibling", "list"])
+    @pytest.mark.parametrize("shape", ["flat", "struct_sibling", "list", "dictionary"])
     def test_assert_microsecond_precision_aware_only_skips_naive_leaves(self, shape: str) -> None:
         naive = pa.array([1], pa.int64()).cast(pa.timestamp("ns"))[0]
         aware = pa.array([123456000], pa.int64()).cast(pa.timestamp("ns", tz="UTC"))[0]
         column: Any
-        if shape == "flat":
+        if shape == "dictionary":
+            column = pa.array([1], pa.int64()).cast(pa.timestamp("ns")).dictionary_encode()
+        elif shape == "flat":
             column = pa.array([1], pa.int64()).cast(pa.timestamp("ns"))
         elif shape == "struct_sibling":
             column = pa.array(
@@ -850,18 +878,56 @@ class TestArrowBuild:
 
         _builders().assert_arrow_microsecond_precision(pa.table({"t": column}), "Holder", aware_only=True)
 
-    def test_assert_microsecond_precision_aware_only_still_raises_for_aware_digits(self) -> None:
-        aware = pa.array([1], pa.int64()).cast(pa.timestamp("ns", tz="UTC"))[0]
-        column = pa.array([{"a": aware}], pa.struct([("a", pa.timestamp("ns", tz="UTC"))]))
+    @pytest.mark.parametrize("shape", ["struct", "dictionary"])
+    def test_assert_microsecond_precision_aware_only_still_raises_for_aware_digits(self, shape: str) -> None:
+        aware_type = pa.timestamp("ns", tz="UTC")
+        aware = pa.array([1], pa.int64()).cast(aware_type)
+        column = (
+            aware.dictionary_encode()
+            if shape == "dictionary"
+            else pa.array([{"a": aware[0]}], pa.struct([("a", aware_type)]))
+        )
 
         with pytest.raises(TimeValueError):
             _builders().assert_arrow_microsecond_precision(pa.table({"t": column}), "Holder", aware_only=True)
 
-    @pytest.mark.parametrize("shape", ["list", "struct", "list_of_struct"])
+    @pytest.mark.parametrize(
+        "shape",
+        [
+            "list",
+            "struct",
+            "list_of_struct",
+            "dictionary",
+            "run_end_encoded",
+            "extension",
+            "sliced_run_end_encoded",
+            "dictionary_unreferenced_entry",
+            "zero_chunk_dictionary",
+            "all_null_dictionary",
+        ],
+    )
     def test_assert_microsecond_precision_passes_nested_whole_microseconds(self, shape: str) -> None:
-        stamp = pa.array([123456000], pa.int64()).cast(pa.timestamp("ns"))[0]
+        ns = pa.timestamp("ns")
+        stamp = pa.array([123456000], pa.int64()).cast(ns)[0]
+        whole = pa.array([123456000], pa.int64()).cast(ns)
         nested: Any
-        if shape == "list":
+        if shape == "dictionary":
+            nested = whole.dictionary_encode()
+        elif shape == "run_end_encoded":
+            nested = pa.RunEndEncodedArray.from_arrays([1], whole)
+        elif shape == "extension":
+            nested = pa.ExtensionArray.from_storage(pa.opaque(ns, "t", "v"), whole)
+        elif shape == "sliced_run_end_encoded":
+            runs = pa.array([123456000, 1], pa.int64()).cast(ns)
+            nested = pa.RunEndEncodedArray.from_arrays([1, 2], runs).slice(0, 1)
+        elif shape == "dictionary_unreferenced_entry":
+            entries = pa.array([123456000, 1], pa.int64()).cast(ns)
+            nested = pa.DictionaryArray.from_arrays(pa.array([0], pa.int32()), entries)
+        elif shape == "zero_chunk_dictionary":
+            nested = pa.chunked_array([], type=pa.dictionary(pa.int32(), ns))
+        elif shape == "all_null_dictionary":
+            nested = pa.DictionaryArray.from_arrays(pa.array([None], pa.int32()), pa.array([1], pa.int64()).cast(ns))
+        elif shape == "list":
             nested = pa.array([[stamp, None]], pa.list_(pa.timestamp("ns")))
         elif shape == "struct":
             nested = pa.array([{"a": stamp}], pa.struct([("a", pa.timestamp("ns"))]))

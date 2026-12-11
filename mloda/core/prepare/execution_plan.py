@@ -397,6 +397,29 @@ class ExecutionPlan:
             f"Resolution: read {shared} through one consumer group, or declare separate links or groups for each."
         )
 
+    @staticmethod
+    def _hopped_requested_error(
+        graph: Graph,
+        step: FeatureGroupStep,
+        reader: FeatureGroupStep,
+        join_step: JoinStep,
+        consumers_by_token: Mapping[UUID, frozenset[UUID]],
+    ) -> str:
+        nodes = graph.get_nodes()
+
+        def names(uuids: Iterable[UUID]) -> str:
+            return " and ".join(sorted({nodes[uuid].feature_group_class.get_class_name() for uuid in uuids}))
+
+        requested = names(u for u in step.get_uuids() if u in nodes)
+        read_by = names(u for u in reader.get_uuids() if u in nodes)
+        consumers = names(consumers_by_token[join_step.uuid])
+        framework = join_step.destination_framework.__name__
+        return (
+            f"{requested} is requested, but {read_by} reads it on a frame hopped after the join of {consumers}, "
+            f"so it would return the joined rows instead of its own.\n"
+            f"Resolution: request {requested} in a separate run, or allow {requested} on {framework}."
+        )
+
     def _anchor_join_consumers_on_destination(
         self, plan: Sequence[TransformFrameworkStep | JoinStep | FeatureGroupStep]
     ) -> None:
@@ -1743,6 +1766,7 @@ Available join types:
         # A hopped parent off the frameworks of the joins on the frames it reads stays unordered, as awaiting it
         # would cycle through its hop; otherwise the join waits for it.
         hopped_excluded: set[UUID] = set()
+        hopped_by: dict[UUID, FeatureGroupStep] = {}  # keyed per feature uuid
         for reader in execution_plan:
             if not isinstance(reader, FeatureGroupStep) or not any(
                 not graph.parent_to_children_mapping.get(u, set()).isdisjoint(record_consumers)
@@ -1767,16 +1791,21 @@ Available join types:
                         for j in joins_on_frame.get(f, ())
                     }:
                         hopped_excluded |= parent_step.get_uuids()
+                        for u in parent_step.get_uuids():
+                            hopped_by.setdefault(u, reader)
+        base_excluded = set(excluded_readers)
         excluded_readers |= hopped_excluded
         for step in execution_plan:
             if not isinstance(step, FeatureGroupStep) or not joins_on_frame:
                 continue
             own = step.get_uuids()
-            if not own.isdisjoint(excluded_readers):
+            hopped_only = own.isdisjoint(base_excluded) and not own.isdisjoint(hopped_excluded)
+            if not own.isdisjoint(excluded_readers) and not hopped_only:
                 continue
             if any(not graph.parent_to_children_mapping.get(u, set()).isdisjoint(record_consumers) for u in own):
                 continue
             read_frames = frames_of(step.required_uuids)
+            hopped_joins: list[JoinStep] = []
             for js in {j.uuid: j for frame in read_frames for j in joins_on_frame.get(frame, ())}.values():
                 if js.link.jointype in (JoinType.APPEND, JoinType.UNION):
                     continue
@@ -1789,9 +1818,19 @@ Available join types:
                     mutated |= source_frames[js.uuid]
                 if not read_frames & mutated:
                     continue
+                if hopped_only:
+                    hopped_joins.append(js)
+                    continue
                 js.required_uuids |= own
                 if read_frames & source_frames[js.uuid]:
                     need_to_upload_collector |= own
+            if hopped_joins and any(f.initial_requested_data for f in step.features.features):
+                reader = next(hopped_by[u] for u in sorted(own) if u in hopped_by)
+                first = min(
+                    hopped_joins,
+                    key=lambda j: self._hopped_requested_error(graph, step, reader, j, consumers_by_token),
+                )
+                raise ValueError(self._hopped_requested_error(graph, step, reader, first, consumers_by_token))
 
         group_touched: dict[int, set[UUID]] = defaultdict(set)
         chain_errors: dict[int, tuple[Step, frozenset[UUID], frozenset[UUID]]] = {}

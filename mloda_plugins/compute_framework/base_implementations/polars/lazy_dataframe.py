@@ -59,6 +59,11 @@ class PolarsLazyDataFrame(PolarsDataFrame):
     def extract_column_names(cls, data: Any) -> set[str]:
         return set(data.collect_schema().names())
 
+    def _exact_row_count(self, data: Any) -> int | None:
+        if isinstance(data, pl.LazyFrame):
+            return int(data.select(pl.len()).collect().item())
+        return super()._exact_row_count(data)
+
     def _append_columns(self, data: Any, columns: dict[str, Any]) -> Any | None:
         if not isinstance(data, pl.LazyFrame):
             return None

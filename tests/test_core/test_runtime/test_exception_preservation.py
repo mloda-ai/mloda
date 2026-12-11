@@ -52,7 +52,7 @@ from tests.test_core.test_abstract_plugins.test_components.test_input_data.toy_s
 )
 
 from tests.helpers.lost_input_feature_groups import (
-    SiblingDictAggregate,
+    SiblingDictDropper,
     SiblingDictLostInputConsumer,
     SiblingDictRoot,
 )
@@ -485,14 +485,14 @@ def test_multiprocessing_preserves_missing_input_feature_error(flight_server: An
             [Feature(name="SiblingDictLostInputConsumer")],
             compute_frameworks=["PythonDictFramework"],
             plugin_collector=PluginCollector.enabled_feature_groups(
-                {SiblingDictRoot, SiblingDictAggregate, SiblingDictLostInputConsumer}
+                {SiblingDictRoot, SiblingDictDropper, SiblingDictLostInputConsumer}
             ),
             parallelization_modes={ParallelizationMode.MULTIPROCESSING},
             flight_server=flight_server,
         )
     assert excinfo.value.feature == "SiblingDictLostInputConsumer"
     assert excinfo.value.missing_inputs == ("sd_a",)
-    assert excinfo.value.available_columns == ("SiblingDictAggregate",)
+    assert excinfo.value.available_columns == ("SiblingDictDropper", "sd_b")
     assert "SiblingDictLostInputConsumer" in excinfo.value.feature_group
 
 

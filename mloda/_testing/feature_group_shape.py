@@ -962,7 +962,11 @@ def _first_run(
     frame, before, rows = built
     result, error = _run(cls, adapter, data, remaining, base, frame=frame)
     if error is not None:
-        return _FirstRun([*failures, f"outputs: run raised: {error}"], remaining, None, False)
+        original = data.to_python_dict()
+        in_place, _ = safe_field_with_error(
+            lambda: _in_place_failures(cls, adapter, frame, rows, before, original, []), list[str]()
+        )
+        return _FirstRun([*failures, *(in_place or [f"outputs: run raised: {error}"])], remaining, None, False)
 
     def inspect_run() -> list[str]:
         reported = _check_outputs(cls, adapter, data, remaining, base, result)

@@ -334,6 +334,12 @@ class SiblingDictRunAllSuite(RunAllSuite, suite_base=True):
         def aggregate(cls: Any, data: Any, features: FeatureSet) -> Any:
             return {"SiblingDictAggregate": [sum(column(adapter, data, "sd_a"))]}
 
+        def aggregate_without_replaces(cls: Any, data: Any, features: FeatureSet) -> Any:
+            return {"SiblingDictAggregateNoReplace": [sum(column(adapter, data, "sd_a"))]}
+
+        def replaces_rows(cls: Any) -> bool:
+            return True
+
         def case_fold(cls: Any, data: Any, features: FeatureSet) -> Any:
             return {"SD_A": [v * 2 for v in column(adapter, data, "sd_a")]}
 
@@ -347,9 +353,12 @@ class SiblingDictRunAllSuite(RunAllSuite, suite_base=True):
         for name, fn in (
             ("SiblingDictOverlap", overlap),
             ("SiblingDictAggregate", aggregate),
+            ("SiblingDictAggregateNoReplace", aggregate_without_replaces),
             ("SiblingDictCaseFold", case_fold),
         ):
             members: dict[str, Any] = {"input_features": input_features, "calculate_feature": classmethod(fn)}
+            if name == "SiblingDictAggregate":
+                members["replaces_rows"] = classmethod(replaces_rows)
             if name == "SiblingDictCaseFold":
                 members["feature_names_supported"] = classmethod(case_fold_names)
             groups[name] = _group(name, (FeatureGroup,), members)
@@ -414,19 +423,30 @@ class SiblingDictRunAllSuite(RunAllSuite, suite_base=True):
     def test_consumer_whose_declared_input_was_replaced_raises(
         self, adapter: FrameworkAdapter, mode: ParallelizationMode, flight_server: Any
     ) -> None:
-        """A consumer whose declared input was replaced by a one-row dict raises."""
-        groups = self._sibling_groups(adapter)
-        lost = _inputs_consumer("SiblingDictLostInputConsumer", ("sd_a", "SiblingDictAggregate"))
+        """A consumer whose declared input was dropped by a same-length dict repeating another column raises."""
+        column = self._column
+
+        def dropper_inputs(self_: Any, options: Options, feature_name: FeatureName) -> set[Feature] | None:
+            return {Feature("sd_b")}
+
+        def dropper(cls: Any, data: Any, features: FeatureSet) -> Any:
+            return {"sd_b": column(adapter, data, "sd_b"), "SiblingDictDropper": [0, 0, 0]}
+
+        dropper_group = _group(
+            "SiblingDictDropper",
+            (FeatureGroup,),
+            {"input_features": dropper_inputs, "calculate_feature": classmethod(dropper)},
+        )
+        root = _root_class({"sd_a", "sd_b"}, {"sd_a": SD_A_VALUES, "sd_b": [4, 5, 6]})
+        lost = _inputs_consumer("SiblingDictLostInputConsumer", ("sd_a", "SiblingDictDropper"))
         self.assert_policy_case(
             adapter,
             feature_name=["SiblingDictLostInputConsumer"],
-            plugin_collector=PluginCollector.enabled_feature_groups(
-                {self._sd_root(adapter), groups["SiblingDictAggregate"], lost}
-            ),
+            plugin_collector=PluginCollector.enabled_feature_groups({root, dropper_group, lost}),
             expectation=PolicyRaises(
                 match_substring="SiblingDictLostInputConsumer",
                 error_type=MissingInputFeatureError,
-                also_contains=("declared input(s) ['sd_a'] missing", "dropped by feature group 'SiblingDictAggregate'"),
+                also_contains=("declared input(s) ['sd_a'] missing", "dropped by feature group 'SiblingDictDropper'"),
             ),
             mode=mode,
             flight_server=flight_server,
@@ -507,8 +527,27 @@ class SiblingDictRunAllSuite(RunAllSuite, suite_base=True):
     def test_different_row_count_dict_still_replaces_frame(
         self, adapter: FrameworkAdapter, mode: ParallelizationMode, flight_server: Any
     ) -> None:
-        """A one-row aggregate dict replaces the three-row frame."""
+        """A one-row aggregate dict from a replaces_rows() group replaces the three-row frame."""
         self._run_sibling(adapter, ["SiblingDictAggregate"], {"SiblingDictAggregate": [6]}, mode, flight_server)
+
+    def test_different_row_count_dict_without_replaces_rows_raises(
+        self, adapter: FrameworkAdapter, mode: ParallelizationMode, flight_server: Any
+    ) -> None:
+        """A one-row aggregate dict from a group without replaces_rows() raises naming both row counts."""
+        groups = self._sibling_groups(adapter)
+        self.assert_policy_case(
+            adapter,
+            feature_name=["SiblingDictAggregateNoReplace"],
+            plugin_collector=PluginCollector.enabled_feature_groups(
+                {self._sd_root(adapter), groups["SiblingDictAggregateNoReplace"]}
+            ),
+            expectation=PolicyRaises(
+                match_substring="SiblingDictAggregateNoReplace",
+                also_contains=("replaces_rows()", "1", "3"),
+            ),
+            mode=mode,
+            flight_server=flight_server,
+        )
 
     def test_sibling_dict_consumers_return_both_outputs_under_final_filter(
         self, adapter: FrameworkAdapter, mode: ParallelizationMode, flight_server: Any
@@ -676,7 +715,11 @@ class AsofRunAllSuite(RunAllSuite, suite_base=True):
         joined = _group(
             "AsofJoinedFeature",
             (FeatureGroup,),
-            {"input_features": input_features, "calculate_feature": classmethod(calculate_feature)},
+            {
+                "input_features": input_features,
+                "calculate_feature": classmethod(calculate_feature),
+                "replaces_rows": classmethod(lambda cls: True),
+            },
         )
         return left, right, link, joined
 

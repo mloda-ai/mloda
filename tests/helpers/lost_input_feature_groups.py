@@ -1,4 +1,4 @@
-"""Feature groups whose declared input is replaced at runtime by a one-row aggregate."""
+"""Feature groups whose declared input is dropped at runtime by a dict that repeats another root column."""
 
 from typing import Any
 
@@ -8,33 +8,33 @@ from mloda.user import Feature, Options
 
 
 class SiblingDictRoot(DataCreatorFeatureGroup):
-    """Root producing the shared three-row ``sd_a`` column."""
+    """Root producing the shared three-row ``sd_a`` and ``sd_b`` columns."""
 
     @classmethod
     def feature_names_supported(cls) -> set[str]:
-        return {"sd_a"}
+        return {"sd_a", "sd_b"}
 
     @classmethod
     def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
-        return {"sd_a": [1, 2, 3]}
+        return {"sd_a": [1, 2, 3], "sd_b": [4, 5, 6]}
 
 
-class SiblingDictAggregate(FeatureGroup):
-    """Consumer of ``sd_a`` returning one aggregated row, which replaces the frame."""
+class SiblingDictDropper(FeatureGroup):
+    """Consumer of ``sd_b`` returning a same-length dict that repeats ``sd_b`` and omits ``sd_a``."""
 
     def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
-        return {Feature("sd_a")}
+        return {Feature("sd_b")}
 
     @classmethod
     def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
-        return {cls.get_class_name(): [6]}
+        return {"sd_b": [4, 5, 6], cls.get_class_name(): [7, 8, 9]}
 
 
 class SiblingDictLostInputConsumer(FeatureGroup):
-    """Consumes ``sd_a`` and the aggregate whose one-row dict replaces the frame, so ``sd_a`` is gone."""
+    """Consumes ``sd_a`` and the dropper whose dict replaces the frame, so ``sd_a`` is gone."""
 
     def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
-        return {Feature("sd_a"), Feature("SiblingDictAggregate")}
+        return {Feature("sd_a"), Feature("SiblingDictDropper")}
 
     @classmethod
     def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:

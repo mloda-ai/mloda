@@ -205,6 +205,11 @@ class DuckDBFramework(ComputeFramework):
             return None
         return super()._row_count(data)
 
+    def _exact_row_count(self, data: Any) -> int | None:
+        if isinstance(data, DuckdbRelation):
+            return len(data)
+        return super()._exact_row_count(data)
+
     def _append_columns(self, data: Any, columns: dict[str, Any]) -> Any | None:
         if not isinstance(data, DuckdbRelation):
             return None

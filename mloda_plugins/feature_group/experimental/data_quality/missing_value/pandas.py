@@ -90,7 +90,7 @@ class PandasMissingValueImputation(Implementation[MissingValueFeatureGroup]):
                 mode_value = result.mode().iloc[0] if not result.mode().empty else None
                 return result.fillna(mode_value)
             elif imputation_method == "constant":
-                return result.fillna(constant_value)
+                return cls._fill_constant(result, constant_value)
             elif imputation_method == "ffill":
                 return result.ffill()
             elif imputation_method == "bfill":
@@ -126,6 +126,12 @@ class PandasMissingValueImputation(Implementation[MissingValueFeatureGroup]):
             else:
                 raise ValueError(f"Unsupported imputation method for multi-column: {imputation_method}")
 
+    @classmethod
+    def _fill_constant(cls, series: pd.Series, constant_value: Any) -> pd.Series:
+        if isinstance(constant_value, float):
+            series = cls._as_float(series)
+        return series.fillna(constant_value)
+
     @staticmethod
     def _as_float(series: pd.Series) -> pd.Series:
         """Integer columns as float64, so a float statistic can fill their nulls."""
@@ -158,7 +164,7 @@ class PandasMissingValueImputation(Implementation[MissingValueFeatureGroup]):
 
         if imputation_method == "constant":
             # Constant imputation is the same regardless of groups
-            return result.fillna(constant_value)
+            return cls._fill_constant(result, constant_value)
 
         if imputation_method in ("mean", "median"):
             result = cls._as_float(result)

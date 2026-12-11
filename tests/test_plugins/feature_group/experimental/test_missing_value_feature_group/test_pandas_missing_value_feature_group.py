@@ -125,6 +125,22 @@ class TestPandasMissingValueImputation:
         assert result.iloc[2] == "B"
         assert result.iloc[3] == "A"
 
+    @with_numeric_dtypes
+    def test_perform_imputation_constant_float_on_numeric(self, sample_dataframe_with_missing: pd.DataFrame) -> None:
+        result = PandasMissingValueImputation._perform_imputation(
+            sample_dataframe_with_missing, "constant", ["income"], constant_value=0.5
+        )
+        assert [float(v) for v in result] == [50000.0, 0.5, 75000.0, 0.5, 60000.0]
+
+    @with_numeric_dtypes
+    def test_perform_grouped_imputation_constant_float_on_numeric(
+        self, sample_dataframe_with_missing: pd.DataFrame
+    ) -> None:
+        result = PandasMissingValueImputation._perform_grouped_imputation(
+            sample_dataframe_with_missing, "constant", "income", 0.5, ["group"]
+        )
+        assert [float(v) for v in result] == [50000.0, 0.5, 75000.0, 0.5, 60000.0]
+
     def test_perform_imputation_constant(self, sample_dataframe_with_missing: pd.DataFrame) -> None:
         """Test _perform_imputation method with constant imputation."""
         result = PandasMissingValueImputation._perform_imputation(
@@ -179,7 +195,7 @@ class TestPandasMissingValueImputation:
         result = PandasMissingValueImputation._perform_grouped_imputation(
             sample_dataframe_with_missing, method, "income", None, ["group"]
         )
-        for actual, expected in zip(result, [50000, group_y, 75000, group_y, 60000]):
+        for actual, expected in zip(result, [50000, group_y, 75000, group_y, 60000], strict=True):
             assert abs(actual - expected) < 0.1
 
     def test_calculate_feature_single(

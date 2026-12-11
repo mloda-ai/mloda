@@ -642,7 +642,7 @@ def arrow_to_pandas(
     types_mapper: Callable[[pa.DataType], Any] | None = None,
     integer_object_nulls: bool = False,
 ) -> Any:
-    """Read a table to pandas; nested zoned timestamps stay Arrow-backed and win over ``types_mapper``."""
+    """Read to pandas; nested zoned timestamps stay Arrow-backed, ``integer_object_nulls`` keeps nested ints exact."""
     for index, field in enumerate(table.schema):
         if pa.types.is_dictionary(field.type) and _holds_zone(field.type.value_type):
             table = table.set_column(index, field.name, table.column(index).cast(field.type.value_type))

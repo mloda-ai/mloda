@@ -101,11 +101,14 @@ _WIDTHS = {
 
 
 def _nested(shape: str) -> Any:
+    if shape == "struct_dictionary":
+        child = pa.dictionary(pa.int32(), pa.int64())
+        return pa.array([{"v": 2**53 + 1}, {"v": None}, {"v": 2**63 - 1}], pa.struct([("v", child)]))
     if shape == "struct":
         return pa.array([{"v": 2**53 + 1}, {"v": None}, {"v": 2**63 - 1}], pa.struct([("v", pa.int64())]))
     if shape == "map":
         return pa.array([[("a", 2**53 + 1), ("b", None)], [("c", 2**63 - 1)], None], pa.map_(pa.string(), pa.int64()))
-    list_type = pa.large_list(pa.int64()) if shape == "large_list" else pa.list_(pa.int64())
+    list_type = {"large_list": pa.large_list, "list_view": pa.list_view}.get(shape, pa.list_)(pa.int64())
     return pa.array([[2**53 + 1, None], [2**63 - 1], None], list_type)
 
 
@@ -122,13 +125,13 @@ class TestPandasPyArrowTransformerNullableInt:
         assert column.tolist()[0::2] == [values[0], values[2]]
         assert column.isna().tolist() == [False, True, False]
 
-    @pytest.mark.parametrize("shape", ["struct", "list", "large_list", "map"])
+    @pytest.mark.parametrize("shape", ["struct", "struct_dictionary", "list", "large_list", "list_view", "map"])
     def test_nested_int_children_are_exact_python_ints_and_none(self, shape: str) -> None:
         table = pa.table({"c": _nested(shape)})
 
         cells = PandasPyArrowTransformer.transform_other_fw_to_fw(table)["c"].tolist()
 
-        if shape == "struct":
+        if shape in ("struct", "struct_dictionary"):
             children = [cell["v"] for cell in cells]
             assert children == [2**53 + 1, None, 2**63 - 1]
         elif shape == "map":
@@ -151,6 +154,27 @@ class TestPandasPyArrowTransformerNullableInt:
 
         assert back.schema.field("c").type == column.type
         assert back.column("c").combine_chunks().equals(column)
+
+    @pytest.mark.parametrize("case", ["sliced", "string_index", "index_column"])
+    def test_pandas_index_metadata_keeps_index_values_and_cells(self, case: str) -> None:
+        big = [1, 2, 2**53 + 1, None, 2**63 - 1]
+        df = pd.DataFrame({"i": pd.array(big, dtype="Int64"), "l": [[1], [2, 3], [4], [5], [6, 7]]})
+        if case == "sliced":
+            source = df.iloc[2:]
+        elif case == "string_index":
+            source = df.set_axis(list("abcde"))
+        else:
+            source = df.assign(k=list("vwxyz")).set_index("k")
+        table = pa.Table.from_pandas(source, preserve_index=True)
+
+        result = PandasPyArrowTransformer.transform_other_fw_to_fw(table)
+
+        assert result.index.tolist() == source.index.tolist()
+        assert result["i"].isna().tolist() == source["i"].isna().tolist()
+        assert [v for v in result["i"].tolist() if v is not pd.NA] == [
+            v for v in source["i"].tolist() if v is not pd.NA
+        ]
+        assert [list(c) for c in result["l"]] == [list(c) for c in source["l"]]
 
     def test_duplicate_column_names_are_retyped_positionally(self) -> None:
         table = pa.table([pa.array([2**53 + 1, None]), pa.array([1, 2])], names=["a", "a"])

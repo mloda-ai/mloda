@@ -1,7 +1,8 @@
+import json
 from typing import Any
 
 from mloda.provider import BaseTransformer
-from mloda_plugins.compute_framework.base_implementations.pyarrow.arrow_build import arrow_to_pandas
+from mloda_plugins.compute_framework.base_implementations.pyarrow.arrow_build import _is_list_like, arrow_to_pandas
 
 try:
     import pandas as pd
@@ -25,21 +26,40 @@ def _decimal_types_mapper(arrow_type: Any) -> Any | None:
 
 def _nullable_int_mapper(arrow_type: Any) -> Any | None:
     if pa.types.is_integer(arrow_type):
-        return getattr(pd, str(arrow_type).replace("uint", "UInt").replace("int", "Int") + "Dtype")()
-    return _decimal_types_mapper(arrow_type)
+        dtypes = {
+            pa.int8(): pd.Int8Dtype(),
+            pa.int16(): pd.Int16Dtype(),
+            pa.int32(): pd.Int32Dtype(),
+            pa.int64(): pd.Int64Dtype(),
+            pa.uint8(): pd.UInt8Dtype(),
+            pa.uint16(): pd.UInt16Dtype(),
+            pa.uint32(): pd.UInt32Dtype(),
+            pa.uint64(): pd.UInt64Dtype(),
+        }
+        return dtypes[arrow_type]
+    return None
 
 
 def _holds_integer(arrow_type: Any) -> bool:
-    """Whether a list, struct or map type has an integer child at any depth."""
+    """Whether a list, struct, map or dictionary type has an integer child at any depth."""
     if pa.types.is_integer(arrow_type):
         return True
     if pa.types.is_struct(arrow_type):
         return any(_holds_integer(f.type) for f in arrow_type)
     if pa.types.is_map(arrow_type):
         return _holds_integer(arrow_type.key_type) or _holds_integer(arrow_type.item_type)
-    if pa.types.is_list(arrow_type) or pa.types.is_large_list(arrow_type) or pa.types.is_fixed_size_list(arrow_type):
+    if pa.types.is_dictionary(arrow_type):
+        return _holds_integer(arrow_type.value_type)
+    if _is_list_like(arrow_type) or pa.types.is_list_view(arrow_type) or pa.types.is_large_list_view(arrow_type):
         return _holds_integer(arrow_type.value_type)
     return False
+
+
+def _index_column_names(data: Any) -> set[str]:
+    metadata = data.schema.metadata or {}
+    if b"pandas" not in metadata:
+        return set()
+    return {c for c in json.loads(metadata[b"pandas"]).get("index_columns", []) if isinstance(c, str)}
 
 
 class PandasPyArrowTransformer(BaseTransformer):
@@ -90,14 +110,19 @@ class PandasPyArrowTransformer(BaseTransformer):
     @classmethod
     def transform_other_fw_to_fw(cls, data: Any, framework_connection_object: Any | None = None) -> Any:
         frame = arrow_to_pandas(data, _decimal_types_mapper)
+        index_names = _index_column_names(data)
+        position = 0
         for i, field in enumerate(data.schema):
-            arrow_type = field.type
-            if pa.types.is_run_end_encoded(arrow_type):
-                arrow_type = arrow_type.value_type
+            if field.name in index_names:
+                continue
+            frame_position = position
+            position += 1
+            is_ree = pa.types.is_run_end_encoded(field.type)
+            arrow_type = field.type.value_type if is_ree else field.type
             column = data.column(i)
-            if arrow_type is not field.type:
-                column = pc.run_end_decode(column)
             if pa.types.is_integer(arrow_type):
+                if is_ree:
+                    column = pc.run_end_decode(column)
                 if column.null_count == 0:
                     continue
                 mapper = _nullable_int_mapper
@@ -107,6 +132,8 @@ class PandasPyArrowTransformer(BaseTransformer):
                 integer_object_nulls = True
             else:
                 continue
+            if is_ree and not pa.types.is_integer(arrow_type):
+                column = pc.run_end_decode(column)
             one = pa.Table.from_arrays([column], names=[field.name])
-            frame.isetitem(i, arrow_to_pandas(one, mapper, integer_object_nulls).iloc[:, 0])
+            frame.isetitem(frame_position, arrow_to_pandas(one, mapper, integer_object_nulls).iloc[:, 0].array)
         return frame

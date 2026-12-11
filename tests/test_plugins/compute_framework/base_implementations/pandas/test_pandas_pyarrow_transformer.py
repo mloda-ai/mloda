@@ -171,11 +171,12 @@ class TestPandasPyArrowTransformerNullableInt:
 
     def test_run_end_encoded_int_with_null_is_exact_nullable(self) -> None:
         ree = pa.RunEndEncodedArray.from_arrays(
-            pa.array([1, 2, 3], pa.int32()), pa.array([2**53 + 1, None, 2**63 - 1], pa.int64())
+            pa.array([2, 3, 4], pa.int32()), pa.array([2**53 + 1, None, 2**63 - 1], pa.int64())
         )
 
         column = PandasPyArrowTransformer.transform_other_fw_to_fw(pa.table({"c": ree}))["c"]
 
         assert str(column.dtype) == "Int64"
-        assert column.tolist()[0::2] == [2**53 + 1, 2**63 - 1]
-        assert column.isna().tolist() == [False, True, False]
+        assert column.isna().tolist() == [False, False, True, False]
+        values = column.tolist()
+        assert [values[i] for i in (0, 1, 3)] == [2**53 + 1, 2**53 + 1, 2**63 - 1]

@@ -1,7 +1,7 @@
 from typing import Any
 
 from mloda.provider import BaseTransformer
-from mloda_plugins.compute_framework.base_implementations.pyarrow.arrow_build import _peel_wrapped, arrow_to_pandas
+from mloda_plugins.compute_framework.base_implementations.pyarrow.arrow_build import arrow_to_pandas
 
 try:
     import pandas as pd
@@ -10,8 +10,10 @@ except ImportError:
 
 try:
     import pyarrow as pa
+    import pyarrow.compute as pc
 except ImportError:
     pa = None  # type: ignore[assignment, unused-ignore]
+    pc = None  # type: ignore[assignment, unused-ignore]
 
 
 def _decimal_types_mapper(arrow_type: Any) -> Any | None:
@@ -94,7 +96,7 @@ class PandasPyArrowTransformer(BaseTransformer):
                 arrow_type = arrow_type.value_type
             column = data.column(i)
             if arrow_type is not field.type:
-                column = _peel_wrapped(column)
+                column = pc.run_end_decode(column)
             if pa.types.is_integer(arrow_type):
                 if column.null_count == 0:
                     continue

@@ -50,8 +50,10 @@ from mloda_plugins.compute_framework.base_implementations.sqlite.sqlite_instant 
 
 try:
     import pyarrow as pa
+    import pyarrow.compute as pc
 except ImportError:
     pa = None  # type: ignore[assignment, unused-ignore]
+    pc = None  # type: ignore[assignment, unused-ignore]
 
 
 # Python 3.12 deprecated the built-in sqlite3 datetime adapters; explicit ISO-format
@@ -147,8 +149,15 @@ def _decimal_error(column: str, detail: str) -> UnstorableColumnError:
     )
 
 
+def _integer_range_error(column: str) -> UnstorableColumnError:
+    return UnstorableColumnError(
+        f"Column {column!r} holds unsigned 64-bit values above the SQLite INTEGER range; "
+        "cast it to a string column first."
+    )
+
+
 def _assert_arrow_storable(peeled: dict[str, pa.ChunkedArray]) -> None:
-    """Reject nested and decimal columns holding any non-null value."""
+    """Reject nested, decimal and out-of-range uint64 columns holding any non-null value."""
     for column, col in peeled.items():
         if col.null_count == len(col):
             continue
@@ -157,6 +166,8 @@ def _assert_arrow_storable(peeled: dict[str, pa.ChunkedArray]) -> None:
             raise _unstorable_error(column, str(arrow_type))
         if pa.types.is_decimal(arrow_type):
             raise _decimal_error(column, str(arrow_type))
+        if pa.types.is_uint64(arrow_type) and pc.max(col).as_py() > 2**63 - 1:
+            raise _integer_range_error(column)
 
 
 def _assert_dict_storable(data: dict[str, list[Any]]) -> None:

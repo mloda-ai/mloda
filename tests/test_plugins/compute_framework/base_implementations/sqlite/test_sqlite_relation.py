@@ -1422,6 +1422,10 @@ class TestSqliteUnstorableColumns:
             pa.DictionaryArray.from_arrays(
                 pa.array([0, 1], pa.int32()), pa.array([None, Decimal("1.5")], pa.decimal128(5, 2))
             ),
+            pa.array([1, 2**63], pa.uint64()),
+            pa.DictionaryArray.from_arrays(pa.array([0, 1], pa.int32()), pa.array([1, 2**63], pa.uint64())),
+            pa.RunEndEncodedArray.from_arrays([1, 2], pa.array([1, 2**63], pa.uint64())),
+            pa.chunked_array([pa.array([1], pa.uint64()), pa.array([2**63], pa.uint64())]),
         ],
         ids=[
             "list",
@@ -1445,6 +1449,10 @@ class TestSqliteUnstorableColumns:
             "extension_of_dictionary_of_decimal",
             "run_end_of_dictionary_of_decimal",
             "dictionary_of_null_and_decimal",
+            "uint64_above_int64",
+            "dictionary_of_uint64_above_int64",
+            "run_end_uint64_above_int64",
+            "chunked_uint64_above_int64",
         ],
     )
     def test_from_arrow_unstorable_column_raises_naming_column_and_leaves_no_table(
@@ -1477,6 +1485,10 @@ class TestSqliteUnstorableColumns:
             ),
             pa.ExtensionArray.from_storage(pa.opaque(_ALL_NULL_REE_DECIMAL.type, "t", "v"), _ALL_NULL_REE_DECIMAL),
             pa.DictionaryArray.from_arrays(pa.array([0, 0], pa.int32()), pa.array([None], pa.decimal128(5, 2))),
+            pa.array([2**63 - 1, None], pa.uint64()),
+            pa.array([None, None], pa.uint64()),
+            pa.RunEndEncodedArray.from_arrays([1, 2], pa.array([5, 2**63], pa.uint64())).slice(0, 1),
+            pa.DictionaryArray.from_arrays(pa.array([0, 0], pa.int32()), pa.array([1, 2**63], pa.uint64())),
         ],
         ids=[
             "all_null_list",
@@ -1490,6 +1502,10 @@ class TestSqliteUnstorableColumns:
             "run_end_sliced_to_null_run",
             "extension_of_run_end_all_null_decimal",
             "dictionary_pointing_at_null_decimal",
+            "uint64_at_int64_max",
+            "all_null_uint64",
+            "run_end_sliced_to_in_range_uint64",
+            "dictionary_with_unused_uint64_above_int64",
         ],
     )
     def test_from_arrow_storable_column_still_builds(self, connection: sqlite3.Connection, column: pa.Array) -> None:

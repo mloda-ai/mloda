@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from decimal import Decimal
 from typing import Any
 
@@ -102,7 +103,10 @@ _WIDTHS = {
 def _nested(shape: str) -> Any:
     if shape == "struct":
         return pa.array([{"v": 2**53 + 1}, {"v": None}, {"v": 2**63 - 1}], pa.struct([("v", pa.int64())]))
-    return pa.array([[2**53 + 1, None], [2**63 - 1], None], pa.list_(pa.int64()))
+    if shape == "map":
+        return pa.array([[("a", 2**53 + 1), ("b", None)], [("c", 2**63 - 1)], None], pa.map_(pa.string(), pa.int64()))
+    list_type = pa.large_list(pa.int64()) if shape == "large_list" else pa.list_(pa.int64())
+    return pa.array([[2**53 + 1, None], [2**63 - 1], None], list_type)
 
 
 @pytest.mark.skipif(pd is None or pa is None, reason="Pandas or PyArrow is not installed. Skipping this test.")
@@ -118,7 +122,7 @@ class TestPandasPyArrowTransformerNullableInt:
         assert column.tolist()[0::2] == [values[0], values[2]]
         assert column.isna().tolist() == [False, True, False]
 
-    @pytest.mark.parametrize("shape", ["struct", "list"])
+    @pytest.mark.parametrize("shape", ["struct", "list", "large_list", "map"])
     def test_nested_int_children_are_exact_python_ints_and_none(self, shape: str) -> None:
         table = pa.table({"c": _nested(shape)})
 
@@ -127,6 +131,9 @@ class TestPandasPyArrowTransformerNullableInt:
         if shape == "struct":
             children = [cell["v"] for cell in cells]
             assert children == [2**53 + 1, None, 2**63 - 1]
+        elif shape == "map":
+            assert [list(cell) for cell in cells[:2]] == [[("a", 2**53 + 1), ("b", None)], [("c", 2**63 - 1)]]
+            children = [v for cell in cells[:2] for _, v in cell]
         else:
             assert list(cells[0]) == [2**53 + 1, None]
             assert list(cells[1]) == [2**63 - 1]
@@ -145,14 +152,6 @@ class TestPandasPyArrowTransformerNullableInt:
         assert back.schema.field("c").type == column.type
         assert back.column("c").combine_chunks().equals(column)
 
-    def test_all_null_int_column_is_all_na_nullable(self) -> None:
-        table = pa.table({"c": pa.array([None, None], type=pa.int64())})
-
-        column = PandasPyArrowTransformer.transform_other_fw_to_fw(table)["c"]
-
-        assert str(column.dtype) == "Int64"
-        assert column.isna().tolist() == [True, True]
-
     def test_duplicate_column_names_are_retyped_positionally(self) -> None:
         table = pa.table([pa.array([2**53 + 1, None]), pa.array([1, 2])], names=["a", "a"])
 
@@ -161,22 +160,28 @@ class TestPandasPyArrowTransformerNullableInt:
         assert [str(t) for t in df.dtypes] == ["Int64", "int64"]
         assert df.iloc[0, 0] == 2**53 + 1
 
-    def test_null_only_in_a_later_chunk_is_found(self) -> None:
-        chunked = pa.chunked_array([pa.array([2**53 + 1], pa.int64()), pa.array([None, 2**63 - 1], pa.int64())])
-
-        column = PandasPyArrowTransformer.transform_other_fw_to_fw(pa.table({"c": chunked}))["c"]
+    @pytest.mark.parametrize(
+        "build, expected",
+        [
+            (lambda: pa.array([None, None], pa.int64()), [None, None]),
+            (
+                lambda: pa.chunked_array([pa.array([2**53 + 1], pa.int64()), pa.array([None, 2**63 - 1], pa.int64())]),
+                [2**53 + 1, None, 2**63 - 1],
+            ),
+            (
+                lambda: pa.RunEndEncodedArray.from_arrays(
+                    pa.array([2, 3, 4], pa.int32()), pa.array([2**53 + 1, None, 2**63 - 1], pa.int64())
+                ),
+                [2**53 + 1, 2**53 + 1, None, 2**63 - 1],
+            ),
+        ],
+        ids=["all_null", "null_in_later_chunk", "run_end_encoded"],
+    )
+    def test_null_int_column_shapes_are_exact_nullable(
+        self, build: Callable[[], Any], expected: list[int | None]
+    ) -> None:
+        column = PandasPyArrowTransformer.transform_other_fw_to_fw(pa.table({"c": build()}))["c"]
 
         assert str(column.dtype) == "Int64"
-        assert column.tolist()[0::2] == [2**53 + 1, 2**63 - 1]
-
-    def test_run_end_encoded_int_with_null_is_exact_nullable(self) -> None:
-        ree = pa.RunEndEncodedArray.from_arrays(
-            pa.array([2, 3, 4], pa.int32()), pa.array([2**53 + 1, None, 2**63 - 1], pa.int64())
-        )
-
-        column = PandasPyArrowTransformer.transform_other_fw_to_fw(pa.table({"c": ree}))["c"]
-
-        assert str(column.dtype) == "Int64"
-        assert column.isna().tolist() == [False, False, True, False]
-        values = column.tolist()
-        assert [values[i] for i in (0, 1, 3)] == [2**53 + 1, 2**53 + 1, 2**63 - 1]
+        assert column.isna().tolist() == [v is None for v in expected]
+        assert [v for v in column.tolist() if v is not pd.NA] == [v for v in expected if v is not None]

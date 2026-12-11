@@ -167,10 +167,10 @@ class TestFileSourcePyArrowTransformerContract:
             pytest.param(-1, "9,tail", id="break_last_byte_before_border_comma_in_tail"),
         ],
     )
-    def test_csv_quoted_line_break_at_block_border_matches_the_csv_module_reader(
+    def test_csv_quoted_line_break_at_block_border_matches_the_dict_reader(
         self, tmp_path: Path, break_offset: int, tail: str
     ) -> None:
-        """A quoted line break next to pyarrow's block border reads the same rows and types as the csv reader."""
+        """A quoted line break next to pyarrow's block border reads the same rows and types as the csv-based dict reader."""
         block_size = pyarrow_csv.ReadOptions().block_size
         break_at = block_size + break_offset
         plain_row = "100000,plain\n"

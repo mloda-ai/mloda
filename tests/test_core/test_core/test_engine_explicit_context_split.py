@@ -151,10 +151,12 @@ def _run(
     )
 
 
-def _declare_split_key(monkeypatch: pytest.MonkeyPatch, group: type[FeatureGroup], key: str, **spec: Any) -> None:
+def _declare_split_key(group: type[FeatureGroup], key: str, **spec: Any) -> type[FeatureGroup]:
+    """Return a subclass of group that declares key as a split key; use it in place of group."""
     mapping = group.PROPERTY_MAPPING
     assert mapping is not None
-    monkeypatch.setitem(mapping, key, PropertySpec("A declared split key.", split_key=True, **spec))
+    declared = {**mapping, key: PropertySpec("A declared split key.", split_key=True, **spec)}
+    return type(f"{group.__name__}Split{key.title()}", (group,), {"PROPERTY_MAPPING": declared})
 
 
 def _assert_explicit_source_marker(observed: list[Options], top_k: int, marked: bool = True) -> None:
@@ -209,10 +211,10 @@ def test_direct_requests_differing_in_a_context_key_are_rejected_unless_marked_o
     framework: type[ComputeFramework], declared: bool, marked: bool, naming: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _apply_naming(naming, monkeypatch)
-    if declared:
-        _declare_split_key(monkeypatch, ExplicitContextRoot, "top_k", context=True)
     calls: list[tuple[int, ...]] = []
     root, _, _ = _groups(calls, [])
+    if declared:
+        root = _declare_split_key(root, "top_k", context=True)
     keys = {"top_k"} if marked else set()
     requests: list[Feature | str] = [
         Feature(ROOT, Options(context={"top_k": k}), split_context_keys=keys) for k in (2, 3)
@@ -237,10 +239,10 @@ def test_direct_requests_differing_in_a_context_key_are_rejected_unless_marked_o
 @pytest.mark.parametrize("framework", FRAMEWORKS)
 @pytest.mark.parametrize("default_first", [True, False], ids=["default-first", "default-last"])
 def test_split_key_twins_with_and_without_the_defaulted_key_keep_request_order(
-    framework: type[ComputeFramework], default_first: bool, monkeypatch: pytest.MonkeyPatch
+    framework: type[ComputeFramework], default_first: bool
 ) -> None:
-    _declare_split_key(monkeypatch, ExplicitContextRoot, "padding", context=True, default="filled")
     root, _, _ = _groups([], [])
+    root = _declare_split_key(root, "padding", context=True, default="filled")
     relying = Feature(ROOT, Options(context={"top_k": 2}))
     explicit = Feature(ROOT, Options(context={"top_k": 2, "padding": "other"}))
     requests: list[Feature | str] = [relying, explicit] if default_first else [explicit, relying]
@@ -457,8 +459,7 @@ def test_non_root_input_reached_with_differing_split_values_forks_with_right_val
     marking: set[str], declared: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(f"{__name__}.MARKING_TWINS", marking)
-    if declared:
-        _declare_split_key(monkeypatch, MarkedMid, "level", context=True)
+    mid = _declare_split_key(MarkedMid, "level", context=True) if declared else MarkedMid
     levels: list[int] = []
 
     def mid_calculate(cls: type[FeatureGroup], data: Any, features: FeatureSet) -> Any:
@@ -472,7 +473,7 @@ def test_non_root_input_reached_with_differing_split_values_forks_with_right_val
     monkeypatch.setattr(MarkedMid, "calculate_feature", classmethod(mid_calculate))
     monkeypatch.setattr(MarkedTwinConsumer, "calculate_feature", classmethod(consumer_calculate))
 
-    results = _run(list(TWIN_CONSUMERS), {MarkedBaseRoot, MarkedMid, MarkedTwinConsumer}, [PythonDictFramework])
+    results = _run(list(TWIN_CONSUMERS), {MarkedBaseRoot, mid, MarkedTwinConsumer}, [PythonDictFramework])
 
     assert _columns(results) == {"marked_twin_one": [[1]], "marked_twin_two": [[2]]}
     assert sorted(levels) == [1, 2]
@@ -561,8 +562,9 @@ def test_a_marker_on_one_copy_of_a_replaces_rows_input_splits_every_copy(
         "declared": set(),
     }[placement]
     monkeypatch.setattr(f"{__name__}.RM_MARKED", marked)
+    groups = RM_GROUPS
     if placement == "declared":
-        _declare_split_key(monkeypatch, ReplacingMid, "level", context=True)
+        groups = (RM_GROUPS - {ReplacingMid}) | {_declare_split_key(ReplacingMid, "level", context=True)}
     requests: list[Feature | str] = ["rm_one", "rm_two"]
     requests.append(
         Feature(RM_MID, Options(context={"level": 3}), split_context_keys={"level"})
@@ -575,10 +577,10 @@ def test_a_marker_on_one_copy_of_a_replaces_rows_input_splits_every_copy(
             ValueError,
             match=f"(?s)is reached twice with differing values for context key.*{NON_ROOT_REMEDY}",
         ):
-            _run(requests, RM_GROUPS, [PythonDictFramework])
+            _run(requests, groups, [PythonDictFramework])
         return
 
-    columns = _columns(_run(requests, RM_GROUPS, [PythonDictFramework]))
+    columns = _columns(_run(requests, groups, [PythonDictFramework]))
 
     if placement == "third-direct":
         assert columns == {**_rm_expected((1, 2)), RM_MID: [[3, 3, 3]]}
@@ -611,9 +613,7 @@ SPLIT_CASES = [
 @pytest.mark.parametrize(
     "form, equal", SPLIT_CASES, ids=[f"{form}-{'equal' if equal else 'different'}" for form, equal in SPLIT_CASES]
 )
-def test_names_differing_in_a_declared_split_key_compute_in_separate_calls(
-    form: str, equal: bool, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_names_differing_in_a_declared_split_key_compute_in_separate_calls(form: str, equal: bool) -> None:
     if form in ("name_bound", "name_bound-undeclared"):
         declared = form == "name_bound"
         nb_calls: list[list[str]] = []
@@ -644,19 +644,19 @@ def test_names_differing_in_a_declared_split_key_compute_in_separate_calls(
     root, _, _ = _groups(calls, observed)
     first, second = (2, 2) if equal or form == "default" else (2, 3)
     if form == "context":
-        _declare_split_key(monkeypatch, root, "top_k", context=True)
+        root = _declare_split_key(root, "top_k", context=True)
         requests = [
             Feature(ROOT, Options(context={"top_k": first})),
             Feature(ALTERNATE, Options(context={"top_k": second})),
         ]
     elif form == "group":
-        _declare_split_key(monkeypatch, root, "top_k", context=False)
+        root = _declare_split_key(root, "top_k", context=False)
         requests = [
             Feature(ROOT, Options(group={"top_k": first})),
             Feature(ALTERNATE, Options(group={"top_k": second})),
         ]
     else:
-        _declare_split_key(monkeypatch, root, "padding", context=True, default="filled")
+        root = _declare_split_key(root, "padding", context=True, default="filled")
         other: dict[str, Any] = {} if equal else {"padding": "other"}
         requests = [
             Feature(ROOT, Options(context={"top_k": 2})),
@@ -693,7 +693,7 @@ class SplitKeyConsumer(FeatureGroup):
 def test_a_split_key_a_consumer_declares_does_not_split_its_input_group(monkeypatch: pytest.MonkeyPatch) -> None:
     consumer_calls: list[list[str]] = []
     monkeypatch.setattr(f"{__name__}.SPLIT_CONSUMER_CALLS", consumer_calls)
-    _declare_split_key(monkeypatch, SplitKeyConsumer, "top_k", context=True)
+    consumer = _declare_split_key(SplitKeyConsumer, "top_k", context=True)
     calls: list[tuple[int, ...]] = []
     root, _, _ = _groups(calls, [])
     requests: list[Feature | str] = [
@@ -701,7 +701,7 @@ def test_a_split_key_a_consumer_declares_does_not_split_its_input_group(monkeypa
         Feature("split_consumer_b", Options(context={"top_k": 3})),
     ]
 
-    results = _run(requests, {root, SplitKeyConsumer}, [PythonDictFramework])
+    results = _run(requests, {root, consumer}, [PythonDictFramework])
 
     assert _columns(results) == {"split_consumer_a": [[20]], "split_consumer_b": [[30]]}
     assert calls == [(2, 3)]
@@ -1163,8 +1163,6 @@ class GapConsumer(FeatureGroup):
 def _gap_requests(key_form: str, request_form: str, monkeypatch: pytest.MonkeyPatch) -> list[Feature | str]:
     names: list[Feature | str] = list(GAP_CONSUMERS)
     marked = {"marked": set(names), "marked_one": set(names[:1])}.get(key_form, set())
-    if key_form == "declared":
-        _declare_split_key(monkeypatch, GapMid, "level", context=True)
     monkeypatch.setattr(f"{__name__}.GAP_MARKED", marked if request_form == "consumer" else set())
     if request_form == "direct":
         return [
@@ -1222,7 +1220,9 @@ def test_split_context_copies_reading_different_inputs_in_one_frame_fork_with_ri
 ) -> None:
     requests = _gap_requests(key_form, request_form, monkeypatch)
 
-    results = _run(requests, {GapSourceRoot, GapMid, GapConsumer}, [PythonDictFramework])
+    mid = _declare_split_key(GapMid, "level", context=True) if key_form == "declared" else GapMid
+
+    results = _run(requests, {GapSourceRoot, mid, GapConsumer}, [PythonDictFramework])
 
     if request_form == "direct":
         assert _columns(results) == {GAP_MID: [[11], [12]]}
@@ -1251,8 +1251,8 @@ class ReplacingBothConsumer(FeatureGroup):
 def test_one_consumer_reading_both_split_copies_of_a_replaces_rows_input_is_refused(
     across_frameworks: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _declare_split_key(monkeypatch, ReplacingMid, "level", context=True)
-    groups: set[type[FeatureGroup]] = {ReplacingBaseRoot, ReplacingMid, ReplacingBothConsumer}
+    mid = _declare_split_key(ReplacingMid, "level", context=True)
+    groups: set[type[FeatureGroup]] = {ReplacingBaseRoot, mid, ReplacingBothConsumer}
     request = Feature(RM_BOTH)
     frameworks: list[type[ComputeFramework]] = [PythonDictFramework]
     if across_frameworks:

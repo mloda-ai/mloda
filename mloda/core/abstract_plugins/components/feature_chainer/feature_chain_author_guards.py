@@ -507,8 +507,8 @@ def install_required_when_guard(owner: type[Any]) -> None:
     is never wrapped again. Guards do nest (an override may delegate into a guarded parent), so
     only the outermost one evaluates the predicates: exactly once per match call.
 
-    Class definition is the install site, so a PROPERTY_MAPPING mutated, or a matcher replaced,
-    AFTER the class body is not seen by the guard.
+    Class definition is the install site, so a matcher replaced AFTER the class body is not seen
+    by the guard. PROPERTY_MAPPING is frozen at registration, so mutating it raises TypeError.
     """
     property_mapping = getattr(owner, "PROPERTY_MAPPING", None)
     if not isinstance(property_mapping, Mapping) or not FeatureChainParser.has_required_when_predicates(

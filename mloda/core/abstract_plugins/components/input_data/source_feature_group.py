@@ -232,7 +232,7 @@ class SourceFeatureGroup(FeatureGroup):
                     f"{cls.__name__}.PROPERTY_MAPPING must be a mapping of PropertySpec, got {type(mapping).__name__}."
                 )
             merged.update(mapping)
-        cls._DECLARED_PROPERTY_MAPPING = own if has_own else None
+        cls._DECLARED_PROPERTY_MAPPING = types.MappingProxyType(dict(own)) if isinstance(own, Mapping) else None
         if has_own or (merged and merged != cls.PROPERTY_MAPPING):
             cls.PROPERTY_MAPPING = merged
 

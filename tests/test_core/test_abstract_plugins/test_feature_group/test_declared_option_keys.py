@@ -6,8 +6,6 @@ constructed directly as ``PropertySpec`` or via the ``property_spec`` builder. I
 never returns the inner allowed-value keys (e.g. "add"/"sub").
 """
 
-from typing import Any
-
 from mloda.provider import FeatureGroup, PropertySpec, property_spec
 
 
@@ -137,25 +135,3 @@ def test_declared_option_keys_is_immutable() -> None:
 
     assert not hasattr(result, "add")
     assert not hasattr(result, "update")
-
-
-def test_declared_option_keys_snapshot_not_tied_to_underlying_dict() -> None:
-    """Mutating the original PROPERTY_MAPPING dict after the call does not
-    retroactively change an already-returned frozenset (unlike a dict_keys view)."""
-    mapping: dict[str, Any] = {
-        "operation_type": PropertySpec(
-            "the operation to apply",
-            allowed_values={"add": "Addition"},
-            context=True,
-            strict_validation=True,
-        ),
-    }
-
-    class MutableMappingFeatureGroup(FeatureGroup):
-        PROPERTY_MAPPING = mapping
-
-    result = MutableMappingFeatureGroup.declared_option_keys()
-    mapping["new_param"] = PropertySpec("added after the snapshot")
-
-    assert result == frozenset({"operation_type"})
-    assert "new_param" not in result

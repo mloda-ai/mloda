@@ -287,6 +287,27 @@ class TestOwnPropertyMappingIsMergedOverTheBase:
         assert child.PROPERTY_MAPPING["query_text"] is custom
         assert child.declared_option_keys() == parent.declared_option_keys() | {"rod_extra"}
 
+    def test_a_read_db_group_keeps_its_merged_keys_and_freezes_the_mapping(self) -> None:
+        routes = (*ReadDBFG.CLAIM_ROUTES, ReadDBFG.QUERY_ROUTE)
+        group: Any = type(
+            "RodFrozenDB", (ReadDBFG,), {"CLAIM_ROUTES": routes, "PROPERTY_MAPPING": {"rod_db": _extra_spec()}}
+        )
+        assert {"rod_db", "query_text"} | ReadDBFG.declared_option_keys() <= set(group.PROPERTY_MAPPING)
+        with pytest.raises(TypeError):
+            group.PROPERTY_MAPPING["rod_more"] = _extra_spec()
+        with pytest.raises(TypeError):
+            group.PROPERTY_MAPPING = {}
+        assert "rod_more" not in group.PROPERTY_MAPPING
+
+    def test_mutating_a_body_dict_does_not_change_a_later_grandchild_mapping(self) -> None:
+        body = {"rod_extra": _extra_spec()}
+        child: Any = type("RodSnapshotFG", (ReadFileFG,), {"PROPERTY_MAPPING": body})
+        body["rod_late"] = _extra_spec()
+        grandchild: Any = type("RodSnapshotGrandchildFG", (child,), {})
+        assert "rod_extra" in grandchild.PROPERTY_MAPPING
+        assert "rod_late" not in grandchild.PROPERTY_MAPPING
+        assert "rod_late" not in grandchild.declared_option_keys()
+
 
 class TestSourceGroupPropertyMappingMustBeAMappingOfSpecs:
     @pytest.mark.parametrize("bad", [None, ["k"]], ids=["none", "list"])

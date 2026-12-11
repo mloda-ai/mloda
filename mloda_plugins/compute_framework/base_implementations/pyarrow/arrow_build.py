@@ -59,7 +59,7 @@ def _has_subject(where: str) -> str:
 
 
 def assert_arrow_microsecond_precision(table: pa.Table, holder: str, *, aware_only: bool = False) -> None:
-    """Reject ns timestamp columns, also inside nested types, holding digits below the microsecond."""
+    """Reject ns timestamp columns, also inside nested and wrapped types, holding digits below the microsecond."""
     for column in table.column_names:
         for col in _ns_leaves(table.column(column), aware_only):
             truncated = pc.cast(pc.cast(col, pa.timestamp("us", col.type.tz), safe=False), col.type)

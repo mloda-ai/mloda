@@ -440,7 +440,7 @@ class TestDuckdbRelation(SqlRelationWindowSuite):
             pa.list_view(_NY_US),
             pa.sparse_union([pa.field("t", _NY_US), pa.field("i", pa.int64())]),
             pa.opaque(_NY_US, "zoned", "test"),
-            pa.run_end_encoded(pa.int32(), pa.timestamp("ns", tz="America/New_York")),
+            pa.run_end_encoded(pa.int32(), _NY_US),
         ],
         ids=[
             "fixed_list",

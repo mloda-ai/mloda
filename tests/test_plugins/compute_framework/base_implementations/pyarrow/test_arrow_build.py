@@ -802,6 +802,7 @@ class TestArrowBuild:
             (pa.timestamp("ns"), "extension"),
             (pa.timestamp("ns"), "list_of_dictionary"),
             (pa.timestamp("ns"), "struct_of_run_end_encoded"),
+            (pa.timestamp("ns"), "multi_chunk_dictionary"),
         ],
         ids=[
             "list_naive",
@@ -818,13 +819,17 @@ class TestArrowBuild:
             "extension_naive",
             "list_of_dictionary_naive",
             "struct_of_run_end_encoded_naive",
+            "multi_chunk_dictionary_naive",
         ],
     )
     def test_assert_microsecond_precision_raises_for_nested_ns_digits(self, leaf_type: pa.DataType, shape: str) -> None:
-        stamp = pa.array([1], pa.int64()).cast(leaf_type)[0]
         leaf = pa.array([1], pa.int64()).cast(leaf_type)
+        stamp = leaf[0]
         nested: Any
-        if shape == "dictionary":
+        if shape == "multi_chunk_dictionary":
+            whole = pa.array([1000], pa.int64()).cast(leaf_type)
+            nested = pa.chunked_array([whole.dictionary_encode(), leaf.dictionary_encode()])
+        elif shape == "dictionary":
             nested = leaf.dictionary_encode()
         elif shape == "run_end_encoded":
             nested = pa.RunEndEncodedArray.from_arrays([1], leaf)

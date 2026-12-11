@@ -39,6 +39,7 @@ from __future__ import annotations
 
 import csv
 import math
+import sys
 from collections.abc import Iterator
 from datetime import date
 from pathlib import Path
@@ -290,6 +291,16 @@ class TestWideCsvFieldLimit:
         with wide_csv_field_limit():
             assert csv.field_size_limit() >= 2**31 - 1
         assert csv.field_size_limit() == previous
+
+    def test_a_wider_limit_is_kept(self) -> None:
+        if sys.maxsize < 2**31:
+            pytest.skip("csv field limit cannot exceed 2**31 - 1 on this platform")
+        csv.field_size_limit(2**31)
+
+        with wide_csv_field_limit():
+            assert csv.field_size_limit() == 2**31
+
+        assert csv.field_size_limit() == 2**31
 
 
 class TestEncodingAndFormat:

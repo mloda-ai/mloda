@@ -1346,10 +1346,21 @@ class TestSqliteDatetimeAdapter:
             (np.datetime64("10000-01-01T00:00:00", "us"), "outside the supported datetime range"),
             (np.datetime64(300000, "Y"), "outside the supported datetime range"),
             (pd.Timestamp("2024-01-01 00:00:00.000000001"), "sub-microsecond"),
+            (2**63, "signed 64-bit"),
+            (-(2**63) - 1, "signed 64-bit"),
+            (np.uint64(2**63), "signed 64-bit"),
         ],
-        ids=["sub_microsecond", "out_of_range", "coarse_out_of_range", "pd_timestamp_sub_microsecond"],
+        ids=[
+            "sub_microsecond",
+            "out_of_range",
+            "coarse_out_of_range",
+            "pd_timestamp_sub_microsecond",
+            "int_above_int64",
+            "int_below_int64",
+            "numpy_uint64_above_int64",
+        ],
     )
-    def test_filter_invalid_timestamp_param_raises_naming_param_and_leaves_no_table(
+    def test_filter_invalid_param_raises_naming_param_and_leaves_no_table(
         self, connection: sqlite3.Connection, param: Any, fragment: str
     ) -> None:
         rel = SqliteRelation.from_dict(connection, {"id": [1, 2], "ts": [datetime.datetime(2024, 1, 1), None]})
@@ -1638,19 +1649,3 @@ class TestSqliteUnstorableColumns:
         rel = SqliteRelation.from_dict(connection, {"c": [-(2**63), 2**63 - 1, np.uint64(2**63 - 1)]})
         assert rel.to_arrow_table().column("c").to_pylist() == [-(2**63), 2**63 - 1, 2**63 - 1]
         assert len(rel.filter('"c" = ?', (2**63 - 1,)).to_arrow_table()) == 2
-
-    @pytest.mark.parametrize(
-        "param",
-        [2**63, -(2**63) - 1, np.uint64(2**63)],
-        ids=["above_int64", "below_int64", "numpy_uint64"],
-    )
-    def test_filter_int_param_outside_int64_raises_naming_param_and_leaves_no_table(
-        self, connection: sqlite3.Connection, param: Any
-    ) -> None:
-        rel = SqliteRelation.from_dict(connection, {"id": [1, 2]})
-        tables_before = connection.execute(_TEMP_TABLES_SQL).fetchall()
-        with pytest.raises(UnstorableColumnError) as error:
-            rel.filter('"id" = ? AND "id" < ?', (1, param))
-        assert "Filter parameter 1" in str(error.value)
-        assert "signed 64-bit" in str(error.value)
-        assert connection.execute(_TEMP_TABLES_SQL).fetchall() == tables_before

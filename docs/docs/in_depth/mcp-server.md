@@ -162,8 +162,8 @@ Credentials a group reads at run time with `read_credential` stay here too (see 
   keys stay refused even when `allow_options` lists them. A planned
   feature name that binds the key through the plugin's name pattern is refused too, even when `[mcp.options]` sets
   it, at `/features/<i>` for a requested name and `/features` for a planned one. `[mcp.options]` defaults and the
-  local CLI may still set it. Declare `caller_settable=False` in the class body: a key marked on an already loaded
-  group's `PROPERTY_MAPPING` stays settable by a caller until the next feature group is loaded or collected.
+  local CLI may still set it. Declare `caller_settable=False` in the class body: `PROPERTY_MAPPING` is frozen when
+  the class registers, so a later assignment or in-place edit raises `TypeError`.
 - Denied FeatureGroups are disabled before matching, so their code does not run; the agent sees `policy_denied` and
   the alternatives you configured. Requested names, `index` columns, `in_features` source names and filter columns are
   checked before planning. Any planned feature name the deny list matches, such as a chained name over a denied

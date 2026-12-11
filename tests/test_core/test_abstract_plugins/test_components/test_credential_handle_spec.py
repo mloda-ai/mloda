@@ -1377,17 +1377,7 @@ class TestMissingHandleKeyAborts:
         assert "chs_two_z_handle" in message
 
     @staticmethod
-    def _absent_handle_group(route: str) -> type[FeatureGroup]:
-        if route == "late-mapping":
-
-            class ChsLateMappingFG(ChsSource):
-                @classmethod
-                def feature_names_supported(cls) -> set[str]:
-                    return {"chs_absent_a"}
-
-            ChsLateMappingFG.PROPERTY_MAPPING = {HANDLE_KEY: credential_handle_spec("Late handle.")}
-            return ChsLateMappingFG
-
+    def _absent_handle_group() -> type[FeatureGroup]:
         class ChsAbsentMixinFG(FeatureChainParserMixin, ChsSource):
             MIN_IN_FEATURES = 0
             PROPERTY_MAPPING = {HANDLE_KEY: credential_handle_spec("Mixin handle.")}
@@ -1411,9 +1401,8 @@ class TestMissingHandleKeyAborts:
         return ChsAbsentMixinFG
 
     @pytest.mark.parametrize("entry", ENTRY_POINTS)
-    @pytest.mark.parametrize("route", ["late-mapping", "mixin-matcher"])
-    def test_an_absent_required_handle_is_refused_on_every_route(self, entry: Entry, route: str) -> None:
-        group = self._absent_handle_group(route)
+    def test_an_absent_required_handle_is_refused_on_the_mixin_matcher_route(self, entry: Entry) -> None:
+        group = self._absent_handle_group()
 
         message = _abort(entry, [Feature("chs_absent_a")], None, group)
 

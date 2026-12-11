@@ -114,7 +114,7 @@ class ReadDBFG(SourceFeatureGroup):
 
     CLAIM_ROUTES: ClassVar[tuple[ClaimRoute, ...]] = (ClaimRoute("credentials", NamePolicy.CHECKED, True),)
     QUERY_ROUTE: ClassVar[ClaimRoute] = ClaimRoute("credentials", NamePolicy.OPEN, False, (QUERY_OPTION,))
-    PROPERTY_MAPPING: ClassVar[dict[str, PropertySpec]] = {HANDLE_OPTION: HANDLE_SPEC}
+    PROPERTY_MAPPING: ClassVar[Mapping[str, PropertySpec]] = {HANDLE_OPTION: HANDLE_SPEC}
     TABLE_KEY: ClassVar[str] = "table_name"
     CATALOG_ERRORS: ClassVar[tuple[type[BaseException], ...]] = (OSError, ValueError, ImportError)
     CREDENTIAL_KEY: ClassVar[str] = "<credential key>"

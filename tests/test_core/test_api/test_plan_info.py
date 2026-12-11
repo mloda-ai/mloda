@@ -1759,11 +1759,13 @@ class TestPlanStepTwinKey:
         plugins: set[type[FeatureGroup]],
         marked: bool,
         declared: bool,
-        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         if declared:
-            mapping = {"top_k": PropertySpec("The split value.", context=True, split_key=True)}
-            monkeypatch.setattr(TwinSource, "PROPERTY_MAPPING", mapping, raising=False)
+
+            class TwinDeclaredSplitSource(TwinSource):
+                PROPERTY_MAPPING = {"top_k": PropertySpec("The split value.", context=True, split_key=True)}
+
+            plugins = {TwinDeclaredSplitSource}
         keys = {"top_k"} if marked else set()
         sibling_keys = set() if declared else {"top_k"}
         features = [Feature(twin, Options(context={"top_k": k}), split_context_keys=keys) for k in (1, 2)]

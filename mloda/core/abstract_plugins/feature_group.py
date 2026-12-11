@@ -5,7 +5,8 @@ import logging
 from collections.abc import Collection, Mapping
 from types import MappingProxyType
 from typing import Any, ClassVar, Callable, cast, final
-from abc import ABC
+from abc import ABC, ABCMeta
+from weakref import WeakSet
 
 from mloda.core.abstract_plugins.components.base_artifact import BaseArtifact
 from mloda.core.abstract_plugins.components.data_access_collection import DataAccessCollection
@@ -73,7 +74,49 @@ def _instance_shell(cls: type) -> type:
     return _INSTANCE_SHELLS[root]
 
 
-class FeatureGroup(ABC):
+_FROZEN_DECLARATIONS = frozenset({"PROPERTY_MAPPING", "PUBLIC_CREDENTIAL_KEYS"})
+_frozen_groups: WeakSet[type] = WeakSet()
+
+
+def _owner_is_unfrozen(cls: type, name: str) -> bool:
+    owner = next(c for c in cls.__mro__ if name in c.__dict__)
+    return owner not in _frozen_groups
+
+
+def _freeze_declarations(cls: type[FeatureGroup], credential_keys: tuple[str, ...]) -> None:
+    """Make PROPERTY_MAPPING a read-only copy and refuse later reassignment of the frozen declarations."""
+    # Deliberate: the per-generation key caches read these once, so a later edit would go unseen.
+    # If you need them changeable after registration, raise an issue at https://github.com/mloda-ai/mloda/issues
+    mapping = cls.PROPERTY_MAPPING
+    if isinstance(mapping, Mapping) and _owner_is_unfrozen(cls, "PROPERTY_MAPPING"):
+        cls.PROPERTY_MAPPING = MappingProxyType(dict(mapping))
+    if _owner_is_unfrozen(cls, "PUBLIC_CREDENTIAL_KEYS"):
+        cls.PUBLIC_CREDENTIAL_KEYS = credential_keys
+    _frozen_groups.add(cls)
+
+
+def _refuse_frozen_declaration(cls: type, name: str) -> None:
+    if name in _FROZEN_DECLARATIONS and cls in _frozen_groups:
+        raise TypeError(
+            f"{cls.__name__}.{name} is frozen once the class registers: declare it in the class body (or set it in "
+            f"__init_subclass__ before super().__init_subclass__()). If you need it changeable after registration, "
+            f"raise an issue at https://github.com/mloda-ai/mloda/issues"
+        )
+
+
+class _FeatureGroupMeta(ABCMeta):
+    """Metaclass that refuses reassigning or deleting a registered group's frozen declarations."""
+
+    def __setattr__(cls, name: str, value: Any) -> None:
+        _refuse_frozen_declaration(cls, name)
+        super().__setattr__(name, value)
+
+    def __delattr__(cls, name: str) -> None:
+        _refuse_frozen_declaration(cls, name)
+        super().__delattr__(name)
+
+
+class FeatureGroup(ABC, metaclass=_FeatureGroupMeta):
     """Base class for all feature groups.
 
     A subclass that defines `__init_subclass__` must call `super().__init_subclass__()`, since that call
@@ -162,7 +205,7 @@ class FeatureGroup(ABC):
         if "divergences" in cls.__dict__:
             raise TypeError(f"{cls.__name__} declares 'divergences'; a FeatureGroup spells it DIVERGENCES.")
         FeatureChainParser.validate_property_mapping_defaults(cls.__name__, cls.PROPERTY_MAPPING)
-        public_key_names(cls.__name__, cls.PUBLIC_CREDENTIAL_KEYS)
+        credential_keys = public_key_names(cls.__name__, cls.PUBLIC_CREDENTIAL_KEYS)
         validate_name_binding(cls)
         warn_captureless_without_binding(cls)
         install_name_path_presence_guard(cls)
@@ -171,6 +214,7 @@ class FeatureGroup(ABC):
         validate_divergences(
             cls.__name__, cls.DIVERGENCES, cls.subtype_universe, cls.OUTPUT_PARTS, variants=cls.VARIANTS
         )
+        _freeze_declarations(cls, credential_keys)
         _registry.add(cls)
 
     @classmethod
@@ -1007,6 +1051,9 @@ class FeatureGroup(ABC):
         This is a convention, which means we can refer to a class via this.
         """
         return f"{cls.get_class_name()}_"
+
+
+_frozen_groups.add(FeatureGroup)
 
 
 def feature_group_subclasses() -> set[type[FeatureGroup]]:

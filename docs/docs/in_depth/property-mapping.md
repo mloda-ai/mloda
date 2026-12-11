@@ -42,7 +42,7 @@ PROPERTY_MAPPING = {
 | `allow_explicit_none` | `bool` | `False` | Opt-in so an explicit `None` is honored (not treated as absent) and flows through validation. |
 | `deferred_binding` | `bool` | `False` | Exempts a required key from the string-named path presence check only; its value is bound outside match-time name capture. Not optionality: the key stays required on the config path. See [Required presence on the string-named path](#required-presence-on-the-string-named-path). |
 | `name_converter` | `Callable[[str], Any] \| None` | `None` | Converts the captured text of a named capture bound to this key (e.g. `int`), before validation. Never applied to explicit options or the legacy positional fallback. |
-| `caller_settable` | `bool` | `True` | `False`: an MCP caller may never set the key, even when `[mcp] allow_options` lists it. Declare it in the class body: a `PROPERTY_MAPPING` assigned or changed after the class is created (a decorator, a hook after `super().__init_subclass__()`) takes effect for callers only when the next feature group is loaded or collected. See [MCP Server and CLI](mcp-server.md#what-stays-on-the-server). |
+| `caller_settable` | `bool` | `True` | `False`: an MCP caller may never set the key, even when `[mcp] allow_options` lists it. Declare it in the class body: `PROPERTY_MAPPING` is frozen when the class registers, so a later assignment or in-place edit (a decorator, a hook after `super().__init_subclass__()`) raises `TypeError`. See [MCP Server and CLI](mcp-server.md#what-stays-on-the-server). |
 | `forward_to_inputs` | `bool` | `True` | `False`: input features do not inherit the key unless an explicit `forward_group` allowlist names it. Context is unaffected. |
 | `group_only` | `bool` | `False` | `True`: the key is a group option and a caller placing it in `Options(context=...)` is refused at plan time. Requires `context=False`. |
 | `routing` | `bool` | `False` | `True`: source groups only; the key only picks the source, so copies differing in it are not split or rejected. |
@@ -69,7 +69,7 @@ does not understand can be absorbed silently.
 | --- | --- | --- | --- | --- |
 | Author time | `mypy --strict` | The field exists and its declared type fits: `strict_validaton=True` (typo), `strict_validation=1`, `allowed_values=5` | The constructor call | mypy error at the spec literal. Without mypy: an unknown field is a `TypeError`; a wrong type falls through to the row below |
 | Construction (`PropertySpec(...)`) | `__post_init__` | `allowed_values` is not a str/bytes and is a Mapping or an iterable; `strict_validation` is a real bool; the validators and `name_converter` are callable; `element_validator` implies strict; strict has a non-empty value space or an `element_validator`; a strict, non-`None` `default` is accepted by the key's own rules; `expected` is a non-empty str and needs a `match_guard` | The spec being built | `ValueError` at import, prefixed `PropertySpec('<explanation>')` |
-| Class definition (`FeatureGroup.__init_subclass__`) | Mapping and spec type | The mapping is `None` or a Mapping (a source group's must be a Mapping, mixins included); every spec IS a `PropertySpec` | The mapping, then every value in it | `TypeError` naming the class for a non-mapping; `ValueError` naming the class and the key for a bad spec |
+| Class definition (`FeatureGroup.__init_subclass__`) | Mapping and spec type | The mapping is `None` or a Mapping (a source group's must be a Mapping, mixins included); every spec IS a `PropertySpec` | The mapping, then every value in it | `TypeError` naming the class for a non-mapping; `ValueError` naming the class and the key for a bad spec. The mapping is then frozen at registration |
 | Match time (parser) | `allowed_values` membership | Each element of a **present** option is in the accepted set | One element | `ValueError`, surfaced to the end user |
 | Match time (parser) | `element_validator` | Each element of a **present** option satisfies a predicate | One element | `ValueError`, surfaced to the end user |
 | Match time (parser) | Required presence (config path) | A key that declares no `default` and no `required_when` was provided | The options | Non-match (`False`); a group the request selects by one of its own required keys (no `match_guard` declining) is named in the "No feature groups found" error with the missing key(s) |
@@ -562,8 +562,8 @@ returns `True`. Nested guards (an override that delegates into an already guarde
 not stack: only the outermost one evaluates, so the predicates run exactly once per match call.
 The matcher must be a `classmethod`; a staticmethod or a descriptor-less matcher is rejected at class definition.
 
-The guard is installed at class definition, so mutating `PROPERTY_MAPPING` or replacing
-`match_feature_group_criteria` after the class body escapes it.
+The guard is installed at class definition, so replacing `match_feature_group_criteria`
+after the class body escapes it. Mutating `PROPERTY_MAPPING` after registration raises `TypeError`.
 
 This guard, the name-path presence guard, and the class-definition diagnostics below live in
 `feature_chain_author_guards.py`, which imports `feature_chain_parser` and never the reverse.

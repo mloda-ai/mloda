@@ -13,6 +13,7 @@ import time
 import zoneinfo
 from collections.abc import Callable, Iterator
 from datetime import UTC, date, datetime, timedelta, timezone, tzinfo
+from datetime import time as time_of_day
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -2328,6 +2329,27 @@ class TestMixedIntFloatCells:
         assert _leaf_type(column.type) == leaf
         assert column.to_pylist() == expected
 
+    @pytest.mark.parametrize("build", _NESTED_ENTRY_POINTS, ids=lambda f: f.__name__.lstrip("_"))
+    @pytest.mark.parametrize(
+        "values, expected",
+        [
+            pytest.param([{"a": 1}, {"b": 2}], [{"a": 1, "b": None}, {"a": None, "b": 2}], id="disjoint_keys"),
+            pytest.param([{"a": 1}, {"a": 2, "b": 3}], [{"a": 1, "b": None}, {"a": 2, "b": 3}], id="extra_key"),
+            pytest.param([{}, {"a": 1}], [{"a": None}, {"a": 1}], id="empty_dict_first"),
+            pytest.param(
+                [{"x": {"a": 1}}, {"x": {"b": 2}}],
+                [{"x": {"a": 1, "b": None}}, {"x": {"a": None, "b": 2}}],
+                id="nested_disjoint_keys",
+            ),
+        ],
+    )
+    def test_dict_cells_with_differing_keys_build_the_union_struct(
+        self, build: Callable[[dict[str, list[Any]]], Any], values: list[Any], expected: list[Any]
+    ) -> None:
+        column = _arrow_of(build({"c": values})).column("c")
+
+        assert column.to_pylist() == expected
+
     # The duckdb builders read numpy durations as an interval, so they are excluded here.
     @pytest.mark.parametrize(
         "build",
@@ -2339,19 +2361,28 @@ class TestMixedIntFloatCells:
         ids=lambda f: f.__name__.lstrip("_"),
     )
     @pytest.mark.parametrize(
-        "values, expected",
+        "values, expected_type, expected",
         [
-            pytest.param([_TD_MS, _TD_MS], [timedelta(milliseconds=5)] * 2, id="two_cells"),
-            pytest.param([_TD_MS, None], [timedelta(milliseconds=5), None], id="with_none"),
-            pytest.param([_TD_MS, np.timedelta64("NaT")], [timedelta(milliseconds=5), None], id="with_nat"),
+            pytest.param([_TD_MS, _TD_MS], pa.duration("ms"), [timedelta(milliseconds=5)] * 2, id="two_cells"),
+            pytest.param([_TD_MS, None], pa.duration("ms"), [timedelta(milliseconds=5), None], id="with_none"),
+            pytest.param(
+                [_TD_MS, np.timedelta64("NaT")], pa.duration("ms"), [timedelta(milliseconds=5), None], id="with_nat"
+            ),
+            pytest.param(
+                [timedelta(1), float("nan")], pa.duration("us"), [timedelta(1), None], id="timedelta_with_nan"
+            ),
         ],
     )
-    def test_numpy_duration_cells_build_as_duration(
-        self, build: Callable[[dict[str, list[Any]]], Any], values: list[Any], expected: list[Any]
+    def test_duration_cells_build_as_duration(
+        self,
+        build: Callable[[dict[str, list[Any]]], Any],
+        values: list[Any],
+        expected_type: pa.DataType,
+        expected: list[Any],
     ) -> None:
         column = _arrow_of(build({"c": values})).column("c")
 
-        assert column.type == pa.duration("ms")
+        assert column.type == expected_type
         assert column.to_pylist() == expected
 
     @pytest.mark.parametrize("build", _DATETIME64_ENTRY_POINTS, ids=lambda f: f.__name__.lstrip("_"))
@@ -2376,6 +2407,19 @@ class TestMixedIntFloatCells:
             pytest.param([[[1]], [2]], id="nested_list_beside_list"),
             pytest.param([[{"a": 1}], [2]], id="list_of_struct_beside_list"),
             pytest.param([{"a": [1]}, {"a": 2}], id="struct_field_list_scalar"),
+            pytest.param([Decimal("1"), [2]], id="decimal_beside_list"),
+            pytest.param([_TD_MS, 2], id="np_duration_int"),
+            pytest.param([timedelta(1), 2.5], id="timedelta_float"),
+            pytest.param([timedelta(1), 2], id="timedelta_int"),
+            pytest.param([timedelta(1), "x"], id="timedelta_text"),
+            pytest.param([timedelta(1), datetime(2024, 1, 1)], id="timedelta_datetime"),
+            pytest.param([time_of_day(1, 2), 2], id="time_int"),
+            pytest.param([time_of_day(1, 2), datetime(2024, 1, 1)], id="time_datetime"),
+            pytest.param([Decimal("Infinity"), 2], id="decimal_infinity_int"),
+            pytest.param([Decimal("NaN"), Decimal("1")], id="decimal_nan_only"),
+            pytest.param([Decimal("-Infinity"), Decimal("1")], id="decimal_neg_infinity_only"),
+            pytest.param([np.zeros((2, 2)), np.zeros((2, 2))], id="ndarray_2d_same_shape"),
+            pytest.param([np.zeros((2, 2)), np.zeros((3, 2))], id="ndarray_2d_different_shapes"),
         ],
     )
     def test_cells_no_arrow_type_holds_raise_naming_column(
@@ -2384,16 +2428,23 @@ class TestMixedIntFloatCells:
         with pytest.raises(ValueError, match="Column 'c'"):
             build({"c": values})
 
-    @pytest.mark.parametrize("build", _POLARS_ENTRY_POINTS, ids=lambda f: f.__name__.lstrip("_"))
+    @pytest.mark.parametrize(
+        "build",
+        [*_POLARS_ENTRY_POINTS, _duckdb_from_dict, _duckdb_framework, _duckdb_append_columns],
+        ids=lambda f: f.__name__.lstrip("_"),
+    )
     @pytest.mark.parametrize(
         "values",
         [
             pytest.param([_WIDE_DECIMAL, 2], id="flat"),
             pytest.param([[_WIDE_DECIMAL, 2], None], id="list_cell"),
             pytest.param([{"a": _WIDE_DECIMAL}, {"a": 2}], id="struct_field"),
+            pytest.param([_WIDE_DECIMAL, _WIDE_DECIMAL], id="wide_only"),
+            pytest.param([Decimal("1" * 30), Decimal("0." + "1" * 11)], id="digits_plus_scale"),
+            pytest.param([Decimal("1E+40"), Decimal("1")], id="exponent"),
         ],
     )
-    def test_decimal_over_38_digits_beside_int_raises_naming_column(
+    def test_decimal_over_38_digits_raises_naming_column(
         self, build: Callable[[dict[str, list[Any]]], Any], values: list[Any]
     ) -> None:
         with pytest.raises(ValueError, match="Column 'c'"):
@@ -2401,18 +2452,21 @@ class TestMixedIntFloatCells:
 
     @pytest.mark.parametrize("build", _POLARS_ENTRY_POINTS, ids=lambda f: f.__name__.lstrip("_"))
     @pytest.mark.parametrize(
-        "values",
+        "values, expected_type",
         [
-            pytest.param([Decimal("1.5"), Decimal("2")], id="plain"),
-            pytest.param([Decimal("1.5"), None], id="with_null"),
+            pytest.param([Decimal("1.5"), Decimal("2")], pa.decimal128(38, 1), id="plain"),
+            pytest.param([Decimal("1.5"), None], pa.decimal128(38, 1), id="with_null"),
+            pytest.param(
+                [Decimal("0." + "1" * 37), Decimal("0." + "2" * 37)], pa.decimal128(38, 37), id="digits_38_scale_37"
+            ),
         ],
     )
     def test_decimal_only_column_keeps_the_polars_decimal(
-        self, build: Callable[[dict[str, list[Any]]], Any], values: list[Any]
+        self, build: Callable[[dict[str, list[Any]]], Any], values: list[Any], expected_type: pa.DataType
     ) -> None:
         column = _arrow_of(build({"c": values})).column("c")
 
-        assert column.type == pa.decimal128(38, 1)
+        assert column.type == expected_type
         assert column.to_pylist() == values
 
 

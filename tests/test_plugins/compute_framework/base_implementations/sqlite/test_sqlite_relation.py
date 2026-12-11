@@ -1597,8 +1597,26 @@ class TestSqliteUnstorableColumns:
             frozenset({1}),
             types.MappingProxyType({"a": 1}),
             Decimal("1.5"),
+            2**63,
+            2**64,
+            -(2**63) - 1,
+            np.uint64(2**63),
         ],
-        ids=["list", "tuple", "ndarray", "dict", "set", "list_of_datetimes", "frozenset", "mapping_proxy", "decimal"],
+        ids=[
+            "list",
+            "tuple",
+            "ndarray",
+            "dict",
+            "set",
+            "list_of_datetimes",
+            "frozenset",
+            "mapping_proxy",
+            "decimal",
+            "int_above_int64",
+            "int_above_uint64",
+            "int_below_int64",
+            "numpy_uint64_above_int64",
+        ],
     )
     def test_from_dict_and_append_column_unstorable_cell_raises_naming_column_and_leaves_no_table(
         self, connection: sqlite3.Connection, cell: Any
@@ -1614,4 +1632,25 @@ class TestSqliteUnstorableColumns:
         with pytest.raises(UnstorableColumnError) as error:
             rel.append_column("c", [None, cell])
         assert "'c'" in str(error.value)
+        assert connection.execute(_TEMP_TABLES_SQL).fetchall() == tables_before
+
+    def test_from_dict_int64_boundaries_round_trip_and_filter(self, connection: sqlite3.Connection) -> None:
+        rel = SqliteRelation.from_dict(connection, {"c": [-(2**63), 2**63 - 1, np.uint64(2**63 - 1)]})
+        assert rel.to_arrow_table().column("c").to_pylist() == [-(2**63), 2**63 - 1, 2**63 - 1]
+        assert len(rel.filter('"c" = ?', (2**63 - 1,)).to_arrow_table()) == 2
+
+    @pytest.mark.parametrize(
+        "param",
+        [2**63, -(2**63) - 1, np.uint64(2**63)],
+        ids=["above_int64", "below_int64", "numpy_uint64"],
+    )
+    def test_filter_int_param_outside_int64_raises_naming_param_and_leaves_no_table(
+        self, connection: sqlite3.Connection, param: Any
+    ) -> None:
+        rel = SqliteRelation.from_dict(connection, {"id": [1, 2]})
+        tables_before = connection.execute(_TEMP_TABLES_SQL).fetchall()
+        with pytest.raises(UnstorableColumnError) as error:
+            rel.filter('"id" = ? AND "id" < ?', (1, param))
+        assert "Filter parameter 1" in str(error.value)
+        assert "signed 64-bit" in str(error.value)
         assert connection.execute(_TEMP_TABLES_SQL).fetchall() == tables_before

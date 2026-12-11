@@ -131,8 +131,12 @@ def _time_of_day_error(column: str) -> TimeValueError:
     )
 
 
+_INT64_MIN = -(2**63)
+_INT64_MAX = 2**63 - 1
+
+
 class UnstorableColumnError(ValueError):
-    """A column holds values SQLite cannot store."""
+    """A column or parameter holds values SQLite cannot store."""
 
 
 def _unstorable_error(column: str, detail: str) -> UnstorableColumnError:
@@ -149,10 +153,9 @@ def _decimal_error(column: str, detail: str) -> UnstorableColumnError:
     )
 
 
-def _integer_range_error(column: str) -> UnstorableColumnError:
+def _integer_range_error(subject: str) -> UnstorableColumnError:
     return UnstorableColumnError(
-        f"Column {column!r} holds unsigned 64-bit values above the SQLite INTEGER range; "
-        "cast it to a string column first."
+        f"{subject} holds an integer outside the signed 64-bit SQLite INTEGER range; cast it to a string first."
     )
 
 
@@ -166,8 +169,16 @@ def _assert_arrow_storable(peeled: dict[str, pa.ChunkedArray]) -> None:
             raise _unstorable_error(column, str(arrow_type))
         if pa.types.is_decimal(arrow_type):
             raise _decimal_error(column, str(arrow_type))
-        if pa.types.is_uint64(arrow_type) and pc.max(col).as_py() > 2**63 - 1:
-            raise _integer_range_error(column)
+        if pa.types.is_uint64(arrow_type) and pc.max(col).as_py() > _INT64_MAX:
+            raise _integer_range_error(f"Column {column!r}")
+
+
+def _assert_dict_ints_in_range(data: dict[str, list[Any]]) -> None:
+    """Reject int cells outside the signed 64-bit SQLite INTEGER range."""
+    for column, values in data.items():
+        ints = [v for v in values if isinstance(v, int)]
+        if ints and (min(ints) < _INT64_MIN or max(ints) > _INT64_MAX):
+            raise _integer_range_error(f"Column {column!r}")
 
 
 def _assert_dict_storable(data: dict[str, list[Any]]) -> None:
@@ -266,7 +277,10 @@ def _param_as_bindable(value: Any, index: int) -> Any:
     subject = f"Filter parameter {index}"
     if not is_gap(value) and time_kind(value) is not None:
         normalize_time_value(value, subject)
-    return _bind_value(_numpy_scalar_as_python(value, subject))
+    bound = _bind_value(_numpy_scalar_as_python(value, subject))
+    if isinstance(bound, int) and not _INT64_MIN <= bound <= _INT64_MAX:
+        raise _integer_range_error(subject)
+    return bound
 
 
 def _assert_nulls_supported(order_by: Sequence[str | OrderBy]) -> None:
@@ -1033,6 +1047,7 @@ class SqliteRelation(SqlBaseRelation):
         time_columns = _time_column_names(data)
         _assert_dict_storable(data)
         data = {c: _numpy_cells_as_python(c, _gaps_as_none(c, data[c], time_columns)) for c in cols}
+        _assert_dict_ints_in_range(data)
 
         types = [_infer_arrow_type_from_values(data[column], column) for column in cols]
         sqlite_types = {column: _infer_sqlite_type_from_values(data[column]) for column in cols}

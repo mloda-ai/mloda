@@ -79,6 +79,8 @@ class FileSourcePyArrowTransformer(BaseTransformer):
 
             table = pyarrow_csv.read_csv(
                 data.path,
+                # A quoted line break can straddle PyArrow's block border.
+                parse_options=pyarrow_csv.ParseOptions(newlines_in_values=True),
                 convert_options=pyarrow_csv.ConvertOptions(include_columns=columns),
             )
             from pyarrow import compute as pc

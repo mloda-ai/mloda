@@ -23,6 +23,7 @@ from typing import Any
 import pandas as pd
 import pyarrow as pa
 import pytest
+from pyarrow import csv as pyarrow_csv
 
 from mloda.core.abstract_plugins.components.input_data.file_source import FileSource
 from mloda.user import ParallelizationMode
@@ -33,6 +34,9 @@ from mloda_plugins.compute_framework.base_implementations.pyarrow.pyarrow_file_s
 from mloda_plugins.compute_framework.base_implementations.pyarrow.table import PyArrowTable
 from mloda_plugins.compute_framework.base_implementations.python_dict.python_dict_framework import (
     PythonDictFramework,
+)
+from mloda_plugins.compute_framework.base_implementations.python_dict.python_dict_file_source_transformer import (
+    FileSourceDictTransformer,
 )
 from tests.mixins.reader_feature_groups.format_file_writers import (
     write_feather,
@@ -154,6 +158,40 @@ class TestFileSourcePyArrowTransformerContract:
 
         assert pa.types.is_string(table.schema.field("A").type)
         assert table.column("A").to_pylist() == ["1,234.56", "5"]
+
+    @pytest.mark.parametrize(
+        "break_offset,tail",
+        [
+            pytest.param(-1, "tail", id="break_last_byte_before_border_no_comma"),
+            pytest.param(0, "tail", id="break_first_byte_after_border"),
+            pytest.param(-1, "9,tail", id="break_last_byte_before_border_comma_in_tail"),
+        ],
+    )
+    def test_csv_quoted_line_break_at_block_border_matches_the_csv_module_reader(
+        self, tmp_path: Path, break_offset: int, tail: str
+    ) -> None:
+        """A quoted line break next to pyarrow's block border reads the same rows and types as the csv reader."""
+        block_size = pyarrow_csv.ReadOptions().block_size
+        break_at = block_size + break_offset
+        plain_row = "100000,plain\n"
+        head = "id,text\n" + plain_row * ((break_at - 200) // len(plain_row))
+        quote_start = '777777,"'
+        padding = "x" * (break_at - len(head) - len(quote_start))
+        quoted_row = f'{quote_start}{padding}\n{tail}"\n'
+        content = "".join([head, quoted_row, plain_row * 5])
+        path = tmp_path / "data.csv"
+        path.write_bytes(content.encode("utf-8"))
+
+        data = path.read_bytes()
+        assert len(data) > block_size
+        assert data.index(f'\n{tail}"'.encode()) == break_at
+
+        file_source = FileSource(path=str(path), format="csv", columns=("id", "text"))
+        expected = FileSourceDictTransformer.transform_fw_to_other_fw(file_source)
+        table = FileSourcePyArrowTransformer.transform_fw_to_other_fw(file_source)
+
+        assert table.to_pydict() == expected
+        assert pa.types.is_integer(table.schema.field("id").type)
 
     def test_reverse_direction_raises_not_implemented(self) -> None:
         """pa.Table -> FileSource makes no sense; the reverse direction must raise."""

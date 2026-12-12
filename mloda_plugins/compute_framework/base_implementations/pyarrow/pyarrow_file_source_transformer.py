@@ -29,6 +29,18 @@ def unsupported_format_error(transformer: str, file_format: str) -> ValueError:
     )
 
 
+def _block_size_off_cr(source: Any, size: int, start: int) -> int:
+    """Return the first block size near ``start`` with no CR right before any raw read border of ``source``."""
+    while True:
+        for block_size in range(start, start + 8):
+            borders = range(block_size, size, block_size)
+            if all(source.read_at(1, border - 1) != b"\r" for border in borders):
+                return min(block_size, 2**31 - 1)
+        start *= 2
+        if start >= size:
+            return min(max(size, 1), 2**31 - 1)
+
+
 def _chunked_cells(column: Any) -> Iterator[str | None]:
     for chunk in column.chunks:
         yield from chunk.to_pylist()
@@ -77,12 +89,17 @@ class FileSourcePyArrowTransformer(BaseTransformer):
         if data.format == "csv":
             from pyarrow import csv as pyarrow_csv
 
-            table = pyarrow_csv.read_csv(
-                data.path,
-                # A quoted line break can straddle PyArrow's block border.
-                parse_options=pyarrow_csv.ParseOptions(newlines_in_values=True),
-                convert_options=pyarrow_csv.ConvertOptions(include_columns=columns),
-            )
+            with pa.OSFile(data.path) as source:
+                # Arrow drops an LF that opens a buffer after a CR, even if quoted, so no CR may end a raw read.
+                block_size = _block_size_off_cr(source, source.size(), pyarrow_csv.ReadOptions().block_size)
+                source.seek(0)
+                table = pyarrow_csv.read_csv(
+                    source,
+                    read_options=pyarrow_csv.ReadOptions(block_size=block_size),
+                    # A quoted line break can straddle PyArrow's block border.
+                    parse_options=pyarrow_csv.ParseOptions(newlines_in_values=True),
+                    convert_options=pyarrow_csv.ConvertOptions(include_columns=columns),
+                )
             from pyarrow import compute as pc
 
             for index, field in enumerate(table.schema):

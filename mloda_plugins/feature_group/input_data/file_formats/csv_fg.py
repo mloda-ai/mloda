@@ -18,6 +18,9 @@ from mloda.provider import (
     SourceMatch,
     is_match_abort,
 )
+from mloda_plugins.compute_framework.base_implementations.python_dict.python_dict_file_source_transformer import (
+    wide_csv_field_limit,
+)
 from mloda_plugins.compute_framework.base_implementations.pyarrow.pyarrow_file_source_transformer import (
     pyarrow_file_loader,
 )
@@ -52,6 +55,7 @@ class CsvFG(ReadFileFG):
 
     @classmethod
     def column_names(cls, path: str) -> Collection[str]:
+        # Header discovery keeps csv's default field limit on purpose: an oversized header stays a per-file failure.
         with open(path, newline="", encoding="utf-8-sig") as f:
             try:
                 return next(csv.reader(f), [])
@@ -73,7 +77,7 @@ class CsvFG(ReadFileFG):
         if cls.overrides_load_neutral(CsvFG):
             return None
         file_name = match.access
-        with open(file_name, newline="", encoding="utf-8-sig") as f:
+        with wide_csv_field_limit(), open(file_name, newline="", encoding="utf-8-sig") as f:
             reader = csv.reader(f)
             header = next(reader, [])
             count = 0

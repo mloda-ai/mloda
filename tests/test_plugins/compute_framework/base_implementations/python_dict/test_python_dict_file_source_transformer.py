@@ -37,7 +37,10 @@ column semantics pyarrow's CSV reader gives, without pyarrow):
 
 from __future__ import annotations
 
+import csv
 import math
+import sys
+from collections.abc import Iterator
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -49,6 +52,7 @@ from mloda.core.abstract_plugins.components.input_data.file_source import FileSo
 from mloda.user import DataAccessCollection, mloda
 from mloda_plugins.compute_framework.base_implementations.python_dict.python_dict_file_source_transformer import (
     FileSourceDictTransformer,
+    wide_csv_field_limit,
 )
 from mloda_plugins.compute_framework.base_implementations.python_dict.python_dict_framework import (  # noqa: F401
     PythonDictFramework,
@@ -254,6 +258,49 @@ class TestBlankAndRaggedRows:
                 FileSource(path=str(path), format="csv", columns=("a", "zzz"))
             )
         assert "zzz" in str(excinfo.value)
+
+
+class TestWideCsvFieldLimit:
+    @pytest.fixture(autouse=True)
+    def _restore_limit(self) -> Iterator[None]:
+        previous = csv.field_size_limit()
+        yield
+        csv.field_size_limit(previous)
+
+    def test_nested_entries_widen_once_and_restore_on_last_exit(self) -> None:
+        previous = csv.field_size_limit()
+
+        with wide_csv_field_limit():
+            assert csv.field_size_limit() >= 2**31 - 1
+            with wide_csv_field_limit():
+                assert csv.field_size_limit() >= 2**31 - 1
+            assert csv.field_size_limit() >= 2**31 - 1
+
+        assert csv.field_size_limit() == previous
+
+    def test_exception_in_nested_entries_restores_and_unwinds_the_counter(self) -> None:
+        previous = csv.field_size_limit()
+
+        with pytest.raises(RuntimeError, match="boom"):
+            with wide_csv_field_limit():
+                with wide_csv_field_limit():
+                    raise RuntimeError("boom")
+
+        assert csv.field_size_limit() == previous
+
+        with wide_csv_field_limit():
+            assert csv.field_size_limit() >= 2**31 - 1
+        assert csv.field_size_limit() == previous
+
+    def test_a_wider_limit_is_kept(self) -> None:
+        if sys.maxsize < 2**31:
+            pytest.skip("csv field limit cannot exceed 2**31 - 1 on this platform")
+        csv.field_size_limit(2**31)
+
+        with wide_csv_field_limit():
+            assert csv.field_size_limit() == 2**31
+
+        assert csv.field_size_limit() == 2**31
 
 
 class TestEncodingAndFormat:

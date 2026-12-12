@@ -296,6 +296,14 @@ class TestCsvFGCountRows:
             csv.writer(f).writerow(["A", "B"])
         assert _csv_fg().count_rows(_match(header_only_path), PythonDictFramework) == 0
 
+    def test_count_rows_counts_a_value_above_the_default_field_limit(self, tmp_path: Path) -> None:
+        from tests.mixins.reader_feature_groups.format_file_writers import write_csv
+
+        path = tmp_path / "wide_count.csv"
+        write_csv(path, {"wide_cnt_key": [1, 2, 3], "wide_cnt_text": ["a", "x" * 200_000, "c"]})
+
+        assert _csv_fg().count_rows(_match(path), PythonDictFramework) == 3
+
     def test_count_rows_is_none_under_non_dict_frameworks(self, csv_path_with_blanks_and_embedded_newline: str) -> None:
         match = _match(csv_path_with_blanks_and_embedded_newline)
         assert _csv_fg().count_rows(match, PyArrowTable) is None
@@ -398,12 +406,37 @@ class TestCsvDateFormatEndToEnd:
         assert [int(r["Amount"]) for r in records] == [20]
 
 
+class TestCsvValueAboveFieldLimit:
+    """A value above the default csv field limit reads on every framework and leaves the limit untouched."""
+
+    @pytest.mark.parametrize("framework_name", ["PythonDictFramework", "PyArrowTable"])
+    def test_long_value_is_read_intact(self, tmp_path: Path, framework_name: str) -> None:
+        from tests.helpers.frame_records import records_from_frame
+        from tests.mixins.reader_feature_groups.format_file_writers import write_csv
+
+        long_value = "x" * 200_000
+        path = tmp_path / "wide.csv"
+        write_csv(path, {"wide_fl_key": [1, 2, 3], "wide_fl_text": ["a", long_value, "c"]})
+        limit_before = csv.field_size_limit()
+
+        result = mloda.run_all(
+            [Feature("wide_fl_key"), Feature("wide_fl_text")],
+            compute_frameworks=[_framework(framework_name)],
+            data_access_collection=DataAccessCollection(files={str(path)}),
+        )
+
+        records = records_from_frame(result[0])
+        assert len(records) == 3
+        assert long_value in [r["wide_fl_text"] for r in records]
+        assert csv.field_size_limit() == limit_before
+
+
 class TestCsvHeaderParseError:
-    """A header larger than csv.field_size_limit() raises csv.Error; it must be a per-file failure."""
+    """A header larger than the default csv field limit (131,072) raises csv.Error; it must be a per-file failure."""
 
     @staticmethod
     def _oversized(path: Path) -> None:
-        path.write_text("x" * (csv.field_size_limit() + 1000))
+        path.write_text("x" * (131_072 + 1000))
 
     def test_a_folder_with_an_unparseable_header_and_a_valid_csv_resolves_the_valid_one(self, tmp_path: Path) -> None:
         folder = tmp_path / "hdr_folder"

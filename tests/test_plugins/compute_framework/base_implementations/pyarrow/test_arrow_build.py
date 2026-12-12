@@ -1750,6 +1750,42 @@ class TestEntryPointsKeepNonUtcInstants:
         assert back.type == want.type
         assert back.equals(want)
 
+    @pytest.mark.parametrize(
+        ("arr", "integer_object_nulls", "dtype", "first"),
+        [
+            (pa.array([2**53 + 1, None], pa.int64()), False, "Int64", [2**53 + 1]),
+            (pa.array([[2**53 + 1, None], [1]], pa.list_(pa.int64())), False, object, [2**53 + 1, None]),
+            (pa.array([2**53 + 1, None], pa.int64()), True, object, [2**53 + 1]),
+        ],
+        ids=["flat", "nested", "integer_object_nulls"],
+    )
+    def test_arrow_to_pandas_keeps_integers_exact_by_default(
+        self, arr: Any, integer_object_nulls: bool, dtype: Any, first: list[Any]
+    ) -> None:
+        column = _builders().arrow_to_pandas(pa.table({"c": arr}), integer_object_nulls=integer_object_nulls)["c"]
+
+        cell = column.tolist()[0]
+        values = list(cell) if isinstance(cell, list | np.ndarray) else [cell]
+        assert column.dtype == dtype
+        assert values == first
+        assert all(v is None or type(v) is int for v in values)
+
+    def test_arrow_to_pandas_caller_mapper_wins_for_an_int_type(self) -> None:
+        table = pa.table({"c": pa.array([2**53 + 1, None], pa.int64())})
+
+        df = _builders().arrow_to_pandas(table, types_mapper={pa.int64(): pd.ArrowDtype(pa.int64())}.get)
+
+        assert df["c"].dtype == pd.ArrowDtype(pa.int64())
+
+    def test_arrow_to_pandas_keeps_an_arrow_backed_int_column_the_first_read_restores(self) -> None:
+        df = pd.DataFrame({"c": pd.array([2**53 + 1, None], dtype="int64[pyarrow]")})
+
+        out = _builders().arrow_to_pandas(pa.Table.from_pandas(df))
+
+        assert out["c"].dtype == pd.ArrowDtype(pa.int64())
+        assert out["c"].tolist()[0] == 2**53 + 1
+        assert out["c"].isna().tolist() == [False, True]
+
     def test_arrow_to_pandas_composes_with_a_caller_types_mapper(self) -> None:
         decimal = pa.decimal128(10, 2)
         table = pa.table(

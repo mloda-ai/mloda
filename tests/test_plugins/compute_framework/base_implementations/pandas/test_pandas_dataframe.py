@@ -55,6 +55,35 @@ class TestPandasDataFrameComputeFramework:
     ) -> None:
         assert all(pd_dataframe.transform(dict_data, []) == expected_data)
 
+    @pytest.mark.parametrize(
+        "values,dtype",
+        [
+            ([2**53 + 1, None], "Int64"),
+            ([2**64 - 1, None], "UInt64"),
+            ([True, None], "object"),
+            ([1, 2.5, None], "float64"),
+        ],
+        ids=["int", "uint64", "bool", "int_float"],
+    )
+    def test_transform_dict_keeps_int_with_none_exact(
+        self, pd_dataframe: PandasDataFrame, values: list[Any], dtype: str
+    ) -> None:
+        column = pd_dataframe.transform({"a": values}, [])["a"]
+
+        assert str(column.dtype) == dtype
+        assert column.tolist()[0] == values[0]
+        if dtype in ("Int64", "UInt64"):
+            assert type(column.tolist()[0]) is int
+
+    def test_append_columns_keeps_int_with_none_exact(self) -> None:
+        pdf = PandasDataFrame(mode=ParallelizationMode.SYNC, children_if_root=frozenset())
+        data = pd.DataFrame({"a": [1, 2]})
+
+        result: Any = pdf._append_columns(data, {"x": [2**53 + 1, None]})
+
+        assert str(result["x"].dtype) == "Int64"
+        assert result["x"].tolist()[0] == 2**53 + 1
+
     def test_transform_arrays(self) -> None:
         data = PandasDataFrame.pd_series()([1, 2, 3])
         _pdDf = PandasDataFrame(mode=ParallelizationMode.SYNC, children_if_root=frozenset())
@@ -94,6 +123,23 @@ class TestPandasTransformList:
         assert "content" in result.columns
         assert result["content"].iloc[0] == "hello world"
         assert result["source"].iloc[0] == "/path/to/file.txt"
+
+    @pytest.mark.parametrize(
+        "rows",
+        [
+            [{"a": 2**53 + 1, "b": True}, {"a": None, "b": None}],
+            [{"a": 2**53 + 1, "b": True}, {"b": None}],
+        ],
+        ids=["none_value", "missing_key"],
+    )
+    def test_transform_list_of_dicts_keeps_int_with_none_exact(self, rows: list[dict[str, Any]]) -> None:
+        pdf = PandasDataFrame(mode=ParallelizationMode.SYNC, children_if_root=frozenset())
+
+        result = pdf.transform(rows, ["a"])
+
+        assert str(result["a"].dtype) == "Int64"
+        assert result["a"].tolist()[0] == 2**53 + 1
+        assert result["b"].dtype == object
 
     def test_transform_list_of_multiple_dicts(self) -> None:
         """PandasDataFrame should handle multiple dicts in list."""

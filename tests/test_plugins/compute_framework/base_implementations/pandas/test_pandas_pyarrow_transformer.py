@@ -101,6 +101,15 @@ _WIDTHS = {
 
 
 def _nested(shape: str) -> Any:
+    big = 2**64 - 1
+    if shape == "struct_uint64":
+        return pa.array([{"v": big}, {"v": 1}], pa.struct([("v", pa.uint64())]))
+    if shape == "struct_uint64_null":
+        return pa.array([{"v": big}, {"v": None}], pa.struct([("v", pa.uint64())]))
+    if shape == "list_uint64":
+        return pa.array([[big], [1]], pa.list_(pa.uint64()))
+    if shape == "list_uint64_null":
+        return pa.array([[big, None], None], pa.list_(pa.uint64()))
     if shape == "struct_dictionary":
         child = pa.dictionary(pa.int32(), pa.int64())
         return pa.array([{"v": 2**53 + 1}, {"v": None}, {"v": 2**63 - 1}], pa.struct([("v", child)]))
@@ -143,7 +152,10 @@ class TestPandasPyArrowTransformerNullableInt:
             children = [*cells[0], *cells[1]]
         assert all(v is None or type(v) is int for v in children)
 
-    @pytest.mark.parametrize("shape", ["int64", "struct", "list"])
+    @pytest.mark.parametrize(
+        "shape",
+        ["int64", "struct", "list", "struct_uint64", "struct_uint64_null", "list_uint64", "list_uint64_null"],
+    )
     def test_arrow_pandas_arrow_keeps_type_and_values(self, shape: str) -> None:
         column = pa.array(_BIG, pa.int64()) if shape == "int64" else _nested(shape)
         table = pa.table({"c": column})

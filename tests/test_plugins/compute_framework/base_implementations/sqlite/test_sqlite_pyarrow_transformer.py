@@ -87,6 +87,15 @@ class TestSqlitePyArrowTransformer:
         for col in original_df.columns:
             assert original_df[col].isna().tolist() == restored_df[col].isna().tolist()
 
+    def test_relation_df_keeps_big_int_beside_null_exact(self, connection: sqlite3.Connection) -> None:
+        big = 2**53 + 1
+        relation = SqliteRelation.from_arrow(connection, pa.Table.from_pydict({"c": [big, None]}))
+
+        column = relation.df()["c"]
+
+        assert str(column.dtype) == "Int64"
+        assert column.tolist()[0] == big
+
     def test_transform_with_correct_orientation(self, connection: sqlite3.Connection) -> None:
         arrow_table = pa.Table.from_pydict({"a": [1, 2, 3], "b": [4, 5, 6]})
         relation = SqliteRelation.from_arrow(connection, arrow_table)

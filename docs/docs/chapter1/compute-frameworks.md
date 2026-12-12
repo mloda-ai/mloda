@@ -108,7 +108,7 @@ result[0]
 ```
 In this case, the feature group ExampleB will only run on the PyArrowTable framework, while the input feature group uses PandasDataFrame, ensuring that the framework correctly handles the conversion between these technologies.
 
-Build Arrow arrays and tables from Python values with `arrow_array` and `arrow_table` from `mloda.user.pyarrow` (plain `pa.array` stores an aware datetime's wall time as UTC when `PYARROW_IGNORE_TIMEZONE` is set to a non-empty value, which importing pandera or `pyspark.pandas` does). Read an Arrow table to pandas with `arrow_to_pandas` from the same module, which keeps nested zoned timestamps intact.
+Build Arrow arrays and tables from Python values with `arrow_array` and `arrow_table` from `mloda.user.pyarrow` (plain `pa.array` stores an aware datetime's wall time as UTC when `PYARROW_IGNORE_TIMEZONE` is set to a non-empty value, which importing pandera or `pyspark.pandas` does). Read an Arrow table to pandas with `arrow_to_pandas` from the same module, which keeps nested zoned timestamps intact and integers exact (columns with nulls become nullable `IntN`/`UIntN`, nested uint64 stays Arrow-backed). `PandasDataFrame` likewise keeps a dict or list-of-dicts column of Python ints and `None` as a nullable int column.
 
 
 #### 5. Available Compute Frameworks

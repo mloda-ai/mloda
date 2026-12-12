@@ -160,31 +160,137 @@ class TestFileSourcePyArrowTransformerContract:
         assert table.column("A").to_pylist() == ["1,234.56", "5"]
 
     @pytest.mark.parametrize(
-        "break_offset,tail",
+        "break_offset,tail,line_break,row_end",
         [
-            pytest.param(-1, "tail", id="break_last_byte_before_border_no_comma"),
-            pytest.param(0, "tail", id="break_first_byte_after_border"),
-            pytest.param(-1, "9,tail", id="break_last_byte_before_border_comma_in_tail"),
+            pytest.param(-1, "tail", "\n", "\n", id="break_last_byte_before_border_no_comma"),
+            pytest.param(0, "tail", "\n", "\n", id="break_first_byte_after_border"),
+            pytest.param(-1, "9,tail", "\n", "\n", id="break_last_byte_before_border_comma_in_tail"),
+            pytest.param(-1, "tail", "\r\n", "\n", id="crlf_split_cr_last_byte_before_border"),
+            pytest.param(-2, "tail", "\r\r\n", "\n", id="cr_crlf_split_before_lf"),
+            pytest.param(-1, "tail", "\r", "\n", id="bare_cr_last_byte_before_border"),
+            pytest.param(-1, "tail", "\r\n", "\r\n", id="crlf_file_crlf_split_cr_last_byte_before_border"),
         ],
     )
     def test_csv_quoted_line_break_at_block_border_matches_the_dict_reader(
-        self, tmp_path: Path, break_offset: int, tail: str
+        self, tmp_path: Path, break_offset: int, tail: str, line_break: str, row_end: str
     ) -> None:
         """A quoted line break next to pyarrow's block border reads the same rows and types as the csv-based dict reader."""
         block_size = pyarrow_csv.ReadOptions().block_size
         break_at = block_size + break_offset
-        plain_row = "100000,plain\n"
-        head = "id,text\n" + plain_row * ((break_at - 200) // len(plain_row))
+        plain_row = f"100000,plain{row_end}"
+        head = f"id,text{row_end}" + plain_row * ((break_at - 200) // len(plain_row))
         quote_start = '777777,"'
         padding = "x" * (break_at - len(head) - len(quote_start))
-        quoted_row = f'{quote_start}{padding}\n{tail}"\n'
+        quoted_row = f'{quote_start}{padding}{line_break}{tail}"{row_end}'
         content = "".join([head, quoted_row, plain_row * 5])
         path = tmp_path / "data.csv"
         path.write_bytes(content.encode("utf-8"))
 
         data = path.read_bytes()
         assert len(data) > block_size
-        assert data.index(f'\n{tail}"'.encode()) == break_at
+        assert data.index(f'{line_break}{tail}"'.encode()) == break_at
+
+        file_source = FileSource(path=str(path), format="csv", columns=("id", "text"))
+        expected = FileSourceDictTransformer.transform_fw_to_other_fw(file_source)
+        table = FileSourcePyArrowTransformer.transform_fw_to_other_fw(file_source)
+
+        assert table.to_pydict() == expected
+        assert pa.types.is_integer(table.schema.field("id").type)
+
+    @pytest.mark.parametrize(
+        "data,start,expected",
+        [
+            pytest.param(b"", 4, 4, id="empty_file"),
+            pytest.param(b"a", 2, 2, id="one_byte"),
+            pytest.param(b"\r", 1, 1, id="single_cr_no_border"),
+            pytest.param(b"\r\r", 1, 2, id="two_cr_one_block"),
+            pytest.param(b"ab\r", 3, 3, id="size_equals_start"),
+            pytest.param(b"abcdef\r\n", 3, 3, id="start_already_valid"),
+            pytest.param(b"a\rbcdef", 2, 3, id="next_candidate"),
+            pytest.param(b"abc\r\nabcd\r\nab", 4, 6, id="crlf_skips_two_candidates"),
+            pytest.param(b"a" + b"\r" * 8 + b"xyz", 2, 10, id="first_window_fails_doubled_window_hits"),
+            pytest.param(b"\r" * 40, 2, 40, id="all_cr_falls_through_to_one_block"),
+        ],
+    )
+    def test_block_size_off_cr_keeps_cr_off_every_border(
+        self, tmp_path: Path, data: bytes, start: int, expected: int
+    ) -> None:
+        """The chosen block size has no raw read border right after a CR, preferring the earliest candidate."""
+        from mloda_plugins.compute_framework.base_implementations.pyarrow.pyarrow_file_source_transformer import (
+            _block_size_off_cr,
+        )
+
+        def valid(b: int) -> bool:
+            return all(data[k * b - 1 : k * b] != b"\r" for k in range(1, len(data) // b + 1) if k * b < len(data))
+
+        path = tmp_path / "data.csv"
+        path.write_bytes(data)
+        with pa.OSFile(str(path)) as source:
+            result = _block_size_off_cr(source, len(data), start)
+
+        assert result == expected
+        assert result >= 1
+        assert valid(result)
+        if valid(start):
+            assert result == start
+        elif any(valid(b) for b in range(start, start + 8)):
+            assert result == next(b for b in range(start, start + 8) if valid(b))
+        if not any(valid(b) for b in range(1, len(data))):
+            assert result >= len(data)
+
+    def test_csv_is_read_from_a_native_pyarrow_file(self, monkeypatch: pytest.MonkeyPatch, csv_path: str) -> None:
+        """read_csv gets a native pyarrow file, so Arrow's IO thread never calls into Python."""
+        real_read_csv = pyarrow_csv.read_csv
+        received: list[Any] = []
+
+        def recording_read_csv(input_file: Any, *args: Any, **kwargs: Any) -> Any:
+            received.append(input_file)
+            return real_read_csv(input_file, *args, **kwargs)
+
+        monkeypatch.setattr(pyarrow_csv, "read_csv", recording_read_csv)
+        table = FileSourcePyArrowTransformer.transform_fw_to_other_fw(_file_source(csv_path))
+
+        assert table.column("A").to_pylist() == [1, 2]
+        assert len(received) == 1
+        assert isinstance(received[0], pa.NativeFile)
+
+    def test_dense_crlf_csv_across_block_borders_matches_the_dict_reader(self, tmp_path: Path) -> None:
+        """A CRLF file with a row CR and a quoted CR right before default borders reads like the dict reader."""
+        block_size = pyarrow_csv.ReadOptions().block_size
+        plain_row = "123456,abcdefghijklmnop\r\n"
+        parts: list[str] = ["id,text\r\n"]
+        length = len(parts[0])
+
+        def fill_to(target: int) -> None:
+            nonlocal length
+            count = max(0, (target - 200 - length) // len(plain_row))
+            parts.append(plain_row * count)
+            length += len(plain_row) * count
+
+        def append(row: str) -> None:
+            nonlocal length
+            parts.append(row)
+            length += len(row)
+
+        def row_cr_before(border: int) -> None:
+            fill_to(border)
+            append("1," + "x" * (border - 3 - length) + "\r\n")
+
+        row_cr_before(block_size)
+        fill_to(2 * block_size)
+        quote_start = '777777,"'
+        append(f'{quote_start}{"y" * (2 * block_size - 1 - length - len(quote_start))}\r\ntail"\r\n')
+        row_cr_before(3 * block_size)
+        fill_to(int(3.5 * block_size))
+
+        path = tmp_path / "data.csv"
+        path.write_bytes("".join(parts).encode("utf-8"))
+
+        data = path.read_bytes()
+        assert len(data) > 3 * block_size
+        assert data[block_size - 1 : block_size + 1] == b"\r\n"
+        assert data[3 * block_size - 1 : 3 * block_size + 1] == b"\r\n"
+        assert data.index(b'\r\ntail"') == 2 * block_size - 1
 
         file_source = FileSource(path=str(path), format="csv", columns=("id", "text"))
         expected = FileSourceDictTransformer.transform_fw_to_other_fw(file_source)

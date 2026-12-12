@@ -1777,6 +1777,15 @@ class TestEntryPointsKeepNonUtcInstants:
 
         assert df["c"].dtype == pd.ArrowDtype(pa.int64())
 
+    def test_arrow_to_pandas_keeps_an_arrow_backed_int_column_the_first_read_restores(self) -> None:
+        df = pd.DataFrame({"c": pd.array([2**53 + 1, None], dtype="int64[pyarrow]")})
+
+        out = _builders().arrow_to_pandas(pa.Table.from_pandas(df))
+
+        assert out["c"].dtype == pd.ArrowDtype(pa.int64())
+        assert out["c"].tolist()[0] == 2**53 + 1
+        assert out["c"].isna().tolist() == [False, True]
+
     def test_arrow_to_pandas_composes_with_a_caller_types_mapper(self) -> None:
         decimal = pa.decimal128(10, 2)
         table = pa.table(

@@ -701,7 +701,7 @@ def arrow_to_pandas(
         position += 1
         is_ree = pa.types.is_run_end_encoded(field.type)
         arrow_type = field.type.value_type if is_ree else field.type
-        if mapper(arrow_type) is not None:
+        if pandas.api.types.is_extension_array_dtype(frame.dtypes.iloc[frame_position]):
             continue
         column = table.column(i)
         if pa.types.is_integer(arrow_type):

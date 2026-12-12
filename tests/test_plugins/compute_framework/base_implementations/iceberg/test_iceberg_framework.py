@@ -3,7 +3,13 @@ from typing import Any
 import pytest
 from unittest.mock import Mock, patch
 from mloda._testing.compute_framework.dtype_suite import DataTypeValidatorSuite, DtypeExtractionSuite
-from mloda._testing.compute_framework.frame_suite import AppendColumnsSuite, EmptyResultSuite, SeedSuite
+from mloda._testing.compute_framework.frame_suite import (
+    AppendColumnsSuite,
+    EmptyResultSuite,
+    SeedSuite,
+    _NonRootFeatureGroup,
+    _RowReplacingFeatureGroup,
+)
 from mloda.provider import Cause
 from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnKind, ColumnSemantics, TimeUnit
 from mloda._testing.framework_adapter import FrameworkAdapter, IcebergAdapter, to_arrow_table
@@ -450,6 +456,21 @@ class TestIcebergEmptyResult:
         framework = IcebergFramework(mode=ParallelizationMode.SYNC, children_if_root=frozenset())
         table = iceberg_adapter.from_arrow(pa.table({"a": [1, 2]}))
         assert framework._append_columns(table, {"appended_col": [1]}) is None
+
+    @pytest.mark.parametrize("other", [2, 4], ids=["shorter", "longer"])
+    def test_dict_of_other_row_count_on_native_table_needs_replaces_rows(
+        self, iceberg_adapter: Any, other: int
+    ) -> None:
+        framework = IcebergFramework(mode=ParallelizationMode.SYNC, children_if_root=frozenset())
+        framework.data = iceberg_adapter.from_arrow(pa.table({"a": [1, 2, 3]}))
+        result = {"new_col": list(range(other))}
+
+        with pytest.raises(ValueError) as raised:
+            framework._append_dict_to_frame(_NonRootFeatureGroup, result)
+        message = str(raised.value)
+        for fragment in ("_NonRootFeatureGroup", "new_col", f"[{other}] row(s)", "has 3 row(s)", "replaces_rows()"):
+            assert fragment in message
+        assert framework._append_dict_to_frame(_RowReplacingFeatureGroup, result) is result
 
 
 from mloda._testing.compute_framework.connection_suite import ConnectionPickSuite  # noqa: E402

@@ -237,6 +237,15 @@ def make_run_group(
                 if mode == "b":
                     data["rg_src"] = [0 for _ in data["rg_src"]]
                 return data
+            if kind == "shrinks_input_then_raises":
+                for values in data.values():
+                    values.pop()
+                raise RuntimeError("broke after shrinking")
+            if kind == "changes_input_values_then_raises":
+                data["rg_src"][:] = [0 for _ in data["rg_src"]]
+                raise RuntimeError("broke after changing values")
+            if kind == "raises_untouched":
+                raise RuntimeError("broke untouched")
             if kind == "removes_input_in_place":
                 restored = {**data, "rg_out": [v * 2 for v in data["rg_src"]]}
                 del data["rg_label"]
@@ -1691,6 +1700,36 @@ def test_undeclared_row_count_change_is_named_once(kind: str, needle: str) -> No
     assert needle in outputs[0]
     assert len(result.failures) == 1, result.failures
     assert not any("was changed" in f for f in result.failures), result.failures
+
+
+def test_run_that_shrinks_its_input_and_raises_reports_the_change_not_the_error() -> None:
+    result = check_feature_group_shape(
+        make_run_group("shrinks_input_then_raises"), input_data=_run_data(), adapter=PythonDictAdapter()
+    )
+    assert any(
+        "the group changed the frame it received from 3 to 2 rows; return a new frame instead" in f
+        for f in result.failures
+    ), result.failures
+    assert not any("run raised" in f for f in result.failures), result.failures
+
+
+def test_run_that_changes_input_values_and_raises_reports_both() -> None:
+    result = check_feature_group_shape(
+        make_run_group("changes_input_values_then_raises"), input_data=_run_data(), adapter=PythonDictAdapter()
+    )
+    assert any("in place" in f for f in result.failures), result.failures
+    assert any(f.startswith("outputs: run raised: ") and "broke after changing values" in f for f in result.failures), (
+        result.failures
+    )
+
+
+def test_run_that_raises_without_touching_its_input_reports_the_error() -> None:
+    result = check_feature_group_shape(
+        make_run_group("raises_untouched"), input_data=_run_data(), adapter=PythonDictAdapter()
+    )
+    assert any(f.startswith("outputs: run raised: ") and "broke untouched" in f for f in result.failures), (
+        result.failures
+    )
 
 
 def test_in_place_change_carried_into_the_result_is_reported_once() -> None:

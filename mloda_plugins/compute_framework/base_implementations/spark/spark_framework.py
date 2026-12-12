@@ -288,6 +288,11 @@ class SparkFramework(ComputeFramework):
         new_data_df = SparkPyArrowTransformer.transform_other_fw_to_fw(table, spark)
         return with_time_zones(existing_with_row_num.join(new_data_df, rn).orderBy(rn).drop(rn), table.schema)
 
+    def _exact_row_count(self, data: Any) -> int | None:
+        if isinstance(data, DataFrame):
+            return int(data.count())
+        return super()._exact_row_count(data)
+
     def _append_columns(self, data: Any, columns: dict[str, Any]) -> Any | None:
         if not isinstance(data, DataFrame):
             return None

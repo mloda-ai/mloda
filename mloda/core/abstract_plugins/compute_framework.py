@@ -967,11 +967,13 @@ class ComputeFramework(ABC):
     def _require_pinned_frame_for_column(self, feature_name: str) -> None:
         if self._positional_append_needs_pinned_frame() and self.data is not self._pinned_frame:
             raise ValueError(
-                f"Feature '{feature_name}' returned a single column, but the {self.__class__.__name__} frame was "
-                "not pinned by mloda (not built from a dict, converted by mloda, or appended onto a pinned frame), "
-                "so its row order is not guaranteed between executions and the column could land on the wrong "
-                "rows. Return the column inside the frame the feature group received, in the framework's own "
-                "data type (lazy Polars with_columns, a DuckDB relation projection, Spark withColumn)."
+                f"Feature '{feature_name}' returned a single column or a dict of columns, but the "
+                f"{self.__class__.__name__} frame was not pinned by mloda (not built from a dict, converted by "
+                "mloda, or appended onto a pinned frame; a join result is not pinned either), so its row order is "
+                "not guaranteed between executions and the column could land on the wrong rows. Return the column "
+                "inside the frame the feature group received, in the framework's own data type (lazy Polars "
+                "with_columns, a DuckDB relation projection, Spark withColumn). A group whose result is meant to "
+                "replace the frame can declare replaces_rows()."
             )
 
     def _append_dict_to_frame(self, feature_group: Any, result: Any) -> Any:
@@ -982,15 +984,43 @@ class ComputeFramework(ABC):
         if is_nominal_subclass(feature_group, DataCreatorFeatureGroup):
             return result
         existing = self._extract_column_names(self.data)
+        if not existing:
+            return result  # a zero-column frame drops nothing
+        replaces = feature_group.replaces_rows()
         if any(key in existing for key in result):
+            if not replaces:
+                self._raise_on_other_row_count(feature_group, result)
             return result
-        if self._positional_append_needs_pinned_frame() and self.data is not self._pinned_frame:
+        pinned = not self._positional_append_needs_pinned_frame() or self.data is self._pinned_frame
+        appended = self._append_columns(self.data, result) if pinned else None
+        if appended is not None:
+            self._pinned_frame = appended
+            return appended
+        if replaces:
             return result
-        appended = self._append_columns(self.data, result)
-        if appended is None:
-            return result
-        self._pinned_frame = appended
-        return appended
+        self._raise_on_other_row_count(feature_group, result)
+        if not pinned:
+            self._require_pinned_frame_for_column(feature_group.get_class_name())
+        return result
+
+    def _exact_row_count(self, data: Any) -> int | None:
+        """Exact row count; may run a query."""
+        return self._row_count(data)
+
+    @final
+    def _raise_on_other_row_count(self, feature_group: Any, result: dict[str, Any]) -> None:
+        frame_rows = self._exact_row_count(self.data)
+        if frame_rows is None:
+            return
+        columns = [v for v in result.values() if not isinstance(v, str | bytes | dict)]
+        counts = {count for count in (HookContext.row_count(v) for v in columns) if count is not None}
+        if all(count == frame_rows for count in counts):
+            return
+        raise ValueError(
+            f"Feature group '{feature_group.get_class_name()}' returned a dict with columns {sorted(result)} of "
+            f"{sorted(counts)} row(s), but the frame has {frame_rows} row(s). A group returning other rows than "
+            "its input must override replaces_rows() to return True."
+        )
 
     def _output_schema(self, data: Any) -> OutputSchema | None:
         """Best-effort (column, dtype) pairs sorted by name; the dict interchange shape is read directly.

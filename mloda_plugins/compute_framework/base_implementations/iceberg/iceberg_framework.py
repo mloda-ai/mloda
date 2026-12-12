@@ -258,6 +258,18 @@ class IcebergFramework(ComputeFramework):
         field = schema.find_field(column_name)
         return None if field is None else field.field_type
 
+    def _exact_row_count(self, data: Any) -> int | None:
+        if IcebergTable is None or not isinstance(data, IcebergTable):
+            return super()._exact_row_count(data)
+        snapshot = data.current_snapshot()
+        if snapshot is None:
+            return 0
+        summary = snapshot.summary.additional_properties if snapshot.summary is not None else {}
+        no_deletes = summary.get("total-position-deletes") == "0" and summary.get("total-equality-deletes") == "0"
+        if no_deletes and "total-records" in summary:
+            return int(summary["total-records"])
+        return int(data.scan().to_arrow().num_rows)
+
     def _append_columns(self, data: Any, columns: dict[str, Any]) -> Any | None:
         if not isinstance(data, pa.Table):
             return None

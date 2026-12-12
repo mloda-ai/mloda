@@ -137,6 +137,17 @@ class SingleSeriesOnNativeFrame(FeatureGroup):
         return pl.Series(data.collect()["NativeFrameWithColumn"].to_list())
 
 
+class DictOnNativeFrame(FeatureGroup):
+    """Non-root consumer returning a dict of columns onto a frame a feature group returned."""
+
+    def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
+        return {Feature("NativeFrameWithColumn")}
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        return {cls.get_class_name(): [1, 2, 3]}
+
+
 class DataFrameRoot(DataCreatorFeatureGroup):
     """Root returning an eager ``pl.DataFrame``, which lazy Polars converts through ``transform``."""
 
@@ -166,6 +177,7 @@ _SINGLE_COLUMN_COLLECTOR = PluginCollector.enabled_feature_groups(
         SingleSeriesOnRoot,
         NativeFrameWithColumn,
         SingleSeriesOnNativeFrame,
+        DictOnNativeFrame,
         DataFrameRoot,
         SingleSeriesOnConvertedRoot,
     }
@@ -215,6 +227,18 @@ class TestPolarsLazySingleColumnRunAll(RunAllSuite):
             feature_name="SingleSeriesOnNativeFrame",
             plugin_collector=_SINGLE_COLUMN_COLLECTOR,
             expectation=PolicyRaises("SingleSeriesOnNativeFrame"),
+            mode=ParallelizationMode.SYNC,
+            flight_server=flight_server,
+        )
+
+    def test_dict_on_native_frame_of_a_feature_group_raises(
+        self, adapter: FrameworkAdapter, flight_server: Any
+    ) -> None:
+        self.assert_policy_case(
+            adapter,
+            feature_name="DictOnNativeFrame",
+            plugin_collector=_SINGLE_COLUMN_COLLECTOR,
+            expectation=PolicyRaises("DictOnNativeFrame", also_contains=("not pinned",)),
             mode=ParallelizationMode.SYNC,
             flight_server=flight_server,
         )

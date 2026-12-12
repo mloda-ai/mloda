@@ -68,6 +68,10 @@ class Derived508Scoped(FeatureGroup):
         result = sorted(f"{key}|{value}" for key, value in grouped.items())
         return {cls.get_class_name(): result}
 
+    @classmethod
+    def replaces_rows(cls) -> bool:
+        return True
+
 
 class Derived508Unscoped(FeatureGroup):
     """Derived FG requesting subject_token WITHOUT scope (ambiguous by design)."""
@@ -172,6 +176,10 @@ class Derived508CounterScoped(FeatureGroup):
         result = sorted(f"{key}|{value}" for key, value in grouped.items())
         return {cls.get_class_name(): result}
 
+    @classmethod
+    def replaces_rows(cls) -> bool:
+        return True
+
 
 def test_scoped_key_shares_read_with_siblings(flight_server: Any) -> None:
     """The scoped join key batches into the SAME source read as its sibling column.
@@ -253,6 +261,10 @@ class Derived508IndepA(FeatureGroup):
         result = sorted(f"{key}|{value}" for key, value in grouped.items())
         return {cls.get_class_name(): result}
 
+    @classmethod
+    def replaces_rows(cls) -> bool:
+        return True
+
 
 class Derived508IndepB(FeatureGroup):
     """Derived FG B: reads value_b and subject_token scoped to Source B."""
@@ -268,6 +280,10 @@ class Derived508IndepB(FeatureGroup):
         grouped = data.groupby("subject_token")["value_b"].max()
         result = sorted(f"{key}|{value}" for key, value in grouped.items())
         return {cls.get_class_name(): result}
+
+    @classmethod
+    def replaces_rows(cls) -> bool:
+        return True
 
 
 def _column_from_result(result: Any, column: str) -> list[Any]:

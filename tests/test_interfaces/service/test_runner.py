@@ -148,6 +148,10 @@ class RunnerShortMcp5(_SuffixFeatureGroup):
     def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
         return {SHORT: [7]}
 
+    @classmethod
+    def replaces_rows(cls) -> bool:
+        return True
+
 
 def _stale_column(name: str, data: Any) -> dict[str, list[int]]:
     if RunnerProbeMcp5.ARMED:

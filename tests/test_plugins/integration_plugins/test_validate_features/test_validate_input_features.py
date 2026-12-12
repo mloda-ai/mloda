@@ -22,7 +22,7 @@ from mloda.core.abstract_plugins.components.validators.missing_input_validator i
 from mloda.steward import ExtenderHook, Extender
 from tests.test_core.test_tooling import MlodaTestRunner, PARALLELIZATION_MODES_SYNC_THREADING
 from tests.helpers.lost_input_feature_groups import (
-    SiblingDictAggregate,
+    SiblingDictDropper,
     SiblingDictLostInputConsumer,
     SiblingDictRoot,
 )
@@ -244,7 +244,7 @@ class TestValidateInputFeatures:
                 flight_server=flight_server,
                 function_extender={SkippingValidateInputExtender()},
                 plugin_collector=PluginCollector.enabled_feature_groups(
-                    {SiblingDictRoot, SiblingDictAggregate, SiblingDictLostInputConsumer}
+                    {SiblingDictRoot, SiblingDictDropper, SiblingDictLostInputConsumer}
                 ),
             )
 

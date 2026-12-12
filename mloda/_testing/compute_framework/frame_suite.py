@@ -90,7 +90,19 @@ def _leaf_values(cell: Any, key: str | None) -> list[Any]:
 
 
 class _NonRootFeatureGroup:
-    pass
+    @classmethod
+    def replaces_rows(cls) -> bool:
+        return False
+
+    @classmethod
+    def get_class_name(cls) -> str:
+        return cls.__name__
+
+
+class _RowReplacingFeatureGroup(_NonRootFeatureGroup):
+    @classmethod
+    def replaces_rows(cls) -> bool:
+        return True
 
 
 def _data_creator_stub() -> type[DataCreatorFeatureGroup]:
@@ -160,6 +172,8 @@ class AppendColumnsSuite(ComputeFrameworkSuite, suite_base=True):
     """The backend keeps a UTC offset with minutes; otherwise it raises naming the column and zone."""
     holds_nested_aware: ClassVar[bool] = True
     """The backend keeps aware datetimes inside list and struct cells; otherwise it raises naming the column."""
+    ragged_dict_is_malformed: ClassVar[bool] = False
+    """The frame type cannot hold ragged columns, so a mixed dict raises a plain ValueError."""
     list_columns_only: ClassVar[bool] = False
     """The backend accepts only list columns; other containers raise a ValueError naming the column."""
 
@@ -247,10 +261,6 @@ class AppendColumnsSuite(ComputeFrameworkSuite, suite_base=True):
             assert [(r[key], r["appended"]) for r in self.rows(adapter, result)] == list(zip(keys, values))
             return
 
-        framework_instance.data = joined
-        unpinned = {"appended": values}
-        assert framework_instance._append_dict_to_frame(_NonRootFeatureGroup, unpinned) is unpinned
-
         self._pin(adapter, framework_instance, joined)
         out = framework_instance._append_dict_to_frame(_NonRootFeatureGroup, {"appended": values})
 
@@ -297,12 +307,75 @@ class AppendColumnsSuite(ComputeFrameworkSuite, suite_base=True):
         framework_instance.data = joined
         result = {"new_col": list(range(rows))}
 
-        out = framework_instance._append_dict_to_frame(_NonRootFeatureGroup, result)
-
         if self.needs_pinned_frame:
-            assert out is result
-        else:
-            assert [r["new_col"] for r in self.rows(adapter, out)] == result["new_col"]
+            with pytest.raises(ValueError) as raised:
+                framework_instance._append_dict_to_frame(_NonRootFeatureGroup, result)
+            assert "_NonRootFeatureGroup" in str(raised.value)
+            assert "not pinned" in str(raised.value)
+            return
+        out = framework_instance._append_dict_to_frame(_NonRootFeatureGroup, result)
+        assert [r["new_col"] for r in self.rows(adapter, out)] == result["new_col"]
+
+    @pytest.mark.parametrize("replaces", [False, True], ids=["declared_no_replace", "replaces_rows"])
+    @pytest.mark.parametrize("kind", ["shorter", "longer", "mixed", "overlap"])
+    def test_dict_of_other_row_count_needs_replaces_rows(
+        self, adapter: FrameworkAdapter, framework_instance: Any, kind: str, replaces: bool
+    ) -> None:
+        group = _RowReplacingFeatureGroup if replaces else _NonRootFeatureGroup
+        joined = self._joined(adapter)
+        rows = self.row_count(adapter, joined)
+        existing = next(iter(self.rows(adapter, joined)[0]))
+        other = rows - 1 if kind == "shorter" else rows + 1
+        dicts = {
+            "shorter": {"other_col": list(range(other))},
+            "longer": {"other_col": list(range(other))},
+            "mixed": {"fit_col": list(range(rows)), "other_col": list(range(other))},
+            "overlap": {existing: list(range(other))},
+        }
+        states = [True, False] if self.needs_pinned_frame else [True]
+        for pinned in states:
+            framework_instance.data = joined
+            framework_instance._pinned_frame = joined if pinned else None
+            result = dicts[kind]
+            if kind == "mixed" and self.ragged_dict_is_malformed:
+                with pytest.raises(ValueError):
+                    framework_instance._append_dict_to_frame(group, result)
+                continue
+            if replaces:
+                assert framework_instance._append_dict_to_frame(group, result) is result
+                continue
+            with pytest.raises(ValueError) as raised:
+                framework_instance._append_dict_to_frame(group, result)
+            message = str(raised.value)
+            counts = sorted({len(values) for values in result.values()})
+            for fragment in (
+                "_NonRootFeatureGroup",
+                f"has {rows} row(s)",
+                f"{counts} row(s)",
+                "replaces_rows()",
+                *result,
+            ):
+                assert fragment in message
+
+    @pytest.mark.parametrize("group", [_NonRootFeatureGroup, _RowReplacingFeatureGroup], ids=["no_replace", "replaces"])
+    def test_dict_repeating_a_column_at_the_frame_length_replaces_the_frame(
+        self, adapter: FrameworkAdapter, framework_instance: Any, group: type[_NonRootFeatureGroup]
+    ) -> None:
+        joined = self._joined(adapter)
+        existing = next(iter(self.rows(adapter, joined)[0]))
+        result = {existing: list(range(self.row_count(adapter, joined)))}
+        for pinned in [True, False] if self.needs_pinned_frame else [True]:
+            framework_instance.data = joined
+            framework_instance._pinned_frame = joined if pinned else None
+            assert framework_instance._append_dict_to_frame(group, result) is result
+
+    def test_dict_append_on_zero_column_frame_returns_the_dict(
+        self, adapter: FrameworkAdapter, framework_instance: Any
+    ) -> None:
+        framework_instance.data = adapter.zero_column_frame()
+        result = {"new_col": [1, 2, 3]}
+
+        assert framework_instance._append_dict_to_frame(_NonRootFeatureGroup, result) is result
 
     @pytest.mark.parametrize("group_name, appends", [("_NonRootFeatureGroup", True), ("_DataCreatorStub", False)])
     def test_dict_append_on_pinned_joined_frame(

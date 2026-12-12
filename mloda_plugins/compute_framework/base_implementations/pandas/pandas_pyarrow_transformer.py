@@ -58,8 +58,19 @@ class PandasPyArrowTransformer(BaseTransformer):
         This method converts a Pandas DataFrame to a PyArrow Table and
         removes the pandas-specific schema metadata to ensure clean conversion.
         """
+        try:
+            pyarrow_table = pa.Table.from_pandas(data)
+        except OverflowError as exc:
+            # Arrow infers Python integers in object columns as int64, even inside lists and structs.
+            for name, column in data.items():
+                if column.dtype == object:
+                    try:
+                        pa.array(column, from_pandas=True)
+                    except OverflowError:
+                        raise OverflowError(f"Overflow converting column {name!r} to Arrow: {exc}") from exc
+            raise
+
         # drop pandas schema metadata
-        pyarrow_table = pa.Table.from_pandas(data)
         schema = pyarrow_table.schema
         metadata = schema.metadata.copy() if schema.metadata else {}
         metadata.pop(b"pandas", None)

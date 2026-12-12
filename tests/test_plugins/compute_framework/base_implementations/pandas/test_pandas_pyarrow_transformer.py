@@ -123,6 +123,13 @@ def _nested(shape: str) -> Any:
 
 @pytest.mark.skipif(pd is None or pa is None, reason="Pandas or PyArrow is not installed. Skipping this test.")
 class TestPandasPyArrowTransformerNullableInt:
+    @pytest.mark.parametrize("cell", [2**64 - 1, [2**64 - 1], {"v": 2**64 - 1}], ids=["flat", "list", "struct"])
+    def test_object_overflow_names_the_failing_column(self, cell: object) -> None:
+        df = pd.DataFrame({"label": pd.Series(["ok"], dtype=object), "counter": pd.Series([cell], dtype=object)})
+
+        with pytest.raises(OverflowError, match="counter"):
+            PandasPyArrowTransformer.transform_fw_to_other_fw(df)
+
     @pytest.mark.parametrize("width", list(_WIDTHS))
     def test_int_with_null_becomes_exact_nullable_dtype(self, width: str) -> None:
         dtype, values = _WIDTHS[width]

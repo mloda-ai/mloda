@@ -5,6 +5,7 @@ With PYARROW_IGNORE_TIMEZONE=1 plain pyarrow reads the wall time of an aware dat
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from datetime import UTC, date, datetime, time, timedelta, tzinfo
 from typing import Any
@@ -637,23 +638,89 @@ def _holds_zone(dtype: Any) -> bool:
     return bool(pa.types.is_timestamp(dtype) and dtype.tz) or _holds_nested_zone(dtype)
 
 
+def _holds(dtype: Any, leaf: Callable[[Any], bool]) -> bool:
+    """Whether ``dtype`` or a list, struct, map or dictionary child at any depth satisfies ``leaf``."""
+    if leaf(dtype):
+        return True
+    if pa.types.is_struct(dtype):
+        return any(_holds(f.type, leaf) for f in dtype)
+    if pa.types.is_map(dtype):
+        return _holds(dtype.key_type, leaf) or _holds(dtype.item_type, leaf)
+    if pa.types.is_dictionary(dtype) or _is_list_like(dtype) or _is_list_view(dtype):
+        return _holds(dtype.value_type, leaf)
+    return False
+
+
+def _is_list_view(dtype: Any) -> bool:
+    return bool(pa.types.is_list_view(dtype) or pa.types.is_large_list_view(dtype))
+
+
+def _is_uint64(dtype: Any) -> bool:
+    return bool(dtype == pa.uint64())
+
+
+def _index_column_names(table: pa.Table) -> set[str]:
+    metadata = table.schema.metadata or {}
+    if b"pandas" not in metadata:
+        return set()
+    return {c for c in json.loads(metadata[b"pandas"]).get("index_columns", []) if isinstance(c, str)}
+
+
 def arrow_to_pandas(
     table: pa.Table,
     types_mapper: Callable[[pa.DataType], Any] | None = None,
     integer_object_nulls: bool = False,
 ) -> Any:
-    """Read to pandas; nested zoned timestamps stay Arrow-backed, ``integer_object_nulls`` keeps nested ints exact."""
+    """Read to pandas: ints exact (nullable ``IntN``, nested as Python ints), nested zones and uint64 Arrow-backed."""
+    pandas: Any = loaded("pandas")
     for index, field in enumerate(table.schema):
         if pa.types.is_dictionary(field.type) and _holds_zone(field.type.value_type):
             table = table.set_column(index, field.name, table.column(index).cast(field.type.value_type))
 
     def mapper(dtype: pa.DataType) -> Any:
-        if _holds_nested_zone(dtype):
-            pandas: Any = loaded("pandas")
+        nested = pa.types.is_struct(dtype) or pa.types.is_map(dtype) or _is_list_like(dtype) or _is_list_view(dtype)
+        if _holds_nested_zone(dtype) or (nested and _holds(dtype, _is_uint64)):
             return pandas.ArrowDtype(dtype)
         return None if types_mapper is None else types_mapper(dtype)
 
-    return table.to_pandas(types_mapper=mapper, integer_object_nulls=integer_object_nulls)
+    def int_mapper(dtype: pa.DataType) -> Any:
+        if not pa.types.is_integer(dtype):
+            return None
+        prefix = "U" if pa.types.is_unsigned_integer(dtype) else ""
+        return getattr(pandas, f"{prefix}Int{dtype.bit_width}Dtype")()
+
+    frame = table.to_pandas(types_mapper=mapper, integer_object_nulls=integer_object_nulls)
+    if integer_object_nulls:
+        return frame
+    index_names = _index_column_names(table)
+    position = 0
+    for i, field in enumerate(table.schema):
+        if field.name in index_names:
+            continue
+        frame_position = position
+        position += 1
+        is_ree = pa.types.is_run_end_encoded(field.type)
+        arrow_type = field.type.value_type if is_ree else field.type
+        if mapper(arrow_type) is not None:
+            continue
+        column = table.column(i)
+        if pa.types.is_integer(arrow_type):
+            if is_ree:
+                column = pc.run_end_decode(column)
+            if column.null_count == 0:
+                continue
+            one_mapper, exact = int_mapper, False
+        elif _holds(arrow_type, pa.types.is_integer):
+            if is_ree:
+                column = pc.run_end_decode(column)
+            one_mapper, exact = mapper, True
+        else:
+            continue
+        one = pa.Table.from_arrays([column], names=[field.name])
+        frame.isetitem(
+            frame_position, one.to_pandas(types_mapper=one_mapper, integer_object_nulls=exact).iloc[:, 0].array
+        )
+    return frame
 
 
 def arrow_table(data: Mapping[str, Any]) -> pa.Table:

@@ -147,6 +147,21 @@ class TestPyArrowMissingValueImputation:
         assert result[2].as_py() == "B"
         assert result[3].as_py() == "A"
 
+    @pytest.mark.parametrize("method", ["mode", "mean"])
+    def test_multi_column_imputation_keeps_big_ints_exact(self, method: str) -> None:
+        big = 2**53 + 1
+        table = pa.table({"a": pa.array([big, None, 7], pa.int64()), "b": pa.array([big, 5, None], pa.int64())})
+
+        result = PyArrowMissingValueImputation._perform_imputation(table, method, ["a", "b"])
+
+        if method == "mean":
+            assert result.type == pa.float64()
+            return
+        assert result.type == pa.int64()
+        values = result.to_pylist()
+        assert values == [big, 5, 7]
+        assert all(type(v) is int for v in values)
+
     def test_perform_imputation_constant(self, sample_table_with_missing: pa.Table) -> None:
         """Test _perform_imputation method with constant imputation."""
         result = PyArrowMissingValueImputation._perform_imputation(

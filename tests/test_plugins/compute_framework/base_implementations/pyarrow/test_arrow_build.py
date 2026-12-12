@@ -1750,6 +1750,33 @@ class TestEntryPointsKeepNonUtcInstants:
         assert back.type == want.type
         assert back.equals(want)
 
+    @pytest.mark.parametrize("case", ["flat", "nested", "integer_object_nulls"])
+    def test_arrow_to_pandas_keeps_integers_exact_by_default(self, case: str) -> None:
+        big = 2**53 + 1
+        if case == "nested":
+            table = pa.table({"c": pa.array([[big, None], [1]], pa.list_(pa.int64()))})
+            cells = _builders().arrow_to_pandas(table)["c"].tolist()
+            assert list(cells[0]) == [big, None]
+            assert all(v is None or type(v) is int for v in cells[0])
+            return
+        table = pa.table({"c": pa.array([big, None], pa.int64())})
+        if case == "flat":
+            column = _builders().arrow_to_pandas(table)["c"]
+            assert str(column.dtype) == "Int64"
+            assert column.tolist()[0] == big
+        else:
+            column = _builders().arrow_to_pandas(table, integer_object_nulls=True)["c"]
+            assert column.dtype == object
+            assert column.tolist()[0] == big
+            assert type(column.tolist()[0]) is int
+
+    def test_arrow_to_pandas_caller_mapper_wins_for_an_int_type(self) -> None:
+        table = pa.table({"c": pa.array([2**53 + 1, None], pa.int64())})
+
+        df = _builders().arrow_to_pandas(table, types_mapper={pa.int64(): pd.ArrowDtype(pa.int64())}.get)
+
+        assert df["c"].dtype == pd.ArrowDtype(pa.int64())
+
     def test_arrow_to_pandas_composes_with_a_caller_types_mapper(self) -> None:
         decimal = pa.decimal128(10, 2)
         table = pa.table(

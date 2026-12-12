@@ -50,6 +50,16 @@ def _checked_time_columns(frame: Any, names: Sequence[str] | None = None) -> Any
     return frame
 
 
+def _with_exact_ints(frame: Any, columns: Mapping[Any, Any]) -> Any:
+    """Set each column of Python ints and None, as a nullable array so no int rounds through float64."""
+    for name, values in columns.items():
+        if isinstance(values, (list, tuple)) and name in frame.columns:
+            kinds = set(map(type, values))
+            if kinds == {int, type(None)}:
+                frame[name] = pd.array(values)
+    return frame
+
+
 def _copy_on_write() -> bool:
     """True when pandas copy on write is in force (always on pandas 3)."""
     major = int(pd.__version__.split(".")[0])
@@ -135,9 +145,8 @@ class PandasDataFrame(ComputeFramework):
             return None
         if any(len(values) != len(data) for values in columns.values()):
             return None
-        return _checked_time_columns(
-            data.assign(**{name: list(values) for name, values in columns.items()}), list(columns)
-        )
+        appended = data.assign(**{name: list(values) for name, values in columns.items()})
+        return _checked_time_columns(_with_exact_ints(appended, columns), list(columns))
 
     def _extract_column_dtype(self, data: Any, column_name: str) -> str | None:
         dtype = self._first_column_dtype(data, column_name)
@@ -227,7 +236,7 @@ class PandasDataFrame(ComputeFramework):
 
         if isinstance(data, dict):
             """Initial data: Transform dict to table"""
-            return _checked_time_columns(self.pd_dataframe().from_dict(data))
+            return _checked_time_columns(_with_exact_ints(self.pd_dataframe().from_dict(data), data))
 
         if isinstance(data, self.pd_series()):
             """Added data: Add column to table"""
@@ -244,7 +253,9 @@ class PandasDataFrame(ComputeFramework):
             raise ValueError(f"Only one feature can be added at a time: {feature_names}")
 
         if isinstance(data, list) and all(isinstance(item, dict) for item in data):
-            return _checked_time_columns(self.pd_dataframe()(data))
+            frame = self.pd_dataframe()(data)
+            rows = {name: [row.get(name) for row in data] for name in frame.columns}
+            return _checked_time_columns(_with_exact_ints(frame, rows))
 
         raise ValueError(f"Data {type(data)} is not supported by {self.__class__.__name__}")
 

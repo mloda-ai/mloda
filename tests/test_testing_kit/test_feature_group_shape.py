@@ -1176,9 +1176,8 @@ def _widened_frame(table: Any) -> Any:
     from mloda_plugins.compute_framework.base_implementations.pandas.pandas_pyarrow_transformer import (
         _decimal_types_mapper,
     )
-    from mloda_plugins.compute_framework.base_implementations.pyarrow.arrow_build import arrow_to_pandas
 
-    return arrow_to_pandas(table, _decimal_types_mapper)
+    return table.to_pandas(types_mapper=_decimal_types_mapper)
 
 
 class _WideningPandasDataFrame(PandasDataFrame):

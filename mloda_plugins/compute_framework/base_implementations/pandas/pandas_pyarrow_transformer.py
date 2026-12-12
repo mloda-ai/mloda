@@ -10,10 +10,8 @@ except ImportError:
 
 try:
     import pyarrow as pa
-    import pyarrow.compute as pc
 except ImportError:
     pa = None  # type: ignore[assignment, unused-ignore]
-    pc = None  # type: ignore[assignment, unused-ignore]
 
 
 def _decimal_types_mapper(arrow_type: Any) -> Any | None:

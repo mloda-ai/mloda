@@ -75,6 +75,15 @@ class TestPandasDataFrameComputeFramework:
         if dtype in ("Int64", "UInt64"):
             assert type(column.tolist()[0]) is int
 
+    def test_append_columns_keeps_int_with_none_exact(self) -> None:
+        pdf = PandasDataFrame(mode=ParallelizationMode.SYNC, children_if_root=frozenset())
+        data = pd.DataFrame({"a": [1, 2]})
+
+        result: Any = pdf._append_columns(data, {"x": [2**53 + 1, None]})
+
+        assert str(result["x"].dtype) == "Int64"
+        assert result["x"].tolist()[0] == 2**53 + 1
+
     def test_transform_arrays(self) -> None:
         data = PandasDataFrame.pd_series()([1, 2, 3])
         _pdDf = PandasDataFrame(mode=ParallelizationMode.SYNC, children_if_root=frozenset())
@@ -115,10 +124,18 @@ class TestPandasTransformList:
         assert result["content"].iloc[0] == "hello world"
         assert result["source"].iloc[0] == "/path/to/file.txt"
 
-    def test_transform_list_of_dicts_keeps_int_with_none_exact(self) -> None:
+    @pytest.mark.parametrize(
+        "rows",
+        [
+            [{"a": 2**53 + 1, "b": True}, {"a": None, "b": None}],
+            [{"a": 2**53 + 1, "b": True}, {"b": None}],
+        ],
+        ids=["none_value", "missing_key"],
+    )
+    def test_transform_list_of_dicts_keeps_int_with_none_exact(self, rows: list[dict[str, Any]]) -> None:
         pdf = PandasDataFrame(mode=ParallelizationMode.SYNC, children_if_root=frozenset())
 
-        result = pdf.transform([{"a": 2**53 + 1, "b": True}, {"a": None, "b": None}], ["a"])
+        result = pdf.transform(rows, ["a"])
 
         assert str(result["a"].dtype) == "Int64"
         assert result["a"].tolist()[0] == 2**53 + 1
@@ -233,17 +250,6 @@ class TestPandasAppendColumnsSuite(AppendColumnsSuite):
 
     def single_column(self, values: list[Any]) -> Any | None:
         return pd.Series(values)
-
-
-class TestPandasAppendColumnsIntegers:
-    def test_append_columns_keeps_int_with_none_exact(self) -> None:
-        pdf = PandasDataFrame(mode=ParallelizationMode.SYNC, children_if_root=frozenset())
-        data = pd.DataFrame({"a": [1, 2]})
-
-        result: Any = pdf._append_columns(data, {"x": [2**53 + 1, None]})
-
-        assert str(result["x"].dtype) == "Int64"
-        assert result["x"].tolist()[0] == 2**53 + 1
 
 
 class TestPandasSeedSuite(SeedSuite):

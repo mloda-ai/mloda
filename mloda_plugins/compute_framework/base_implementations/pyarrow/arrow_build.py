@@ -637,8 +637,12 @@ def _holds_zone(dtype: Any) -> bool:
     return bool(pa.types.is_timestamp(dtype) and dtype.tz) or _holds_nested_zone(dtype)
 
 
-def arrow_to_pandas(table: pa.Table, types_mapper: Callable[[pa.DataType], Any] | None = None) -> Any:
-    """Read a table to pandas; nested zoned timestamps stay Arrow-backed and win over ``types_mapper``."""
+def arrow_to_pandas(
+    table: pa.Table,
+    types_mapper: Callable[[pa.DataType], Any] | None = None,
+    integer_object_nulls: bool = False,
+) -> Any:
+    """Read to pandas; nested zoned timestamps stay Arrow-backed, ``integer_object_nulls`` keeps nested ints exact."""
     for index, field in enumerate(table.schema):
         if pa.types.is_dictionary(field.type) and _holds_zone(field.type.value_type):
             table = table.set_column(index, field.name, table.column(index).cast(field.type.value_type))
@@ -649,7 +653,7 @@ def arrow_to_pandas(table: pa.Table, types_mapper: Callable[[pa.DataType], Any] 
             return pandas.ArrowDtype(dtype)
         return None if types_mapper is None else types_mapper(dtype)
 
-    return table.to_pandas(types_mapper=mapper)
+    return table.to_pandas(types_mapper=mapper, integer_object_nulls=integer_object_nulls)
 
 
 def arrow_table(data: Mapping[str, Any]) -> pa.Table:

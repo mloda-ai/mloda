@@ -115,6 +115,8 @@ class PandasClustering(Implementation[ClusteringFeatureGroup]):
         # Handle missing values (replace with mean)
         for col in X.columns:
             if X[col].isna().any():
+                if pd.api.types.is_integer_dtype(X[col].dtype):
+                    X[col] = X[col].astype("float64")
                 X[col] = X[col].fillna(X[col].mean())
 
         # Convert to numpy array
@@ -358,6 +360,8 @@ class PandasClustering(Implementation[ClusteringFeatureGroup]):
         # Handle missing values (replace with mean)
         for col in X.columns:
             if X[col].isna().any():
+                if pd.api.types.is_integer_dtype(X[col].dtype):
+                    X[col] = X[col].astype("float64")
                 X[col] = X[col].fillna(X[col].mean())
 
         # Convert to numpy array

@@ -8,6 +8,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
+import pandas as pd
 import pyarrow as pa
 import pytest
 
@@ -389,7 +390,7 @@ class TestSqliteProduceRowsInference:
         )
 
         values = result[0]["leading_null_pd_col"].tolist()
-        assert values[0] != values[0] or values[0] is None
+        assert pd.isna(values[0])
         assert values[1:] == [3, 4]
 
 

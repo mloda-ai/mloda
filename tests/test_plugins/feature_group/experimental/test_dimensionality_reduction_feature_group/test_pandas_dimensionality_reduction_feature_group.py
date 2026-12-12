@@ -210,6 +210,19 @@ class TestPandasDimensionalityReduction:
         assert "feature0,feature1,feature2__pca_2d~dim1" in result.columns
         assert "feature0,feature1,feature2__pca_2d~dim2" in result.columns
 
+    def test_calculate_feature_pca_with_a_nullable_int_source_holding_a_null(self, sample_data: pd.DataFrame) -> None:
+        sample_data["feature0"] = pd.Series(np.arange(100), dtype="Int64")
+        sample_data.loc[3, "feature0"] = pd.NA
+        feature_set = FeatureSet()
+        feature_set.add(Feature("feature0,feature1,feature2__pca_2d"))
+        feature_set.materialize_option_defaults(DimensionalityReductionFeatureGroup)
+
+        result = PandasDimensionalityReduction.calculate(
+            DimensionalityReductionFeatureGroup, sample_data, feature_set, None
+        )
+
+        assert "feature0,feature1,feature2__pca_2d~dim1" in result.columns
+
     def test_calculate_feature_multiple(self, sample_data: pd.DataFrame) -> None:
         """Test the calculate_feature method with multiple dimensionality reduction features."""
         # Create a feature set (use a small subset to speed up the test)

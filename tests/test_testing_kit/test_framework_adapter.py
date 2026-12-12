@@ -680,6 +680,9 @@ def test_pandas_from_arrow_matches_production_dtypes_and_nulls(rows: int | None)
             "i32": pa.array([1, 2, 3], type=pa.int32()),
             "u8": pa.array([1, 2, 3], type=pa.uint8()),
             "b": pa.array([True, False, True], type=pa.bool_()),
+            "i64_null": pa.array([2**53 + 1, None, 3], type=pa.int64()),
+            "i32_null": pa.array([1, None, 3], type=pa.int32()),
+            "u8_null": pa.array([1, None, 3], type=pa.uint8()),
         }
     )
     if rows is not None:
@@ -692,30 +695,19 @@ def test_pandas_from_arrow_matches_production_dtypes_and_nulls(rows: int | None)
         assert adapted[column].isna().tolist() == production[column].isna().tolist(), column
 
 
-@pytest.mark.parametrize(
-    ("arrow_type", "values", "adapted", "production"),
-    [
-        ("int64", [1, None, 3], "Int64", "float64"),
-        ("bool_", [True, None, False], "boolean", "object"),
-        ("int64", [2**60 + 1, None], "Int64", "float64"),
-        ("uint8", [1, None], "UInt8", "float64"),
-    ],
-)
-def test_pandas_from_arrow_nullable_deliberately_diverges_from_production(
-    arrow_type: str, values: list[Any], adapted: str, production: str
-) -> None:
+def test_pandas_from_arrow_nullable_bool_deliberately_diverges_from_production() -> None:
     pa = pytest.importorskip("pyarrow")
     pytest.importorskip("pandas")
     from mloda_plugins.compute_framework.base_implementations.pandas.pandas_pyarrow_transformer import (
         PandasPyArrowTransformer,
     )
 
-    table = pa.table({"c": pa.array(values, type=getattr(pa, arrow_type)())})
+    table = pa.table({"c": pa.array([True, None, False], type=pa.bool_())})
 
     adapter_column = _pandas().from_arrow(table)["c"]
-    assert str(adapter_column.dtype) == adapted
-    assert adapter_column.iloc[0] == values[0]
-    assert str(PandasPyArrowTransformer.transform_other_fw_to_fw(table)["c"].dtype) == production
+    assert str(adapter_column.dtype) == "boolean"
+    assert adapter_column.iloc[0]
+    assert str(PandasPyArrowTransformer.transform_other_fw_to_fw(table)["c"].dtype) == "object"
 
 
 def test_pyarrow_has_type_on_duplicate_column_frame_uses_the_first_column() -> None:

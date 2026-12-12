@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import functools
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from datetime import date
 from typing import Any, Literal, cast
 
@@ -1172,15 +1172,41 @@ def test_pandas_na_output_passes_determinism() -> None:
     assert result.failures == (), result.failures
 
 
-class _ProductionPandasAdapter(PandasAdapter):
-    """Frames like production: no nullable dtypes, so a null-bearing int is float64 and int64 on zero rows."""
+def _widened_frame(table: Any) -> Any:
+    from mloda_plugins.compute_framework.base_implementations.pandas.pandas_pyarrow_transformer import (
+        _decimal_types_mapper,
+    )
+    from mloda_plugins.compute_framework.base_implementations.pyarrow.arrow_build import arrow_to_pandas
+
+    return arrow_to_pandas(table, _decimal_types_mapper)
+
+
+class _WideningPandasDataFrame(PandasDataFrame):
+    """A pandas framework that widens a null-bearing int to float64 when it takes an Arrow table."""
+
+    def transform(self, data: Any, feature_names: Sequence[str]) -> Any:
+        import pyarrow as pa
+
+        if isinstance(data, pa.Table):
+            return _widened_frame(data)
+        return super().transform(data, feature_names)
+
+
+class _WideningFrameworkAdapter(PandasAdapter):
+    """Hands nullable frames but runs a framework that widens a null-bearing int to float64."""
+
+    def compute_framework(self) -> type[ComputeFramework]:
+        return _WideningPandasDataFrame
+
+
+class _WideningPandasAdapter(PandasAdapter):
+    """Frames like a framework that widens ints: a null-bearing int is float64, and int64 on zero rows."""
+
+    def compute_framework(self) -> type[ComputeFramework]:
+        return _WideningPandasDataFrame
 
     def from_arrow(self, table: Any) -> Any:
-        from mloda_plugins.compute_framework.base_implementations.pandas.pandas_pyarrow_transformer import (
-            PandasPyArrowTransformer,
-        )
-
-        return PandasPyArrowTransformer.transform_other_fw_to_fw(table)
+        return _widened_frame(table)
 
 
 def _null_int_data() -> TypedTestData:
@@ -1190,13 +1216,13 @@ def _null_int_data() -> TypedTestData:
 @pytest.mark.parametrize(
     ("kind", "fails", "adapter_cls", "names_out"),
     [
-        ("input_widened_with_rows", False, PandasAdapter, False),
+        ("input_widened_with_rows", False, _WideningFrameworkAdapter, False),
         ("input_retyped_on_zero_rows", True, PandasAdapter, False),
         ("input_narrowed_with_rows", True, PandasAdapter, False),
-        ("undeclared_out", False, _ProductionPandasAdapter, False),
-        ("int32_on_zero_rows", True, _ProductionPandasAdapter, True),
-        ("raises_on_reframed_rerun", True, _ProductionPandasAdapter, True),
-        ("helper_missing_on_rerun", True, _ProductionPandasAdapter, False),
+        ("undeclared_out", False, _WideningPandasAdapter, False),
+        ("int32_on_zero_rows", True, _WideningPandasAdapter, True),
+        ("raises_on_reframed_rerun", True, _WideningPandasAdapter, True),
+        ("helper_missing_on_rerun", True, _WideningPandasAdapter, False),
     ],
     ids=[
         "widened",
@@ -1231,7 +1257,7 @@ def test_typed_output_following_a_reframed_int_needs_no_record(record: bool) -> 
     group = make_run_group("double_out")
     if record:
         setattr(group, "DIVERGENCES", (_record(DivergenceKind.TYPE),))
-    result = check_feature_group_shape(group, input_data=_null_int_data(), adapter=_ProductionPandasAdapter())
+    result = check_feature_group_shape(group, input_data=_null_int_data(), adapter=_WideningPandasAdapter())
     assert result.failures == (), result.failures
     assert not any("stale" in n for n in result.notes), result.notes
     noted = any(n.startswith("type:") and "'rg_out' changes type on zero rows" in n for n in result.notes)

@@ -22,13 +22,17 @@ from tests.test_plugins.feature_group.experimental.test_missing_value_feature_gr
 from tests.test_plugins.feature_group.experimental.zero_row_result_type_test_mixin import PandasZeroRowAdapter
 
 
+with_numeric_dtypes = pytest.mark.parametrize("sample_dataframe_with_missing", ["float64", "Int64"], indirect=True)
+
+
 @pytest.fixture
-def sample_dataframe_with_missing() -> pd.DataFrame:
-    """Create a sample pandas DataFrame with missing values for testing."""
+def sample_dataframe_with_missing(request: pytest.FixtureRequest) -> pd.DataFrame:
+    """Sample DataFrame with missing values; numeric columns are float64 unless parametrized to Int64."""
+    dtype = getattr(request, "param", "float64")
     return pd.DataFrame(
         {
-            "income": [50000, None, 75000, None, 60000],
-            "age": [30, 25, None, 45, None],
+            "income": pd.Series([50000, None, 75000, None, 60000], dtype=dtype),
+            "age": pd.Series([30, 25, None, 45, None], dtype=dtype),
             "category": ["A", None, "B", "A", None],
             "temperature": [72.5, 68.3, None, None, 70.1],
             "group": ["X", "Y", "X", "Y", "X"],
@@ -86,6 +90,7 @@ class TestPandasMissingValueImputation:
         """Test compute_framework_rule method."""
         assert PandasMissingValueImputation.compute_framework is PandasDataFrame
 
+    @with_numeric_dtypes
     def test_perform_imputation_mean(self, sample_dataframe_with_missing: pd.DataFrame) -> None:
         """Test _perform_imputation method with mean imputation."""
         result = PandasMissingValueImputation._perform_imputation(sample_dataframe_with_missing, "mean", ["income"])
@@ -97,6 +102,7 @@ class TestPandasMissingValueImputation:
         assert result.iloc[2] == 75000
         assert result.iloc[4] == 60000
 
+    @with_numeric_dtypes
     def test_perform_imputation_median(self, sample_dataframe_with_missing: pd.DataFrame) -> None:
         """Test _perform_imputation method with median imputation."""
         result = PandasMissingValueImputation._perform_imputation(sample_dataframe_with_missing, "median", ["income"])
@@ -118,6 +124,22 @@ class TestPandasMissingValueImputation:
         assert result.iloc[0] == "A"
         assert result.iloc[2] == "B"
         assert result.iloc[3] == "A"
+
+    @with_numeric_dtypes
+    def test_perform_imputation_constant_float_on_numeric(self, sample_dataframe_with_missing: pd.DataFrame) -> None:
+        result = PandasMissingValueImputation._perform_imputation(
+            sample_dataframe_with_missing, "constant", ["income"], constant_value=0.5
+        )
+        assert [float(v) for v in result] == [50000.0, 0.5, 75000.0, 0.5, 60000.0]
+
+    @with_numeric_dtypes
+    def test_perform_grouped_imputation_constant_float_on_numeric(
+        self, sample_dataframe_with_missing: pd.DataFrame
+    ) -> None:
+        result = PandasMissingValueImputation._perform_grouped_imputation(
+            sample_dataframe_with_missing, "constant", "income", 0.5, ["group"]
+        )
+        assert [float(v) for v in result] == [50000.0, 0.5, 75000.0, 0.5, 60000.0]
 
     def test_perform_imputation_constant(self, sample_dataframe_with_missing: pd.DataFrame) -> None:
         """Test _perform_imputation method with constant imputation."""
@@ -161,19 +183,20 @@ class TestPandasMissingValueImputation:
         with pytest.raises(ValueError):
             PandasMissingValueImputation._perform_imputation(sample_dataframe_with_missing, "invalid", ["income"])
 
-    def test_perform_grouped_imputation_mean(self, sample_dataframe_with_missing: pd.DataFrame) -> None:
-        """Test _perform_grouped_imputation method with mean imputation by group."""
+    @with_numeric_dtypes
+    @pytest.mark.parametrize(
+        "method, group_y",
+        [("mean", 61666.67), ("median", 60000)],
+    )
+    def test_perform_grouped_imputation(
+        self, sample_dataframe_with_missing: pd.DataFrame, method: str, group_y: float
+    ) -> None:
+        """Group Y has no values, so it falls back to the overall statistic."""
         result = PandasMissingValueImputation._perform_grouped_imputation(
-            sample_dataframe_with_missing, "mean", "income", None, ["group"]
+            sample_dataframe_with_missing, method, "income", None, ["group"]
         )
-        # Group X: [50000, 75000, 60000] -> mean = 61666.67
-        # Group Y: [None, None] -> no mean, should remain None
-        # But since we're imputing, we should get the overall mean for group Y
-        assert abs(result.iloc[0] - 50000) < 0.1  # Original value
-        assert abs(result.iloc[1] - 61666.67) < 0.1  # Imputed with overall mean
-        assert abs(result.iloc[2] - 75000) < 0.1  # Original value
-        assert abs(result.iloc[3] - 61666.67) < 0.1  # Imputed with overall mean
-        assert abs(result.iloc[4] - 60000) < 0.1  # Original value
+        for actual, expected in zip(result, [50000, group_y, 75000, group_y, 60000], strict=True):
+            assert abs(actual - expected) < 0.1
 
     def test_calculate_feature_single(
         self, sample_dataframe_with_missing: pd.DataFrame, feature_set_mean: FeatureSet
@@ -195,6 +218,7 @@ class TestPandasMissingValueImputation:
         assert "temperature" in result.columns
         assert "group" in result.columns
 
+    @with_numeric_dtypes
     def test_calculate_feature_multiple(
         self, sample_dataframe_with_missing: pd.DataFrame, feature_set_multiple: FeatureSet
     ) -> None:
@@ -247,6 +271,7 @@ class TestPandasMissingValueImputation:
         assert "temperature" in result.columns
         assert "group" in result.columns
 
+    @with_numeric_dtypes
     def test_calculate_feature_grouped(
         self, sample_dataframe_with_missing: pd.DataFrame, feature_set_grouped: FeatureSet
     ) -> None:

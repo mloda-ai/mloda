@@ -1,4 +1,3 @@
-import io
 from collections.abc import Callable, Iterator
 from typing import Any
 
@@ -30,24 +29,16 @@ def unsupported_format_error(transformer: str, file_format: str) -> ValueError:
     )
 
 
-class _CarryTrailingCR(io.RawIOBase):
-    """Holds back a trailing CR: PyArrow's CSV reader drops an LF that opens a buffer after a CR, even if quoted."""
-
-    def __init__(self, stream: Any) -> None:
-        self._stream = stream
-        self._carried = b""
-
-    def readable(self) -> bool:
-        return True
-
-    def read(self, size: int = -1) -> bytes:
-        if size == 0:
-            return b""
-        fresh: bytes = self._stream.read(max(size - len(self._carried), 0) if size > 0 else -1)
-        data, self._carried = self._carried + fresh, b""
-        if size > 0 and fresh and len(data) > 1 and data.endswith(b"\r"):
-            data, self._carried = data[:-1], b"\r"
-        return data
+def _block_size_off_cr(source: Any, size: int, start: int) -> int:
+    """Return the first block size near ``start`` with no CR right before any raw read border of ``source``."""
+    while True:
+        for block_size in range(start, start + 8):
+            borders = range(block_size, size, block_size)
+            if all(source.read_at(1, border - 1) != b"\r" for border in borders):
+                return min(block_size, 2**31 - 1)
+        start *= 2
+        if start >= size:
+            return min(max(size, 1), 2**31 - 1)
 
 
 def _chunked_cells(column: Any) -> Iterator[str | None]:
@@ -98,9 +89,13 @@ class FileSourcePyArrowTransformer(BaseTransformer):
         if data.format == "csv":
             from pyarrow import csv as pyarrow_csv
 
-            with pa.input_stream(data.path) as stream:
+            with pa.OSFile(data.path) as source:
+                # Arrow drops an LF that opens a buffer after a CR, even if quoted, so no CR may end a raw read.
+                block_size = _block_size_off_cr(source, source.size(), pyarrow_csv.ReadOptions().block_size)
+                source.seek(0)
                 table = pyarrow_csv.read_csv(
-                    _CarryTrailingCR(stream),
+                    source,
+                    read_options=pyarrow_csv.ReadOptions(block_size=block_size),
                     # A quoted line break can straddle PyArrow's block border.
                     parse_options=pyarrow_csv.ParseOptions(newlines_in_values=True),
                     convert_options=pyarrow_csv.ConvertOptions(include_columns=columns),

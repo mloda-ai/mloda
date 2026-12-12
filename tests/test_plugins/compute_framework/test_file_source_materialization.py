@@ -197,27 +197,107 @@ class TestFileSourcePyArrowTransformerContract:
         assert table.to_pydict() == expected
         assert pa.types.is_integer(table.schema.field("id").type)
 
-    @pytest.mark.parametrize("data", [b"", b"\r", b"a\r", b"a\r\nb", b"\r\r\r\n", b"ab\r\rc\r"])
-    def test_carry_trailing_cr_chunk_invariant(self, data: bytes) -> None:
-        """Chunks stay within size, rejoin to the input, and never split a CR from the LF after it."""
-        import io
-
+    @pytest.mark.parametrize(
+        "data,start,expected",
+        [
+            pytest.param(b"", 4, 4, id="empty_file"),
+            pytest.param(b"a", 2, 2, id="one_byte"),
+            pytest.param(b"\r", 1, 1, id="single_cr_no_border"),
+            pytest.param(b"\r\r", 1, 2, id="two_cr_one_block"),
+            pytest.param(b"ab\r", 3, 3, id="size_equals_start"),
+            pytest.param(b"abcdef\r\n", 3, 3, id="start_already_valid"),
+            pytest.param(b"a\rbcdef", 2, 3, id="next_candidate"),
+            pytest.param(b"abc\r\nabcd\r\nab", 4, 6, id="crlf_skips_two_candidates"),
+            pytest.param(b"a" + b"\r" * 8 + b"xyz", 2, 10, id="first_window_fails_doubled_window_hits"),
+            pytest.param(b"\r" * 40, 2, 40, id="all_cr_falls_through_to_one_block"),
+        ],
+    )
+    def test_block_size_off_cr_keeps_cr_off_every_border(
+        self, tmp_path: Path, data: bytes, start: int, expected: int
+    ) -> None:
+        """The chosen block size has no raw read border right after a CR, preferring the earliest candidate."""
         from mloda_plugins.compute_framework.base_implementations.pyarrow.pyarrow_file_source_transformer import (
-            _CarryTrailingCR,
+            _block_size_off_cr,
         )
 
-        wrapper = _CarryTrailingCR(io.BytesIO(data))
-        chunks: list[bytes] = []
-        for _ in range(len(data) + 5):
-            chunk = wrapper.read(2)
-            if chunk == b"":
-                break
-            chunks.append(chunk)
+        def valid(b: int) -> bool:
+            return all(data[k * b - 1 : k * b] != b"\r" for k in range(1, len(data) // b + 1) if k * b < len(data))
 
-        assert _CarryTrailingCR(io.BytesIO(data)).read() == data
-        assert all(len(c) <= 2 for c in chunks)
-        assert b"".join(chunks) == data
-        assert not any(a.endswith(b"\r") and b.startswith(b"\n") for a, b in zip(chunks, chunks[1:]))
+        path = tmp_path / "data.csv"
+        path.write_bytes(data)
+        with pa.OSFile(str(path)) as source:
+            result = _block_size_off_cr(source, len(data), start)
+
+        assert result == expected
+        assert result >= 1
+        assert valid(result)
+        if valid(start):
+            assert result == start
+        elif any(valid(b) for b in range(start, start + 8)):
+            assert result == next(b for b in range(start, start + 8) if valid(b))
+        if not any(valid(b) for b in range(1, len(data))):
+            assert result >= len(data)
+
+    def test_csv_is_read_from_a_native_pyarrow_file(self, monkeypatch: pytest.MonkeyPatch, csv_path: str) -> None:
+        """read_csv gets a native pyarrow file, so Arrow's IO thread never calls into Python."""
+        real_read_csv = pyarrow_csv.read_csv
+        received: list[Any] = []
+
+        def recording_read_csv(input_file: Any, *args: Any, **kwargs: Any) -> Any:
+            received.append(input_file)
+            return real_read_csv(input_file, *args, **kwargs)
+
+        monkeypatch.setattr(pyarrow_csv, "read_csv", recording_read_csv)
+        table = FileSourcePyArrowTransformer.transform_fw_to_other_fw(_file_source(csv_path))
+
+        assert table.column("A").to_pylist() == [1, 2]
+        assert len(received) == 1
+        assert isinstance(received[0], pa.NativeFile)
+
+    def test_dense_crlf_csv_across_block_borders_matches_the_dict_reader(self, tmp_path: Path) -> None:
+        """A CRLF file with a row CR and a quoted CR right before default borders reads like the dict reader."""
+        block_size = pyarrow_csv.ReadOptions().block_size
+        plain_row = "123456,abcdefghijklmnop\r\n"
+        parts: list[str] = ["id,text\r\n"]
+        length = len(parts[0])
+
+        def fill_to(target: int) -> None:
+            nonlocal length
+            count = max(0, (target - 200 - length) // len(plain_row))
+            parts.append(plain_row * count)
+            length += len(plain_row) * count
+
+        def append(row: str) -> None:
+            nonlocal length
+            parts.append(row)
+            length += len(row)
+
+        def row_cr_before(border: int) -> None:
+            fill_to(border)
+            append("1," + "x" * (border - 3 - length) + "\r\n")
+
+        row_cr_before(block_size)
+        fill_to(2 * block_size)
+        quote_start = '777777,"'
+        append(f'{quote_start}{"y" * (2 * block_size - 1 - length - len(quote_start))}\r\ntail"\r\n')
+        row_cr_before(3 * block_size)
+        fill_to(int(3.5 * block_size))
+
+        path = tmp_path / "data.csv"
+        path.write_bytes("".join(parts).encode("utf-8"))
+
+        data = path.read_bytes()
+        assert len(data) > 3 * block_size
+        assert data[block_size - 1 : block_size + 1] == b"\r\n"
+        assert data[3 * block_size - 1 : 3 * block_size + 1] == b"\r\n"
+        assert data.index(b'\r\ntail"') == 2 * block_size - 1
+
+        file_source = FileSource(path=str(path), format="csv", columns=("id", "text"))
+        expected = FileSourceDictTransformer.transform_fw_to_other_fw(file_source)
+        table = FileSourcePyArrowTransformer.transform_fw_to_other_fw(file_source)
+
+        assert table.to_pydict() == expected
+        assert pa.types.is_integer(table.schema.field("id").type)
 
     def test_reverse_direction_raises_not_implemented(self) -> None:
         """pa.Table -> FileSource makes no sense; the reverse direction must raise."""

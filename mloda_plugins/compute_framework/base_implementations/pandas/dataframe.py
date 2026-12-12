@@ -56,7 +56,14 @@ def _with_exact_ints(frame: Any, columns: Mapping[Any, Any]) -> Any:
         if isinstance(values, (list, tuple)) and name in frame.columns:
             kinds = set(map(type, values))
             if kinds == {int, type(None)}:
-                frame[name] = pd.array(values)
+                ints = [v for v in values if v is not None]
+                if all(-(2**63) <= v < 2**63 for v in ints):
+                    dtype = "Int64"
+                elif all(0 <= v < 2**64 for v in ints):
+                    dtype = "UInt64"
+                else:
+                    dtype = "object"
+                frame[name] = pd.array(values, dtype=dtype)
     return frame
 
 

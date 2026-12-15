@@ -221,3 +221,20 @@ class TestPandasPyArrowTransformerNullableInt:
         assert str(column.dtype) == "Int64"
         assert column.isna().tolist() == [v is None for v in expected]
         assert [v for v in column.tolist() if v is not pd.NA] == [v for v in expected if v is not None]
+
+
+@pytest.mark.skipif(pd is None or pa is None, reason="Pandas or PyArrow is not installed. Skipping this test.")
+class TestPandasPyArrowTransformerIntBeyondInt64:
+    @pytest.mark.parametrize(
+        "cell",
+        [{"a": 2**64 - 1}, [2**64 - 1], 2**64 - 1],
+        ids=["struct", "list", "flat"],
+    )
+    def test_overflow_names_the_column(self, cell: Any) -> None:
+        df = pd.DataFrame({"fine": pd.Series([{"a": 1}], dtype=object), "big": pd.Series([cell], dtype=object)})
+
+        with pytest.raises(OverflowError, match="'big'") as raised:
+            PandasPyArrowTransformer.transform_fw_to_other_fw(df)
+
+        assert "fine" not in str(raised.value)
+        assert isinstance(raised.value.__cause__, OverflowError)

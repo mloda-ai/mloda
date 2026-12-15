@@ -14,14 +14,12 @@ except ImportError:
     pa = None  # type: ignore[assignment, unused-ignore]
 
 
-def _beyond_int64(value: Any) -> bool:
-    """Whether a cell holds a Python int, also nested in a dict or list, that Arrow cannot infer as int64."""
-    if isinstance(value, int) and not isinstance(value, bool):
-        return not -(2**63) <= value < 2**63
-    if isinstance(value, dict):
-        return any(_beyond_int64(v) for v in value.values())
-    if pd.api.types.is_list_like(value):
-        return any(_beyond_int64(v) for v in value)
+def _overflows(cells: Any) -> bool:
+    """Whether Arrow itself overflows when converting these cells."""
+    try:
+        pa.array(cells, from_pandas=True)
+    except OverflowError:
+        return True
     return False
 
 
@@ -74,15 +72,12 @@ class PandasPyArrowTransformer(BaseTransformer):
             pyarrow_table = pa.Table.from_pandas(data)
         except OverflowError as error:
             # Only searched on failure, so the usual conversion does not walk every object cell.
-            column = next(
-                (name for name, cells in data.items() if cells.dtype == object and any(map(_beyond_int64, cells))),
-                None,
-            )
+            column = next((name for name, cells in data.items() if cells.dtype == object and _overflows(cells)), None)
             if column is None:
                 raise
             raise OverflowError(
-                f"Column '{column}' holds an int outside the int64 range, which Arrow cannot infer from Python ints; "
-                "cast it to an Arrow type such as uint64 before the conversion."
+                f"Column {column!r} holds an int outside the int64 range; "
+                "give it an explicit Arrow type before the conversion."
             ) from error
         schema = pyarrow_table.schema
         metadata = schema.metadata.copy() if schema.metadata else {}

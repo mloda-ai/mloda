@@ -339,7 +339,7 @@ A run requesting only `{ParallelizationMode.MULTIPROCESSING}` drops these framew
 
 ## SQL Relation Helpers (DuckDB / SQLite)
 
-The DuckDB and SQLite frameworks expose a relation object (`DuckdbRelation`, `SqliteRelation`) inside `calculate_feature`. Both share the same helper surface so a feature group can be written once against either. Import them from `mloda.user.duckdb` and `mloda.user.sqlite` respectively. Both modules also export the window primitives (`OrderBy`, `WindowFrame`, `FrameBound`, `CurrentRow`, `Unbounded`, `Preceding`, `Following`), `quote_ident` and `pick_helper_column_name`.
+The DuckDB and SQLite frameworks expose a relation object (`DuckdbRelation`, `SqliteRelation`) inside `calculate_feature`. Both share the same helper surface so a feature group can be written once against either. Import them from `mloda.user.duckdb` and `mloda.user.sqlite` respectively. Both modules also export the window primitives (`OrderBy`, `WindowFrame`, `FrameBound`, `CurrentRow`, `Unbounded`, `Preceding`, `Following`), `quote_ident` and `pick_helper_column_name`; `mloda.user.sqlite` also exports `INSTANT_FN` and `register_instant_function` ([sort keys](#sort-keys-in-your-own-sql)).
 
 ### Result type
 
@@ -401,6 +401,14 @@ rolling = relation.window(
 
 !!! warning "SQLite version requirement"
     On SQLite, `with_row_number` and `window` require SQLite >= 3.28.0; using `NULLS` placement in `order_by` additionally requires SQLite >= 3.30.0. Both raise `ValueError` on older runtimes. DuckDB has no such gate. A RANGE frame with a numeric offset on a timestamp order key raises `ValueError` on SQLite (on a date key the offset counts days).
+
+### Sort keys in your own SQL
+
+`relation.sort_key(column)` returns the unqualified SQL expression that `order`, `with_row_number` and `window` use for a column, for your own `ORDER BY`, `PARTITION BY`, `GROUP BY`, `MIN` / `MAX` or time-window predicates. It raises `ValueError` unless `column` is an exact column name.
+
+On SQLite a column with a propagated timestamp type becomes its instant in epoch microseconds, and a date column its epoch days, so equal instants written with different offsets compare equal. `MIN` / `MAX` over it return the key, not the stored value. Any other column, and every DuckDB column, is the quoted name.
+
+A SQLite column without a date or timestamp type (ISO text in a table mloda did not build) is not converted. Wrap it with `INSTANT_FN`, the SQL function mapping ISO date or datetime text to epoch microseconds (naive text read as UTC), e.g. `f"{INSTANT_FN}(?)"` for a bound. `sort_key` registers it only when it returns an instant key; otherwise call `register_instant_function(connection)` first.
 
 ## Testing
 

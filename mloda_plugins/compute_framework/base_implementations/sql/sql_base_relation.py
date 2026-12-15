@@ -36,7 +36,7 @@ class SqlBaseRelation(ABC):
     - ``_project_raw``: materialize ``SELECT {projection} FROM <self>`` as a new
       relation of the same type (the projection is a trusted SQL fragment).
     - ``_select_ordered``: ``SELECT <columns> FROM <self> ORDER BY <order_column>`` by column name.
-    Subclasses MAY override the version-guard and frame-guard hooks (no-ops by default) and ``_sort_key``.
+    Subclasses MAY override the guard hooks (no-ops by default) and ``_sort_key``, wrapped by ``sort_key``.
     """
 
     _PSEUDO_COLUMNS: ClassVar[frozenset[str]] = frozenset()
@@ -69,6 +69,11 @@ class SqlBaseRelation(ABC):
     def _sort_key(self, column: str) -> str:
         """Hook: SQL rendering a column as its partition/sort key. Quoted name by default."""
         return quote_ident(column)
+
+    def sort_key(self, column: str) -> str:
+        """SQL that orders, partitions and groups ``column`` like this relation; ValueError for an inexact name."""
+        self._require_columns(column)
+        return self._sort_key(column)
 
     def _assert_window_supported(self) -> None:
         """Hook: raise if the backend cannot run window functions. No-op by default."""

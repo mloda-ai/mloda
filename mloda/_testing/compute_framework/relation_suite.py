@@ -443,7 +443,9 @@ class SqlRelationWindowSuite(RelationSuite, suite_base=True):
         with pytest.raises(TypeError):
             sample_relation.with_row_number("rn", (), ("age",))
 
-    @pytest.mark.parametrize("mode", ["order", "row_number", "window_desc", "null_last_desc", "null_first_asc"])
+    @pytest.mark.parametrize(
+        "mode", ["order", "sort_key", "row_number", "window_desc", "null_last_desc", "null_first_asc"]
+    )
     def test_order_follows_instant_on_dst_fall_back_column(
         self, adapter: FrameworkAdapter, connection: Any, relation_class: Any, mode: str
     ) -> None:
@@ -463,6 +465,9 @@ class SqlRelationWindowSuite(RelationSuite, suite_base=True):
         rel = relation_class.from_arrow(connection, table)
         if mode == "order":
             assert self.column_values(adapter, rel.order("t"), "id") == [1, 2, 3]
+        elif mode == "sort_key":
+            keyed = self.raw_projection(rel, f"id, {rel.sort_key('t')} AS k").order("k")
+            assert self.column_values(adapter, keyed, "id") == [1, 2, 3]
         elif mode == "row_number":
             numbered = rel.with_row_number("rn", order_by=("t",)).order("id")
             assert self.column_values(adapter, numbered, "rn") == [1, 2, 3]
@@ -701,6 +706,11 @@ class SqlRelationWindowSuite(RelationSuite, suite_base=True):
     def test_window_inexact_partition_by_raises(self, sample_relation: Any, bad: str) -> None:
         with pytest.raises(ValueError, match=bad):
             sample_relation.window("COUNT(*)", "n", partition_by=(bad,))
+
+    @pytest.mark.parametrize("bad", ["missing", "CATEGORY"])
+    def test_sort_key_inexact_column_raises(self, sample_relation: Any, bad: str) -> None:
+        with pytest.raises(ValueError, match=bad):
+            sample_relation.sort_key(bad)
 
     @pytest.mark.parametrize("bad", ["AGE", OrderBy("AGE")], ids=["str", "orderby"])
     def test_with_row_number_case_mismatched_order_by_raises(self, sample_relation: Any, bad: Any) -> None:

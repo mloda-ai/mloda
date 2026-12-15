@@ -492,6 +492,59 @@ class TestSqliteRelation(SqlRelationWindowSuite):
         assert result.column("rk").to_pylist() == [1, 1, 3]
 
     @pytest.mark.parametrize(
+        "table, column, expected",
+        [
+            (
+                pa.table({"id": [1, 2], "c": pa.array([datetime.date(1970, 1, 2), datetime.date(1969, 12, 31)])}),
+                "c",
+                [1, -1],
+            ),
+            (
+                pa.table(
+                    {
+                        "id": [1, 2],
+                        "c": pa.array(
+                            [datetime.datetime(1970, 1, 1, 0, 0, 1), datetime.datetime(1970, 1, 1)],
+                            pa.timestamp("us", tz="UTC"),
+                        ),
+                    }
+                ),
+                "c",
+                [1_000_000, 0],
+            ),
+            (
+                pa.table(
+                    {
+                        "id": [1, 2],
+                        "c": pa.array(
+                            [datetime.datetime(1970, 1, 1, 0, 0, 1), datetime.datetime(1970, 1, 1)],
+                            pa.timestamp("us"),
+                        ),
+                    }
+                ),
+                "c",
+                [1_000_000, 0],
+            ),
+            (pa.table({"id": [1, 2], "c": pa.array([7, -3], pa.int64())}), "c", [7, -3]),
+        ],
+        ids=["date32", "timestamp_utc", "timestamp_naive_as_utc", "int64"],
+    )
+    def test_sort_key_values(
+        self, connection: sqlite3.Connection, table: pa.Table, column: str, expected: list[int]
+    ) -> None:
+        rel = SqliteRelation.from_arrow(connection, table)
+        for r in (rel, rel.order("id")):
+            keys = r.select(_raw_sql=f"{r.sort_key(column)} AS k").to_arrow_table().column("k").to_pylist()
+            assert keys == expected
+
+    def test_sort_key_equal_instants_with_different_offsets_are_equal(self, connection: sqlite3.Connection) -> None:
+        rel = self._berlin_rows(connection, [(1, "2025-10-26T02:30:00+02:00"), (2, "2025-10-26T01:30:00+01:00")])
+        for r in (rel, rel.order("id")):
+            keys = r.select(_raw_sql=f"{r.sort_key('t')} AS k").to_arrow_table().column("k").to_pylist()
+            assert keys[0] == keys[1]
+            assert isinstance(keys[0], int)
+
+    @pytest.mark.parametrize(
         "arrow_type, values",
         [
             (

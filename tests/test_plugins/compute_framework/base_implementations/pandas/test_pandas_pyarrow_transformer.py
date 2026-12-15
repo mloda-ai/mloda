@@ -227,20 +227,19 @@ class TestPandasPyArrowTransformerNullableInt:
 class TestPandasPyArrowTransformerIntBeyondInt64:
     @pytest.mark.parametrize("other", [{"a": 1}, np.uint64(2**64 - 1)], ids=["dict", "lone_uint64"])
     @pytest.mark.parametrize(
-        "cells",
+        ("cells", "dtype"),
         [
-            [{"a": 2**64 - 1}],
-            [[2**64 - 1]],
-            [2**64 - 1],
-            [1, np.uint64(2**64 - 1)],
-            [-(2**63) - 1],
+            ([{"a": 2**64 - 1}], object),
+            ([[2**64 - 1]], object),
+            ([2**64 - 1], object),
+            ([1, np.uint64(2**64 - 1)], object),
+            ([-(2**63) - 1], object),
+            ([2**64 - 1, -1], "category"),
         ],
-        ids=["struct", "list", "flat", "int_then_uint64", "below_int64"],
+        ids=["struct", "list", "flat", "int_then_uint64", "below_int64", "category"],
     )
-    def test_overflow_names_the_column(self, cells: list[Any], other: Any) -> None:
-        df = pd.DataFrame(
-            {"fine": pd.Series([other] * len(cells), dtype=object), "big": pd.Series(cells, dtype=object)}
-        )
+    def test_overflow_names_the_column(self, cells: list[Any], dtype: Any, other: Any) -> None:
+        df = pd.DataFrame({"fine": pd.Series([other] * len(cells), dtype=object), "big": pd.Series(cells, dtype=dtype)})
 
         with pytest.raises(OverflowError, match="'big'") as raised:
             PandasPyArrowTransformer.transform_fw_to_other_fw(df)

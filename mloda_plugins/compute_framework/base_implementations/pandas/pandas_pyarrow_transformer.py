@@ -71,13 +71,13 @@ class PandasPyArrowTransformer(BaseTransformer):
         try:
             pyarrow_table = pa.Table.from_pandas(data)
         except OverflowError as error:
-            # Only searched on failure, so the usual conversion does not walk every object cell.
-            column = next((name for name, cells in data.items() if cells.dtype == object and _overflows(cells)), None)
+            # Only searched on failure, so the usual conversion does not re-convert every column.
+            column = next((name for name, cells in data.items() if _overflows(cells)), None)
             if column is None:
                 raise
             raise OverflowError(
                 f"Column {column!r} holds an int outside the int64 range; "
-                "give it an explicit Arrow type before the conversion."
+                "cast it to a pandas Arrow dtype (pd.ArrowDtype) before the conversion."
             ) from error
         schema = pyarrow_table.schema
         metadata = schema.metadata.copy() if schema.metadata else {}

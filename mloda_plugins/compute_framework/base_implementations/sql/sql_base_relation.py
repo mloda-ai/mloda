@@ -71,8 +71,8 @@ class SqlBaseRelation(ABC):
         return quote_ident(column)
 
     def sort_key(self, column: str) -> str:
-        """SQL that orders, partitions and groups ``column`` like this relation; ValueError for an inexact name."""
-        self._require_columns(column)
+        """SQL key ordering and partitioning ``column`` as this relation does; ValueError unless a real column."""
+        require_exact_columns(self.columns, (column,))
         return self._sort_key(column)
 
     def _assert_window_supported(self) -> None:

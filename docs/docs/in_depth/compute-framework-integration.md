@@ -404,11 +404,11 @@ rolling = relation.window(
 
 ### Sort keys in your own SQL
 
-`relation.sort_key(column)` returns the unqualified SQL expression that `order`, `with_row_number` and `window` use for a column, for your own `ORDER BY`, `PARTITION BY`, `GROUP BY`, `MIN` / `MAX` or time-window predicates. It raises `ValueError` unless `column` is an exact column name.
+`relation.sort_key(column)` returns the unqualified SQL expression that `order`, `with_row_number` and `window` use for a column, for your own `ORDER BY`, `PARTITION BY`, `GROUP BY`, `MIN` / `MAX` or time-window predicates. It raises `ValueError` unless `column` is an exact column name (pseudo-columns such as SQLite's `rowid` included).
 
 On SQLite a column with a propagated timestamp type becomes its instant in epoch microseconds, and a date column its epoch days, so equal instants written with different offsets compare equal. `MIN` / `MAX` over it return the key, not the stored value. Any other column, and every DuckDB column, is the quoted name.
 
-A SQLite column without a date or timestamp type (ISO text in a table mloda did not build) is not converted. Wrap it with `INSTANT_FN`, the SQL function mapping ISO date or datetime text to epoch microseconds (naive text read as UTC), e.g. `f"{INSTANT_FN}(?)"` for a bound. `sort_key` registers it only when it returns an instant key; otherwise call `register_instant_function(connection)` first.
+A SQLite column without a date or timestamp type (ISO text in a table mloda did not build) is not converted. Wrap it with `INSTANT_FN`, the SQL function mapping ISO date or datetime text to epoch microseconds (naive text read as UTC), e.g. `f"{INSTANT_FN}(?)"` for a bound against a timestamp key; a date key counts days, so its bound is `f"({INSTANT_FN}(?) / 86400000000)"`. `sort_key` registers it only when it returns an instant key; otherwise call `register_instant_function(connection)` first.
 
 ## Testing
 

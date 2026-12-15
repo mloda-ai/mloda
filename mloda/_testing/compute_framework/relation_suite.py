@@ -707,7 +707,7 @@ class SqlRelationWindowSuite(RelationSuite, suite_base=True):
         with pytest.raises(ValueError, match=bad):
             sample_relation.window("COUNT(*)", "n", partition_by=(bad,))
 
-    @pytest.mark.parametrize("bad", ["missing", "CATEGORY"])
+    @pytest.mark.parametrize("bad", ["missing", "CATEGORY", "rowid"])
     def test_sort_key_inexact_column_raises(self, sample_relation: Any, bad: str) -> None:
         with pytest.raises(ValueError, match=bad):
             sample_relation.sort_key(bad)

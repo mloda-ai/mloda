@@ -221,3 +221,39 @@ class TestPandasPyArrowTransformerNullableInt:
         assert str(column.dtype) == "Int64"
         assert column.isna().tolist() == [v is None for v in expected]
         assert [v for v in column.tolist() if v is not pd.NA] == [v for v in expected if v is not None]
+
+
+@pytest.mark.skipif(pd is None or pa is None, reason="Pandas or PyArrow is not installed. Skipping this test.")
+class TestPandasPyArrowTransformerIntBeyondInt64:
+    @pytest.mark.parametrize("other", [{"a": 1}, np.uint64(2**64 - 1)], ids=["dict", "lone_uint64"])
+    @pytest.mark.parametrize(
+        ("cells", "dtype"),
+        [
+            ([{"a": 2**64 - 1}], object),
+            ([[2**64 - 1]], object),
+            ([2**64 - 1], object),
+            ([1, np.uint64(2**64 - 1)], object),
+            ([-(2**63) - 1], object),
+            ([2**64 - 1, -1], "category"),
+        ],
+        ids=["struct", "list", "flat", "int_then_uint64", "below_int64", "category"],
+    )
+    def test_overflow_names_the_column(self, cells: list[Any], dtype: Any, other: Any) -> None:
+        df = pd.DataFrame({"fine": pd.Series([other] * len(cells), dtype=object), "big": pd.Series(cells, dtype=dtype)})
+
+        with pytest.raises(OverflowError, match="'big'") as raised:
+            PandasPyArrowTransformer.transform_fw_to_other_fw(df)
+
+        assert "fine" not in str(raised.value)
+        assert "uint64" not in str(raised.value)
+        assert isinstance(raised.value.__cause__, OverflowError)
+
+    def test_overflow_outside_every_column_reraises_original(self) -> None:
+        df = pd.DataFrame({"x": [1]}, index=pd.Index([2**64 - 1], dtype=object))
+        assert df["x"].tolist() == [1]
+
+        with pytest.raises(OverflowError) as raised:
+            PandasPyArrowTransformer.transform_fw_to_other_fw(df)
+
+        assert "Column" not in str(raised.value)
+        assert raised.value.__cause__ is None

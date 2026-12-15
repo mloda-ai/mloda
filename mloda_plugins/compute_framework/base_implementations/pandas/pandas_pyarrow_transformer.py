@@ -14,6 +14,15 @@ except ImportError:
     pa = None  # type: ignore[assignment, unused-ignore]
 
 
+def _overflows(cells: Any) -> bool:
+    """Whether Arrow itself overflows when converting these cells."""
+    try:
+        pa.array(cells, from_pandas=True)
+    except OverflowError:
+        return True
+    return False
+
+
 def _decimal_types_mapper(arrow_type: Any) -> Any | None:
     """Keep decimal columns Arrow-backed to preserve precision and scale; numpy dtypes otherwise."""
     if pa.types.is_decimal(arrow_type):
@@ -59,7 +68,17 @@ class PandasPyArrowTransformer(BaseTransformer):
         removes the pandas-specific schema metadata to ensure clean conversion.
         """
         # drop pandas schema metadata
-        pyarrow_table = pa.Table.from_pandas(data)
+        try:
+            pyarrow_table = pa.Table.from_pandas(data)
+        except OverflowError as error:
+            # Only searched on failure, so the usual conversion does not re-convert every column.
+            column = next((name for name, cells in data.items() if _overflows(cells)), None)
+            if column is None:
+                raise
+            raise OverflowError(
+                f"Column {column!r} holds an int outside the int64 range; "
+                "cast it to a pandas Arrow dtype (pd.ArrowDtype) before the conversion."
+            ) from error
         schema = pyarrow_table.schema
         metadata = schema.metadata.copy() if schema.metadata else {}
         metadata.pop(b"pandas", None)

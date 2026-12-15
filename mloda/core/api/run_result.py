@@ -150,6 +150,13 @@ def _asked_context(feature: "Feature", step: PlanStep) -> Mapping[str, Any]:
     return group.options_with_defaults(feature.options, group.name_bindings(feature.name)).context
 
 
+def _agrees(step: PlanStep, key: str, asked: Mapping[str, Any], raw: Mapping[str, Any]) -> bool:
+    """Whether the ask agrees with the step's split value for key; a filled-in value never binds a step without key."""
+    if key not in step._split_context:
+        return key not in asked or key not in raw
+    return key in asked and step._split_context[key] == split_digest(asked[key])
+
+
 def steps_for_feature(feature: "Feature", steps: list[PlanStep], connection_handles: dict[int, str]) -> list[PlanStep]:
     """The steps among ``steps`` (named by the feature) matching its group options, split context and connection."""
 
@@ -179,11 +186,7 @@ def steps_for_feature(feature: "Feature", steps: list[PlanStep], connection_hand
         agreeing = []
         for step in matched:
             context = _asked_context(feature, step)
-            asked = {k: split_digest(context[k]) for k in union if k in context}
-            if all(
-                (k in step._split_context) == (k in asked) and (k not in asked or step._split_context[k] == asked[k])
-                for k in union
-            ):
+            if all(_agrees(step, k, context, feature.options.context) for k in union):
                 agreeing.append(step)
         matched = agreeing or matched
     fewest = min((len(_group_of(step)) for step in matched), default=0)

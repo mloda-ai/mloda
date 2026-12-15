@@ -261,6 +261,25 @@ def test_split_key_twins_with_and_without_the_defaulted_key_keep_request_order(
 
 
 @pytest.mark.parametrize("framework", FRAMEWORKS)
+def test_a_defaulted_key_only_a_twin_pushes_does_not_block_the_other_twins_frame(
+    framework: type[ComputeFramework],
+) -> None:
+    root, _, _ = _groups([], [])
+    marked = Feature(ROOT, Options(context={"top_k": 2}), split_context_keys={"top_k"})
+    pushing = Feature(
+        ROOT, Options(context={"top_k": 3, "padding": "filled"}, propagate_context_keys=frozenset({"padding"}))
+    )
+    requests: list[Feature | str] = [marked, pushing]
+
+    results = _run(requests, {root}, [framework])
+
+    assert len(results) == 2
+    for position, request in enumerate(requests):
+        assert isinstance(request, Feature)
+        assert results.frame_for(request) is results[position]
+
+
+@pytest.mark.parametrize("framework", FRAMEWORKS)
 @pytest.mark.parametrize("merge", ["intake", "narrower-fold"])
 @pytest.mark.parametrize("order", list(itertools.permutations(range(3))))
 def test_equal_marked_and_plain_requests_keep_the_marker_when_they_merge(

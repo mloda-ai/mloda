@@ -1,6 +1,6 @@
 """Run results that carry the resolved plan of the run that produced them."""
 
-from collections.abc import Generator, Sequence
+from collections.abc import Generator, Mapping, Sequence
 from dataclasses import dataclass, field
 from types import TracebackType
 from typing import TYPE_CHECKING, Any
@@ -16,7 +16,6 @@ from mloda.core.abstract_plugins.components.credential_handle import (
     credential_handle_keys,
     handle_option_keys,
 )
-from mloda.core.abstract_plugins.components.property_spec import PropertySpec, declared_split_keys, is_no_default
 from mloda.core.api.plan_info import PlanStep, _key_id, match_digests, snapshot_group, split_digest
 
 if TYPE_CHECKING:
@@ -143,21 +142,12 @@ class RunResult(_RunOutcomeFields, list[Any]):
         )
 
 
-_ABSENT = object()
-
-
-def _asked_value(feature: "Feature", step: PlanStep, key: str) -> Any:
-    """The request's raw context value for key, else the step group's declared default, else _ABSENT."""
-    if key in feature.options.context:
-        return feature.options.context[key]
-    spec = (getattr(step.feature_group, "PROPERTY_MAPPING", None) or {}).get(key)
-    if (
-        isinstance(spec, PropertySpec)
-        and key in declared_split_keys(step.feature_group)
-        and not is_no_default(spec.default)
-    ):
-        return spec.default
-    return _ABSENT
+def _asked_context(feature: "Feature", step: PlanStep) -> Mapping[str, Any]:
+    """The request's context as engine intake fills it for the step's group (declared defaults, name-bound values)."""
+    group = step.feature_group
+    if group is None:
+        return feature.options.context
+    return group.options_with_defaults(feature.options, group.name_bindings(feature.name)).context
 
 
 def steps_for_feature(feature: "Feature", steps: list[PlanStep], connection_handles: dict[int, str]) -> list[PlanStep]:
@@ -188,7 +178,8 @@ def steps_for_feature(feature: "Feature", steps: list[PlanStep], connection_hand
         union = {k for step in matched for k in step._split_context}
         agreeing = []
         for step in matched:
-            asked = {k: split_digest(v) for k in union if (v := _asked_value(feature, step, k)) is not _ABSENT}
+            context = _asked_context(feature, step)
+            asked = {k: split_digest(context[k]) for k in union if k in context}
             if all(
                 (k in step._split_context) == (k in asked) and (k not in asked or step._split_context[k] == asked[k])
                 for k in union

@@ -238,13 +238,18 @@ def test_direct_requests_differing_in_a_context_key_are_rejected_unless_marked_o
 
 @pytest.mark.parametrize("framework", FRAMEWORKS)
 @pytest.mark.parametrize("default_first", [True, False], ids=["default-first", "default-last"])
+@pytest.mark.parametrize(
+    "default, explicit_value, context",
+    [("filled", "other", True), (None, "other", True), (None, None, True), ("filled", "other", False)],
+    ids=["filled-vs-other", "none-vs-other", "none-vs-explicit-none", "group-default-vs-other"],
+)
 def test_split_key_twins_with_and_without_the_defaulted_key_keep_request_order(
-    framework: type[ComputeFramework], default_first: bool
+    framework: type[ComputeFramework], default_first: bool, default: Any, explicit_value: Any, context: bool
 ) -> None:
     root, _, _ = _groups([], [])
-    root = _declare_split_key(root, "padding", context=True, default="filled")
+    root = _declare_split_key(root, "padding", context=context, default=default)
     relying = Feature(ROOT, Options(context={"top_k": 2}))
-    explicit = Feature(ROOT, Options(context={"top_k": 2, "padding": "other"}))
+    explicit = Feature(ROOT, Options(context={"top_k": 2, "padding": explicit_value}))
     requests: list[Feature | str] = [relying, explicit] if default_first else [explicit, relying]
 
     results = _run(requests, {root}, [framework])

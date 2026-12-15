@@ -675,6 +675,29 @@ def test_names_differing_in_a_declared_split_key_compute_in_separate_calls(form:
         assert all("top_k" in options.group and "top_k" not in options.context for options in observed)
 
 
+def test_frame_for_reads_a_name_bound_split_key_from_the_feature_name() -> None:
+    provider = make_name_bound_fg(
+        "SplitKeyBoundFrame",
+        __name__,
+        "splitkf",
+        ("w",),
+        unbound_keys=("p",),
+        defaults={"w": "z", "p": "d"},
+        input_column="split_bound_frame_src",
+        split_keys=("w", "p"),
+    )
+    source = make_root_fg("SplitKeyBoundFrame", __name__, "split_bound_frame_src", [1, 2])
+    name = "split_bound_frame_src__splitkf_a"
+    requests: list[Feature | str] = [Feature(name), Feature(name, Options(context={"p": "x"}))]
+
+    results = _run(requests, {provider, source}, [PythonDictFramework])
+
+    assert len(results) == 2
+    for position, request in enumerate(requests):
+        assert isinstance(request, Feature)
+        assert results.frame_for(request) is results[position]
+
+
 SPLIT_INPUTS = {"split_consumer_a": ROOT, "split_consumer_b": ALTERNATE}
 SPLIT_CONSUMER_CALLS: list[list[str]] = []
 

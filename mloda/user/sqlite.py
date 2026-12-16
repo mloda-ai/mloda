@@ -2,6 +2,10 @@
 from mloda_plugins.compute_framework.base_implementations.sqlite.sqlite_framework import (
     SqliteFramework as SqliteFramework,
 )
+from mloda_plugins.compute_framework.base_implementations.sqlite.sqlite_instant import (
+    INSTANT_FN as INSTANT_FN,
+    register_instant_function as register_instant_function,
+)
 from mloda_plugins.compute_framework.base_implementations.sqlite.sqlite_relation import (
     SqliteRelation as SqliteRelation,
 )
@@ -23,6 +27,7 @@ __all__ = [
     "CurrentRow",
     "Following",
     "FrameBound",
+    "INSTANT_FN",
     "OrderBy",
     "Preceding",
     "SqliteFramework",
@@ -31,4 +36,5 @@ __all__ = [
     "WindowFrame",
     "pick_helper_column_name",
     "quote_ident",
+    "register_instant_function",
 ]

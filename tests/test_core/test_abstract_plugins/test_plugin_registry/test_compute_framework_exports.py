@@ -40,6 +40,7 @@ _PANDAS_DATAFRAME_MODULE = "mloda_plugins.compute_framework.base_implementations
 _SQL_PACKAGE = "mloda_plugins.compute_framework.base_implementations.sql"
 _SQL_WINDOW_MODULE = f"{_SQL_PACKAGE}.sql_window"
 _SQL_UTILS_MODULE = f"{_SQL_PACKAGE}.sql_utils"
+_SQLITE_INSTANT_MODULE = "mloda_plugins.compute_framework.base_implementations.sqlite.sqlite_instant"
 
 # SQL relation helpers published from both SQL backend modules: (symbol, source module)
 _SQL_HELPERS: list[tuple[str, str]] = [
@@ -124,6 +125,8 @@ BACKEND_EXPORT_MATRIX: list[tuple[str, str, str]] = [
         "SqliteRelation",
         "mloda_plugins.compute_framework.base_implementations.sqlite.sqlite_relation",
     ),
+    ("mloda.user.sqlite", "INSTANT_FN", _SQLITE_INSTANT_MODULE),
+    ("mloda.user.sqlite", "register_instant_function", _SQLITE_INSTANT_MODULE),
     (
         "mloda.user.spark",
         "SparkFramework",

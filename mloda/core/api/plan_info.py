@@ -296,10 +296,7 @@ def _key_id() -> str:
 
 
 def _canonical(value: Any, ancestors: frozenset[int] = frozenset(), *, plain_sequences: bool = False) -> Any:
-    """Plain-data form of a value: every Mapping a dict, a Credential its data, cycles cut.
-
-    ``plain_sequences`` also turns every list and tuple (subclasses too) into a plain tuple.
-    """
+    """Plain-data form of a value: every Mapping a dict, a Credential its data, cycles cut; plain_sequences makes lists and tuples plain tuples."""
     if isinstance(value, Credential):
         value = value.data
     if isinstance(value, (Mapping, list, tuple)):
@@ -659,7 +656,7 @@ def build_plan_steps(
                     _match_digests=match_digests(options.group) if options else {},
                     _match_key_id=_key_id(),
                     _context_digest=_step_context_digest(step, auto_handles),
-                    # None means no value, unlike split_digest(None) for an explicit None
+                    # None marks no value, distinct from split_digest(None)
                     _split_context={}
                     if raw_split is None
                     else {

@@ -28,7 +28,6 @@ from mloda.core.abstract_plugins.components.feature import Feature
 from mloda.core.abstract_plugins.components.index.index import Index
 from mloda.core.abstract_plugins.components.divergence import Divergence
 from mloda.core.abstract_plugins.components.credential_handle import credential_handle_keys
-from mloda.core.abstract_plugins.components.hashable_dict import _deep_equal
 from mloda.core.abstract_plugins.components.error_utils import internal_invariant_error
 from mloda.core.abstract_plugins.components.handle_option_names import CONNECTION_HANDLE_OPTION
 from mloda.core.abstract_plugins.components.input_data.input_data_load import (
@@ -202,7 +201,7 @@ class PlanStep:
     _match_digests: Mapping[Any, str] = field(default_factory=dict, compare=False, hash=False, repr=False)
     _match_key_id: str = field(default="", compare=False, hash=False, repr=False)
     _context_digest: str | None = field(default=None, compare=False, hash=False, repr=False)
-    _split_context: Mapping[str, Any] = field(default_factory=dict, compare=False, hash=False, repr=False)
+    _split_context: Mapping[str, str | None] = field(default_factory=dict, compare=False, hash=False, repr=False)
 
     @property
     def content_options(self) -> Options | None:
@@ -296,8 +295,11 @@ def _key_id() -> str:
     return hmac.new(_PROCESS_KEY, b"id", hashlib.sha256).hexdigest()[:16]
 
 
-def _canonical(value: Any, ancestors: frozenset[int] = frozenset()) -> Any:
-    """Plain-data form of a value: every Mapping a dict, a Credential its data, cycles cut."""
+def _canonical(value: Any, ancestors: frozenset[int] = frozenset(), *, plain_sequences: bool = False) -> Any:
+    """Plain-data form of a value: every Mapping a dict, a Credential its data, cycles cut.
+
+    ``plain_sequences`` also turns every list and tuple (subclasses too) into a plain tuple.
+    """
     if isinstance(value, Credential):
         value = value.data
     if isinstance(value, (Mapping, list, tuple)):
@@ -305,7 +307,9 @@ def _canonical(value: Any, ancestors: frozenset[int] = frozenset()) -> Any:
             return "<cycle>"
         inner = ancestors | {id(value)}
         if isinstance(value, Mapping):
-            return {key: _canonical(item, inner) for key, item in value.items()}
+            return {key: _canonical(item, inner, plain_sequences=plain_sequences) for key, item in value.items()}
+        if plain_sequences:
+            return tuple(_canonical(item, inner, plain_sequences=True) for item in value)
         if isinstance(value, list):
             return [_canonical(item, inner) for item in value]
         return tuple(_canonical(item, inner) for item in value) if type(value) is tuple else value
@@ -326,22 +330,28 @@ def match_digests(group: Mapping[Any, Any]) -> dict[Any, str]:
 
 def split_digest(value: Any) -> str:
     """Per-process keyed digest of a raw split-context value."""
-    return hmac.new(_PROCESS_KEY, stable_text(_canonical(value)).encode(), hashlib.sha256).hexdigest()
+    return hmac.new(
+        _PROCESS_KEY, stable_text(_canonical(value, plain_sequences=True)).encode(), hashlib.sha256
+    ).hexdigest()
+
+
+def step_split_keys(step: FeatureGroupStep) -> set[str]:
+    """The step's own split or pushed context keys."""
+    keys = set(step.features.grouping_split_keys) | declared_split_keys(step.feature_group)
+    if step.features.options is not None:
+        keys |= step.features.options.split_context_keys
+    for feature in step.features.features:
+        keys |= feature.options.propagate_context_keys | feature.options.cascade_context_keys
+    return keys
 
 
 def step_split_values(step: FeatureGroupStep) -> dict[str, Any]:
     """Raw value per split or pushed context key, from the members carrying it and only when they agree."""
     members = [f.options for f in step.features.features]
-    first = step.features.options
-    keys = set(step.features.grouping_split_keys) | declared_split_keys(step.feature_group)
-    if first is not None:
-        keys |= first.split_context_keys
-    for member in members:
-        keys |= member.propagate_context_keys | member.cascade_context_keys
     values: dict[str, Any] = {}
-    for key in sorted(keys):
+    for key in sorted(step_split_keys(step)):
         held = [member.context[key] for member in members if key in member.context]
-        if held and all(_deep_equal(held[0], value) for value in held[1:]):
+        if held and len({split_digest(value) for value in held}) == 1:
             values[key] = held[0]
     return values
 
@@ -649,7 +659,12 @@ def build_plan_steps(
                     _match_digests=match_digests(options.group) if options else {},
                     _match_key_id=_key_id(),
                     _context_digest=_step_context_digest(step, auto_handles),
-                    _split_context={} if raw_split is None else {k: split_digest(v) for k, v in raw_split.items()},
+                    # None means no value, unlike split_digest(None) for an explicit None
+                    _split_context={}
+                    if raw_split is None
+                    else {
+                        k: split_digest(raw_split[k]) if k in raw_split else None for k in sorted(step_split_keys(step))
+                    },
                     input_feature_edges={
                         name: tuple(sorted(inputs))
                         for name, inputs in (step.features.declared_input_feature_edges or {}).items()

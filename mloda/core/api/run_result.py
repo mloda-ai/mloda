@@ -12,6 +12,7 @@ from mloda.core.abstract_plugins.components.step_duration import StepDuration
 from mloda.core.abstract_plugins.components.validators.options_validator import redact_conflict_value
 from mloda.core.abstract_plugins.components.handle_option_names import CONNECTION_HANDLE_OPTION
 from mloda.core.abstract_plugins.components.hashable_dict import _deep_equal
+from mloda.core.abstract_plugins.components.property_spec import PropertySpec
 from mloda.core.abstract_plugins.components.credential_handle import (
     credential_handle_keys,
     handle_option_keys,
@@ -136,9 +137,12 @@ class RunResult(_RunOutcomeFields, list[Any]):
             f"compute framework {step.compute_framework_name})"
             for step, _ in pairs
         ]
+        own = {k for step, _ in pairs for k in step._split_context}
+        differing = sorted(k for k in own if len({step._split_context.get(k) for step, _ in pairs}) > 1)
+        split = f"They differ in split context key(s) {differing}. " if differing else ""
         raise ValueError(
             f"Feature name '{name}' is ambiguous, {len(pairs)} frames match: {'; '.join(matches)}. "
-            "Pass a Feature with the options of the one you want."
+            f"{split}Pass a Feature with the options of the one you want."
         )
 
 
@@ -150,11 +154,21 @@ def _asked_context(feature: "Feature", step: PlanStep) -> Mapping[str, Any]:
     return group.options_with_defaults(feature.options, group.name_bindings(feature.name)).context
 
 
-def _agrees(step: PlanStep, key: str, asked: Mapping[str, Any], raw: Mapping[str, Any]) -> bool:
-    """Whether the ask agrees with the step's split value for key; a filled-in value never binds a step without key."""
-    if key not in step._split_context:
-        return key not in asked or key not in raw
-    return key in asked and step._split_context[key] == split_digest(asked[key])
+def _none_alike(step: PlanStep, key: str) -> bool:
+    """Whether the step's group reads an explicit None of key as no value (a PropertySpec not allowing None)."""
+    spec = getattr(step.feature_group, "PROPERTY_MAPPING", {}).get(key)
+    return isinstance(spec, PropertySpec) and not spec.allow_explicit_none
+
+
+def _agrees(step: PlanStep, key: str, asked: Mapping[str, Any], raw: Mapping[str, Any], alike: bool = False) -> bool:
+    """Whether the ask agrees with the step's split value for key; a filled-in value never binds a no-value step."""
+    held = step._split_context[key]
+    alike = alike and _none_alike(step, key)
+    if alike and held == split_digest(None):
+        held = None
+    if held is None:
+        return key not in asked or key not in raw or (alike and asked[key] is None)
+    return key in asked and held == split_digest(asked[key])
 
 
 def steps_for_feature(feature: "Feature", steps: list[PlanStep], connection_handles: dict[int, str]) -> list[PlanStep]:
@@ -182,13 +196,18 @@ def steps_for_feature(feature: "Feature", steps: list[PlanStep], connection_hand
         elif all(step._match_key_id == _key_id() for step in matched):
             matched = []
     if len(matched) > 1:
-        union = {k for step in matched for k in step._split_context}
-        agreeing = []
-        for step in matched:
-            context = _asked_context(feature, step)
-            if all(_agrees(step, k, context, feature.options.context) for k in union):
-                agreeing.append(step)
-        matched = agreeing or matched
+
+        def agreeing(alike: bool) -> list[PlanStep]:
+            return [
+                step
+                for step in matched
+                if all(
+                    _agrees(step, k, _asked_context(feature, step), feature.options.context, alike)
+                    for k in step._split_context
+                )
+            ]
+
+        matched = agreeing(False) or agreeing(True) or matched
     fewest = min((len(_group_of(step)) for step in matched), default=0)
     return [step for step in matched if len(_group_of(step)) == fewest]
 

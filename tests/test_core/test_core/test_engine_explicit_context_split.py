@@ -261,11 +261,12 @@ def test_split_key_twins_with_and_without_the_defaulted_key_keep_request_order(
 
 
 @pytest.mark.parametrize("framework", FRAMEWORKS)
+@pytest.mark.parametrize("marked_padding", [{}, {"padding": "other"}], ids=["marked-plain", "marked-sets-key"])
 def test_a_defaulted_key_only_a_twin_pushes_does_not_block_the_other_twins_frame(
-    framework: type[ComputeFramework],
+    framework: type[ComputeFramework], marked_padding: dict[str, str]
 ) -> None:
     root, _, _ = _groups([], [])
-    marked = Feature(ROOT, Options(context={"top_k": 2}), split_context_keys={"top_k"})
+    marked = Feature(ROOT, Options(context={"top_k": 2, **marked_padding}), split_context_keys={"top_k"})
     pushing = Feature(
         ROOT, Options(context={"top_k": 3, "padding": "filled"}, propagate_context_keys=frozenset({"padding"}))
     )
@@ -277,6 +278,57 @@ def test_a_defaulted_key_only_a_twin_pushes_does_not_block_the_other_twins_frame
     for position, request in enumerate(requests):
         assert isinstance(request, Feature)
         assert results.frame_for(request) is results[position]
+
+
+@pytest.mark.parametrize("framework", FRAMEWORKS)
+@pytest.mark.parametrize(
+    "held, ask, allow_none, resolves_to",
+    [(None, "omitted", False, 0), ("absent", None, False, 0), (None, "omitted", True, "ambiguous")],
+    ids=["omitted-ask-finds-none-step", "none-ask-finds-absent-step", "opted-in-none-stays-ambiguous"],
+)
+def test_frame_for_reads_absent_and_explicit_none_alike_only_for_a_split_key_not_opted_in_to_none(
+    framework: type[ComputeFramework], held: Any, ask: Any, allow_none: bool, resolves_to: int | str
+) -> None:
+    root, _, _ = _groups([], [])
+    root = _declare_split_key(root, "padding", context=True, default=None, allow_explicit_none=allow_none)
+
+    def feature(padding: Any) -> Feature:
+        context = {"top_k": 2} if padding == "absent" else {"top_k": 2, "padding": padding}
+        return Feature(ROOT, Options(context=context))
+
+    requests: list[Feature | str] = [feature(held), feature("other")]
+    asked = feature("absent" if ask == "omitted" else ask)
+
+    results = _run(requests, {root}, [framework])
+
+    assert len(results) == 2
+    if resolves_to == "ambiguous":
+        with pytest.raises(ValueError, match="ambiguous") as excinfo:
+            results.frame_for(asked)
+        assert "padding" in str(excinfo.value)
+        return
+    assert results.frame_for(asked) is results[0]
+
+
+@pytest.mark.parametrize("framework", FRAMEWORKS)
+def test_members_of_one_step_holding_a_list_and_a_tuple_agree_and_frame_for_finds_their_frame(
+    framework: type[ComputeFramework],
+) -> None:
+    root, _, _ = _groups([], [])
+    root = _declare_split_key(root, "padding", context=True, default=None)
+
+    def feature(name: str, padding: Any) -> Feature:
+        return Feature(name, Options(context={"top_k": 2, "padding": padding}))
+
+    requests: list[Feature | str] = [feature(ROOT, [1, 2]), feature(ALTERNATE, (1, 2)), feature(ROOT, "other")]
+
+    results = _run(requests, {root}, [framework])
+
+    shared = results.frame_for(feature(ROOT, [1, 2]))
+    assert results.frame_for(feature(ROOT, (1, 2))) is shared
+    assert results.frame_for(feature(ALTERNATE, [1, 2])) is shared
+    assert results.frame_for(feature(ALTERNATE, (1, 2))) is shared
+    assert results.frame_for(feature(ROOT, "other")) is not shared
 
 
 @pytest.mark.parametrize("framework", FRAMEWORKS)

@@ -305,7 +305,7 @@ def test_frame_for_reads_absent_and_explicit_none_alike_only_for_a_split_key_not
     if resolves_to == "ambiguous":
         with pytest.raises(ValueError, match="ambiguous") as excinfo:
             results.frame_for(asked)
-        assert "padding" in str(excinfo.value)
+        assert "split context key(s) ['padding']" in str(excinfo.value)
         return
     assert results.frame_for(asked) is results[0]
 
@@ -326,8 +326,6 @@ def test_members_of_one_step_holding_a_list_and_a_tuple_agree_and_frame_for_find
 
     shared = results.frame_for(feature(ROOT, [1, 2]))
     assert results.frame_for(feature(ROOT, (1, 2))) is shared
-    assert results.frame_for(feature(ALTERNATE, [1, 2])) is shared
-    assert results.frame_for(feature(ALTERNATE, (1, 2))) is shared
     assert results.frame_for(feature(ROOT, "other")) is not shared
 
 

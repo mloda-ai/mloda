@@ -156,7 +156,7 @@ def _asked_context(feature: "Feature", step: PlanStep) -> Mapping[str, Any]:
 
 def _none_alike(step: PlanStep, key: str) -> bool:
     """Whether the step's group reads an explicit None of key as no value (a PropertySpec not allowing None)."""
-    spec = getattr(step.feature_group, "PROPERTY_MAPPING", {}).get(key)
+    spec = (getattr(step.feature_group, "PROPERTY_MAPPING", None) or {}).get(key)
     return isinstance(spec, PropertySpec) and not spec.allow_explicit_none
 
 

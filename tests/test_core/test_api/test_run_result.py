@@ -30,7 +30,7 @@ import pickle  # nosec B403
 import threading
 import time
 from collections.abc import Callable
-from typing import Any
+from typing import Any, cast
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -868,12 +868,24 @@ def _leaves(obj: Any) -> list[Any]:
 _NO_VALUE = object()  # a key in the step's split-key set that holds no value
 
 
-def _split_step(split_context: dict[str, Any]) -> PlanStep:
+class _NoPropertyMappingGroup:
+    PROPERTY_MAPPING = None
+
+    @staticmethod
+    def name_bindings(name: Any) -> dict[str, Any]:
+        return {}
+
+    @staticmethod
+    def options_with_defaults(options: Options, bindings: dict[str, Any]) -> Options:
+        return options
+
+
+def _split_step(split_context: dict[str, Any], feature_group: Any = None) -> PlanStep:
     digests = {k: None if v is _NO_VALUE else _split_digest(v) for k, v in split_context.items()}
     return PlanStep(
         "compute",
         ("x",),
-        None,
+        feature_group,
         None,
         None,
         None,
@@ -1080,6 +1092,14 @@ class TestRunResultFrameFor:
         matched = steps_for_feature(Feature("x", Options(context=context)), steps, {})
 
         assert [s.step_uuid for s in matched] == [steps[i].step_uuid for i in expected]
+
+    def test_split_context_narrowing_with_feature_groups_lacking_a_property_mapping(self) -> None:
+        group = cast(Any, _NoPropertyMappingGroup)
+        steps = [_split_step({"tag": "a"}, group), _split_step({"tag": "b"}, group)]
+
+        matched = steps_for_feature(Feature("x", Options(context={"tag": "c"})), steps, {})
+
+        assert [s.step_uuid for s in matched] == [s.step_uuid for s in steps]
 
     def test_each_name_in_two_groups_returns_its_own_frame(self) -> None:
         results = _run_all(_TWO_GROUP_FEATURES)

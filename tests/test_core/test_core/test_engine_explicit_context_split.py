@@ -238,14 +238,38 @@ def test_direct_requests_differing_in_a_context_key_are_rejected_unless_marked_o
 
 @pytest.mark.parametrize("framework", FRAMEWORKS)
 @pytest.mark.parametrize("default_first", [True, False], ids=["default-first", "default-last"])
+@pytest.mark.parametrize(
+    "default, explicit_value, context",
+    [("filled", "other", True), (None, "other", True), (None, None, True), ("filled", "other", False)],
+    ids=["filled-vs-other", "none-vs-other", "none-vs-explicit-none", "group-default-vs-other"],
+)
 def test_split_key_twins_with_and_without_the_defaulted_key_keep_request_order(
-    framework: type[ComputeFramework], default_first: bool
+    framework: type[ComputeFramework], default_first: bool, default: Any, explicit_value: Any, context: bool
 ) -> None:
     root, _, _ = _groups([], [])
-    root = _declare_split_key(root, "padding", context=True, default="filled")
+    root = _declare_split_key(root, "padding", context=context, default=default)
     relying = Feature(ROOT, Options(context={"top_k": 2}))
-    explicit = Feature(ROOT, Options(context={"top_k": 2, "padding": "other"}))
+    explicit = Feature(ROOT, Options(context={"top_k": 2, "padding": explicit_value}))
     requests: list[Feature | str] = [relying, explicit] if default_first else [explicit, relying]
+
+    results = _run(requests, {root}, [framework])
+
+    assert len(results) == 2
+    for position, request in enumerate(requests):
+        assert isinstance(request, Feature)
+        assert results.frame_for(request) is results[position]
+
+
+@pytest.mark.parametrize("framework", FRAMEWORKS)
+def test_a_defaulted_key_only_a_twin_pushes_does_not_block_the_other_twins_frame(
+    framework: type[ComputeFramework],
+) -> None:
+    root, _, _ = _groups([], [])
+    marked = Feature(ROOT, Options(context={"top_k": 2}), split_context_keys={"top_k"})
+    pushing = Feature(
+        ROOT, Options(context={"top_k": 3, "padding": "filled"}, propagate_context_keys=frozenset({"padding"}))
+    )
+    requests: list[Feature | str] = [marked, pushing]
 
     results = _run(requests, {root}, [framework])
 
@@ -668,6 +692,29 @@ def test_names_differing_in_a_declared_split_key_compute_in_separate_calls(form:
     assert sorted(calls) == ([(2, 2)] if equal else [(first,), (second,)])
     if form == "group":
         assert all("top_k" in options.group and "top_k" not in options.context for options in observed)
+
+
+def test_frame_for_reads_a_name_bound_split_key_from_the_feature_name() -> None:
+    provider = make_name_bound_fg(
+        "SplitKeyBoundFrame",
+        __name__,
+        "splitkf",
+        ("w",),
+        unbound_keys=("p",),
+        defaults={"w": "z", "p": "d"},
+        input_column="split_bound_frame_src",
+        split_keys=("w", "p"),
+    )
+    source = make_root_fg("SplitKeyBoundFrame", __name__, "split_bound_frame_src", [1, 2])
+    name = "split_bound_frame_src__splitkf_a"
+    requests: list[Feature | str] = [Feature(name), Feature(name, Options(context={"p": "x"}))]
+
+    results = _run(requests, {provider, source}, [PythonDictFramework])
+
+    assert len(results) == 2
+    for position, request in enumerate(requests):
+        assert isinstance(request, Feature)
+        assert results.frame_for(request) is results[position]
 
 
 SPLIT_INPUTS = {"split_consumer_a": ROOT, "split_consumer_b": ALTERNATE}

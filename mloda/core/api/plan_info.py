@@ -296,9 +296,11 @@ def _key_id() -> str:
 
 
 def _canonical(value: Any, ancestors: frozenset[int] = frozenset(), *, plain_sequences: bool = False) -> Any:
-    """Plain-data form of a value: every Mapping a dict, a Credential its data, cycles cut; plain_sequences makes lists and tuples plain tuples."""
+    """Plain-data form: Mappings as dicts, cycles cut; plain_sequences also plain tuples and merged 1, 1.0, True."""
     if isinstance(value, Credential):
         value = value.data
+    if plain_sequences and (isinstance(value, bool) or (isinstance(value, float) and value.is_integer())):
+        return int(value)
     if isinstance(value, (Mapping, list, tuple)):
         if id(value) in ancestors:
             return "<cycle>"
@@ -349,8 +351,15 @@ def step_split_values(step: FeatureGroupStep) -> dict[str, Any]:
     for key in sorted(step_split_keys(step)):
         held = [member.context[key] for member in members if key in member.context]
         if held and len({split_digest(value) for value in held}) == 1:
-            values[key] = held[0]
+            values[key] = min(held, key=stable_text)
     return values
+
+
+def _split_context_of(step: FeatureGroupStep, raw_split: Mapping[str, Any] | None) -> dict[str, str | None]:
+    # None marks no value, distinct from split_digest(None)
+    if raw_split is None:
+        return {}
+    return {k: split_digest(raw_split[k]) if k in raw_split else None for k in sorted(step_split_keys(step))}
 
 
 def _masked_group(group: Mapping[str, Any], feature_group: "type[FeatureGroup] | None") -> dict[str, Any]:
@@ -656,12 +665,7 @@ def build_plan_steps(
                     _match_digests=match_digests(options.group) if options else {},
                     _match_key_id=_key_id(),
                     _context_digest=_step_context_digest(step, auto_handles),
-                    # None marks no value, distinct from split_digest(None)
-                    _split_context={}
-                    if raw_split is None
-                    else {
-                        k: split_digest(raw_split[k]) if k in raw_split else None for k in sorted(step_split_keys(step))
-                    },
+                    _split_context=_split_context_of(step, raw_split),
                     input_feature_edges={
                         name: tuple(sorted(inputs))
                         for name, inputs in (step.features.declared_input_feature_edges or {}).items()

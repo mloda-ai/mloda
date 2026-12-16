@@ -7,6 +7,7 @@ from typing import Any, ClassVar
 import pyarrow as pa
 import pytest
 
+from mloda.core.prepare.stable_text import stable_text
 from mloda.provider import (
     ComputeFramework,
     DataCreatorFeatureGroup,
@@ -310,9 +311,14 @@ def test_frame_for_reads_absent_and_explicit_none_alike_only_for_a_split_key_not
     assert results.frame_for(asked) is results[0]
 
 
+EQUAL_PAIRS = [([1, 2], (1, 2)), (1, 1.0), (1, True)]
+EQUAL_PAIR_IDS = ["list-tuple", "int-float", "int-bool"]
+
+
 @pytest.mark.parametrize("framework", FRAMEWORKS)
-def test_members_of_one_step_holding_a_list_and_a_tuple_agree_and_frame_for_finds_their_frame(
-    framework: type[ComputeFramework],
+@pytest.mark.parametrize("first, second", EQUAL_PAIRS, ids=EQUAL_PAIR_IDS)
+def test_members_of_one_step_holding_equal_values_agree_and_frame_for_finds_their_frame(
+    framework: type[ComputeFramework], first: Any, second: Any
 ) -> None:
     root, _, _ = _groups([], [])
     root = _declare_split_key(root, "padding", context=True, default=None)
@@ -320,13 +326,35 @@ def test_members_of_one_step_holding_a_list_and_a_tuple_agree_and_frame_for_find
     def feature(name: str, padding: Any) -> Feature:
         return Feature(name, Options(context={"top_k": 2, "padding": padding}))
 
-    requests: list[Feature | str] = [feature(ROOT, [1, 2]), feature(ALTERNATE, (1, 2)), feature(ROOT, "other")]
+    requests: list[Feature | str] = [feature(ROOT, first), feature(ALTERNATE, second), feature(ROOT, "other")]
 
     results = _run(requests, {root}, [framework])
 
-    shared = results.frame_for(feature(ROOT, [1, 2]))
-    assert results.frame_for(feature(ROOT, (1, 2))) is shared
+    shared = results.frame_for(feature(ROOT, first))
+    assert results.frame_for(feature(ROOT, second)) is shared
     assert results.frame_for(feature(ROOT, "other")) is not shared
+
+
+@pytest.mark.parametrize("framework", FRAMEWORKS)
+@pytest.mark.parametrize("first, second", EQUAL_PAIRS, ids=EQUAL_PAIR_IDS)
+def test_twin_key_does_not_depend_on_which_members_form_the_step_holds(
+    framework: type[ComputeFramework], first: Any, second: Any
+) -> None:
+    smaller = min((first, second), key=stable_text)
+
+    def twin_key(root_value: Any, alternate_value: Any) -> str:
+        root, _, _ = _groups([], [])
+        root = _declare_split_key(root, "padding", context=True, default=None)
+        requests: list[Feature | str] = [
+            Feature(ROOT, Options(context={"top_k": 2, "padding": root_value})),
+            Feature(ALTERNATE, Options(context={"top_k": 2, "padding": alternate_value})),
+            Feature(ROOT, Options(context={"top_k": 2, "padding": "other"})),
+        ]
+        results = _run(requests, {root}, [framework])
+        [step] = [s for s in results.plan if s.step_kind == "compute" and ALTERNATE in s.requested_feature_names]
+        return str(step.twin_key)
+
+    assert twin_key(first, second) == twin_key(smaller, smaller)
 
 
 @pytest.mark.parametrize("framework", FRAMEWORKS)

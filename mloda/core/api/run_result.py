@@ -137,8 +137,8 @@ class RunResult(_RunOutcomeFields, list[Any]):
             f"compute framework {step.compute_framework_name})"
             for step, _ in pairs
         ]
-        own = {k for step, _ in pairs for k in step._split_context}
-        differing = sorted(k for k in own if len({step._split_context.get(k) for step, _ in pairs}) > 1)
+        keys = {k for step, _ in pairs for k in step._split_context}
+        differing = sorted(k for k in keys if len({step._split_context.get(k) for step, _ in pairs}) > 1)
         split = f"They differ in split context key(s) {differing}. " if differing else ""
         raise ValueError(
             f"Feature name '{name}' is ambiguous, {len(pairs)} frames match: {'; '.join(matches)}. "
@@ -196,15 +196,13 @@ def steps_for_feature(feature: "Feature", steps: list[PlanStep], connection_hand
         elif all(step._match_key_id == _key_id() for step in matched):
             matched = []
     if len(matched) > 1:
+        asked = {id(step): _asked_context(feature, step) for step in matched}
 
         def agreeing(alike: bool) -> list[PlanStep]:
             return [
                 step
                 for step in matched
-                if all(
-                    _agrees(step, k, _asked_context(feature, step), feature.options.context, alike)
-                    for k in step._split_context
-                )
+                if all(_agrees(step, k, asked[id(step)], feature.options.context, alike) for k in step._split_context)
             ]
 
         matched = agreeing(False) or agreeing(True) or matched

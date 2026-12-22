@@ -786,7 +786,7 @@ class Feature:
         return (self.options, compute_frameworks_hashable, split_context, match)
 
     def similarity_hash(self, split_keys: frozenset[str] | None = None) -> int:
-        """Hash of grouping_key: options, compute framework, split-key context values, and data type.
+        """Hash of grouping_key: options, compute framework, split-key context values, input data match, data type.
 
         Step building later re-merges groups that differ only in data type
         (ExecutionPlan._merge_same_framework_groups), except artifact groups, overlapping written

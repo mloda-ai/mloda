@@ -4439,8 +4439,7 @@ Available join types:
                 hash_collector[key].add(feature)
 
         # Second pass: assign None-typed features to existing groups with an equal base key.
-        # Precompute each group representative's base key once (O(groups)) and look up in O(1),
-        # preserving the first-match-in-insertion-order semantics of the original scan.
+        # Each group representative's base key is computed once; the first match in insertion order wins.
         base_key_to_group: dict[tuple[Any, ...], tuple[Any, ...]] = {}
         for existing_key, group in hash_collector.items():
             representative_base_key = next(iter(group)).grouping_key(split_keys, include_data_type=False)

@@ -1210,7 +1210,7 @@ class TestInheritedContextKeys:
     only), or in NON_FORWARDED_KEYS never count. It UNIONS across calls; a
     self-merge PRESERVES it; __deepcopy__ PRESERVES it.
 
-    Only these DELIVERED context keys participate in Feature.similarity_hash
+    Only these DELIVERED context keys participate in Feature.grouping_key
     grouping, so this bookkeeping is the provenance the execution plan reads.
     """
 

@@ -1,4 +1,4 @@
-"""Cycle-safe equality for Options, HashableDict and Feature, with acyclic semantics unchanged."""
+"""Cycle-safe equality for Options, HashableDict and Feature, with acyclic values compared as before, array-likes aside."""
 
 from __future__ import annotations
 
@@ -43,13 +43,15 @@ class _UnpicklableArrayLike:
         raise TypeError("cannot pickle")
 
 
-_ARRAY_LIKE_CASES = [("equal", True), ("unequal", False), ("unpicklable", False)]
+_ARRAY_LIKE_CASES = [("equal", True), ("unequal", False), ("unpicklable", False), ("array-vs-list", False)]
 
 
 def _array_like_pair(kind: str) -> tuple[Any, Any]:
     if kind == "unpicklable":
         return _UnpicklableArrayLike(), _UnpicklableArrayLike()
     np = pytest.importorskip("numpy")
+    if kind == "array-vs-list":
+        return np.array([1, 2]), [1, 2]
     return np.array([1, 2]), np.array([1, 2] if kind == "equal" else [1, 3])
 
 
@@ -388,7 +390,7 @@ class TestEqualityAgreesWithHashing:
 
 
 class TestAcyclicParityWithPlainEquality:
-    """Cases where the walk must reproduce plain container == exactly."""
+    """Cases where the walk must match plain container ==, except that array-like leaves compare to a bool."""
 
     def test_equal_but_not_identical_string_keys_match(self) -> None:
         left = {"".join(["ab", "cd"]): 1}

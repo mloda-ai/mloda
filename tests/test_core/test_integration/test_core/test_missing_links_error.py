@@ -13,8 +13,11 @@ This prevents confusing KeyError messages at runtime and educates users about
 the requirement for explicit Links when merging multiple dependencies.
 """
 
-from typing import Any, cast
+from pathlib import Path
+from typing import Any, ClassVar, cast
 
+import pandas as pd
+import pyarrow as pa
 import pyarrow.compute as pc
 import pytest
 
@@ -22,6 +25,7 @@ from mloda.core.core.step.feature_group_step import FeatureGroupStep
 from mloda.provider import BaseArtifact
 from mloda.provider import ComputeFramework
 from mloda.provider import FeatureGroup
+from mloda.user import DataAccessCollection
 from mloda.user import DataType
 from mloda.user import Feature
 from mloda.user import FeatureName
@@ -32,7 +36,10 @@ from mloda.user import Link
 from mloda.user import Options
 from mloda.user import PluginCollector
 from mloda.user import mloda
+from mloda.user.pandas import PandasDataFrame
 from mloda_plugins.compute_framework.base_implementations.pyarrow.table import PyArrowTable
+from mloda_plugins.feature_group.input_data.file_formats.csv_fg import CsvFG
+from tests.mixins.reader_feature_groups.format_file_writers import write_csv
 
 
 # Test Feature Groups
@@ -629,6 +636,77 @@ class LinkSideDownstream(FeatureGroup):
         return {cls.get_class_name(): pc.add(data.column("ls_x"), data.column("ls_o"))}
 
 
+class SharedHeaderSide(FeatureGroup):
+    """Intermediate group over one csv file whose key header `id` the other files share."""
+
+    side: ClassVar[str] = "base"
+    path: ClassVar[str] = ""
+    framework: ClassVar[type[ComputeFramework]] = PandasDataFrame
+
+    @classmethod
+    def compute_framework_rule(cls) -> set[type[ComputeFramework]] | None:
+        return {cls.framework}
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {f"{cls.side}_k", f"{cls.side}_v"}
+
+    def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
+        return {Feature(column, options={"CsvFG": self.path}) for column in ("id", f"v{self.side}")}
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        columns = {f"{cls.side}_k": "id", f"{cls.side}_v": f"v{cls.side}"}
+        if isinstance(data, pa.Table):
+            for name, source in columns.items():
+                data = data.append_column(name, data[source])
+            return data
+        return data.assign(**{name: data[source] for name, source in columns.items()})
+
+
+class SharedHeaderSideA(SharedHeaderSide):
+    side = "a"
+
+
+class SharedHeaderSideB(SharedHeaderSide):
+    side = "b"
+
+
+class SharedHeaderSideC(SharedHeaderSide):
+    side = "c"
+
+
+class SharedHeaderConsumer(FeatureGroup):
+    """Each member sums its reads, given as (column, csv path or None); records the members of every call."""
+
+    reads: ClassVar[dict[str, list[tuple[str, str | None]]]] = {}
+    calls: ClassVar[list[list[str]]] = []
+    replaces: ClassVar[bool] = True
+
+    @classmethod
+    def compute_framework_rule(cls) -> set[type[ComputeFramework]] | None:
+        return {PandasDataFrame}
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return set(cls.reads)
+
+    @classmethod
+    def replaces_rows(cls) -> bool:
+        return cls.replaces
+
+    def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
+        return {
+            Feature(column, options={"CsvFG": path} if path else {}) for column, path in self.reads[str(feature_name)]
+        }
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        names = sorted(str(name) for name in features.get_all_names())
+        cls.calls.append(names)
+        return pd.DataFrame({name: data[[column for column, _ in cls.reads[name]]].sum(axis=1) for name in names})
+
+
 class TestMissingLinksError:
     """Test suite for missing Links validation"""
 
@@ -1041,3 +1119,126 @@ class TestMissingLinksError:
         by_name = {name: table.column(name).to_pylist() for table in results for name in table.column_names}
         assert by_name["cons_x"] == [1000, 2000, 3000]
         assert by_name["cons_plain"] == [1, 2, 3]
+
+    @pytest.mark.parametrize(
+        "members, links, arrow, calls",
+        [
+            pytest.param(["ab", "ab"], ["ab"], "", [["p1", "p2"]], id="equal"),
+            pytest.param(["ab", "b"], ["ab"], "", [["p1", "p2"]], id="subset"),
+            pytest.param(["ab", "a", "b"], ["ab"], "", [["p1", "p2", "p3"]], id="both_single_sides"),
+            pytest.param(["a", "b"], [], "", [["p1"], ["p2"]], id="disjoint"),
+            pytest.param(["ab", "bc", "ac"], ["ab", "bc", "ac"], "", [["p1"], ["p2"], ["p3"]], id="triangle"),
+            pytest.param(["bc", "abc"], ["ab", "bc"], "", [["p1"], ["p2"]], id="nested_chain"),
+            pytest.param(["ab", "p1", "ab"], ["ab"], "", [["p1", "p3"], ["p2"]], id="sibling_read"),
+            pytest.param(["ab", "a"], ["ab"], "a", [["p1"], ["p2"]], id="arrow_joined_side"),
+            pytest.param(["ab", "c", "abc"], ["ab", "bc"], "c", [["p1"], ["p2"], ["p3"]], id="arrow_unjoined_side"),
+            pytest.param(
+                ["a", "b", "c", "ab", "bc", "ac"],
+                ["ab", "bc", "ac"],
+                "",
+                [["p1", "p2", "p4"], ["p3", "p5"], ["p6"]],
+                id="every_side_and_pair",
+            ),
+        ],
+    )
+    def test_consumer_of_joined_csv_groups_sharing_a_header(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        members: list[str],
+        links: list[str],
+        arrow: str,
+        calls: list[list[str]],
+    ) -> None:
+        # b lists its keys in another order, so a positional join shows in the values.
+        # c has a key the others lack; a left join drops it.
+        rows = {"a": {1: 1, 2: 2}, "b": {2: 12, 1: 11}, "c": {1: 21, 2: 22, 3: 23}}
+        sides = {side.side: side for side in (SharedHeaderSideA, SharedHeaderSideB, SharedHeaderSideC)}
+        for name, side in sides.items():
+            path = tmp_path / f"{name}.csv"
+            write_csv(path, {"id": list(rows[name]), f"v{name}": list(rows[name].values())})
+            monkeypatch.setattr(side, "path", str(path))
+            if name in arrow:
+                monkeypatch.setattr(side, "framework", PyArrowTable)
+        # A member given as "p1" reads that sibling member.
+        reads = {
+            f"p{i}": [("p1", None)] if member == "p1" else [(f"{name}_v", None) for name in member]
+            for i, member in enumerate(members, 1)
+        }
+        monkeypatch.setattr(SharedHeaderConsumer, "reads", reads)
+        monkeypatch.setattr(SharedHeaderConsumer, "calls", [])
+
+        results = mloda.run_all(
+            list(reads),
+            compute_frameworks=[PandasDataFrame, PyArrowTable],
+            links={Link.left(JoinSpec(sides[x], f"{x}_k"), JoinSpec(sides[y], f"{y}_k")) for x, y in map(tuple, links)},
+            data_access_collection=DataAccessCollection(files={side.path for side in sides.values()}),
+            plugin_collector=PluginCollector.enabled_feature_groups({*sides.values(), SharedHeaderConsumer, CsvFG}),
+        )
+
+        assert sorted(SharedHeaderConsumer.calls) == calls
+        assert len(results) == len(calls)
+        values = {name: sorted(frame[name].tolist()) for frame in results for name in frame.columns}
+        summed = {f"p{i}": members[0] if member == "p1" else member for i, member in enumerate(members, 1)}
+        expected = {}
+        for call in calls:
+            # Left links keep the keys of the leftmost side a call reads.
+            keys = rows[min("".join(summed[member] for member in call))]
+            for member in call:
+                expected[member] = sorted(sum(rows[name][key] for name in summed[member]) for key in keys)
+        assert values == expected
+
+    @pytest.mark.parametrize(
+        "reads, joins_sides",
+        [
+            pytest.param(
+                {"p1": [("wa", "a"), ("wb", "b")], "p2": [("v", "a")], "p3": [("v", "b")]},
+                False,
+                id="one_column_of_two_files",
+            ),
+            # p1's raw read of vb is also what b_v is computed from.
+            pytest.param(
+                {"p1": [("vb", "b"), ("b_v", None)], "p2": [("a_v", None), ("b_v", None)]},
+                True,
+                id="raw_read_below_another_input",
+            ),
+        ],
+    )
+    def test_consumer_reading_files_directly_raises_at_plan_time(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        reads: dict[str, list[tuple[str, str | None]]],
+        joins_sides: bool,
+    ) -> None:
+        paths = {"a": str(tmp_path / "a.csv"), "b": str(tmp_path / "b.csv")}
+        write_csv(Path(paths["a"]), {"id": [1, 2], "v": [1, 2], "wa": [1, 2], "va": [1, 2]})
+        write_csv(Path(paths["b"]), {"id": [1, 2], "v": [11, 12], "wb": [11, 12], "vb": [11, 12]})
+        monkeypatch.setattr(SharedHeaderSideA, "path", paths["a"])
+        monkeypatch.setattr(SharedHeaderSideB, "path", paths["b"])
+        resolved = {
+            name: [(column, paths[file] if file else None) for column, file in columns]
+            for name, columns in reads.items()
+        }
+        monkeypatch.setattr(SharedHeaderConsumer, "reads", resolved)
+        # A row-replacing consumer would be rejected for that alone, whatever the split does.
+        monkeypatch.setattr(SharedHeaderConsumer, "replaces", False)
+        if joins_sides:
+            link = Link.left(JoinSpec(SharedHeaderSideA, "a_k"), JoinSpec(SharedHeaderSideB, "b_k"))
+        else:
+            link = Link.inner(
+                JoinSpec(CsvFG, "id"),
+                JoinSpec(CsvFG, "id"),
+                left_discriminator={"CsvFG": paths["a"]},
+                right_discriminator={"CsvFG": paths["b"]},
+            )
+        groups = {SharedHeaderSideA, SharedHeaderSideB, SharedHeaderConsumer, CsvFG}
+
+        with pytest.raises(ValueError, match="SharedHeaderConsumer"):
+            mloda.prepare(
+                list(resolved),
+                compute_frameworks=[PandasDataFrame],
+                links={link},
+                data_access_collection=DataAccessCollection(files=set(paths.values())),
+                plugin_collector=PluginCollector.enabled_feature_groups(groups),
+            )

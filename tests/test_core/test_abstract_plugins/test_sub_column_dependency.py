@@ -35,6 +35,7 @@ from mloda.provider import Divergence
 from mloda.provider import DivergenceKind
 from mloda.provider import Implementation
 from mloda.provider import OperationFeatureGroup
+from mloda.user import DataType
 from mloda.user import Domain
 from mloda.user import Feature
 from mloda.user import FeatureName
@@ -1590,6 +1591,129 @@ class CleanPyArrowImpl(Implementation[CleanImplementedConsumer]):
         return data.append_column("pmeasure_clean_output", pc.multiply(data["pmeasure~v"], 2))
 
 
+class TwoFeaturePartAwareProducer(PartAwareProducer):
+    """Also serves pother, a plain feature every framework can hold."""
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"pmeasure", "pother"}
+
+    @classmethod
+    def supports_compute_framework(
+        cls,
+        feature_name: FeatureName | str,
+        options: Options,
+        compute_framework: type[ComputeFramework],
+        *,
+        part: str | None = None,
+    ) -> bool:
+        if str(feature_name) == "pother":
+            return True
+        return super().supports_compute_framework(feature_name, options, compute_framework, part=part)
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        columns: dict[str, list[Any]] = {}
+        for feature in features.features:
+            if feature.requested_parts:
+                columns["pmeasure~v"] = [1, 2, 3]
+            if str(feature.name) == "pother":
+                columns["pother"] = [4, 5, 6]
+            elif not feature.parts_only:
+                columns["pmeasure"] = [object(), object(), object()]
+        chosen = next(iter(features.features)).chosen_compute_framework
+        return pa.table(columns) if chosen is PyArrowTable else columns
+
+
+class TwoOutputConsumer(PlainFlexibleConsumer):
+    """One group serving a reader of pmeasure~v and a reader of pother; records the names of each call."""
+
+    calls: ClassVar[list[list[str]]] = []
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"pmeasure_two_part_output", "pmeasure_two_other_output"}
+
+    def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
+        return {Feature("pmeasure~v" if str(feature_name) == "pmeasure_two_part_output" else "pother")}
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        names = sorted(str(f.name) for f in features.features)
+        cls.calls.append(names)
+        for name in names:
+            data = _with_column(data, name, [1, 2, 3])
+        return data
+
+
+class TypedPartProducer(DataCreatorFeatureGroup):
+    """Declares an int64 part n and a str part s, on PyArrow only."""
+
+    OUTPUT_PARTS = ("n", "s")
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"ptyped"}
+
+    @classmethod
+    def compute_framework_rule(cls) -> set[type[ComputeFramework]]:
+        return {PyArrowTable}
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        return pa.table({"ptyped~n": [1, 2, 3], "ptyped~s": ["a", "b", "c"]})
+
+
+class TypedModeConsumer(PlainFlexibleConsumer):
+    """Reads the int64 part in mode 1 and the str part in mode 2, prefixing each value with its mode."""
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"ptyped_mode_output"}
+
+    def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
+        return {Feature.int64_of("ptyped~n") if options.get("mode") == 1 else Feature.str_of("ptyped~s")}
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        mode = "".join(sorted({str(f.options.get("mode")) for f in features.features}))
+        column = "ptyped~n" if mode == "1" else "ptyped~s"
+        values = [f"{mode}:{v}" for v in column_values([data], column)]
+        return _with_column(data, "ptyped_mode_output", values)
+
+
+class TypedDomainIntConsumer(DomainXConsumer):
+    """Serves ptyped_domain_output in domain dx from the int64 part."""
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"ptyped_domain_output"}
+
+    def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
+        return {Feature("ptyped~n", data_type=DataType.INT64, domain="default_domain")}
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        values = [f"dx:{v}" for v in column_values([data], "ptyped~n")]
+        return _with_column(data, "ptyped_domain_output", values)
+
+
+class TypedDomainStrConsumer(TypedDomainIntConsumer):
+    """Serves the same name in domain dy from the str part."""
+
+    @classmethod
+    def get_domain(cls) -> Domain:
+        return Domain("dy")
+
+    def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
+        return {Feature("ptyped~s", data_type=DataType.STRING, domain="default_domain")}
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        values = [f"dy:{v}" for v in column_values([data], "ptyped~s")]
+        return _with_column(data, "ptyped_domain_output", values)
+
+
 def _has_input_data_rejection() -> bool:
     reasons = MATCH_REJECTION_REASONS.get()
     return reasons is not None and any(r.stage == INPUT_DATA_STAGE for r in reasons.values())
@@ -1606,6 +1730,7 @@ def _reset_measure_state() -> None:
     WideWholePartAwareProducer.calls = 0
     ConfigPartProducer.handed = []
     ChainPartAwareProducer.calls = 0
+    TwoOutputConsumer.calls = []
 
 
 def _collector(*groups: type[FeatureGroup]) -> PluginCollector:
@@ -2681,3 +2806,65 @@ class TestPartAwareFrameworkCheck:
         assert PartAwareProducer.calls == 2
         assert column_values([results.frame_for("pmeasure_plain_output")], "pmeasure_plain_output") == [2, 4, 6]
         assert isinstance(results.frame_for("pmeasure_plain_output"), pa.Table)
+
+    def test_unpinned_consumer_is_not_narrowed_away_from_another_feature_of_its_group(self) -> None:
+        requests: list[Feature | str] = ["pmeasure", "pmeasure_two_part_output", "pmeasure_two_other_output"]
+
+        _run(requests, TwoFeaturePartAwareProducer, TwoOutputConsumer, frameworks=[PyArrowTable, PythonDictFramework])
+
+        assert TwoOutputConsumer.calls == [["pmeasure_two_other_output", "pmeasure_two_part_output"]]
+
+
+class TestTypedSiblingParts:
+    """Differently typed parts of one producer do not disturb each other."""
+
+    @pytest.mark.parametrize(
+        ("requests", "groups", "output", "expected"),
+        [
+            (
+                [
+                    Feature("ptyped_mode_output", Options(context={"mode": 1})),
+                    Feature("ptyped_mode_output", Options(context={"mode": 2})),
+                ],
+                (TypedModeConsumer,),
+                "ptyped_mode_output",
+                [["1:1", "1:2", "1:3"], ["2:a", "2:b", "2:c"]],
+            ),
+            (
+                [
+                    Feature("ptyped_domain_output", domain="dx"),
+                    Feature("ptyped_domain_output", domain="dy"),
+                ],
+                (TypedDomainIntConsumer, TypedDomainStrConsumer),
+                "ptyped_domain_output",
+                [["dx:1", "dx:2", "dx:3"], ["dy:a", "dy:b", "dy:c"]],
+            ),
+        ],
+        ids=["differing_context", "two_domains"],
+    )
+    def test_same_named_consumers_of_typed_parts_keep_their_own_values(
+        self,
+        requests: list[Feature | str],
+        groups: tuple[type[FeatureGroup], ...],
+        output: str,
+        expected: list[list[str]],
+    ) -> None:
+        results = _run(copy.deepcopy(requests), TypedPartProducer, *groups, frameworks=[PyArrowTable])
+
+        values = [column_values([frame], output) for frame in results if output in _frame_column_names(frame)]
+        assert sorted(values) == expected
+
+    def test_filter_on_one_typed_part_leaves_its_sibling_rows_alone(self) -> None:
+        global_filter = GlobalFilter()
+        global_filter.add_filter("ptyped~n", "min", {"value": 2})
+
+        results = mloda.run_all(
+            [Feature.int64_of("ptyped~n"), Feature.str_of("ptyped~s")],
+            compute_frameworks=[PyArrowTable],
+            plugin_collector=_collector(TypedPartProducer),
+            parallelization_modes={ParallelizationMode.SYNC},
+            global_filter=global_filter,
+        )
+
+        assert column_values([results.frame_for("ptyped~s")], "ptyped~s") == ["a", "b", "c"]
+        assert column_values([results.frame_for("ptyped~n")], "ptyped~n") == [2, 3]

@@ -1476,6 +1476,14 @@ class Engine:
             if not self._can_narrow(live[consumer], frameworks, folded, live, owners, planned):
                 return None
             narrow.append(live[consumer])
+        # Moving a consumer must not split its group across frameworks.
+        moved = {f.uuid for f in narrow}
+        groups = {owners[uid] for uid in moved}
+        if any(
+            owners.get(uid) in groups and uid not in moved and f.compute_frameworks != frameworks
+            for uid, f in live.items()
+        ):
+            return None
         return narrow
 
     def _can_narrow(

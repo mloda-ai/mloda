@@ -86,7 +86,7 @@ shipped `AsofMergeEngineSuite` checks kinds, tolerance and missing columns.
 
 Other cross-backend caveats:
 
--   **Overlapping non-key columns.** If the left and right frames share a column name other than the
+-   **Overlapping non-key columns (as-of joins).** If the left and right frames share a column name other than the
     by-keys/time columns, `pandas` keeps both with `_x`/`_y` suffixes, whereas `pyarrow` and the
     SQL/`polars`/`python_dict` backends keep the left column and drop the right one. Rename
     conflicting columns upstream if you need both.
@@ -366,6 +366,20 @@ mloda will then use the merge implementation in the compute framework and use th
 A feature between a join side and the feature consuming the join runs on that side's compute framework. The one exception is a direct input of the consumer that is pinned to another framework: the join then reads that side through the input's hop. Still rejected at plan time are an off-framework feature below another input of the consumer, one side reaching the consumer through two different frameworks, inputs off the sides' framework when the two sides differ in framework, and any such input for APPEND or UNION links. A requested feature that a feature below a join consumer reads on a frame hopped after a join changing its frame is rejected too, since it would return the joined rows (this holds also for joins that keep the feature's side, as duplicate or extra rows on the other side would still change its rows); allow it on the join's framework or request it separately. If one consumer is requested with options that reach different variants of the join sides, each variant gets its own join, also when the variants differ on one side only, and each consumer waits only on its own join. Consumers of one RIGHT link never split across its two sides; when one consumer cannot run on the right side's framework, siblings on the same side frameworks join on the left with it.
 
 If one feature group produces a Link side and also reads that Link's merged frame, batching can make the side wait on its own join. `mloda.prepare` then names the group and recommends splitting the side feature and the join reader into separate feature groups. For example, keep `g1` in the group named by the Link and put a feature reading `g1` and the other side's columns in a separate reader group. The diagnostic requires an actual dependency cycle, including any intervening framework hops; a class used only as a side with a separate reader remains valid.
+
+#### Columns both sides return
+
+> **Warning**: After a join, do not read a column that both sides return, unless it is a join key with the same name on both sides (exception: `polars`, below). Depending on the backend, the read fails or returns the wrong side's values without an error. Rename the column in one of the two feature groups ([example](access-feature-data.md#reading-the-same-column-from-two-files)).
+
+What an inner, left, right or outer join does today (not a contract, do not rely on it):
+
+-   `pandas` keeps both, renamed with `_x`/`_y`, so the read raises `MissingInputFeatureError`.
+-   `pyarrow` and `spark` keep both under one name, so a read by name fails.
+-   `polars` (eager and lazy) keeps the left column. In an outer join on several keys this includes the keys, which are then null on rows without a left match.
+-   `duckdb` and `sqlite` keep the left column, but the right one in a right join. In an outer join, rows without a left match take the right value; `duckdb` also fills other nulls in the left column from the right one.
+-   `python_dict` keeps the right column. In a left join, rows without a match keep the left value, so one column mixes both sides.
+
+As-of joins differ, see the overlapping columns caveat under [JoinType](#jointype). `APPEND` and `UNION` links stack rows, so shared columns are expected there.
 
 #### Merging Data in the Compute Framework
 

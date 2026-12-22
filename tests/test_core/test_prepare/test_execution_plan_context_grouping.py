@@ -487,14 +487,20 @@ def _keeps_when_can_merge_rejects() -> MergeCase:
     )
 
 
-def _part(name: str, part: str, data_type: DataType) -> Feature:
-    feature = Feature(name, data_type=data_type)
+def _part(name: str, part: str, data_type: DataType, context: dict[str, Any] | None = None) -> Feature:
+    feature = Feature(name, options=Options(context=context), data_type=data_type)
     feature.record_part(part)
     return _chosen(feature)
 
 
 def _merges_disjoint_parts_of_one_name() -> MergeCase:
     return _case(_part("x", "n", DataType.INT64), _part("x", "s", DataType.STRING))
+
+
+def _keeps_disjoint_parts_with_differing_plain_context() -> MergeCase:
+    return _case(
+        _part("x", "n", DataType.INT64, {"tenant": "acme"}), _part("x", "s", DataType.STRING, {"tenant": "beta"})
+    )
 
 
 def _keeps_same_part_two_types() -> MergeCase:
@@ -541,6 +547,7 @@ def test_merge_same_framework_groups_merges(build: Callable[[], MergeCase], expe
         (_keeps_differing_filters, [["m_a"], ["m_b"]]),
         (_keeps_artifact_group, [["m_a"], ["m_b"]]),
         (_keeps_when_can_merge_rejects, [["m_a"], ["m_b"]]),
+        (_keeps_disjoint_parts_with_differing_plain_context, [["x"], ["x"]]),
         (_keeps_same_part_two_types, [["x"], ["x"]]),
         (_keeps_typed_whole_beside_part, [["x"], ["x"]]),
         (_keeps_untyped_whole_beside_two_typed_parts, [["x"], ["x", "x"]]),

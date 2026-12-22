@@ -80,7 +80,7 @@ from mloda.core.abstract_plugins.components.feature_set import (
     merge_input_feature_edges,
     option_split_paragraph,
 )
-from mloda.core.abstract_plugins.components.hashable_dict import _deep_hashable
+from mloda.core.abstract_plugins.components.hashable_dict import _deep_equal, _deep_hashable
 from mloda.core.abstract_plugins.components.link import JoinType, Link
 from collections import defaultdict
 import logging
@@ -4280,7 +4280,8 @@ Available join types:
         """Greedily merge groups on one chosen framework that differ only in data type or allowed frameworks.
 
         Merged groups keep the first group's key; artifact groups are skipped (artifact is keyed by the set).
-        Same-named features block a merge only when they write overlapping columns (a name, or a shared part).
+        Same-named features block a merge when they write overlapping columns (a name, or a shared part)
+        or differ in context options.
         """
         if len(groups) < 2 or feature_group.artifact() is not None:
             return groups
@@ -4325,6 +4326,12 @@ Available join types:
                     sig is not None
                     and sig == member_sig
                     and not any(writes_overlap(group, members, str(name)) for name in names & {f.name for f in members})
+                    and all(
+                        _deep_equal(a.options.context, b.options.context)
+                        for a in group
+                        for b in members
+                        if a.name == b.name
+                    )
                     and (can_merge is None or can_merge(union))
                 ):
                     merged[index] = (first_key, union, member_sig)
@@ -4341,7 +4348,8 @@ Available join types:
 
         When building steps, run_feature_group then merges groups on one chosen framework that differ only in
         data type or allowed frameworks (_merge_same_framework_groups), except artifact groups, overlapping
-        written columns (a name, or a shared part of it), differing filters, or a variant conflict.
+        written columns (a name, or a shared part of it), same-named features differing in context (in that merge
+        only), differing filters, or a variant conflict.
         choose_compute_frameworks uses the groups as returned.
 
         Features with data_type=None are "lenient" - they join existing groups

@@ -1466,7 +1466,6 @@ class Engine:
             return None
         folded = {host.uuid, survivor.uuid}
         narrow: list[Feature] = []
-        probes: list[Feature] = []
         for consumer, parents in self.feature_link_parents.items():
             if not parents & folded:
                 continue
@@ -1474,23 +1473,21 @@ class Engine:
                 return None
             if live[consumer].compute_frameworks == frameworks:
                 continue
-            probe = self._narrowed_probe(live[consumer], frameworks, folded, owners, planned, probes)
-            if probe is None:
+            if not self._can_narrow(live[consumer], frameworks, folded, live, owners, planned):
                 return None
             narrow.append(live[consumer])
-            probes.append(probe)
         return narrow
 
-    def _narrowed_probe(
+    def _can_narrow(
         self,
         consumer: Feature,
         frameworks: set[type[ComputeFramework]],
         folded: set[UUID],
+        live: Mapping[UUID, Feature],
         owners: Mapping[UUID, type[FeatureGroup]],
         planned: set[UUID],
-        taken: list[Feature],
-    ) -> Feature | None:
-        """The consumer as it would be narrowed to the single framework, or None when it must keep its choice."""
+    ) -> bool:
+        """Whether the consumer may be moved onto the single framework."""
         (framework,) = frameworks
         uid = consumer.uuid
         group_class = owners.get(uid)
@@ -1501,20 +1498,15 @@ class Engine:
             or framework not in (consumer.compute_frameworks or set())
             or not self.feature_link_parents.get(uid, set()) <= folded
             or any(uid in parents for parents in self.feature_link_parents.values())
+            or any(f.name == consumer.name and f is not consumer for f in live.values())
+            # An absorbed twin leaves no namesake in live, and its filter ties are remapped only after the loop.
             or uid in planned
             or uid in self.connection_dropped
             or any(uid in tie for tie in self.filter_ties)
         ):
-            return None
+            return False
         # The chooser only penalises a declared divergence; narrowing refuses on it.
-        if applying_divergences(group_class, framework, [consumer], self.implementations):
-            return None
-        probe = copy(consumer)
-        probe.compute_frameworks = set(frameworks)
-        others = [f for f in self.feature_group_collection[group_class] if f is not consumer]
-        if self._find_existing_feature(probe, [*others, *taken]) is not None:
-            return None
-        return probe
+        return not applying_divergences(group_class, framework, [consumer], self.implementations)
 
     def _narrow_consumer(self, group_class: type[FeatureGroup], consumer: Feature, survivor: Feature) -> None:
         """Moves a consumer onto the survivor's framework and records why it left the others."""

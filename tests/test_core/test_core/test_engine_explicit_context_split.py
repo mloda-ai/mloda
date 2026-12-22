@@ -2,6 +2,8 @@
 
 import itertools
 import re
+from decimal import Decimal
+from enum import StrEnum
 from typing import Any, ClassVar
 
 import numpy as np
@@ -312,8 +314,20 @@ def test_frame_for_reads_absent_and_explicit_none_alike_only_for_a_split_key_not
     assert results.frame_for(asked) is results[0]
 
 
-EQUAL_PAIRS = [([1, 2], (1, 2)), (1, 1.0), (1, True)]
-EQUAL_PAIR_IDS = ["list-tuple", "int-float", "int-bool"]
+class _PaddingName(StrEnum):
+    A = "a"
+
+
+EQUAL_PAIRS: list[tuple[Any, Any]] = [
+    ([1, 2], (1, 2)),
+    (1, 1.0),
+    (1, True),
+    ({1}, {1.0}),
+    ({1: "x"}, {True: "x"}),
+    (Decimal(1), 1),
+    (_PaddingName.A, "a"),
+]
+EQUAL_PAIR_IDS = ["list-tuple", "int-float", "int-bool", "set", "dict-key", "decimal-int", "str-enum"]
 
 
 @pytest.mark.parametrize("framework", FRAMEWORKS)

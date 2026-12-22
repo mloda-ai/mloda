@@ -205,7 +205,7 @@ assert sorted(result[0]["city_label"]) == ["Berlin, Germany", "Paris, France"]
 - `options={"CsvFG": path}` pins the same way, without a collection.
 - Keep a column you read from two files out of `column_to_file`, which binds it to one of them.
 - With these pins, a join key returned under its raw name (`country_code` here) fails at planning.
-- To give both groups the same output name, separate them by [domain](domain.md#same-name-in-two-groups). After a join, do not read [a column both sides return](join_data.md#columns-both-sides-return).
+- To give both groups the same output name, separate them by [domain](domain.md#same-name-in-two-groups). After a join, a step can read [a column both sides return](join_data.md#columns-both-sides-return) from one side only.
 
 #### Feature Scope Data Access
 

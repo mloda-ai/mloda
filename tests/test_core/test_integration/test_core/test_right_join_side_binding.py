@@ -13,7 +13,6 @@ from mloda.provider import FeatureSet
 from mloda.user import Feature
 from mloda.user import FeatureName
 from mloda.user import Index
-from mloda.user import MissingInputFeatureError
 from mloda.user import JoinSpec, Link
 from mloda.user import Options
 from mloda.user import ParallelizationMode
@@ -436,21 +435,39 @@ def test_right_join_destinations_hold_only_the_declared_right_group_and_the_link
 
 
 class RightBindSideKeyChild(RightBindSideChild):
-    """Also declares the shared left key, which the RIGHT join renames to rjsbs_left_key_x."""
+    """Also reads the shared left key, which only the declared left group provides."""
 
     def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
         return (super().input_features(options, feature_name) or set()) | {Feature(name="rjsbs_left_key")}
 
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        columns = _columns(data)
+        rows = [
+            "|".join(_cell(value) for value in row)
+            for row in zip(
+                columns["rjsbs_right_key"],
+                columns["rjsbs_left_key"],
+                columns["rjsbs_left_payload"],
+                columns["rjsbs_arrow_payload"],
+                columns["rjsbs_right_payload"],
+            )
+        ]
+        return {cls.get_class_name(): rows}
 
-def test_right_join_declared_left_key_lost_to_the_swap_raises_with_join_hint() -> None:
+
+# Only the base reads the left key, so the subclass's k9 key must not surface in it.
+SIDE_KEY_ROWS = [f"k1|k1|l1|{MISSING}|r1", f"k2|k2|l2|{MISSING}|r2", f"k9|{MISSING}|{MISSING}|a9|r9"]
+
+
+def test_two_right_joins_hand_the_reader_the_declared_left_key_of_the_side_it_asked_for() -> None:
     args = _side_args({ParallelizationMode.SYNC})
     args["plugin_collector"] = PluginCollector.enabled_feature_groups(
         {RightBindSideBase, RightBindSideArrow, RightBindSideRight, RightBindSideKeyChild}
     )
 
-    with pytest.raises(MissingInputFeatureError) as exc_info:
-        mloda.run_all([Feature(name=RightBindSideKeyChild.get_class_name())], **args)
+    for _ in range(4):
+        results = mloda.run_all([Feature(name=RightBindSideKeyChild.get_class_name())], **args)
+        rows = _packed_rows(results, RightBindSideKeyChild.get_class_name())
 
-    assert exc_info.value.missing_inputs == ("rjsbs_left_key",)
-    assert "rjsbs_left_key_x" in str(exc_info.value)
-    assert "join" in str(exc_info.value)
+        assert sorted(rows) == sorted(SIDE_KEY_ROWS)

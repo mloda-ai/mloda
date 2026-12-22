@@ -373,8 +373,7 @@ A feature group declared an input (`input_features`) that is not a column of the
 extender cannot skip it. The error carries `feature_group`, `feature`, `missing_inputs` and
 `available_columns`, and is importable from `mloda.user`, `mloda.provider` and `mloda.steward`.
 A missing `x` next to columns `x_x` and `x_y` usually means a join between two inputs that both
-carry `x` renamed it. Return `x` under another name in one of the two feature groups; some backends
-return one side's values instead of raising, see
+carry `x` renamed it. Return `x` under another name in one of the two feature groups, see
 [Columns both sides return](../join_data.md#columns-both-sides-return).
 
 ## Related Documentation

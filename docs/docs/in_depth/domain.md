@@ -140,4 +140,4 @@ Feature group(s) eliminated while matching 'name':
 ...
 ```
 
-A domain separates the features, not the columns: after a join of the two groups, `clean_name` is [a column both sides return](join_data.md#columns-both-sides-return).
+A domain separates the features, not the columns: after a join of the two groups, `clean_name` is [a column both sides return](join_data.md#columns-both-sides-return), so the readers of the join can take it from one side only.

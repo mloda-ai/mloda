@@ -763,6 +763,20 @@ class MergeEngineSuite(ComputeFrameworkSuite, suite_base=True):
     def test_merge_full_outer(self, adapter: FrameworkAdapter, merge_engine: Any) -> None:
         self._plain(adapter, merge_engine, JoinType.OUTER, 3)
 
+    def test_drop_columns_keeps_order_and_types(self, adapter: FrameworkAdapter, merge_engine: Any) -> None:
+        data = TypedTestData(
+            {"c": (_I, [1, 2]), "a": (_S, ["p", "q"]), "d": (_D, [1.5, 2.5]), "b": (_I, [3, 4]), "e": (_S, ["r", "s"])}
+        )
+        frame = self.frame(adapter, "drop_columns", data)
+
+        result = merge_engine._drop_columns(frame, ["a", "b"])
+
+        assert adapter.column_names(result) == ["c", "d", "e"]
+        for name in ("c", "d", "e"):
+            assert adapter.column_type(result, name) == adapter.column_type(frame, name)
+        rows = sorted(self.rows(adapter, result), key=lambda row: row["c"])
+        assert rows == [{"c": 1, "d": 1.5, "e": "r"}, {"c": 2, "d": 2.5, "e": "s"}]
+
     def test_merge_append(self, adapter: FrameworkAdapter, merge_engine: Any) -> None:
         self._plain(adapter, merge_engine, JoinType.APPEND, 4)
 

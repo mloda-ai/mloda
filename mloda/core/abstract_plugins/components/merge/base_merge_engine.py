@@ -256,8 +256,21 @@ class BaseMergeEngine(ABC):
     def _project_columns(self, data: Any, columns: Sequence[tuple[str, str]]) -> Any:
         """Engine hook: the data with one column per (target, source) pair, in the given order."""
         raise NotImplementedError(
-            f"{type(self).__name__} does not implement _project_columns, which as-of coercion of text time columns needs."
+            f"{type(self).__name__} does not implement _project_columns, which as-of coercion of text time columns "
+            "and joins of same-named columns need."
         )
+
+    def _drop_columns(self, data: Any, names: Sequence[str]) -> Any:
+        """The data without the named columns, the others in order; unchanged when the engine cannot list them."""
+        current = self.get_column_names(data)
+        if current is None:
+            return data
+        return self._project_columns(data, [(n, n) for n in current if n not in names])
+
+    def _rename_columns(self, data: Any, renamed: dict[str, str]) -> Any:
+        """The data with the columns in `renamed` under their new names; needs get_column_names."""
+        current = self.get_column_names(data) or []
+        return self._project_columns(data, [(renamed.get(n, n), n) for n in current])
 
     @staticmethod
     def _check_index_lengths(left_index: Index, right_index: Index) -> None:

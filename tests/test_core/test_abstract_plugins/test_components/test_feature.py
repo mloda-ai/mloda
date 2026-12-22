@@ -435,23 +435,29 @@ def test_keep_index_excluded_from_equality_and_hash() -> None:
 def test_absorb_result_index_columns_unions_in_order() -> None:
     survivor = Feature("ki_unit")
     survivor.result_index_columns = ("a", "b")
+    before: tuple[tuple[str, type], ...] = (("a", int), ("b", int))
+    survivor.result_index_sources = before
     twin = Feature("ki_unit")
     twin.result_index_columns = ("c", "a")
+    twin.result_index_sources = (("c", str), ("a", int), ("a", str))
 
     survivor.absorb_result_index_columns(twin)
 
     assert list(survivor.result_index_columns) == ["a", "b", "c"]
+    assert survivor.result_index_sources == (("a", int), ("b", int), ("c", str), ("a", str))
 
 
 def test_absorb_result_index_columns_from_empty_twin_keeps_survivor() -> None:
     survivor = Feature("ki_unit")
     survivor.result_index_columns = ("a",)
+    survivor.result_index_sources = (("a", int),)
     twin = Feature("ki_unit")
     twin.result_index_columns = ()
 
     survivor.absorb_result_index_columns(twin)
 
     assert survivor.result_index_columns == ("a",)
+    assert survivor.result_index_sources == (("a", int),)
 
 
 class _PinNamedImpl:

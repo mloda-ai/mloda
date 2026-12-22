@@ -24,6 +24,7 @@ from mloda._testing.compute_framework.relation_suite import SqlRelationWindowSui
 from mloda._testing.compute_framework.run_all_suite import (
     AsofRunAllSuite,
     EmptyResultRunAllSuite,
+    JoinReadRunAllSuite,
     MissingColumnRunAllSuite,
     SiblingDictRunAllSuite,
 )
@@ -336,6 +337,14 @@ CONTRACTS: tuple[MixinContract, ...] = (
         ),
         resolver=_framework_of_adapter,
         applies=serves_asof_merge,
+    ),
+    MixinContract(
+        ComputeFramework,
+        JoinReadRunAllSuite,
+        "adapter_class",
+        (f"{_FRAMEWORKS}.test_join_read_run_all", f"{_FRAMEWORKS}.spark.test_spark_asof_run_all"),
+        resolver=_framework_of_adapter,
+        aspect="merge",
     ),
     MixinContract(
         ComputeFramework,

@@ -1,8 +1,8 @@
-"""ColumnCollisionError: two steps would write one column into one frame and the plan cannot fork it."""
+"""ColumnCollisionError: two steps, or two join sides, would put one column name into one frame."""
 
 
 class ColumnCollisionError(ValueError):
-    """Raised at plan time when twin requests of one feature would write the same column into one frame.
+    """Raised when twin requests, or the two sides of a join (reason="join"), would share one column name.
 
     compute_framework holds the sorted framework class names, comma-separated, when the twins span several frameworks.
     """

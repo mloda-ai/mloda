@@ -57,7 +57,7 @@ from mloda.provider import (
     SourceMatch,
     property_spec,
 )
-from mloda.user import PluginCollector, mloda
+from mloda.user import Index, JoinSpec, Link, PluginCollector, mloda
 from mloda_plugins.compute_framework.base_implementations.pandas.dataframe import PandasDataFrame
 from mloda_plugins.compute_framework.base_implementations.pyarrow.table import PyArrowTable
 from mloda_plugins.compute_framework.base_implementations.python_dict.python_dict_framework import PythonDictFramework
@@ -3022,6 +3022,71 @@ class TestCredentialHandleDiagnostics:
         _assert_value_absent(TOKEN, dumped)
 
 
+class PlannerJoinLeftMcp(DataCreatorFeatureGroup):
+    """Left side of a join whose right side holds 'jr_svc_x' too."""
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"jr_svc_k", "jr_svc_x"}
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        return {"jr_svc_k": [1], "jr_svc_x": [1]}
+
+    @classmethod
+    def compute_framework_rule(cls) -> set[type[ComputeFramework]] | None:
+        return {PythonDictFramework}
+
+
+class PlannerJoinRightMcp(DataCreatorFeatureGroup):
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"jr_svc_k", "jr_svc_x"}
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        return {"jr_svc_k": [1], "jr_svc_x": [2]}
+
+    @classmethod
+    def compute_framework_rule(cls) -> set[type[ComputeFramework]] | None:
+        return {PythonDictFramework}
+
+
+class PlannerJoinReaderMcp(FeatureGroup):
+    """Reads 'jr_svc_x' from both sides of the link."""
+
+    @classmethod
+    def match_feature_group_criteria(
+        cls,
+        feature_name: FeatureName | str,
+        options: Options,
+        data_access_collection: DataAccessCollection | None = None,
+    ) -> bool:
+        return str(feature_name) == "jr_svc_both"
+
+    def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
+        key = Index(("jr_svc_k",))
+        link = Link.inner(JoinSpec(PlannerJoinLeftMcp, key), JoinSpec(PlannerJoinRightMcp, key))
+        return {
+            Feature("jr_svc_x", {"side": "l"}, feature_group=PlannerJoinLeftMcp, link=link, index=key),
+            Feature("jr_svc_x", {"side": "r"}, feature_group=PlannerJoinRightMcp, index=key),
+        }
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        return {**data, "jr_svc_both": data["jr_svc_x"]}
+
+    @classmethod
+    def compute_framework_rule(cls) -> set[type[ComputeFramework]] | None:
+        return {PythonDictFramework}
+
+
+class PlannerDeniedJoinColumnMcp(StubFeatureGroup):
+    """Denied group that supports 'jr_svc_x', a column planned (not requested) under 'jr_svc_both'."""
+
+    SUPPORTED_NAMES: ClassVar[frozenset[str]] = frozenset({"jr_svc_x"})
+
+
 class PlannerDeniedTwinNameMcp7(StubFeatureGroup):
     """Denied group that supports 'twin_x', a name planned (not requested) under 'twin_both'."""
 
@@ -3096,3 +3161,40 @@ class TestColumnCollision:
         error = self._refused(tmp_path, features, TwinSource, TwinAppend, TwinConsumer)
 
         assert sorted(d["path"] for d in error["details"]) == ["/features/0", "/features/1"]
+
+    @staticmethod
+    def _explain_join(tmp_path: Path, *denied: str, extra: tuple[type[FeatureGroup], ...] = ()) -> dict[str, Any]:
+        settings = dataclasses.replace(
+            _settings(tmp_path, compute_frameworks=("PythonDictFramework",), allow_options=("side",)),
+            deny_feature_groups=(DENIED, *denied),
+        )
+        base = _base(PlannerJoinLeftMcp, PlannerJoinRightMcp, PlannerJoinReaderMcp, *extra)
+        result: dict[str, Any] = _planner(settings, base=base).explain({"features": [{"name": "jr_svc_both"}]})
+        return result
+
+    def test_a_join_refusal_points_at_the_request(self, tmp_path: Path) -> None:
+        error = _error(self._explain_join(tmp_path), "validation_failed")
+
+        assert [d["path"] for d in error["details"]] == ["/features/0"]
+        assert [d["problem"] for d in error["details"]] == ["column_collision"]
+        assert "jr_svc_x" in error["details"][0]["message"]
+        assert "PlannerJoinLeftMcp" in error["message"]
+        assert "PlannerJoinRightMcp" in error["message"]
+
+    def test_a_denied_column_of_a_join_refusal_is_the_policy_denial_and_is_not_leaked(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        reached: list[str] = []
+        original = Planner._collision_result
+
+        def spy(self: Planner, error: Any, request_names: Any) -> dict[str, Any]:
+            reached.append(error.reason)
+            return original(self, error, request_names)
+
+        monkeypatch.setattr(Planner, "_collision_result", spy)
+
+        result = self._explain_join(tmp_path, "PlannerDeniedJoinColumnMcp", extra=(PlannerDeniedJoinColumnMcp,))
+
+        _error(result, "policy_denied")
+        assert "jr_svc_x" not in json.dumps(result)
+        assert reached == ["join"]

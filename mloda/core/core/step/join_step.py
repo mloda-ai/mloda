@@ -1,5 +1,14 @@
+from copy import copy
+from dataclasses import replace
 from typing import Any
 from uuid import UUID, uuid4
+from mloda.core.abstract_plugins.column_collision_error import ColumnCollisionError
+from mloda.core.abstract_plugins.components.feature_chainer.feature_chain_parser import COLUMN_SEPARATOR
+from mloda.core.abstract_plugins.components.index.index import Index
+from mloda.core.abstract_plugins.components.merge.base_merge_engine import (
+    BaseMergeEngine,
+    pick_helper_column_name,
+)
 from mloda.core.abstract_plugins.components.error_utils import internal_invariant_error
 from mloda.core.abstract_plugins.components.parallelization_modes import ParallelizationMode
 from mloda.core.abstract_plugins.compute_framework import ComputeFramework
@@ -10,6 +19,15 @@ from mloda.core.core.cfw_manager import CfwManager
 
 from mloda.core.core.step.abstract_step import Step
 from mloda.core.abstract_plugins.components.link import JoinType, Link
+
+
+def covers(read: str, column: str) -> bool:
+    """A read name covers its own column and its `~` parts."""
+    return column == read or column.startswith(f"{read}{COLUMN_SEPARATOR}")
+
+
+def _covered(reads: frozenset[str], column: str) -> bool:
+    return any(covers(read, column) for read in reads)
 
 
 def resolve_join_source_cfw(step: "JoinStep", cfw_register: CfwManager) -> UUID:
@@ -42,6 +60,13 @@ class JoinStep(Step):
     keep_alive: frozenset[UUID] = frozenset()
     consumers: frozenset[UUID] = frozenset()  # the steps reading the merged frame, set at plan time
     runs_after_joins: frozenset[UUID] = frozenset()  # tokens of earlier joins of the same link this join waits for
+    # Column names the join's readers take from each side; undecided ones are checked against the frames at run time.
+    left_reads: frozenset[str] = frozenset()
+    right_reads: frozenset[str] = frozenset()
+    undecided_reads: frozenset[str] = frozenset()
+    reader_names: tuple[str, ...] = ()
+    reader_inputs: tuple[str, ...] = ()
+    reader_paths: tuple[tuple[str, ...], ...] = ()
 
     def __init__(
         self,
@@ -138,9 +163,110 @@ class JoinStep(Step):
                 right_columns = (*right_columns, asof.right_time_column)
             self._check_link_keys(cfw, "left", left_data, left_columns, self.link.left_feature_group)
             self._check_link_keys(cfw, "right", right_data, right_columns, self.link.right_feature_group)
-
-        cfw.data = merge_engine_instance.merge(left_data, right_data, self.link)
+            cfw.data = self._merge_read_sides(cfw, merge_engine_instance, left_data, right_data)
+        else:
+            cfw.data = merge_engine_instance.merge(left_data, right_data, self.link)
         cfw.set_column_names()
+
+    def _merge_read_sides(self, cfw: ComputeFramework, engine: BaseMergeEngine, left: Any, right: Any) -> Any:
+        """Merge after dropping each clashing column from the side nobody reads it from."""
+        link = self.link
+        # only string labels can be read, so only they can clash
+        names = [{n for n in cfw._extract_column_names(data) if isinstance(n, str)} for data in (left, right)]
+        same_keys = {a for a, b in zip(link.left_index.index, link.right_index.index) if a == b}
+        clashing = sorted((names[0] & names[1]) - same_keys)
+        # A frame joined with itself holds each column once; two sources held it only if an earlier join dropped one.
+        undecided = [
+            c
+            for c in clashing
+            if _covered(self.undecided_reads, c) and (not cfw.merging_own_frame or c in cfw.join_dropped_columns)
+        ]
+        if undecided:
+            groups = (link.left_feature_group, link.right_feature_group)
+            classes = tuple(dict.fromkeys(g.get_class_name() for g in groups))
+            raise self.collision_error(undecided[0], classes, undecided=True)
+
+        losing: list[set[str]] = [set(), set()]
+        asof = link.asof_config
+        for column in clashing:
+            if _covered(self.left_reads, column):
+                # every engine keeps the left one of a same-named as-of time pair
+                if asof is None or not column == asof.left_time_column == asof.right_time_column:
+                    losing[1].add(column)
+            elif _covered(self.right_reads, column):
+                losing[0].add(column)
+        cfw.join_dropped_columns |= losing[0] | losing[1]
+        if not any(losing):
+            return engine.merge(left, right, link)
+
+        taken = names[0] | names[1]
+        data = [left, right]
+        indexes = [link.left_index.index, link.right_index.index]
+        times = [] if asof is None else [asof.left_time_column, asof.right_time_column]
+        if any(losing[s] & {*indexes[s], *times[s : s + 1]} for s in (0, 1)):
+            self._check_before_renaming(engine, left, right)
+        helpers: list[str] = []
+        for side in (0, 1):
+            if not losing[side]:
+                continue
+            if engine.get_column_names(data[side]) is None:
+                raise ValueError(
+                    f"{type(engine).__name__}.get_column_names returns None, so the join cannot take the column "
+                    f"'{min(losing[side])}' off the side nobody reads it from."
+                )
+            renamed: dict[str, str] = {}
+            for column in sorted(losing[side]):
+                if column in indexes[side] or (times and column == times[side]):
+                    renamed[column] = pick_helper_column_name(taken, "__mloda_join")
+                    taken.add(renamed[column])
+            dropped = losing[side] - set(renamed)
+            if dropped:
+                data[side] = engine._drop_columns(data[side], sorted(dropped))
+            if renamed:
+                data[side] = engine._rename_columns(data[side], renamed)
+                indexes[side] = tuple(renamed.get(c, c) for c in indexes[side])
+                if times:
+                    times[side] = renamed.get(times[side], times[side])
+                helpers += renamed.values()
+
+        # the Link belongs to the frozen plan and is shared, so the helper names go into a copy
+        merge_link = copy(link)
+        object.__setattr__(merge_link, "left_index", Index(indexes[0]))
+        object.__setattr__(merge_link, "right_index", Index(indexes[1]))
+        if asof is not None:
+            config = replace(asof, left_time_column=times[0], right_time_column=times[1])
+            object.__setattr__(merge_link, "asof_config", config)
+        result = engine.merge(data[0], data[1], merge_link)
+        return engine._drop_columns(result, helpers) if helpers else result
+
+    def _check_before_renaming(self, engine: BaseMergeEngine, left: Any, right: Any) -> None:
+        """Run the engine's key checks on the original names, so their errors name no helper."""
+        link = self.link
+        if link.asof_config is not None:
+            if type(engine).column_classifier is None:
+                return
+            engine.validate_asof_time_columns(left, right, link.asof_config)
+        engine._validate_equi_join_time_columns(left, right, link.left_index, link.right_index)
+
+    def collision_error(self, column: str, groups: tuple[str, ...], undecided: bool = False) -> ColumnCollisionError:
+        named = " and ".join(groups)
+        readers = f"the step(s) providing {', '.join(self.reader_names)}, with the joins they need,"
+        cause = (
+            f"mloda cannot tell which side {readers} mean"
+            if undecided
+            else f"{readers} read it from both: a joined frame holds one column per name"
+        )
+        return ColumnCollisionError(
+            f"The join of {named} has the column '{column}' on both sides, and {cause}. "
+            f"Rename '{column}' in one of the two groups.",
+            feature=column,
+            feature_group=", ".join(groups),
+            compute_framework=self.destination_framework.get_class_name(),
+            inputs=tuple(sorted({column, *self.reader_inputs})),
+            resolving_paths=self.reader_paths,
+            planned_names=tuple(sorted({column, *self.reader_names})),
+            reason="join",
+        )
 
     def _check_link_keys(
         self, cfw: ComputeFramework, side: str, data: Any, index: tuple[str, ...], feature_group: type[FeatureGroup]
@@ -180,6 +306,7 @@ class JoinStep(Step):
 
         from_cfw_data, from_cfw_uuid = self.get_data(from_cfw, cfw, location)
 
+        cfw.merging_own_frame = from_cfw_uuid == cfw.uuid
         self._merge_data(cfw, from_cfw_data)
         cfw.keep_alive |= self.keep_alive
 

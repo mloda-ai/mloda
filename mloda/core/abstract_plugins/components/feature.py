@@ -208,6 +208,8 @@ class Feature:
         self.keep_index = keep_index
         # Engine-stamped key columns kept in the result frame; not in eq/hash.
         self.result_index_columns: tuple[str, ...] = ()
+        # (column, root group it was injected into), stamped with them.
+        self.result_index_sources: tuple[tuple[str, type], ...] = ()
 
         # feature_group_scope is read by feature resolution and by filter matching,
         # excluded from equality and hash like link/index.
@@ -333,6 +335,7 @@ class Feature:
     def absorb_result_index_columns(self, other: Feature) -> None:
         """Union a merged twin's kept key columns in, order kept."""
         self.result_index_columns += tuple(c for c in other.result_index_columns if c not in self.result_index_columns)
+        self.result_index_sources += tuple(s for s in other.result_index_sources if s not in self.result_index_sources)
 
     @staticmethod
     def _normalize_allowlist(

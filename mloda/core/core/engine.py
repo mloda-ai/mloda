@@ -1575,6 +1575,7 @@ class Engine:
                         f"Feature '{feature.name}' keeps index column '{column}', but no input feature group "
                         f"provides it; the column must be matched by one of the feature's root input feature groups."
                     )
+                feature.result_index_sources += ((column, match[0]),)
                 self._create_and_add_index_feature(
                     match[0], match[0](), match[1], None, Index((column,)), None, part=match[2]
                 )

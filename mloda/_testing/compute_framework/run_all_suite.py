@@ -20,7 +20,7 @@ import pytest
 
 from mloda._testing.compute_framework.host import ComputeFrameworkSuite
 from mloda._testing.compute_framework.merge_suite import ASOF_SCENARIOS
-from mloda._testing.compute_framework_shape import serves_asof_merge
+from mloda._testing.compute_framework_shape import applicable_aspects, serves_asof_merge
 from mloda._testing.framework_adapter import FrameworkAdapter
 from mloda._testing.source import reclaim
 from mloda._testing.suite import SwitchedOffError
@@ -47,6 +47,7 @@ __all__ = [
     "AsofRunAllSuite",
     "CauseType",
     "EmptyResultRunAllSuite",
+    "JoinReadRunAllSuite",
     "MissingColumnRunAllSuite",
     "PolicyExpectation",
     "PolicyRaises",
@@ -763,4 +764,270 @@ class AsofRunAllSuite(RunAllSuite, suite_base=True):
             mode=mode,
             flight_server=flight_server,
             links={link},
+        )
+
+
+# Keys 3 (left only) and 4 (right only) are unmatched; "x" is held by both sides with different values.
+_JOIN_LEFT: dict[str, list[Any]] = {"k": [1, 2, 3], "x": ["ax1", "ax2", "ax3"], "a": ["a1", "a2", "a3"], "ta": [10] * 3}
+_JOIN_RIGHT: dict[str, list[Any]] = {"k": [1, 2, 4], "x": ["bx1", "bx2", "bx4"], "b": ["b1", "b2", "b4"], "tb": [5] * 3}
+_JOINED_KEYS = {"inner": (1, 2), "left": (1, 2, 3), "right": (1, 2, 4), "outer": (1, 2, 3, 4), "asof": (1, 2, 3)}
+
+
+def _plain_value(value: Any) -> Any:
+    """NaN reads as None and an integral float as int."""
+    if isinstance(value, float):
+        return None if value != value else int(value)
+    return value
+
+
+def _no_rows(rows: dict[str, list[Any]]) -> Any:
+    """A zero-row Arrow table keeping the column types; bare empty lists would type every column null."""
+    pa = require("pyarrow", "building empty join sides")
+    return pa.table({name: pa.array(values).slice(0, 0) for name, values in rows.items()})
+
+
+def _line(*values: Any) -> str:
+    return "|".join(str(value) for value in values)
+
+
+class JoinReadRunAllSuite(RunAllSuite, suite_base=True):
+    """A reader of a joined frame gets the column of the side it asked for, end-to-end through run_all."""
+
+    aspect = "join read run all"
+
+    def _serves(self, adapter: FrameworkAdapter, framework: type[ComputeFramework]) -> bool:
+        return "merge" in applicable_aspects(framework)
+
+    def pytest_generate_tests(self, metafunc: Any) -> None:
+        super().pytest_generate_tests(metafunc)
+        if "jointype" in metafunc.fixturenames:
+            adapter_class = getattr(metafunc.cls, "adapter_class", None)
+            asof = adapter_class is None or serves_asof_merge(adapter_class().compute_framework())
+            metafunc.parametrize("jointype", [name for name in _JOINED_KEYS if asof or name != "asof"])
+
+    def case_only_expectation(self, success: PolicySuccess) -> PolicyExpectation:
+        """Override where the backend refuses two columns differing only in case."""
+        return success
+
+    def _assert_join_read(
+        self,
+        adapter: FrameworkAdapter,
+        mode: ParallelizationMode,
+        flight_server: Any,
+        *,
+        jointype: str,
+        roots: tuple[dict[str, list[Any]], dict[str, list[Any]]],
+        reads: tuple[tuple[str, int], ...],
+        expected: list[str],
+        keys: tuple[str, str] = ("k", "k"),
+        times: tuple[str, str] = ("ta", "tb"),
+        undeclared: str | None = None,
+        case_only: bool = False,
+        coerce: bool = False,
+        empty: int | None = None,
+    ) -> None:
+        """``reads`` are (column, side) inputs of one reader, side 0 left and 1 right; it emits them per row."""
+        data = [_no_rows(rows) if side == empty else rows for side, rows in enumerate(roots)]
+        groups = [
+            _root_class(set(roots[0]), data[0], name="JoinReadLeft"),
+            _root_class(set(roots[1]) - {undeclared}, data[1], name="JoinReadRight"),
+        ]
+        left, right = (JoinSpec(group, Index((key,))) for group, key in zip(groups, keys))
+        if jointype == "asof":
+            link = Link.asof(
+                left,
+                right,
+                left_time_column=times[0],
+                right_time_column=times[1],
+                direction="backward",
+                coerce_time_columns=coerce,
+            )
+        else:
+            link = getattr(Link, jointype)(left, right)
+        rows_of = self.rows
+
+        def input_features(self_: Any, options: Options, feature_name: FeatureName) -> set[Feature] | None:
+            return {Feature(name, feature_group=groups[side], index=Index((keys[side],))) for name, side in reads}
+
+        def calculate_feature(cls: Any, data: Any, features: FeatureSet) -> Any:
+            rows = rows_of(adapter, data)
+            # Repeating a read column makes the dict replace the frame, which every joined frame accepts.
+            repeated = reads[-1][0]
+            return {
+                repeated: [_plain_value(row[repeated]) for row in rows],
+                cls.get_class_name(): [_line(*(_plain_value(row[n]) for n, _ in reads)) for row in rows],
+            }
+
+        reader = _group(
+            "JoinReader",
+            (FeatureGroup,),
+            {"input_features": input_features, "calculate_feature": classmethod(calculate_feature)},
+        )
+
+        def check(result: RunResult) -> None:
+            assert len(result) == 1
+            assert sorted(str(row["JoinReader"]) for row in self.rows(adapter, result[0])) == sorted(expected)
+
+        success = PolicySuccess(assert_result=check)
+        self.assert_policy_case(
+            adapter,
+            feature_name="JoinReader",
+            plugin_collector=PluginCollector.enabled_feature_groups({*groups, reader}),
+            expectation=self.case_only_expectation(success) if case_only else success,
+            mode=mode,
+            flight_server=flight_server,
+            links={link},
+        )
+
+    def _assert_clash_read(
+        self,
+        adapter: FrameworkAdapter,
+        mode: ParallelizationMode,
+        flight_server: Any,
+        jointype: str,
+        read: str,
+    ) -> None:
+        reads: tuple[tuple[str, int], ...] = (("a", 0), ("b", 1))
+        if read != "neither":
+            reads = (("x", 0 if read == "left" else 1), *reads)
+        expected = []
+        for key in _JOINED_KEYS[jointype]:
+            values: list[Any] = [f"a{key}" if key != 4 else None, f"b{key}" if key != 3 else None]
+            if read == "left":
+                values = [f"ax{key}" if key != 4 else None, *values]
+            elif read == "right":
+                values = [f"bx{key}" if key != 3 else None, *values]
+            expected.append(_line(*values))
+        self._assert_join_read(
+            adapter,
+            mode,
+            flight_server,
+            jointype=jointype,
+            roots=(_JOIN_LEFT, _JOIN_RIGHT),
+            reads=reads,
+            expected=expected,
+        )
+
+    @pytest.mark.parametrize("read", ["left", "right", "neither"])
+    def test_read_of_a_clashing_column(
+        self, adapter: FrameworkAdapter, flight_server: Any, jointype: str, read: str
+    ) -> None:
+        """The reader gets its side's values, null where that side has no row."""
+        mode = ParallelizationMode.SYNC
+        if (jointype, read) == ("inner", "right"):
+            mode = run_all_modes(type(adapter))[-1]  # THREADING where the framework serves it
+        self._assert_clash_read(adapter, mode, flight_server, jointype, read)
+
+    @pytest.mark.parametrize("fk_side", ["left", "right"])
+    @pytest.mark.parametrize("read", ["plain", "key"])
+    @pytest.mark.parametrize("join", ["inner", "outer", "no_match"])
+    def test_losing_column_is_a_link_key(
+        self, adapter: FrameworkAdapter, flight_server: Any, join: str, read: str, fk_side: str
+    ) -> None:
+        """``id`` is a plain column of the orders and the join key of the customers; either one can be read."""
+        orders = {"id": ["o-id1", "o-id2", "o-id3"], "customer_id": ["c1", "c2", "c3"], "amt": ["o1", "o2", "o3"]}
+        customers = {"id": ["c1", "c2", "c4"], "name": ["n1", "n2", "n4"]}
+        order_at = 0 if fk_side == "left" else 1
+        customer_at = 1 - order_at
+        ids = ["o-id1", "o-id2"] if read == "plain" else ["c1", "c2"]
+        expected = [_line(ids[0], "o1", "n1"), _line(ids[1], "o2", "n2")]
+        if join == "outer":
+            expected.append(_line("o-id3" if read == "plain" else None, "o3", None))
+            expected.append(_line(None if read == "plain" else "c4", None, "n4"))
+        if join == "no_match":
+            customers["id"], expected = ["c7", "c8", "c9"], []
+        self._assert_join_read(
+            adapter,
+            ParallelizationMode.SYNC,
+            flight_server,
+            jointype="inner" if join == "no_match" else join,
+            roots=(orders, customers) if order_at == 0 else (customers, orders),
+            keys=("customer_id", "id") if order_at == 0 else ("id", "customer_id"),
+            reads=(("id", order_at if read == "plain" else customer_at), ("amt", order_at), ("name", customer_at)),
+            expected=expected,
+        )
+
+    @pytest.mark.parametrize("read", ["left", "right"])
+    def test_read_of_a_same_named_asof_time_column(
+        self, adapter: FrameworkAdapter, flight_server: Any, read: str
+    ) -> None:
+        if not serves_asof_merge(adapter.compute_framework()):
+            pytest.fail(f"{adapter.compute_framework().__name__} serves no as-of join; override this test")
+        left: dict[str, list[Any]] = {"k": [1, 2, 3], "t": [10, 10, 10], "a": ["a1", "a2", "a3"]}
+        right: dict[str, list[Any]] = {"k": [1, 2, 4], "t": [5, 6, 7], "b": ["b1", "b2", "b4"]}
+        times = [10, 10, 10] if read == "left" else [5, 6, None]
+        self._assert_join_read(
+            adapter,
+            ParallelizationMode.SYNC,
+            flight_server,
+            jointype="asof",
+            roots=(left, right),
+            times=("t", "t"),
+            reads=(("t", 0 if read == "left" else 1), ("a", 0), ("b", 1)),
+            expected=[_line(times[0], "a1", "b1"), _line(times[1], "a2", "b2"), _line(times[2], "a3", None)],
+        )
+
+    @pytest.mark.parametrize("read", ["left", "right"])
+    def test_read_over_an_asof_join_of_text_times(
+        self, adapter: FrameworkAdapter, flight_server: Any, read: str
+    ) -> None:
+        """The other side's time column steps aside under a helper name; both texts come back as written."""
+        if not serves_asof_merge(adapter.compute_framework()):
+            pytest.fail(f"{adapter.compute_framework().__name__} serves no as-of join; override this test")
+        # Each side's time column is a plain text column on the other side.
+        left: dict[str, list[Any]] = {
+            "k": [1, 2, 3],
+            "lt": ["2025-06-03", "2025-06-05", "2025-06-07"],
+            "rt": ["L1", "L2", "L3"],
+            "a": ["a1", "a2", "a3"],
+        }
+        right: dict[str, list[Any]] = {
+            "k": [1, 2, 4],
+            "rt": ["2025-06-01", "2025-06-02", "2025-06-04"],
+            "lt": ["R1", "R2", "R4"],
+            "b": ["b1", "b2", "b4"],
+        }
+        side = 0 if read == "left" else 1
+        plain, time = ("rt", "lt") if read == "left" else ("lt", "rt")
+        own = left if side == 0 else right
+        matched = [(own[plain][i], own[time][i], left["a"][i], right["b"][i]) for i in (0, 1)]
+        unmatched = ("L3", "2025-06-07", "a3", None) if read == "left" else (None, None, "a3", None)
+        self._assert_join_read(
+            adapter,
+            ParallelizationMode.SYNC,
+            flight_server,
+            jointype="asof",
+            roots=(left, right),
+            times=("lt", "rt"),
+            coerce=True,
+            reads=((plain, side), (time, side), ("a", 0), ("b", 1)),
+            expected=[_line(*row) for row in (*matched, unmatched)],
+        )
+
+    def test_unrequested_column_on_the_other_side(self, adapter: FrameworkAdapter, flight_server: Any) -> None:
+        """A column the other side carries without offering it as a feature does not disturb the read."""
+        self._assert_join_read(
+            adapter,
+            ParallelizationMode.SYNC,
+            flight_server,
+            jointype="inner",
+            roots=(_JOIN_LEFT, _JOIN_RIGHT),
+            undeclared="x",
+            reads=(("x", 0), ("a", 0), ("b", 1)),
+            expected=[_line("ax1", "a1", "b1"), _line("ax2", "a2", "b2")],
+        )
+
+    def test_names_differing_only_in_case(self, adapter: FrameworkAdapter, flight_server: Any) -> None:
+        """``x`` and ``X`` are two columns; the backend's own outcome stays."""
+        right = {("X" if name == "x" else name): values for name, values in _JOIN_RIGHT.items()}
+        self._assert_join_read(
+            adapter,
+            ParallelizationMode.SYNC,
+            flight_server,
+            jointype="inner",
+            roots=(_JOIN_LEFT, right),
+            undeclared="X",
+            case_only=True,
+            reads=(("x", 0), ("a", 0), ("b", 1)),
+            expected=[_line("ax1", "a1", "b1"), _line("ax2", "a2", "b2")],
         )

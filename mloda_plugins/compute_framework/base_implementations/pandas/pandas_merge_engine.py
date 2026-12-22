@@ -184,6 +184,13 @@ class PandasMergeEngine(BaseMergeEngine):
     def _project_columns(self, data: Any, columns: Sequence[tuple[str, str]]) -> Any:
         return pd.concat([data[source].rename(target) for target, source in columns], axis=1)
 
+    def _drop_columns(self, data: Any, names: Sequence[str]) -> Any:
+        # by position: labels need not be strings, and a frame can hold one twice
+        return data.iloc[:, [i for i, label in enumerate(data.columns) if label not in names]]
+
+    def _rename_columns(self, data: Any, renamed: dict[str, str]) -> Any:
+        return data.rename(columns=renamed)
+
     def join_logic(
         self, join_type: str, left_data: Any, right_data: Any, left_index: Index, right_index: Index, jointype: JoinType
     ) -> Any:

@@ -33,6 +33,7 @@ from mloda.core.prepare.declared_sides import (
     split_by_declared_side,
 )
 from mloda.core.prepare.join_decision import AppendOrUnionSides, DeclinedJoin, JoinDecision
+from mloda.core.prepare.join_reads import stamp_join_reads
 from mloda.core.prepare.joinstep_collection import JoinStepCollection
 from mloda.core.prepare.column_collision import resolve_column_collisions, stamp_planned_frames
 from mloda.core.prepare.frame_map import (
@@ -81,7 +82,7 @@ from mloda.core.abstract_plugins.components.feature_set import (
 )
 from mloda.core.abstract_plugins.components.hashable_dict import _deep_hashable
 from mloda.core.abstract_plugins.components.link import JoinType, Link
-from collections import defaultdict
+from collections import Counter, defaultdict
 import logging
 
 if TYPE_CHECKING:
@@ -269,6 +270,7 @@ class ExecutionPlan:
             raise_on_join_star_keeping_two_groups(self.resolved_join_plan, graph)
             raise_on_consumer_missing_a_star_join(self.resolved_join_plan, graph)
             raise_on_orphaned_join_source(self.resolved_join_plan)
+            stamp_join_reads(fw_execution_plan, graph)
 
         self.execution_plan: Sequence[TransformFrameworkStep | JoinStep | FeatureGroupStep] = self.add_tfs(
             fw_execution_plan, graph
@@ -1719,18 +1721,17 @@ Available join types:
         join_frames = build_frame_map(execution_plan, graph)
         own_join_owner = {j.uuid: owner for j in planned_joins if (owner := join_frames.own_join_frame(j)) is not None}
 
-        twin_count: dict[tuple[UUID, frozenset[UUID], frozenset[UUID]], int] = defaultdict(int)
-        for j in planned_joins:
-            twin_count[
-                (j.link.uuid, frozenset(j.destination_framework_uuids), frozenset(j.source_framework_uuids))
-            ] += 1
+        def side_steps(j: JoinStep) -> tuple[UUID, frozenset[UUID], frozenset[UUID]]:
+            """The link and the owning steps of both sides; joins reading other inputs of one step are twins."""
+            destination = frozenset(owning_step_of.get(u, u) for u in j.destination_framework_uuids)
+            source = frozenset(owning_step_of.get(u, u) for u in j.source_framework_uuids)
+            return j.link.uuid, destination, source
+
+        twin_count = Counter(side_steps(j) for j in planned_joins)
 
         def own_consumers(j: JoinStep) -> frozenset[UUID] | None:
             """The consumers a join may redirect: its split part, or its record's when a twin join shares its sides."""
-            twins = twin_count[
-                (j.link.uuid, frozenset(j.destination_framework_uuids), frozenset(j.source_framework_uuids))
-            ]
-            if j.split_consumers is not None or twins < 2:
+            if j.split_consumers is not None or twin_count[side_steps(j)] < 2:
                 return j.split_consumers
             return consumers_by_token[j.uuid]
 

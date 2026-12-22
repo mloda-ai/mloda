@@ -333,6 +333,10 @@ class PyArrowMergeEngine(BaseMergeEngine):
     def get_column_names(self, data: Any) -> list[str] | None:
         return list(data.column_names)
 
+    def _drop_columns(self, data: Any, names: Sequence[str]) -> Any:
+        # by position: a table can hold one name twice
+        return data.select([i for i, name in enumerate(data.column_names) if name not in names])
+
     def join_logic(
         self, join_type: str, left_data: Any, right_data: Any, left_index: Index, right_index: Index, jointype: JoinType
     ) -> Any:

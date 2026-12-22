@@ -903,6 +903,8 @@ class TestAsofStashAndRestore:
 
         engine = NoNamesEngine()
         _stash_run(engine, {"lt": _sem(ColumnKind.TEXT)}, {"rt": _sem(ColumnKind.WALL_TIME)})
+        data = {"lt": _sem(ColumnKind.TEXT)}
+        assert engine._drop_columns(data, ["lt"]) is data
         assert engine.projections == []
 
     def test_both_text_sides_are_stashed_then_restored_under_their_own_names(self) -> None:

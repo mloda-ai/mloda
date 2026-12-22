@@ -232,6 +232,14 @@ class TestPyArrowMergeEngineMultiIndex(MergeEngineSuite):
 
         return (pa.ArrowInvalid,)
 
+    @pytest.mark.parametrize(("drop", "expected"), [("b", [("x", [1]), ("x", [3])]), ("x", [("b", [2])])])
+    def test_drop_columns_with_a_name_held_twice(self, drop: str, expected: list[tuple[str, list[int]]]) -> None:
+        table = pa.table([pa.array([1]), pa.array([2]), pa.array([3])], names=["x", "b", "x"])
+
+        result = PyArrowMergeEngine()._drop_columns(table, [drop])
+
+        assert [(name, column.to_pylist()) for name, column in zip(result.column_names, result.columns)] == expected
+
     @pytest.mark.skip(reason="PyArrow requires matching schemas for append, the plain scenario uses different columns")
     def test_merge_append(self, adapter: FrameworkAdapter, merge_engine: Any) -> None: ...
 

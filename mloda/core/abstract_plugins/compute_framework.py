@@ -292,6 +292,9 @@ class ComputeFramework(ABC):
         self.children_if_root = children_if_root
         self.already_calculated_children_tracker: set[UUID] = set()
         self.keep_alive: set[UUID] = set()
+        # Columns joins took off a side of this frame, and whether the running join merges the frame with itself.
+        self.join_dropped_columns: set[str] = set()
+        self.merging_own_frame = False
         self.column_names: set[str] = set()
         self._dropped_by: dict[str, str] = {}
         self.function_extender: AbstractSet[Extender] = function_extender if function_extender is not None else set()

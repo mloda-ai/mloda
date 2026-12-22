@@ -27,6 +27,32 @@ class _NeverEqual:
         return 0
 
 
+class _AmbiguousTruth:
+    def __bool__(self) -> bool:
+        raise ValueError("ambiguous truth value")
+
+
+class _UnpicklableArrayLike:
+    def __eq__(self, other: object) -> Any:
+        return _AmbiguousTruth()
+
+    def __hash__(self) -> int:
+        return 0
+
+    def __reduce__(self) -> Any:
+        raise TypeError("cannot pickle")
+
+
+_ARRAY_LIKE_CASES = [("equal", True), ("unequal", False), ("unpicklable", False)]
+
+
+def _array_like_pair(kind: str) -> tuple[Any, Any]:
+    if kind == "unpicklable":
+        return _UnpicklableArrayLike(), _UnpicklableArrayLike()
+    np = pytest.importorskip("numpy")
+    return np.array([1, 2]), np.array([1, 2] if kind == "equal" else [1, 3])
+
+
 def _self_referential_list() -> list[Any]:
     cyclic: list[Any] = []
     cyclic.append(cyclic)
@@ -393,14 +419,14 @@ class TestAcyclicParityWithPlainEquality:
         assert Options(group={"k": [nan]}) == Options(group={"k": [nan]})
         assert Options(group={"k": {"n": nan}}) == Options(group={"k": {"n": nan}})
 
-    def test_a_non_bool_eq_leaf_raises_as_plain_equality_did(self) -> None:
-        np = pytest.importorskip("numpy")
+    @pytest.mark.parametrize("kind, equal", _ARRAY_LIKE_CASES)
+    def test_a_non_bool_eq_leaf_compares_to_a_bool(self, kind: str, equal: bool) -> None:
+        left, right = _array_like_pair(kind)
 
-        with pytest.raises(ValueError):
-            _ = Options(group={"k": [np.array([1, 2])]}) == Options(group={"k": [np.array([1, 2])]})
+        assert (Options(group={"k": [left]}) == Options(group={"k": [right]})) is equal
 
-    def test_a_top_level_non_bool_eq_value_raises_as_plain_equality_did(self) -> None:
-        np = pytest.importorskip("numpy")
+    @pytest.mark.parametrize("kind, equal", _ARRAY_LIKE_CASES)
+    def test_a_top_level_non_bool_eq_value_compares_to_a_bool(self, kind: str, equal: bool) -> None:
+        left, right = _array_like_pair(kind)
 
-        with pytest.raises(ValueError):
-            _ = Options(group={"k": np.array([1, 2])}) == Options(group={"k": np.array([1, 2])})
+        assert (Options(group={"k": left}) == Options(group={"k": right})) is equal

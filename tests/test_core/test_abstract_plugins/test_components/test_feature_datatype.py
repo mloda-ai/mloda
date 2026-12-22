@@ -107,7 +107,7 @@ def test_similarity_hash_differs_when_inherited_context_differs() -> None:
     """Two features identical except for an INHERITED context value must have DIFFERENT similarity hashes.
 
     Options.__hash__ is group-only by design, but the execution plan groups features
-    into FeatureSets by similarity_hash(). If inherited context is excluded there, two
+    into FeatureSets by Feature.grouping_key(). If inherited context is excluded there, two
     same-named features that pulled different context values (tenant via
     inherit_context_keys) collapse into one FeatureSet and one consumer silently
     receives the other's data.

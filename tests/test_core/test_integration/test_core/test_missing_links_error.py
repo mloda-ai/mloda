@@ -953,10 +953,24 @@ class TestMissingLinksError:
             (Options(context={"k": [1, 2]}), Options(context={"k": (1, 2)}), set()),
             (Options(context={"k": [[1]]}), Options(context={"k": ((1,),)}), set()),
             (Options(group={"k": [1, 2]}), Options(context={"k": [1, 2]}), set()),
+            (Options(context={"k": (1, 2)}), Options(group={"k": [1, 2]}), {"k"}),
+            (Options(group={"k": {"a": 1}}), Options(group={"k": (("a", 1),)}), {"k"}),
+            (Options(group={"k": 1}), Options(), {"k"}),
+            (Options(context={"k": [1, 2]}), Options(context={"k": (1, 3)}), {"k"}),
         ],
-        ids=["group", "group-nested", "split-context", "split-context-nested", "group-vs-split-context"],
+        ids=[
+            "group",
+            "group-nested",
+            "split-context",
+            "split-context-nested",
+            "group-vs-split-context",
+            "split-context-vs-group",
+            "group-dict-items",
+            "group-vs-absent",
+            "split-context-unequal",
+        ],
     )
-    def test_list_and_tuple_differ_as_group_options_only(
+    def test_differing_option_keys_compare_values_like_grouping(
         self, first: Options, second: Options, differing: set[str]
     ) -> None:
         representatives = [Feature("m", first), Feature("m", second)]

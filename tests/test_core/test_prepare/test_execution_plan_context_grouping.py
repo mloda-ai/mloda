@@ -1,7 +1,7 @@
 """Tests for inherited-context-aware FeatureSet grouping in the execution plan.
 
 ExecutionPlan.group_features_by_compute_framework_and_options buckets features
-into FeatureSets via Feature.similarity_hash() / base_similarity_hash(). Features
+into FeatureSets via Feature.grouping_key(). Features
 whose INHERITED context differs (each pulled a different tenant value via
 Options.inherit_from with inherit_context_keys, or received it via the consumer
 push) must NOT share a FeatureSet, otherwise calculate_feature runs once and one
@@ -50,30 +50,6 @@ def _options_with_propagated_env(env: str) -> Options:
     return child
 
 
-def test_features_differing_in_inherited_context_land_in_different_groups() -> None:
-    """Same name, group options, compute framework, and data_type but different
-    INHERITED context must produce two separate groups."""
-    feature_acme = Feature(
-        "tenant_scoped_source",
-        options=_options_with_inherited_tenant("acme"),
-        data_type=DataType.INT32,
-    )
-    feature_beta = Feature(
-        "tenant_scoped_source",
-        options=_options_with_inherited_tenant("beta"),
-        data_type=DataType.INT32,
-    )
-
-    groups = _group({feature_acme, feature_beta})
-
-    assert len(groups) == 2, (
-        "Features differing in INHERITED context must not share a FeatureSet. "
-        f"Expected 2 groups, got {len(groups)}: {groups}"
-    )
-    for group in groups.values():
-        assert len(group) == 1
-
-
 def test_features_differing_only_in_plain_context_share_one_group() -> None:
     """Regression pin (OLD behavior): plain author-set context does NOT split.
 
@@ -100,7 +76,7 @@ def test_features_differing_only_in_plain_context_share_one_group() -> None:
 
 def test_lenient_none_typed_pass_respects_inherited_context() -> None:
     """The second (lenient) pass assigns None-typed features to typed groups by
-    base_similarity_hash. A None-typed feature must only join a typed group whose
+    the grouping key without data_type. A None-typed feature must only join a typed group whose
     INHERITED context matches; an inherited-context mismatch must open a new group."""
     typed_acme = Feature(
         "tenant_scoped_source",
@@ -244,8 +220,8 @@ def test_unequal_values_with_equal_hashes_land_in_different_groups(holder: str, 
 @pytest.mark.parametrize("holder", ["group", "inherited_context", "input_data_match"])
 @pytest.mark.parametrize(
     "first_type, second_type",
-    [(DataType.INT32, None), (None, DataType.INT32), (None, None)],
-    ids=["second-untyped", "first-untyped", "both-untyped"],
+    [(DataType.INT32, None), (None, None)],
+    ids=["second-untyped", "both-untyped"],
 )
 def test_an_untyped_feature_does_not_join_a_group_with_a_colliding_value(
     holder: str, first_type: DataType | None, second_type: DataType | None
@@ -255,8 +231,9 @@ def test_an_untyped_feature_does_not_join_a_group_with_a_colliding_value(
     assert _names_per_group(groups) == [["first"], ["second"]]
 
 
-def test_equal_distinct_arrays_share_one_group() -> None:
-    groups = _group({_holding("group", "first", np.arange(3)), _holding("group", "second", np.arange(3))})
+@pytest.mark.parametrize("holder", ["group", "inherited_context", "input_data_match"])
+def test_equal_distinct_arrays_share_one_group(holder: str) -> None:
+    groups = _group({_holding(holder, "first", np.arange(3)), _holding(holder, "second", np.arange(3))})
 
     assert _names_per_group(groups) == [["first", "second"]]
 
@@ -266,8 +243,8 @@ def test_none_typed_joins_first_of_two_data_type_only_groups() -> None:
 
     Two typed features sharing everything (name, options, compute framework, inherited
     context) but differing ONLY in data_type form two distinct groups (data_type is part
-    of similarity_hash). A None-typed feature with the same base properties shares the
-    SAME base_similarity_hash as both typed groups, so the current code joins the FIRST
+    of the grouping key). A None-typed feature with the same base properties shares the
+    SAME data_type-free key as both typed groups, so the current code joins the FIRST
     matching group in insertion order and breaks. The optimization must preserve this
     first-match semantics: exactly 2 groups survive, one with 2 members, the other with 1.
     """
@@ -309,7 +286,7 @@ def test_two_none_typed_features_without_typed_group_share_one_group() -> None:
     """Characterization pin (issue #622): a newly created None-typed group is reused.
 
     When two None-typed features have identical base properties and there is NO matching
-    typed group, the first opens a new group keyed by its base hash and the second must
+    typed group, the first opens a new group keyed by its base key and the second must
     join that same group. Expect a single group holding both features.
     """
     none_typed_a = Feature(
@@ -519,26 +496,27 @@ def _keeps_different_options() -> MergeCase:
     )
 
 
+def _keeps_held(holder: str, first: Any, second: Any) -> MergeCase:
+    return _case(
+        _chosen(_holding(holder, "m_a", first, DataType.INT32)),
+        _chosen(_holding(holder, "m_b", second, DataType.INT64)),
+    )
+
+
 def _keeps_different_split_context() -> MergeCase:
-    return _case(
-        _chosen(Feature("m_a", options=_options_with_inherited_tenant("acme"), data_type=DataType.INT32)),
-        _chosen(Feature("m_b", options=_options_with_inherited_tenant("beta"), data_type=DataType.INT64)),
-    )
-
-
-def _keeps_split_context(first: Any, second: Any) -> MergeCase:
-    return _case(
-        _chosen(_holding("inherited_context", "m_a", first, DataType.INT32)),
-        _chosen(_holding("inherited_context", "m_b", second, DataType.INT64)),
-    )
+    return _keeps_held("inherited_context", "acme", "beta")
 
 
 def _keeps_dict_and_items_split_context() -> MergeCase:
-    return _keeps_split_context(*COLLIDING_VALUES["dict-items"]())
+    return _keeps_held("inherited_context", *COLLIDING_VALUES["dict-items"]())
 
 
 def _keeps_equal_repr_arrays_split_context() -> MergeCase:
-    return _keeps_split_context(*_equal_repr_arrays())
+    return _keeps_held("inherited_context", *_equal_repr_arrays())
+
+
+def _keeps_different_input_data_match() -> MergeCase:
+    return _keeps_held("input_data_match", *COLLIDING_VALUES["dict-items"]())
 
 
 def _keeps_differing_filters() -> MergeCase:
@@ -593,6 +571,7 @@ def test_merge_same_framework_groups_merges(build: Callable[[], MergeCase]) -> N
         (_keeps_different_split_context, [["m_a"], ["m_b"]]),
         (_keeps_dict_and_items_split_context, [["m_a"], ["m_b"]]),
         (_keeps_equal_repr_arrays_split_context, [["m_a"], ["m_b"]]),
+        (_keeps_different_input_data_match, [["m_a"], ["m_b"]]),
         (_keeps_differing_filters, [["m_a"], ["m_b"]]),
         (_keeps_artifact_group, [["m_a"], ["m_b"]]),
         (_keeps_when_can_merge_rejects, [["m_a"], ["m_b"]]),

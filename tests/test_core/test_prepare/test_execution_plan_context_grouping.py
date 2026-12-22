@@ -17,21 +17,22 @@ import itertools
 from collections.abc import Callable
 from typing import Any
 
+import numpy as np
 import pytest
 
 from mloda.core.filter.global_filter import GlobalFilter
 from mloda.core.prepare.execution_plan import ExecutionPlan
-from mloda.provider import BaseArtifact, ComputeFramework, FeatureGroup
+from mloda.provider import BaseArtifact, ComputeFramework, FeatureGroup, SourceFeatureGroup
 from mloda.user import DataType, Feature, FeatureName, FilterType, Options, SingleFilter
 from mloda_plugins.compute_framework.base_implementations.pandas.dataframe import PandasDataFrame
 from mloda_plugins.compute_framework.base_implementations.pyarrow.table import PyArrowTable
 
 
-def _group(features: set[Feature]) -> dict[int, set[Feature]]:
+def _group(features: set[Feature]) -> dict[Any, set[Feature]]:
     return ExecutionPlan().group_features_by_compute_framework_and_options(features)
 
 
-def _options_with_inherited_tenant(tenant: str) -> Options:
+def _options_with_inherited_tenant(tenant: Any) -> Options:
     """Child Options whose "tenant" context entry was DELIVERED via inherit_from,
     so options.inherited_context_keys provenance is real."""
     consumer = Options(context={"tenant": tenant})
@@ -196,6 +197,68 @@ def test_one_explicit_key_splits_every_feature_in_scope_by_value() -> None:
         ["different_value"],
         ["same_value", "split_context_feature"],
     ]
+
+
+def _equal_repr_arrays() -> tuple[Any, Any]:
+    """Two unequal arrays whose truncated reprs are equal."""
+    left = np.arange(5000)
+    right = left.copy()
+    right[2500] = 0
+    return left, right
+
+
+def _holding(holder: str, name: str, value: Any, data_type: DataType | None = DataType.INT32) -> Feature:
+    if holder == "input_data_match":
+        feature = Feature(name, data_type=data_type)
+        feature.input_data_match = (SourceFeatureGroup, value)
+        return feature
+    options = Options(group={"tenant": value}) if holder == "group" else _options_with_inherited_tenant(value)
+    return Feature(name, options=options, data_type=data_type)
+
+
+COLLIDING_VALUES: dict[str, Callable[[], tuple[Any, Any]]] = {
+    "minus-one-two": lambda: (-1, -2),
+    "dict-items": lambda: ({"a": 1}, (("a", 1),)),
+    "equal-repr-arrays": _equal_repr_arrays,
+    "list-tuple": lambda: ([1, 2], (1, 2)),
+}
+
+
+@pytest.mark.parametrize(
+    "holder, values",
+    [
+        *itertools.product(
+            ["group", "inherited_context", "input_data_match"], ["minus-one-two", "dict-items", "equal-repr-arrays"]
+        ),
+        ("group", "list-tuple"),
+    ],
+)
+def test_unequal_values_with_equal_hashes_land_in_different_groups(holder: str, values: str) -> None:
+    first, second = COLLIDING_VALUES[values]()
+
+    groups = _group({_holding(holder, "first", first), _holding(holder, "second", second)})
+
+    assert _names_per_group(groups) == [["first"], ["second"]]
+
+
+@pytest.mark.parametrize("holder", ["group", "inherited_context", "input_data_match"])
+@pytest.mark.parametrize(
+    "first_type, second_type",
+    [(DataType.INT32, None), (None, DataType.INT32), (None, None)],
+    ids=["second-untyped", "first-untyped", "both-untyped"],
+)
+def test_an_untyped_feature_does_not_join_a_group_with_a_colliding_value(
+    holder: str, first_type: DataType | None, second_type: DataType | None
+) -> None:
+    groups = _group({_holding(holder, "first", -1, first_type), _holding(holder, "second", -2, second_type)})
+
+    assert _names_per_group(groups) == [["first"], ["second"]]
+
+
+def test_equal_distinct_arrays_share_one_group() -> None:
+    groups = _group({_holding("group", "first", np.arange(3)), _holding("group", "second", np.arange(3))})
+
+    assert _names_per_group(groups) == [["first", "second"]]
 
 
 def test_none_typed_joins_first_of_two_data_type_only_groups() -> None:
@@ -380,19 +443,19 @@ def _chosen(feature: Feature, framework: type[ComputeFramework] = PyArrowTable) 
 
 
 def _merge(
-    groups: dict[int, set[Feature]],
+    groups: dict[Any, set[Feature]],
     feature_group: type[FeatureGroup] = MergeProbeFG,
     global_filter: GlobalFilter | None = None,
     can_merge: Callable[[set[Feature]], bool] | None = None,
-) -> dict[int, set[Feature]]:
+) -> dict[Any, set[Feature]]:
     return ExecutionPlan._merge_same_framework_groups(feature_group, groups, global_filter, can_merge)
 
 
-def _names_per_group(groups: dict[int, set[Feature]]) -> list[list[str]]:
+def _names_per_group(groups: dict[Any, set[Feature]]) -> list[list[str]]:
     return sorted(sorted(str(f.name) for f in group) for group in groups.values())
 
 
-MergeCase = tuple[dict[int, set[Feature]], dict[str, Any]]
+MergeCase = tuple[dict[Any, set[Feature]], dict[str, Any]]
 
 
 def _case(*features: Feature, **merge_kwargs: Any) -> MergeCase:
@@ -463,6 +526,21 @@ def _keeps_different_split_context() -> MergeCase:
     )
 
 
+def _keeps_split_context(first: Any, second: Any) -> MergeCase:
+    return _case(
+        _chosen(_holding("inherited_context", "m_a", first, DataType.INT32)),
+        _chosen(_holding("inherited_context", "m_b", second, DataType.INT64)),
+    )
+
+
+def _keeps_dict_and_items_split_context() -> MergeCase:
+    return _keeps_split_context(*COLLIDING_VALUES["dict-items"]())
+
+
+def _keeps_equal_repr_arrays_split_context() -> MergeCase:
+    return _keeps_split_context(*_equal_repr_arrays())
+
+
 def _keeps_differing_filters() -> MergeCase:
     return _case(
         _chosen(Feature("m_a", data_type=DataType.INT32)),
@@ -513,6 +591,8 @@ def test_merge_same_framework_groups_merges(build: Callable[[], MergeCase]) -> N
         (_keeps_different_frameworks, [["m_a"], ["m_b"]]),
         (_keeps_different_options, [["m_a"], ["m_b"]]),
         (_keeps_different_split_context, [["m_a"], ["m_b"]]),
+        (_keeps_dict_and_items_split_context, [["m_a"], ["m_b"]]),
+        (_keeps_equal_repr_arrays_split_context, [["m_a"], ["m_b"]]),
         (_keeps_differing_filters, [["m_a"], ["m_b"]]),
         (_keeps_artifact_group, [["m_a"], ["m_b"]]),
         (_keeps_when_can_merge_rejects, [["m_a"], ["m_b"]]),

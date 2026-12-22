@@ -79,7 +79,7 @@ from mloda.core.abstract_plugins.components.feature_set import (
     merge_input_feature_edges,
     option_split_paragraph,
 )
-from mloda.core.abstract_plugins.components.hashable_dict import _deep_hashable
+from mloda.core.abstract_plugins.components.hashable_dict import _deep_equal
 from mloda.core.abstract_plugins.components.link import JoinType, Link
 from collections import defaultdict
 import logging
@@ -190,12 +190,12 @@ class ExecutionPlan:
         self.resolved_join_plan = ResolvedJoinPlan((), ())
 
         # Per root feature_group class, the distinct option/context buckets run_feature_group split
-        # it into: f_hash -> (a representative feature, the union of feature uuids in that bucket).
+        # it into: grouping key -> (a representative feature, the union of feature uuids in that bucket).
         # Non-root feature groups (their features have upstream ancestors) are never recorded here,
         # since a split with no ancestors can never be the actual cause of a missing-Links error.
         # Feeds the missing-Links error's option-split hint.
         self._option_split_buckets: dict[type[FeatureGroup], dict[Any, tuple[Feature, set[UUID]]]] = {}
-        # Per root or replaces_rows feature_group class, the union of split_context_keys and split_key keys used to hash
+        # Per root or replaces_rows feature_group class, the union of split_context_keys and split_key keys used to key
         # its buckets (the actual split_keys `group_features_by_compute_framework_and_options` used).
         self._option_split_keys: dict[type[FeatureGroup], frozenset[Any]] = {}
 
@@ -653,18 +653,20 @@ class ExecutionPlan:
             candidate_keys.update(feature.options.group.keys())
             candidate_keys.update(key for key in split_keys if key in feature.options.context)
 
-        _ABSENT = object()
         differing_keys: set[Any] = set()
         for key in candidate_keys:
-            observed: set[Any] = set()
+            held: list[tuple[bool, Any]] = []  # (from split context, value)
             for feature in representatives:
                 if key in feature.options.group:
-                    observed.add(_deep_hashable(feature.options.group[key]))
+                    held.append((False, feature.options.group[key]))
                 elif key in split_keys and key in feature.options.context:
-                    observed.add(_deep_hashable(feature.options.context[key]))
-                else:
-                    observed.add(_ABSENT)
-            if len(observed) > 1:
+                    held.append((True, feature.options.context[key]))
+            if len(held) < len(representatives):
+                differing_keys.add(key)
+                continue
+            # A group holder goes first if there is one, so list and tuple are alike only among split context.
+            in_context, first = min(held, key=lambda item: item[0])
+            if not all(_deep_equal(first, value, sequences_alike=in_context) for _, value in held):
                 differing_keys.add(key)
         return frozenset(differing_keys)
 
@@ -4272,10 +4274,10 @@ Available join types:
     @staticmethod
     def _merge_same_framework_groups(
         feature_group: type[FeatureGroup],
-        groups: dict[int, set[Feature]],
+        groups: dict[Any, set[Feature]],
         global_filter: GlobalFilter | None,
         can_merge: Callable[[set[Feature]], bool] | None = None,
-    ) -> dict[int, set[Feature]]:
+    ) -> dict[Any, set[Feature]]:
         """Greedily merge groups on one chosen framework that differ only in data type or allowed frameworks.
 
         Merged groups keep the first group's key; artifact groups are skipped (artifact is keyed by the set).
@@ -4310,10 +4312,10 @@ Available join types:
                 return None
             rep = next(iter(group))
             filters = frozenset(single_filter for f in group for single_filter in filters_by_name.get(f.name, ()))
-            match = None if rep.input_data_match is None else _deep_hashable(rep.input_data_match)
-            return (next(iter(chosen)), rep.options, rep._split_context_hashable(split_keys), match, filters)
+            split_context = rep._split_context_hashable(split_keys)
+            return (next(iter(chosen)), rep.options, split_context, rep._input_data_match_part(), filters)
 
-        merged: list[tuple[int, set[Feature], Any]] = []
+        merged: list[tuple[Any, set[Feature], Any]] = []
         for key, group in sorted(groups.items(), key=lambda item: sort_key(item[1])):
             sig = signature(group)
             names = {f.name for f in group}
@@ -4334,7 +4336,7 @@ Available join types:
     @staticmethod
     def group_features_by_compute_framework_and_options(
         features: set[Feature], declared: frozenset[str] = frozenset()
-    ) -> dict[int, set[Feature]]:
+    ) -> dict[tuple[Any, ...], set[Feature]]:
         """Group features by compute framework, options, and data type.
 
         When building steps, run_feature_group then merges groups on one chosen framework that differ only in
@@ -4346,7 +4348,7 @@ Available join types:
         This allows index columns (which have no explicit type) to stay grouped
         with typed features from the same FeatureGroup.
         """
-        hash_collector: dict[int, set[Feature]] = defaultdict(set)
+        hash_collector: dict[tuple[Any, ...], set[Feature]] = defaultdict(set)
         none_typed_features: list[Feature] = []
 
         # Any key inherited by some feature in scope, or declared by the group with split_key=True, splits all
@@ -4361,26 +4363,26 @@ Available join types:
             if feature.data_type is None:
                 none_typed_features.append(feature)
             else:
-                f_hash = feature.similarity_hash(split_keys)
-                hash_collector[f_hash].add(feature)
+                key = feature.grouping_key(split_keys, include_data_type=True)
+                hash_collector[key].add(feature)
 
-        # Second pass: assign None-typed features to existing groups with matching base hash.
-        # Precompute each group representative's base hash once (O(groups)) and look up in O(1),
+        # Second pass: assign None-typed features to existing groups with an equal base key.
+        # Precompute each group representative's base key once (O(groups)) and look up in O(1),
         # preserving the first-match-in-insertion-order semantics of the original scan.
-        base_hash_to_group: dict[int, int] = {}
-        for existing_hash, group in hash_collector.items():
-            representative_base_hash = next(iter(group)).base_similarity_hash(split_keys)
-            base_hash_to_group.setdefault(representative_base_hash, existing_hash)
+        base_key_to_group: dict[tuple[Any, ...], tuple[Any, ...]] = {}
+        for existing_key, group in hash_collector.items():
+            representative_base_key = next(iter(group)).grouping_key(split_keys, include_data_type=False)
+            base_key_to_group.setdefault(representative_base_key, existing_key)
 
         for feature in none_typed_features:
-            base_hash = feature.base_similarity_hash(split_keys)
-            matched_group = base_hash_to_group.get(base_hash)
+            base_key = feature.grouping_key(split_keys, include_data_type=False)
+            matched_group = base_key_to_group.get(base_key)
             if matched_group is not None:
                 hash_collector[matched_group].add(feature)
             else:
                 # No matching typed group found; create a new group for this None-typed feature
-                # and register it so later None-typed features with the same base hash reuse it.
-                hash_collector[base_hash].add(feature)
-                base_hash_to_group[base_hash] = base_hash
+                # and register it so later None-typed features with the same base key reuse it.
+                hash_collector[base_key].add(feature)
+                base_key_to_group[base_key] = base_key
 
         return hash_collector

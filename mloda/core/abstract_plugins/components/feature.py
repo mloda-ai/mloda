@@ -15,6 +15,7 @@ from mloda.core.abstract_plugins.components.feature_name import FeatureName
 from mloda.core.abstract_plugins.components.hashable_dict import (
     _CYCLE,
     HashableDict,
+    SequencesAlikeDict,
     _deep_equal,
     _deep_hashable,
     _reduce_dict_items,
@@ -766,21 +767,26 @@ class Feature:
         relevant = {key: context[key] for key in split_keys if key in context}
         if not relevant:
             return ()
-        return _deep_hashable(relevant)
+        return SequencesAlikeDict(relevant)
 
-    def _grouping_hash(self, split_keys: frozenset[str] | None, include_data_type: bool) -> int:
+    def _input_data_match_part(self) -> HashableDict | None:
+        """The raw input data match as a grouping key part, compared by equality."""
+        return None if self.input_data_match is None else HashableDict({"match": self.input_data_match})
+
+    def grouping_key(self, split_keys: frozenset[str] | None, include_data_type: bool) -> tuple[Any, ...]:
+        """Dict key for grouping: features share a group only when the parts are equal, not just their hashes."""
         keys = self.options.split_context_keys if split_keys is None else split_keys
         compute_frameworks_hashable = (
             frozenset(self.compute_frameworks) if self.compute_frameworks is not None else None
         )
         split_context = self._split_context_hashable(keys)
-        match = None if self.input_data_match is None else _deep_hashable(self.input_data_match)
+        match = self._input_data_match_part()
         if include_data_type and self.data_type is not None:
-            return hash((self.options, compute_frameworks_hashable, split_context, match, self.data_type))
-        return hash((self.options, compute_frameworks_hashable, split_context, match))
+            return (self.options, compute_frameworks_hashable, split_context, match, self.data_type)
+        return (self.options, compute_frameworks_hashable, split_context, match)
 
     def similarity_hash(self, split_keys: frozenset[str] | None = None) -> int:
-        """Grouping hash over options, compute framework, split-key context values, and data type.
+        """Hash of grouping_key: options, compute framework, split-key context values, and data type.
 
         Step building later re-merges groups that differ only in data type
         (ExecutionPlan._merge_same_framework_groups), except artifact groups, overlapping names,
@@ -793,7 +799,7 @@ class Feature:
         performing grouping must pass that resolution-wide split_keys rather than relying on the per-feature default.
         data_type is excluded when None so None-typed features can join typed groups.
         """
-        return self._grouping_hash(split_keys, include_data_type=True)
+        return hash(self.grouping_key(split_keys, include_data_type=True))
 
     def base_similarity_hash(self, split_keys: frozenset[str] | None = None) -> int:
         """similarity_hash without data_type, for lenient grouping of None-typed features.
@@ -804,7 +810,7 @@ class Feature:
         union of every in-scope feature's split_context_keys plus the group's split_key keys. Any caller
         performing grouping must pass that resolution-wide split_keys rather than relying on the per-feature default.
         """
-        return self._grouping_hash(split_keys, include_data_type=False)
+        return hash(self.grouping_key(split_keys, include_data_type=False))
 
     def _set_domain(self, domain: str | Domain | None, domain_options: str | Domain | None) -> None | Domain:
         if domain:

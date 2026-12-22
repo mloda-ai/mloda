@@ -4,6 +4,7 @@ import itertools
 import re
 from typing import Any, ClassVar
 
+import numpy as np
 import pyarrow as pa
 import pytest
 
@@ -770,6 +771,54 @@ def test_names_differing_in_a_declared_split_key_compute_in_separate_calls(form:
     assert sorted(calls) == ([(2, 2)] if equal else [(first,), (second,)])
     if form == "group":
         assert all("top_k" in options.group and "top_k" not in options.context for options in observed)
+
+
+TWIN_VALUES: dict[str, tuple[str, str, Any, Any]] = {
+    "group-minus-one-two": ("group", "top_k", -1, -2),
+    "split-minus-one-two": ("context", "top_k", -1, -2),
+    "split-dict-items": ("context", "padding", {"a": 1}, (("a", 1),)),
+    "group-equal-arrays": ("group", "blob", np.arange(3), np.arange(3)),
+}
+
+
+@pytest.mark.parametrize(
+    "case, second_name",
+    [
+        ("group-minus-one-two", ROOT),
+        ("group-minus-one-two", ALTERNATE),
+        ("split-minus-one-two", ROOT),
+        ("split-minus-one-two", ALTERNATE),
+        ("split-dict-items", ROOT),
+        ("group-equal-arrays", ALTERNATE),
+    ],
+    ids=lambda value: {ROOT: "same-name", ALTERNATE: "different-names"}.get(value, value),
+)
+def test_values_share_a_call_only_when_equal(case: str, second_name: str) -> None:
+    holder, key, first, second = TWIN_VALUES[case]
+    calls: list[tuple[int, ...]] = []
+    root, _, _ = _groups(calls, [])
+    if holder == "context":
+        root = _declare_split_key(root, key, context=True)
+
+    def feature(name: str, value: Any) -> Feature:
+        options: dict[str, Any] = {"group": {}, "context": {"top_k": 2}}
+        if key == "top_k":
+            options["context"] = {}
+        options[holder][key] = value
+        return Feature(name, Options(**options))
+
+    requests = [feature(ROOT, first), feature(second_name, second)]
+    top_ks = [first, second] if key == "top_k" else [2, 2]
+    shared = case == "group-equal-arrays"
+
+    results = _run(list(requests), {root}, [PythonDictFramework])
+
+    expected_calls = [(2, 2)] if shared else sorted((top_k,) for top_k in top_ks)
+    assert sorted(calls) == expected_calls
+    assert len(results) == len(expected_calls)
+    for request, top_k in zip(requests, top_ks):
+        assert _values(results.frame_for(request), str(request.name)) == [top_k * 10]
+    assert (results.frame_for(requests[0]) is results.frame_for(requests[1])) is shared
 
 
 def test_frame_for_reads_a_name_bound_split_key_from_the_feature_name() -> None:

@@ -19,6 +19,7 @@ import pyarrow.compute as pc
 import pytest
 
 from mloda.core.core.step.feature_group_step import FeatureGroupStep
+from mloda.core.prepare.execution_plan import ExecutionPlan
 from mloda.provider import BaseArtifact
 from mloda.provider import ComputeFramework
 from mloda.provider import FeatureGroup
@@ -943,6 +944,24 @@ class TestMissingLinksError:
             assert fragment in error_message
         assert "Link.inner" not in error_message
         assert "missing Links" not in error_message
+
+    @pytest.mark.parametrize(
+        "first, second, differing",
+        [
+            (Options(group={"k": [1, 2]}), Options(group={"k": (1, 2)}), {"k"}),
+            (Options(group={"k": [[1]]}), Options(group={"k": [(1,)]}), {"k"}),
+            (Options(context={"k": [1, 2]}), Options(context={"k": (1, 2)}), set()),
+            (Options(context={"k": [[1]]}), Options(context={"k": ((1,),)}), set()),
+            (Options(group={"k": [1, 2]}), Options(context={"k": [1, 2]}), set()),
+        ],
+        ids=["group", "group-nested", "split-context", "split-context-nested", "group-vs-split-context"],
+    )
+    def test_list_and_tuple_differ_as_group_options_only(
+        self, first: Options, second: Options, differing: set[str]
+    ) -> None:
+        representatives = [Feature("m", first), Feature("m", second)]
+
+        assert ExecutionPlan()._differing_option_keys(representatives, frozenset({"k"})) == differing
 
     def test_different_consumer_features_read_their_own_source_variant(self) -> None:
         results = mloda.run_all(

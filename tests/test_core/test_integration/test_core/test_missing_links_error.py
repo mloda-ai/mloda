@@ -15,6 +15,7 @@ the requirement for explicit Links when merging multiple dependencies.
 
 from typing import Any, cast
 
+import numpy as np
 import pyarrow.compute as pc
 import pytest
 
@@ -630,6 +631,25 @@ class LinkSideDownstream(FeatureGroup):
         return {cls.get_class_name(): pc.add(data.column("ls_x"), data.column("ls_o"))}
 
 
+class ArrayLayoutOptionConsumer(FeatureGroup):
+    """Reads metric_a and metric_b with equal option arrays of differing memory layout."""
+
+    def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
+        values = np.arange(6)
+        return {
+            Feature.int32_of("metric_a", options={"unit": values[::2]}),
+            Feature.int32_of("metric_b", options={"unit": values[::2].copy()}),
+        }
+
+    @classmethod
+    def compute_framework_rule(cls) -> set[type[ComputeFramework]] | None:
+        return None
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        return {cls.get_class_name(): pc.add(data.column("metric_a"), data.column("metric_b"))}
+
+
 class TestMissingLinksError:
     """Test suite for missing Links validation"""
 
@@ -976,6 +996,17 @@ class TestMissingLinksError:
         representatives = [Feature("m", first), Feature("m", second)]
 
         assert ExecutionPlan()._differing_option_keys(representatives, frozenset({"k"})) == differing
+
+    def test_equal_option_arrays_of_differing_layout_need_no_link(self) -> None:
+        results = mloda.run_all(
+            features=[Feature.int32_of("ArrayLayoutOptionConsumer")],
+            links=set(),
+            compute_frameworks=[PyArrowTable],
+            plugin_collector=PluginCollector.enabled_feature_groups({SplitMetricSource, ArrayLayoutOptionConsumer}),
+        )
+
+        values = [table.column("ArrayLayoutOptionConsumer").to_pylist() for table in results]
+        assert values == [[110, 220, 330]]
 
     def test_different_consumer_features_read_their_own_source_variant(self) -> None:
         results = mloda.run_all(

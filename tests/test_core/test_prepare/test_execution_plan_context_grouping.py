@@ -231,9 +231,27 @@ def test_an_untyped_feature_does_not_join_a_group_with_a_colliding_value(
     assert _names_per_group(groups) == [["first"], ["second"]]
 
 
-@pytest.mark.parametrize("holder", ["group", "inherited_context", "input_data_match"])
-def test_equal_distinct_arrays_share_one_group(holder: str) -> None:
-    groups = _group({_holding(holder, "first", np.arange(3)), _holding(holder, "second", np.arange(3))})
+EQUAL_ARRAYS: dict[str, Callable[[], tuple[Any, Any]]] = {
+    "distinct": lambda: (np.arange(3), np.arange(3)),
+    "strided-vs-copy": lambda: (np.arange(6)[::2], np.arange(6)[::2].copy()),
+    "nan": lambda: (np.array([np.nan]), np.array([np.nan])),
+}
+
+
+@pytest.mark.parametrize(
+    "holder, arrays",
+    [
+        ("group", "distinct"),
+        ("inherited_context", "distinct"),
+        ("input_data_match", "distinct"),
+        ("group", "strided-vs-copy"),
+        ("group", "nan"),
+    ],
+)
+def test_equal_distinct_arrays_share_one_group(holder: str, arrays: str) -> None:
+    first, second = EQUAL_ARRAYS[arrays]()
+
+    groups = _group({_holding(holder, "first", first), _holding(holder, "second", second)})
 
     assert _names_per_group(groups) == [["first", "second"]]
 

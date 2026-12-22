@@ -2721,6 +2721,8 @@ class TestPartAwareFrameworkCheck:
     def test_consumer_with_a_filter_or_a_dropped_framework_is_not_narrowed(
         self, consumer: type[FeatureGroup], filtered: bool
     ) -> None:
+        if consumer is DuckDBCapableConsumer:
+            pytest.importorskip("duckdb")
         output = "pmeasure_plain_output"
         global_filter = GlobalFilter()
         if filtered:

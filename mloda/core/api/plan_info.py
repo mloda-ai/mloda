@@ -1,12 +1,15 @@
 import hashlib
 import heapq
 import hmac
+import math
 import pickle  # nosec B403
 import secrets
+import sys
 from collections.abc import Collection, Iterable, Mapping
 from datetime import date, time, timedelta
 from decimal import Decimal
 from enum import Enum
+from fractions import Fraction
 from pathlib import PurePath
 from types import SimpleNamespace
 from dataclasses import dataclass, field
@@ -30,6 +33,7 @@ from mloda.core.abstract_plugins.components.divergence import Divergence
 from mloda.core.abstract_plugins.components.credential_handle import credential_handle_keys
 from mloda.core.abstract_plugins.components.error_utils import internal_invariant_error
 from mloda.core.abstract_plugins.components.handle_option_names import CONNECTION_HANDLE_OPTION
+from mloda.core.abstract_plugins.components.hashable_dict import _deep_hashable
 from mloda.core.abstract_plugins.components.input_data.input_data_load import (
     _is_fallback_identity,
 )
@@ -295,20 +299,16 @@ def _key_id() -> str:
     return hmac.new(_PROCESS_KEY, b"id", hashlib.sha256).hexdigest()[:16]
 
 
-def _canonical(value: Any, ancestors: frozenset[int] = frozenset(), *, plain_sequences: bool = False) -> Any:
-    """Plain-data form: Mappings as dicts, cycles cut; plain_sequences also plain tuples and merged 1, 1.0, True."""
+def _canonical(value: Any, ancestors: frozenset[int] = frozenset()) -> Any:
+    """Plain-data form: Mappings as dicts, cycles cut."""
     if isinstance(value, Credential):
         value = value.data
-    if plain_sequences and (isinstance(value, bool) or (isinstance(value, float) and value.is_integer())):
-        return int(value)
     if isinstance(value, (Mapping, list, tuple)):
         if id(value) in ancestors:
             return "<cycle>"
         inner = ancestors | {id(value)}
         if isinstance(value, Mapping):
-            return {key: _canonical(item, inner, plain_sequences=plain_sequences) for key, item in value.items()}
-        if plain_sequences:
-            return tuple(_canonical(item, inner, plain_sequences=True) for item in value)
+            return {key: _canonical(item, inner) for key, item in value.items()}
         if isinstance(value, list):
             return [_canonical(item, inner) for item in value]
         return tuple(_canonical(item, inner) for item in value) if type(value) is tuple else value
@@ -327,11 +327,45 @@ def match_digests(group: Mapping[Any, Any]) -> dict[Any, str]:
     }
 
 
+# Above this many digits plus exponent, a Decimal would build a huge int as a Fraction.
+_MAX_DECIMAL_SIZE = 400
+
+
+def _leaf_form(value: Any) -> Any:
+    """One form for the leaves of a `_deep_hashable` value that compare equal."""
+    if isinstance(value, str):
+        return str.__str__(value)
+    if isinstance(value, bytes):
+        return bytes(value)
+    if isinstance(value, tuple):
+        return tuple(_leaf_form(item) for item in value)
+    if isinstance(value, frozenset):
+        return frozenset(_leaf_form(item) for item in value)
+    # Never import numpy here. Not recursive: a long double's item() is itself.
+    numpy = sys.modules.get("numpy")
+    if numpy is not None and isinstance(value, numpy.generic) and value.dtype.kind in "biufc":
+        value = value.item()
+    if isinstance(value, complex):
+        if value.imag != 0:
+            return complex(value.real + 0.0, value.imag)
+        value = value.real
+    if not isinstance(value, (int, float, Fraction, Decimal)):
+        return value
+    if value == 0:
+        return Fraction(0)
+    if isinstance(value, Decimal) and value.is_finite():
+        _, digits, exponent = value.as_tuple()
+        if len(digits) + abs(int(exponent)) > _MAX_DECIMAL_SIZE:
+            return value
+    # math.isfinite overflows on a big int or Decimal.
+    finite = value == value and value not in (math.inf, -math.inf)
+    return Fraction(value) if finite else float(value)
+
+
 def split_digest(value: Any) -> str:
-    """Per-process keyed digest of a raw split-context value."""
-    return hmac.new(
-        _PROCESS_KEY, stable_text(_canonical(value, plain_sequences=True)).encode(), hashlib.sha256
-    ).hexdigest()
+    """Per-process keyed digest of a raw split-context value, shared by values grouping merges, bar unusual types."""
+    text = stable_text(_leaf_form(_deep_hashable(_canonical(value))))
+    return hmac.new(_PROCESS_KEY, text.encode(), hashlib.sha256).hexdigest()
 
 
 def step_split_keys(step: FeatureGroupStep) -> set[str]:

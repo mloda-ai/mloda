@@ -30,10 +30,14 @@ import pickle  # nosec B403
 import threading
 import time
 from collections.abc import Callable
+from decimal import Decimal
+from enum import Enum, IntEnum, StrEnum
+from fractions import Fraction
 from typing import Any, cast
 from unittest.mock import patch
 from uuid import uuid4
 
+import numpy as np
 import pandas as pd
 import pyarrow as pa
 import pytest
@@ -60,6 +64,7 @@ from tests.test_core.test_abstract_plugins.test_multi_column_auto_resolution imp
 from mloda.core.abstract_plugins.components.data_access_collection import DataAccessCollection
 from mloda.core.abstract_plugins.components.credential_handle import handle_option_keys
 from mloda.core.abstract_plugins.components.failed_rows import FailedRows
+from mloda.core.abstract_plugins.components.credential import Credential
 from mloda.core.abstract_plugins.components.run_outcome import RunOutcome
 from mloda.core.abstract_plugins.components.step_duration import StepDuration
 from tests.helpers.credential_handle_stubs import HANDLE_KEY, ChsRawSecretFG, ChsVaultFG
@@ -895,6 +900,80 @@ def _split_step(split_context: dict[str, Any], feature_group: Any = None) -> Pla
     )
 
 
+class _StrEnumValue(StrEnum):
+    A = "a"
+
+
+class _MixedStrValue(str, Enum):
+    A = "a"
+
+
+class _IntEnumValue(IntEnum):
+    ONE = 1
+
+
+@dataclasses.dataclass(frozen=True)
+class _DtypeField:
+    dtype: Any
+
+
+class _PlainMapping(collections.abc.Mapping[str, int]):
+    def __init__(self, data: dict[str, int]) -> None:
+        self._data = data
+
+    def __getitem__(self, key: str) -> int:
+        return self._data[key]
+
+    def __iter__(self) -> collections.abc.Iterator[str]:
+        return iter(self._data)
+
+    def __len__(self) -> int:
+        return len(self._data)
+
+
+_SAME_SPLIT_VALUE: list[tuple[str, Any, Any]] = [
+    ("set_int_float", {1}, {1.0}),
+    ("dict_key_bool_int", {1: "x"}, {True: "x"}),
+    ("decimal_int", Decimal(1), 1),
+    ("fraction_int", Fraction(1), 1),
+    ("real_complex_int", 1 + 0j, 1),
+    ("float_fraction", 0.5, Fraction(1, 2)),
+    ("float_decimal", 0.5, Decimal("0.5")),
+    ("infinite_decimal_float", Decimal("inf"), float("inf")),
+    ("empty_dict_list", {}, []),
+    ("set_in_list_in_dict", {"k": [{1}]}, {"k": [{True}]}),
+    ("frozenset_in_tuple_dict_key", {(frozenset({1}),): "x"}, {(frozenset({1.0}),): "x"}),
+    ("str_enum_str", _StrEnumValue.A, "a"),
+    ("mixed_str_enum_str", _MixedStrValue.A, "a"),
+    ("int_enum_int", _IntEnumValue.ONE, 1),
+    ("np_int64_int", np.int64(1), 1),
+    ("np_bool_bool", np.True_, True),
+    ("np_float32_float", np.float32(0.5), 0.5),
+    ("np_str_str", np.str_("a"), "a"),
+    ("np_complex64_complex", np.complex64(1 + 2j), 1 + 2j),
+    ("options_differing_in_context", Options(context={"c": 1}), Options(context={"c": 2})),
+    ("signed_zero_real_part", complex(-0.0, 1), complex(0.0, 1)),
+    ("credentials_int_float", Credential(a=1), Credential(a=1.0)),
+    ("zero_decimal_large_exponent", Decimal("0E-500"), 0),
+    ("np_bytes_bytes", np.bytes_(b"a"), b"a"),
+    ("np_longdoubles", np.longdouble(0.5), np.longdouble(0.5)),
+    ("dataclass_with_dtype_field", _DtypeField(np.dtype("float32")), _DtypeField(np.dtype("float32"))),
+]
+
+_OTHER_SPLIT_VALUE: list[tuple[str, Any, Any]] = [
+    ("negative_ints", -1, -2),
+    ("int_str", 1, "1"),
+    ("floats", 0.5, 0.25),
+    ("sets", {1}, {2}),
+    ("imaginary_complex_int", 1 + 1j, 1),
+    ("credentials", Credential(password="a"), Credential(password="b")),  # nosec B105, B106
+    ("huge_decimal_int", Decimal("1E+5000"), 1),
+    ("tiny_decimal_zero", Decimal("1E-5000"), 0),
+    ("np_timedeltas", np.timedelta64(1, "s"), np.timedelta64(2, "s")),
+    ("default_repr_mappings", _PlainMapping({"a": 1}), _PlainMapping({"a": 2})),
+]
+
+
 class TestRunResultFrameFor:
     """frame_for finds the frame whose compute step requested the feature."""
 
@@ -1088,6 +1167,17 @@ class TestRunResultFrameFor:
         matched = steps_for_feature(Feature("x", Options(context=context)), steps, {})
 
         assert [s.step_uuid for s in matched] == [steps[i].step_uuid for i in expected]
+
+    @pytest.mark.parametrize(
+        ("a", "b", "expected"),
+        [pytest.param(a, b, True, id=name) for name, a, b in _SAME_SPLIT_VALUE]
+        + [pytest.param(a, b, False, id=name) for name, a, b in _OTHER_SPLIT_VALUE],
+    )
+    def test_split_digests_agree_exactly_when_grouping_merges_the_values(self, a: Any, b: Any, expected: bool) -> None:
+        keys = [Feature("x", Options(context={"k": v}))._split_context_hashable(frozenset({"k"})) for v in (a, b)]
+
+        assert (keys[0] == keys[1]) is expected
+        assert (_split_digest(a) == _split_digest(b)) is expected
 
     def test_split_context_narrowing_with_feature_groups_lacking_a_property_mapping(self) -> None:
         group = cast(Any, _NoPropertyMappingGroup)

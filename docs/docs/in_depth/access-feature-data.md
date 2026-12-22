@@ -126,6 +126,87 @@ Rules:
 - Values may be either a file handle (a key of the `files` dict) or a file path (a value of the `files` dict); they are normalized to handles internally. Construction raises `ValueError` if a value matches neither.
 - For columns not listed in the map, the consumer falls back to the shared resolver: a single matching file binds, multiple matching files raise `ValueError` listing the candidates. Set `data_access_handle` on the feature's `Options` to disambiguate without `column_to_file`. See [Named Data Access Handles](named-data-access-handles.md).
 
+#### Reading the same column from two files
+
+Raw headers need no prefix. Give each file its own cleaning group, pin the group's inputs to that file, and return every column under a new name, the join key included:
+
+```python
+import tempfile
+from pathlib import Path
+
+from mloda.provider import FeatureGroup
+from mloda.user import DataAccessCollection, Feature, JoinSpec, Link, PluginCollector, mloda
+from mloda.user.pandas import PandasDataFrame
+from mloda_plugins.feature_group.input_data.file_formats.csv_fg import CsvFG
+
+folder = Path(tempfile.mkdtemp())
+(folder / "cities.csv").write_text("name,country_code\nberlin,DE\nparis,FR\n", encoding="utf-8")
+(folder / "countries.csv").write_text("name,country_code\nfrance,FR\ngermany,DE\n", encoding="utf-8")
+
+
+class CleanCities(FeatureGroup):
+    @classmethod
+    def feature_names_supported(cls):
+        return {"city_name", "iso_code"}
+
+    def input_features(self, options, feature_name):
+        pin = {"data_access_handle": "cities"}
+        return {Feature("name", options=pin), Feature("country_code", options=pin)}
+
+    @classmethod
+    def calculate_feature(cls, data, features):
+        data["city_name"] = data["name"].str.title()
+        data["iso_code"] = data["country_code"]
+        return data[["city_name", "iso_code"]]
+
+
+class CleanCountries(FeatureGroup):
+    @classmethod
+    def feature_names_supported(cls):
+        return {"country_name", "iso_code"}
+
+    def input_features(self, options, feature_name):
+        pin = {"data_access_handle": "countries"}
+        return {Feature("name", options=pin), Feature("country_code", options=pin)}
+
+    @classmethod
+    def calculate_feature(cls, data, features):
+        data["country_name"] = data["name"].str.title()
+        data["iso_code"] = data["country_code"]
+        return data[["country_name", "iso_code"]]
+
+
+class CityLabel(FeatureGroup):
+    @classmethod
+    def feature_names_supported(cls):
+        return {"city_label"}
+
+    def input_features(self, options, feature_name):
+        return {Feature("city_name"), Feature("country_name")}
+
+    @classmethod
+    def calculate_feature(cls, data, features):
+        data["city_label"] = data["city_name"] + ", " + data["country_name"]
+        return data
+
+
+result = mloda.run_all(
+    ["city_label"],
+    compute_frameworks=[PandasDataFrame],
+    links={Link.inner(JoinSpec(CleanCities, "iso_code"), JoinSpec(CleanCountries, "iso_code"))},
+    data_access_collection=DataAccessCollection(
+        files={"cities": str(folder / "cities.csv"), "countries": str(folder / "countries.csv")}
+    ),
+    plugin_collector=PluginCollector.enabled_feature_groups({CsvFG, CleanCities, CleanCountries, CityLabel}),
+)
+assert sorted(result[0]["city_label"]) == ["Berlin, Germany", "Paris, France"]
+```
+
+- `options={"CsvFG": path}` pins the same way, without a collection.
+- Keep a column you read from two files out of `column_to_file`, which binds it to one of them.
+- With these pins, a join key returned under its raw name (`country_code` here) fails at planning.
+- To give both groups the same output name, separate them by [domain](domain.md#same-name-in-two-groups). After a join, do not read [a column both sides return](join_data.md#columns-both-sides-return).
+
 #### Feature Scope Data Access
 
 The Feature Scope Data access is instead designed to control the access to data of any kind 

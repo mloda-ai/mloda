@@ -65,3 +65,79 @@ class SalesRevenueGroup(FeatureGroup):
             Feature("exchange_rate", domain="Finance"), # Uses "Finance"
         }
 ```
+
+## Same name in two groups
+
+Two groups can compute the same feature name when each has its own domain. An inherited domain also reaches source groups such as `CsvFG`, which serve `default_domain`. This is intended, so set `domain="default_domain"` on each raw input:
+
+```python
+import tempfile
+from pathlib import Path
+
+from mloda.provider import FeatureGroup, resolve_feature
+from mloda.user import DataAccessCollection, Domain, Feature, PluginCollector, mloda
+from mloda.user.pandas import PandasDataFrame
+from mloda_plugins.feature_group.input_data.file_formats.csv_fg import CsvFG
+
+folder = Path(tempfile.mkdtemp())
+(folder / "cities.csv").write_text("name\nberlin\n", encoding="utf-8")
+(folder / "countries.csv").write_text("name\ngermany\n", encoding="utf-8")
+
+
+class CleanCityName(FeatureGroup):
+    SOURCE = "cities"
+
+    @classmethod
+    def get_domain(cls):
+        return Domain("city")
+
+    @classmethod
+    def feature_names_supported(cls):
+        return {"clean_name"}
+
+    def input_features(self, options, feature_name):
+        return {Feature("name", domain="default_domain", options={"data_access_handle": self.SOURCE})}
+
+    @classmethod
+    def calculate_feature(cls, data, features):
+        data["clean_name"] = data["name"].str.title()
+        return data
+
+
+class CleanCountryName(CleanCityName):
+    SOURCE = "countries"
+
+    @classmethod
+    def get_domain(cls):
+        return Domain("country")
+
+
+files = DataAccessCollection(
+    files={"cities": str(folder / "cities.csv"), "countries": str(folder / "countries.csv")}
+)
+groups = PluginCollector.enabled_feature_groups({CsvFG, CleanCityName, CleanCountryName})
+
+result = mloda.run_all(
+    [Feature("clean_name", domain="city"), Feature("clean_name", domain="country")],
+    compute_frameworks=[PandasDataFrame],
+    data_access_collection=files,
+    plugin_collector=groups,
+)
+assert sorted(frame["clean_name"][0] for frame in result) == ["Berlin", "Germany"]
+
+# What the raw input resolves to when it inherits the domain:
+inherited = Feature("name", domain="city", options={"data_access_handle": "cities"})
+error = resolve_feature(inherited, data_access_collection=files, plugin_collector=groups).error
+assert "CsvFG (domain): declares domain 'default_domain', but the run requested 'city'" in error
+```
+
+Without `domain="default_domain"` the run raises:
+
+```text
+FeatureResolutionError: No feature groups found for feature name: 'name' (needed by clean_name). Requested domain: 'city'.
+Feature group(s) eliminated while matching 'name':
+  - CsvFG (domain): declares domain 'default_domain', but the run requested 'city'
+...
+```
+
+A domain separates the features, not the columns: after a join of the two groups, `clean_name` is [a column both sides return](join_data.md#columns-both-sides-return).

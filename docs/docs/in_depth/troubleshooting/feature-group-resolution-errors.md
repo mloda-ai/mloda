@@ -85,7 +85,7 @@ Each line names a candidate the matcher considered and dropped: the first gate t
 | `feature name` | The group refused the requested feature name itself, for example an unknown output part. | Request a name the group serves; the reason may list them. |
 | `input data` | An INPUT_DATA_MATCH extender or a source group declined the request. | Point the request at data the group can read ([Data Access Patterns](../data-access-patterns.md)). |
 | `match hook` | The group's match hook raised; the error is contained and quoted. | Fix the plugin bug it names. |
-| `domain` | The group declares a different domain than the request. | Align the requested domain ([domain solution below](#3-use-domains-to-separate-feature-groups)). |
+| `domain` | The group declares a different domain than the request. | Align the requested domain ([domain solution below](#3-use-domains-to-separate-feature-groups)). A raw column that inherited its consumer's domain needs [`domain="default_domain"`](../domain.md#same-name-in-two-groups). |
 | `scope` | The group is outside the requested `feature_group` scope. | Widen or correct the scope ([scope solution below](#4-scope-a-feature-to-one-source-shared-keys-across-sources)). |
 | `compute framework` | None of the group's compute frameworks are usable: its capability hook rejected every enabled framework, or none of its frameworks is enabled for the run, or its `compute_framework_rule()` names a framework that never reached `ComputeFramework.__init_subclass__` (an `__init_subclass__` override must call `super().__init_subclass__()`), or an operation group has no loaded Implementation (import its implementation modules or call `PluginLoader.all()`) or all its implementations are disabled or denied, or no compute framework plugin is loaded at all (a run reports that case as a `SetupConfigurationError` instead; only `resolve_feature` shows it here). | Enable a framework the group supports; make an `__init_subclass__` override call `super().__init_subclass__()`; if none is loaded, import a compute framework plugin or call `PluginLoader.all()`; re-enable its implementations in the PluginCollector or plugin policy; install an unavailable framework when the reason names its install command. |
 | `compute framework pin` | The `Feature` pins `compute_frameworks` to one that is not among the group's supported set for this run. | Change or drop the pin, or install the framework when the reason says it is unavailable. |
@@ -373,7 +373,9 @@ A feature group declared an input (`input_features`) that is not a column of the
 extender cannot skip it. The error carries `feature_group`, `feature`, `missing_inputs` and
 `available_columns`, and is importable from `mloda.user`, `mloda.provider` and `mloda.steward`.
 A missing `x` next to columns `x_x` and `x_y` usually means a join between two inputs that both
-carry `x` renamed it.
+carry `x` renamed it. Return `x` under another name in one of the two feature groups; some backends
+return one side's values instead of raising, see
+[Columns both sides return](../join_data.md#columns-both-sides-return).
 
 ## Related Documentation
 

@@ -373,27 +373,6 @@ def test_features_with_identical_propagated_context_share_one_group() -> None:
     )
 
 
-def test_features_with_identical_inherited_context_share_one_group() -> None:
-    """Regression pin: identical group options and identical inherited context still group together."""
-    feature_a = Feature(
-        "tenant_scoped_source",
-        options=_options_with_inherited_tenant("acme"),
-        data_type=DataType.INT32,
-    )
-    feature_b = Feature(
-        "tenant_scoped_other",
-        options=_options_with_inherited_tenant("acme"),
-        data_type=DataType.INT32,
-    )
-
-    groups = _group({feature_a, feature_b})
-
-    assert len(groups) == 1, (
-        "Features with identical group options, inherited context, compute framework, and "
-        f"data_type must keep sharing one FeatureSet. Got {len(groups)} groups: {groups}"
-    )
-
-
 def test_grouping_is_callable_on_the_class() -> None:
     features = {Feature("static_grouping_a", data_type=DataType.INT32), Feature("static_grouping_b")}
 

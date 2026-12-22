@@ -29,7 +29,7 @@ class _CycleMarker:
 # Feature._reduce. _deep_equal mirrors this normalization for the == that such a collision reaches;
 # residual: set values and containers whose type overrides __eq__ (including subclasses of a
 # registered node) fall back to plain == and reset the path. A cycle routed through a nested Feature
-# also resets the path and still raises RecursionError: Feature equality reads more fields than a
+# also resets the path and still raises RecursionError (grouping too, it compares options): Feature equality reads more fields than a
 # dict target can express, so it is not a registered node and carries its own guard in _reduce.
 _CYCLE = _CycleMarker()
 
@@ -143,14 +143,35 @@ def _container_kind(value: Any) -> type | None:
     return None
 
 
+def _arrays_equal(a: Any, b: Any) -> bool:
+    """Equal dtype, shape and content; decided without ==, which broadcasts and never matches NaN."""
+    if a.dtype != b.dtype or a.shape != b.shape:
+        return False
+    if a.dtype.hasobject:
+        return _deep_equal(a.tolist(), b.tolist())
+    return bool(a.tobytes() == b.tobytes())
+
+
 def _leaf_equal(a: Any, b: Any) -> bool:
-    """== as a bool; values without a truth value (array-likes) compare by type and pickle bytes."""
+    """== as a bool that also covers arrays (numpy scalars have shape ()) and values with no truth value."""
     if a is b:
         return True
-    equal: bool | None = safe_field(lambda: bool(a == b), None, catching=(ValueError, TypeError))
+    shapes = (getattr(a, "shape", None), getattr(b, "shape", None))
+    if type(a) is type(b) and all(isinstance(s, tuple) for s in shapes) and any(shapes):
+        if hasattr(a, "dtype") and hasattr(a, "tobytes"):
+            return _arrays_equal(a, b)
+    equal: bool | None = safe_field(lambda: bool(a == b), None)
     if equal is not None:
         return equal
-    return type(a) is type(b) and safe_field(lambda: pickle.dumps(a) == pickle.dumps(b), False)
+    # The repr check keeps equal consistent with the hash, which falls back to repr.
+    return safe_field(
+        lambda: (
+            type(a) is type(b)
+            and repr(a) == repr(b)
+            and bool(a.equals(b) if hasattr(a, "equals") else pickle.dumps(a) == pickle.dumps(b))
+        ),
+        False,
+    )
 
 
 def _deep_equal(a: Any, b: Any, sequences_alike: bool = False) -> bool:

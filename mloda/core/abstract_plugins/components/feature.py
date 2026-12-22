@@ -774,7 +774,10 @@ class Feature:
         return None if self.input_data_match is None else HashableDict({"match": self.input_data_match})
 
     def grouping_key(self, split_keys: frozenset[str] | None, include_data_type: bool) -> tuple[Any, ...]:
-        """Dict key for grouping: features share a group only when the parts are equal, not just their hashes."""
+        """Dict key for grouping, compared by equality, not by hash.
+
+        split_keys None means this feature's own split_context_keys; grouping must pass the resolution-wide union.
+        """
         keys = self.options.split_context_keys if split_keys is None else split_keys
         compute_frameworks_hashable = (
             frozenset(self.compute_frameworks) if self.compute_frameworks is not None else None
@@ -786,31 +789,11 @@ class Feature:
         return (self.options, compute_frameworks_hashable, split_context, match)
 
     def similarity_hash(self, split_keys: frozenset[str] | None = None) -> int:
-        """Hash of grouping_key: options, compute framework, split-key context values, input data match, data type.
-
-        Step building later re-merges groups that differ only in data type
-        (ExecutionPlan._merge_same_framework_groups), except artifact groups, overlapping written
-        columns (a name, or a shared part of it), same-named features differing in context, filtered or read by
-        differing same-named features (in that merge only), differing filters or a variant conflict.
-
-        When split_keys is None it falls back to THIS feature's own options.split_context_keys, a
-        per-feature convenience. Production grouping in
-        ExecutionPlan.group_features_by_compute_framework_and_options passes the resolution-wide
-        union of every in-scope feature's split_context_keys plus the group's split_key keys; any caller
-        performing grouping must pass that resolution-wide split_keys rather than relying on the per-feature default.
-        data_type is excluded when None so None-typed features can join typed groups.
-        """
+        """Hash of grouping_key with data_type, which a None-typed feature leaves out."""
         return hash(self.grouping_key(split_keys, include_data_type=True))
 
     def base_similarity_hash(self, split_keys: frozenset[str] | None = None) -> int:
-        """similarity_hash without data_type, for lenient grouping of None-typed features.
-
-        split_keys follows the same rule as similarity_hash: None falls back to THIS feature's own
-        options.split_context_keys (a per-feature convenience), whereas production grouping in
-        ExecutionPlan.group_features_by_compute_framework_and_options passes the resolution-wide
-        union of every in-scope feature's split_context_keys plus the group's split_key keys. Any caller
-        performing grouping must pass that resolution-wide split_keys rather than relying on the per-feature default.
-        """
+        """Hash of grouping_key without data_type."""
         return hash(self.grouping_key(split_keys, include_data_type=False))
 
     def _set_domain(self, domain: str | Domain | None, domain_options: str | Domain | None) -> None | Domain:

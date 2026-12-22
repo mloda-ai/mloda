@@ -43,16 +43,70 @@ class _UnpicklableArrayLike:
         raise TypeError("cannot pickle")
 
 
-_ARRAY_LIKE_CASES = [("equal", True), ("unequal", False), ("unpicklable", False), ("array-vs-list", False)]
+class _RaisingEq:
+    def __eq__(self, other: object) -> bool:
+        raise RuntimeError("cannot compare")
+
+    def __hash__(self) -> int:
+        return 0
+
+    def __reduce__(self) -> Any:
+        raise TypeError("cannot pickle")
 
 
-def _array_like_pair(kind: str) -> tuple[Any, Any]:
-    if kind == "unpicklable":
-        return _UnpicklableArrayLike(), _UnpicklableArrayLike()
-    np = pytest.importorskip("numpy")
-    if kind == "array-vs-list":
-        return np.array([1, 2]), [1, 2]
-    return np.array([1, 2]), np.array([1, 2] if kind == "equal" else [1, 3])
+def _numpy_pair(build: Callable[[Any], tuple[Any, Any]]) -> Callable[[], tuple[Any, Any]]:
+    return lambda: build(pytest.importorskip("numpy"))
+
+
+def _strided_and_copy(np: Any) -> tuple[Any, Any]:
+    values = np.arange(6)
+    return values[::2], values[::2].copy()
+
+
+def _c_and_fortran_order(np: Any) -> tuple[Any, Any]:
+    values = np.arange(6).reshape(2, 3)
+    return values, np.asfortranarray(values)
+
+
+def _shared_and_separate_strings(np: Any) -> tuple[Any, Any]:
+    shared = "".join(["a", "b"])
+    separate = ["".join(["a", "b"]), "".join(["a", "b"])]
+    return np.array([shared, shared], dtype=object), np.array(separate, dtype=object)
+
+
+def _frames_built_differently() -> tuple[Any, Any]:
+    pd = pytest.importorskip("pandas")
+    grown = pd.DataFrame({"a": [1, 2]})
+    grown["b"] = [3, 4]
+    return pd.DataFrame({"a": [1, 2], "b": [3, 4]}), grown
+
+
+def _equal_repr_frames() -> tuple[Any, Any]:
+    pd = pytest.importorskip("pandas")
+    left = pd.DataFrame({"a": range(5000)})
+    right = left.copy()
+    right.iloc[2500, 0] = 0
+    assert repr(left) == repr(right)
+    return left, right
+
+
+_ARRAY_LIKE_PAIRS: dict[str, tuple[Callable[[], tuple[Any, Any]], bool]] = {
+    "equal": (_numpy_pair(lambda np: (np.array([1, 2]), np.array([1, 2]))), True),
+    "strided-vs-copy": (_numpy_pair(_strided_and_copy), True),
+    "c-vs-fortran-order": (_numpy_pair(_c_and_fortran_order), True),
+    "nan": (_numpy_pair(lambda np: (np.array([np.nan]), np.array([np.nan]))), True),
+    "object-strings": (_numpy_pair(_shared_and_separate_strings), True),
+    "frames-built-differently": (_frames_built_differently, True),
+    "int64-vs-int": (_numpy_pair(lambda np: (np.int64(1), 1)), True),
+    "int64-vs-int32": (_numpy_pair(lambda np: (np.int64(1), np.int32(1))), True),
+    "unequal": (_numpy_pair(lambda np: (np.array([1, 2]), np.array([1, 3]))), False),
+    "shape": (_numpy_pair(lambda np: (np.array([1, 2]), np.array([[1, 2]]))), False),
+    "shape-one-element": (_numpy_pair(lambda np: (np.array([1]), np.array([[1]]))), False),
+    "array-vs-list": (_numpy_pair(lambda np: (np.array([1, 2]), [1, 2])), False),
+    "equal-repr-frames": (_equal_repr_frames, False),
+    "unpicklable": (lambda: (_UnpicklableArrayLike(), _UnpicklableArrayLike()), False),
+    "eq-raises": (lambda: (_RaisingEq(), _RaisingEq()), False),
+}
 
 
 def _self_referential_list() -> list[Any]:
@@ -421,14 +475,20 @@ class TestAcyclicParityWithPlainEquality:
         assert Options(group={"k": [nan]}) == Options(group={"k": [nan]})
         assert Options(group={"k": {"n": nan}}) == Options(group={"k": {"n": nan}})
 
-    @pytest.mark.parametrize("kind, equal", _ARRAY_LIKE_CASES)
-    def test_a_non_bool_eq_leaf_compares_to_a_bool(self, kind: str, equal: bool) -> None:
-        left, right = _array_like_pair(kind)
+    @pytest.mark.parametrize("kind", _ARRAY_LIKE_PAIRS)
+    def test_a_non_bool_eq_leaf_compares_to_a_bool(self, kind: str) -> None:
+        build, equal = _ARRAY_LIKE_PAIRS[kind]
+        left, right = (Options(group={"k": [value]}) for value in build())
 
-        assert (Options(group={"k": [left]}) == Options(group={"k": [right]})) is equal
+        assert (left == right) is equal
+        if equal:
+            assert hash(left) == hash(right)
 
-    @pytest.mark.parametrize("kind, equal", _ARRAY_LIKE_CASES)
-    def test_a_top_level_non_bool_eq_value_compares_to_a_bool(self, kind: str, equal: bool) -> None:
-        left, right = _array_like_pair(kind)
+    @pytest.mark.parametrize("kind", _ARRAY_LIKE_PAIRS)
+    def test_a_top_level_non_bool_eq_value_compares_to_a_bool(self, kind: str) -> None:
+        build, equal = _ARRAY_LIKE_PAIRS[kind]
+        left, right = (Options(group={"k": value}) for value in build())
 
-        assert (Options(group={"k": left}) == Options(group={"k": right})) is equal
+        assert (left == right) is equal
+        if equal:
+            assert hash(left) == hash(right)

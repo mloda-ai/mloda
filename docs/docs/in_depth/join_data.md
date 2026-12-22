@@ -159,6 +159,9 @@ link = Link.inner(
 )
 ```
 
+For a complete, runnable pipeline from two CSVs to one output table, see the registry's
+[table pipeline guide](https://github.com/mloda-ai/mloda-registry/blob/main/docs/guides/feature-group-patterns/30-table-pipelines.md).
+
 #### Convenience _on Methods
 
 For feature groups that define `index_columns()`, you can use the convenience `_on` methods to automatically derive the join index:

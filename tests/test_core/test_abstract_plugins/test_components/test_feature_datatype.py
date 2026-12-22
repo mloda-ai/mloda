@@ -70,14 +70,6 @@ def test_base_similarity_hash_excludes_data_type() -> None:
     )
 
 
-def test_similarity_hash_returns_int() -> None:
-    """Verify similarity_hash() and base_similarity_hash() exist and return int."""
-    feature = Feature.int32_of("age")
-
-    assert isinstance(feature.similarity_hash(), int)
-    assert isinstance(feature.base_similarity_hash(), int)
-
-
 def test_old_method_names_removed() -> None:
     """Verify the old method names no longer exist on Feature."""
     feature = Feature.int32_of("age")

@@ -34,7 +34,9 @@ from tests.helpers.column_twin_groups import append_column, read_column
 
 K = Index(("jr_k",))
 BOTH: set[type[ComputeFramework]] = {PythonDictFramework, PolarsDataFrame}
-FRAMEWORKS = pytest.mark.parametrize("framework", [PythonDictFramework, PolarsDataFrame], ids=["dict", "polars"])
+NEEDS_POLARS = pytest.mark.skipif(not PolarsDataFrame.is_available(), reason="Polars is not installed")
+POLARS = pytest.param(PolarsDataFrame, id="polars", marks=NEEDS_POLARS)
+FRAMEWORKS = pytest.mark.parametrize("framework", [pytest.param(PythonDictFramework, id="dict"), POLARS])
 
 # (feature name, scoping group, index, 'side' option)
 Input = tuple[str, "type[FeatureGroup] | None", "Index | None", "str | None"]
@@ -288,7 +290,8 @@ def _assert_join_error(error: ColumnCollisionError, column: str, groups: set[str
 
 @pytest.mark.parametrize(
     ("case", "framework"),
-    [(case, PythonDictFramework) for case in REFUSED] + [("two_consumers", PolarsDataFrame)],
+    [(case, PythonDictFramework) for case in REFUSED]
+    + [pytest.param("two_consumers", PolarsDataFrame, marks=NEEDS_POLARS)],
 )
 def test_reading_both_sides_is_refused_at_prepare(case: str, framework: type[ComputeFramework]) -> None:
     features, groups, links, column, clashing, reader = REFUSED[case]()
@@ -452,9 +455,9 @@ PLANNED: dict[str, Callable[[], Planned]] = {
 @pytest.mark.parametrize(
     ("case", "framework"),
     [
-        pytest.param(case, framework, id=f"{case}-{label}")
+        pytest.param(case, framework, id=f"{case}-{label}", marks=marks)
         for case in PLANNED
-        for framework, label in ((PythonDictFramework, "dict"), (PolarsDataFrame, "polars"))
+        for framework, label, marks in ((PythonDictFramework, "dict", ()), (PolarsDataFrame, "polars", NEEDS_POLARS))
         # Polars drops the right key columns of a multi-column join with differently named keys.
         if (case, framework) != ("swapped_multi_key_read_right", PolarsDataFrame)
     ],
@@ -496,6 +499,7 @@ JrCrossLeft = _reader("JrCrossLeft", [_in("jr_x", JrPolarsSide), _in("jr_q", JrD
 JrCrossRight = _reader("JrCrossRight", [_in("jr_p", JrPolarsSide), _in("jr_x", JrDictSide)], ("jr_x",))
 
 
+@NEEDS_POLARS
 @pytest.mark.parametrize(
     ("reader", "values"), [(JrCrossLeft, ["px1", "px2"]), (JrCrossRight, ["qx1", "qx2"])], ids=["left", "right"]
 )
@@ -553,8 +557,8 @@ JrSelfNId = _self_reader("JrSelfNId", "jr_n", "jr_id")
         (PythonDictFramework, JrSelfMN, ["7|n2", "8|n2"]),
         (PythonDictFramework, JrSelfIdN, ["1|n2", "2|n2"]),
         (PythonDictFramework, JrSelfNId, ["n1|2", "n2|2"]),
-        (PolarsDataFrame, JrSelfIdN, ["1|n2", "2|n2"]),
-        (PolarsDataFrame, JrSelfNId, ["n1|2", "n2|2"]),
+        pytest.param(PolarsDataFrame, JrSelfIdN, ["1|n2", "2|n2"], marks=NEEDS_POLARS),
+        pytest.param(PolarsDataFrame, JrSelfNId, ["n1|2", "n2|2"], marks=NEEDS_POLARS),
     ],
     ids=["dict-n_m", "dict-m_n", "dict-id_n", "dict-n_id", "polars-id_n", "polars-n_id"],
 )

@@ -30,7 +30,7 @@ import pickle  # nosec B403
 import threading
 import time
 from collections.abc import Callable
-from typing import Any
+from typing import Any, cast
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -865,12 +865,27 @@ def _leaves(obj: Any) -> list[Any]:
     return [obj]
 
 
-def _split_step(split_context: dict[str, Any]) -> PlanStep:
-    digests = {k: _split_digest(v) for k, v in split_context.items()}
+_NO_VALUE = object()  # a key in the step's split-key set that holds no value
+
+
+class _NoPropertyMappingGroup:
+    PROPERTY_MAPPING = None
+
+    @staticmethod
+    def name_bindings(name: Any) -> dict[str, Any]:
+        return {}
+
+    @staticmethod
+    def options_with_defaults(options: Options, bindings: dict[str, Any]) -> Options:
+        return options
+
+
+def _split_step(split_context: dict[str, Any], feature_group: Any = None) -> PlanStep:
+    digests = {k: None if v is _NO_VALUE else _split_digest(v) for k, v in split_context.items()}
     return PlanStep(
         "compute",
         ("x",),
-        None,
+        feature_group,
         None,
         None,
         None,
@@ -1036,6 +1051,7 @@ class TestRunResultFrameFor:
             _run_split_twins().frame_for("run_result_defaults_value")
 
         assert "Pass a Feature with the options of the one you want." in str(excinfo.value)
+        assert "split context key(s) ['tag']" in str(excinfo.value)
 
     @pytest.mark.parametrize(
         ("step_contexts", "context", "expected"),
@@ -1043,8 +1059,13 @@ class TestRunResultFrameFor:
             ([{"tag": "a"}, {"tag": "b"}], {"tag": "c"}, [0, 1]),
             ([{"tag": "a"}, {"tag": "b"}], {}, [0, 1]),
             ([{"tag": "a"}, {"tag": "b"}], {"tag": "b"}, [1]),
-            ([{"tag": "a"}, {}], {}, [1]),
-            ([{"tag": "a"}, {}], {"tag": "a"}, [0]),
+            ([{"tag": "a"}, {"tag": _NO_VALUE}], {}, [1]),
+            ([{"tag": "a"}, {"tag": _NO_VALUE}], {"tag": "a"}, [0]),
+            ([{"k": (1, 2)}, {"k": "z"}], {"k": [1, 2]}, [0]),
+            ([{"k": [1, 2]}, {"k": "z"}], {"k": (1, 2)}, [0]),
+            ([{"k": ([1, (2,)], 3)}, {"k": "z"}], {"k": [(1, [2]), 3]}, [0]),
+            ([{"top_k": 2}, {"top_k": 3, "mode": "b"}], {"top_k": 2, "mode": "a"}, [0]),
+            ([{"top_k": 2}, {"top_k": 3, "mode": "b"}], {"top_k": 3, "mode": "b"}, [1]),
         ],
         ids=[
             "value_matching_none",
@@ -1052,6 +1073,11 @@ class TestRunResultFrameFor:
             "same_values",
             "key_absent_on_one_step",
             "key_present_on_one_step",
+            "list_ask_matches_tuple_step",
+            "tuple_ask_matches_list_step",
+            "nested_list_tuple_ask_matches",
+            "key_outside_the_steps_own_set_is_ignored",
+            "key_outside_the_steps_own_set_is_ignored_reverse",
         ],
     )
     def test_split_context_narrowing_of_the_matched_steps(
@@ -1062,6 +1088,14 @@ class TestRunResultFrameFor:
         matched = steps_for_feature(Feature("x", Options(context=context)), steps, {})
 
         assert [s.step_uuid for s in matched] == [steps[i].step_uuid for i in expected]
+
+    def test_split_context_narrowing_with_feature_groups_lacking_a_property_mapping(self) -> None:
+        group = cast(Any, _NoPropertyMappingGroup)
+        steps = [_split_step({"tag": "a"}, group), _split_step({"tag": "b"}, group)]
+
+        matched = steps_for_feature(Feature("x", Options(context={"tag": "c"})), steps, {})
+
+        assert [s.step_uuid for s in matched] == [s.step_uuid for s in steps]
 
     def test_each_name_in_two_groups_returns_its_own_frame(self) -> None:
         results = _run_all(_TWO_GROUP_FEATURES)
@@ -1086,6 +1120,7 @@ class TestRunResultFrameFor:
 
         assert "'A'" in str(excinfo.value)
         assert "'B'" in str(excinfo.value)
+        assert "split context" not in str(excinfo.value)
 
     def test_feature_with_options_disambiguates(self) -> None:
         results = _run_probe([Feature("run_result_probe_value", options={"source_table": t}) for t in ("A", "B")])

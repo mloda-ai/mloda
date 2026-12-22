@@ -39,6 +39,7 @@ from mloda.user import Domain
 from mloda.user import Feature
 from mloda.user import FeatureName
 from mloda.user import FeatureResolutionError
+from mloda.user import GlobalFilter
 from mloda.core.abstract_plugins.components.match_hook import probe_match_criteria
 from mloda.core.abstract_plugins.components.match_rejection import (
     INPUT_DATA_STAGE,
@@ -52,6 +53,7 @@ from mloda.user import ParallelizationMode
 from mloda.user import PluginLoader
 from mloda.user import PluginCollector
 from mloda.user import mloda
+from mloda_plugins.compute_framework.base_implementations.duckdb.duckdb_framework import DuckDBFramework
 from mloda_plugins.compute_framework.base_implementations.pandas.dataframe import PandasDataFrame
 from mloda_plugins.compute_framework.base_implementations.pyarrow.table import PyArrowTable
 from mloda_plugins.compute_framework.base_implementations.python_dict.python_dict_framework import PythonDictFramework
@@ -1420,10 +1422,6 @@ class NativePyArrowPart(Implementation[FlexiblePartConsumer]):
         return data.append_column("pmeasure_flexible_part_output", pc.multiply(data["pmeasure~v"], 2))
 
 
-def _part_values(data: Any, column: str) -> list[Any]:
-    return data[column].to_pylist() if isinstance(data, pa.Table) else list(data[column])
-
-
 def _with_column(data: Any, column: str, values: list[Any]) -> Any:
     return data.append_column(column, pa.array(values)) if isinstance(data, pa.Table) else {**data, column: values}
 
@@ -1440,11 +1438,19 @@ class PlainFlexibleConsumer(FeatureGroup):
 
     @classmethod
     def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
-        return _with_column(data, "pmeasure_plain_output", [v * 2 for v in _part_values(data, "pmeasure~v")])
+        return _with_column(data, "pmeasure_plain_output", [v * 2 for v in column_values([data], "pmeasure~v")])
 
     @classmethod
     def compute_framework_rule(cls) -> set[type[ComputeFramework]]:
         return {PythonDictFramework, PyArrowTable}
+
+
+class DuckDBCapableConsumer(PlainFlexibleConsumer):
+    """Also declares DuckDB, which it loses for lack of a connection."""
+
+    @classmethod
+    def compute_framework_rule(cls) -> set[type[ComputeFramework]]:
+        return {PythonDictFramework, PyArrowTable, DuckDBFramework}
 
 
 class ModeConsumer(PlainFlexibleConsumer):
@@ -1460,7 +1466,7 @@ class ModeConsumer(PlainFlexibleConsumer):
     @classmethod
     def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
         scale = int("".join(sorted({str(f.options.get("mode")) for f in features.features})))
-        return _with_column(data, "pmeasure_mode_output", [v * scale for v in _part_values(data, "pmeasure~v")])
+        return _with_column(data, "pmeasure_mode_output", [v * scale for v in column_values([data], "pmeasure~v")])
 
 
 class ArrowWholePartAwareProducer(PartAwareProducer):
@@ -1502,7 +1508,7 @@ class DomainXConsumer(PlainFlexibleConsumer):
 
     @classmethod
     def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
-        values = [v * cls.scale for v in _part_values(data, "pmeasure~v")]
+        values = [v * cls.scale for v in column_values([data], "pmeasure~v")]
         return _with_column(data, "pmeasure_domain_output", values)
 
 
@@ -1529,7 +1535,8 @@ class PlainTwoInputConsumer(PlainFlexibleConsumer):
     @classmethod
     def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
         values = [
-            v + d for v, d in zip(_part_values(data, "pmeasure~v"), _part_values(data, "pmeasure_dict_part_output"))
+            v + d
+            for v, d in zip(column_values([data], "pmeasure~v"), column_values([data], "pmeasure_dict_part_output"))
         ]
         return _with_column(data, "pmeasure_plain_two_output", values)
 
@@ -1546,7 +1553,7 @@ class PlainOutputReader(PlainFlexibleConsumer):
 
     @classmethod
     def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
-        values = [v + 1 for v in _part_values(data, "pmeasure_plain_output")]
+        values = [v + 1 for v in column_values([data], "pmeasure_plain_output")]
         return _with_column(data, "pmeasure_plain_reader_output", values)
 
 
@@ -2579,6 +2586,30 @@ class TestPartAwareFrameworkCheck:
         )
 
         assert column_values([results.frame_for(output)], output) == expected
+        assert PartAwareProducer.calls == 2
+
+    @pytest.mark.parametrize(
+        ("consumer", "filtered"),
+        [(PlainFlexibleConsumer, True), (DuckDBCapableConsumer, False)],
+        ids=["filter_tie", "dropped_connection"],
+    )
+    def test_consumer_with_a_filter_or_a_dropped_framework_is_not_narrowed(
+        self, consumer: type[FeatureGroup], filtered: bool
+    ) -> None:
+        output = "pmeasure_plain_output"
+        global_filter = GlobalFilter()
+        if filtered:
+            global_filter.add_filter(output, "min", {"value": 0})
+
+        results = mloda.run_all(
+            [Feature("pmeasure"), output],
+            compute_frameworks=[PythonDictFramework, PyArrowTable, DuckDBFramework],
+            plugin_collector=_collector(PartAwareProducer, consumer),
+            parallelization_modes={ParallelizationMode.SYNC},
+            global_filter=global_filter,
+        )
+
+        assert column_values([results.frame_for(output)], output) == [2, 4, 6]
         assert PartAwareProducer.calls == 2
 
     @pytest.mark.parametrize("reverse", [False, True], ids=["unpinned-first", "pinned-first"])

@@ -507,10 +507,6 @@ def _keeps_same_part_two_types() -> MergeCase:
     return _case(_part("x", "n", DataType.INT64), _part("x", "n", DataType.STRING))
 
 
-def _keeps_typed_whole_beside_part() -> MergeCase:
-    return _case(_chosen(Feature("x", data_type=DataType.INT64)), _part("x", "s", DataType.STRING))
-
-
 def _keeps_untyped_whole_beside_two_typed_parts() -> MergeCase:
     groups, kwargs = _case(_part("x", "n", DataType.INT64), _chosen(Feature("x")), _part("x", "s", DataType.STRING))
     assert len(groups) == 2
@@ -549,7 +545,6 @@ def test_merge_same_framework_groups_merges(build: Callable[[], MergeCase], expe
         (_keeps_when_can_merge_rejects, [["m_a"], ["m_b"]]),
         (_keeps_disjoint_parts_with_differing_plain_context, [["x"], ["x"]]),
         (_keeps_same_part_two_types, [["x"], ["x"]]),
-        (_keeps_typed_whole_beside_part, [["x"], ["x"]]),
         (_keeps_untyped_whole_beside_two_typed_parts, [["x"], ["x", "x"]]),
     ],
 )

@@ -40,7 +40,7 @@ from tests.helpers.column_twin_groups import (
     TwinLeftAppend,
     TwinMixConsumer,
     TwinNoSeedHop,
-    TwinParts,
+    TwinAnyParts,
     TwinReadA,
     TwinReadB,
     TwinReplace,
@@ -70,7 +70,7 @@ _INDEX = Index(("idx",))
 _ALL = {
     TwinSource,
     TwinAppend,
-    TwinParts,
+    TwinAnyParts,
     TwinConsumer,
     TwinConsumerBoth,
     TwinConsumerBothContext,
@@ -330,14 +330,20 @@ def test_two_explicit_data_types_are_refused_with_the_one_type_message(
     assert groups.CALLS == []
 
 
+@pytest.mark.parametrize(
+    "requests",
+    [
+        [("twin_p~n", DataType.INT64), ("twin_p~s", DataType.INT64), ("twin_p~s", DataType.DOUBLE)],
+        [("twin_p", DataType.INT64), ("twin_p~s", DataType.DOUBLE)],
+    ],
+    ids=["two_parts", "whole_and_part"],
+)
 @pytest.mark.parametrize("entry", ["prepare", "explain"])
-def test_two_explicit_data_types_of_one_output_part_are_refused_with_the_one_type_message(entry: str) -> None:
+def test_two_explicit_data_types_of_one_output_part_are_refused_with_the_one_type_message(
+    entry: str, requests: list[tuple[str, DataType]]
+) -> None:
     opts = Options(group={"mode": "a"})
-    features = [
-        Feature("twin_p~n", opts, data_type=DataType.INT64),
-        Feature("twin_p~s", opts, data_type=DataType.INT64),
-        Feature("twin_p~s", opts, data_type=DataType.DOUBLE),
-    ]
+    features = [Feature(name, opts, data_type=data_type) for name, data_type in requests]
     request = _request(features, [PyArrowTable])
     call = mloda.prepare if entry == "prepare" else mloda.explain
 
@@ -358,7 +364,7 @@ def test_a_data_type_collision_compares_only_the_features_writing_the_colliding_
     arguments = _request(features, [PyArrowTable])
     arguments.pop("features")
 
-    steps = twin_steps(features, TwinParts, **arguments)
+    steps = twin_steps(features, TwinAnyParts, **arguments)
 
     assert len(steps) == 2
     assert all(step.own_frame for step in steps)

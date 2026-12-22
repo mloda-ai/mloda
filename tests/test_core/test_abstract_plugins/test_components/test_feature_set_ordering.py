@@ -3,7 +3,7 @@
 These pin the NEW API:
 - get_all_names() -> tuple[str, ...] sorted alphabetically
 - get_initial_requested_features() -> tuple[FeatureName, ...] sorted alphabetically
-- get_sorted_features() -> tuple[Feature, ...] sorted by feature.name
+- get_sorted_features() -> tuple[Feature, ...] sorted by feature.name, then data type
 - name_of_one_feature / get_name_of_one_feature() -> alphabetically smallest name, order-independent
 """
 

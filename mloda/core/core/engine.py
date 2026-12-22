@@ -1487,7 +1487,6 @@ class Engine:
         owners: Mapping[UUID, type[FeatureGroup]],
         planned: set[UUID],
     ) -> bool:
-        """Whether the consumer may be moved onto the single framework."""
         (framework,) = frameworks
         uid = consumer.uuid
         group_class = owners.get(uid)
@@ -1597,7 +1596,6 @@ class Engine:
     def _probe_column_name(
         self, group: type[FeatureGroup], feature: Feature, source: tuple[Any, Any], name: str, read: bool
     ) -> SourceProbeOutcome:
-        """One gated `has_column` probe of `name` on the matched source."""
         reader, match = source
         return probe_source_group(
             group,

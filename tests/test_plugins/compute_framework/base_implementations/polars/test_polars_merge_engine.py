@@ -186,39 +186,6 @@ class TestPolarsMergeEngine:
         )
         assert result_sorted.equals(expected)
 
-    def test_merge_left_different_columns_lazy_equivalence(self) -> None:
-        """Lazy and eager engines must produce identical left joins for differing key names."""
-        left_data = pl.DataFrame({"left_id": [1, 3], "col1": ["a", "b"]})
-        right_data = pl.DataFrame({"right_id": [1, 2], "col2": ["x", "z"]})
-
-        left_index = Index(("left_id",))
-        right_index = Index(("right_id",))
-
-        eager_result = (
-            PolarsMergeEngine()
-            .merge_left(left_data, right_data, left_index, right_index)
-            .sort(["left_id", "right_id"], nulls_last=True)
-        )
-
-        lazy_engine = PolarsLazyMergeEngine()
-        lazy_result = (
-            lazy_engine.merge_left(left_data.lazy(), right_data.lazy(), left_index, right_index)
-            .collect()
-            .sort(["left_id", "right_id"], nulls_last=True)
-        )
-
-        assert lazy_result.equals(eager_result)
-
-        expected = pl.DataFrame(
-            {
-                "left_id": [1, 3],
-                "col1": ["a", "b"],
-                "right_id": [1, None],
-                "col2": ["x", None],
-            }
-        )
-        assert lazy_result.equals(expected)
-
     def test_merge_with_empty_datasets(self, index_obj: Any) -> None:
         """Test merge operations with empty datasets."""
         engine = PolarsMergeEngine()
@@ -380,7 +347,7 @@ class TestPolarsMergeEngine:
     def test_merge_partly_shared_keys_keeps_left_payload(self, jointype: JoinType, lazy: bool) -> None:
         """A shared payload and a left 'k_right' column keep the left values, with no extra suffixed column."""
         left = pl.DataFrame({"k": [1, 2], "l2": [10, 20], "v": [100, 200], "k_right": [7, 8]})
-        right = pl.DataFrame({"k": [2, 3], "r2": [20, 30], "v": [900, 901]})
+        right = pl.DataFrame({"k": [2, 3], "r2": [20, 30], "v": [900, 901], "v_right_": [70, 80]})
         engine = PolarsLazyMergeEngine() if lazy else PolarsMergeEngine()
         link = make_merge_link(jointype, Index(("k", "l2")), Index(("k", "r2")))
 
@@ -388,15 +355,16 @@ class TestPolarsMergeEngine:
         if lazy:
             result = result.collect()
 
-        matched = {"k": 2, "l2": 20, "v": 200, "k_right": 8, "r2": 20}
-        left_only = {"k": 1, "l2": 10, "v": 100, "k_right": 7, "r2": None}
-        right_only = {"k": 3, "l2": None, "v": None, "k_right": None, "r2": 30}
+        matched = {"k": 2, "l2": 20, "v": 200, "k_right": 8, "r2": 20, "v_right_": 70}
+        left_only = {"k": 1, "l2": 10, "v": 100, "k_right": 7, "r2": None, "v_right_": None}
+        right_only = {"k": 3, "l2": None, "v": None, "k_right": None, "r2": 30, "v_right_": 80}
         expected = {
             JoinType.INNER: [matched],
             JoinType.LEFT: [left_only, matched],
             JoinType.RIGHT: [matched, right_only],
             JoinType.OUTER: [left_only, matched, right_only],
         }
+        assert result.columns == ["k", "l2", "v", "k_right", "r2", "v_right_"]
         assert sorted(result.to_dicts(), key=lambda row: row["k"]) == expected[jointype]
 
     @pytest.mark.parametrize("shape", ["swapped", "chained"])

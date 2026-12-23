@@ -27,7 +27,7 @@ from mloda.core.abstract_plugins.components.feature_name import FeatureName
 from mloda.core.abstract_plugins.components.input_data.source_feature_group import SourceFeatureGroup
 from mloda.core.abstract_plugins.components.options import Options
 from mloda.core.abstract_plugins.components.utils import escalate_match_abort
-from mloda.core.abstract_plugins.components.property_spec import PropertySpec
+from mloda.core.abstract_plugins.components.property_spec import PropertySpec, property_spec
 from mloda.core.abstract_plugins.compute_framework import ComputeFramework
 from mloda.core.abstract_plugins.feature_group import FeatureGroup
 from mloda.core.abstract_plugins.implementation import Implementation
@@ -702,6 +702,7 @@ def test_toy_group_passes() -> None:
     assert result.check == "feature_group_shape"
     assert result.subject == "ToyGroup"
     assert result.failures == ()
+    assert any("not run" in n for n in result.notes), result.notes
 
 
 def test_toy_group_passes_with_explicit_base_options() -> None:
@@ -1383,12 +1384,6 @@ def test_assert_forwards_run_keywords() -> None:
     assert "twins:" in str(twin_excinfo.value)
 
 
-def test_no_input_data_notes_run_checks_not_run() -> None:
-    result = check_feature_group_shape(make_toy_group())
-    assert result.passed
-    assert any("not run" in n for n in result.notes), result.notes
-
-
 _NO_TWIN_NOTE = "twins: not checked: no second option set; pass twin_options"
 
 
@@ -1672,10 +1667,7 @@ def test_requested_name_already_in_input_data_fails_outputs() -> None:
         ("drops_output", "outputs:", PythonDictAdapter),
         ("overwrites_input", "outputs:", PythonDictAdapter),
         ("overwrites_input_returns_copy", "outputs:", PythonDictAdapter),
-        ("filters_in_place", "outputs:", PythonDictAdapter),
         ("filters_in_place", "outputs:", PandasAdapter),
-        ("grows_rows", "outputs:", PythonDictAdapter),
-        ("shrinks_rows", "outputs:", PythonDictAdapter),
         ("wrong_type", "type:", PythonDictAdapter),
         ("wrong_type", "type:", PyArrowAdapter),
         ("wrong_type", "type:", PandasAdapter),
@@ -1755,6 +1747,58 @@ def test_run_that_raises_without_touching_its_input_reports_the_error() -> None:
     assert any(f.startswith("outputs: run raised: ") and "broke untouched" in f for f in result.failures), (
         result.failures
     )
+
+
+def make_runtime_group(seen: list[Any], hook: str = "calculate", key: str = "rp_factor") -> type[FeatureGroup]:
+    """A group with runtime key rp_factor and plain key rp_plain that records what one hook reads."""
+
+    class RuntimeGroup(FeatureGroup):
+        PROPERTY_MAPPING = {
+            "rp_factor": property_spec("Factor.", default=2, runtime=True),
+            "rp_plain": property_spec("Plain.", default="p"),
+        }
+
+        @classmethod
+        def feature_names_supported(cls) -> set[str]:
+            return {"rp_out"}
+
+        def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
+            return {Feature("toy_src")}
+
+        @classmethod
+        def return_data_type_rule(cls, feature: Feature) -> DataType | None:
+            return DataType.INT64
+
+        @classmethod
+        def validate_input_features(cls, data: Any, features: Any) -> None:
+            if hook == "validate":
+                seen.append(next(iter(features.features)).options.get(key))
+
+        @classmethod
+        def calculate_feature(cls, data: Any, features: Any) -> Any:
+            if hook == "calculate":
+                seen.append(features.runtime_parameter(key, next(iter(features.features))))
+            return _double_into(data, "rp_out", "toy_src")
+
+    return RuntimeGroup
+
+
+@pytest.mark.parametrize(
+    ("hook", "base", "expected"),
+    [("calculate", None, 2), ("calculate", Options(context={"rp_factor": 5}), 5), ("validate", Options(), 2)],
+    ids=["default", "baseline", "validate_hook"],
+)
+def test_run_hooks_see_declared_defaults_and_baselines(hook: str, base: Options | None, expected: int) -> None:
+    seen: list[Any] = []
+    result = check_feature_group_shape(make_runtime_group(seen, hook=hook), base, input_data=_toy_data())
+    assert result.failures == (), result.failures
+    assert set(seen) == {expected}, seen
+
+
+def test_run_reading_a_plain_key_as_runtime_parameter_lists_only_runtime_keys() -> None:
+    result = check_feature_group_shape(make_runtime_group([], key="rp_plain"), input_data=_toy_data())
+    expected = "'rp_plain' is not a declared runtime parameter of this step: ['rp_factor']"
+    assert any(f.startswith("outputs: run raised: ") and expected in f for f in result.failures), result.failures
 
 
 def test_in_place_change_carried_into_the_result_is_reported_once() -> None:

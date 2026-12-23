@@ -46,6 +46,7 @@ from mloda.core.prepare.graph.build_graph import BuildGraph
 from mloda.core.prepare.resolve_graph import ResolveGraph
 from mloda.core.abstract_plugins.implementation import (
     accessible_implementations,
+    applying_divergences,
     current_implementations,
     serving_implementation,
 )
@@ -97,6 +98,11 @@ from mloda.core.abstract_plugins.components.credential_handle import (
     validate_credential_handles,
 )
 from mloda.core.abstract_plugins.components.link import JoinType, Link
+from mloda.core.abstract_plugins.components.match_rejection import collect_match_rejections
+from mloda.core.abstract_plugins.components.input_data.claim_route import (
+    current_feature_group_scope,
+    feature_group_scope,
+)
 from mloda.core.abstract_plugins.components.match_hook import call_match_hook
 from mloda.core.abstract_plugins.components.validators.link_validator import LinkValidator
 from mloda.core.abstract_plugins.components.feature_chainer.feature_chain_parser import (
@@ -1330,6 +1336,10 @@ class Engine:
             )
         )
         live = {f.uuid: f for collection in self.feature_group_collection.values() for f in collection}
+        owners = {f.uuid: group for group, collection in self.feature_group_collection.items() for f in collection}
+        planned = {
+            fold_feature.uuid for _, fold_host, fold_survivor in folds for fold_feature in (fold_host, fold_survivor)
+        }
         applied: dict[UUID, UUID] = {}
 
         def final(uid: UUID) -> UUID:
@@ -1346,8 +1356,11 @@ class Engine:
             ) or (host.data_type is None and not host.initial_requested_data)
             if host.data_type != survivor.data_type and not untyped_free:
                 continue
-            if not self._fold_consumers_fit(group_class, host, survivor, live):
+            narrow = self._fold_consumers_fit(group_class, host, survivor, live, owners, planned)
+            if narrow is None:
                 continue
+            for consumer in narrow:
+                self._narrow_consumer(owners[consumer.uuid], consumer, survivor)
             collection = self.feature_group_collection[group_class]
             if survivor.data_type is None and host.data_type is not None:
                 promoted = copy(survivor)
@@ -1424,9 +1437,15 @@ class Engine:
         return folded
 
     def _fold_consumers_fit(
-        self, group_class: type[FeatureGroup], host: Feature, survivor: Feature, live: Mapping[UUID, Feature]
-    ) -> bool:
-        """No forced conversion for host consumers of a restricted producer; whole/part folds need fixed consumers."""
+        self,
+        group_class: type[FeatureGroup],
+        host: Feature,
+        survivor: Feature,
+        live: Mapping[UUID, Feature],
+        owners: Mapping[UUID, type[FeatureGroup]],
+        planned: set[UUID],
+    ) -> list[Feature] | None:
+        """The consumers to narrow onto the survivor's framework for the fold (none if fixed), None to refuse."""
         # Judged on live state at fold time; a consumer also listing the survivor's framework is not guarded.
         survivor_cfs = survivor.compute_frameworks or set()
         host_cfs = host.compute_frameworks or set()
@@ -1438,19 +1457,77 @@ class Engine:
                 if consumer_cfs & survivor_cfs or not consumer_cfs & host_cfs:
                     continue
             if self._producer_restricts(group_class, host):
-                return False
+                return None
             break
         if (host.parts_only and survivor.parts_only) or not (host.requested_parts or survivor.requested_parts):
-            return True
+            return []
         frameworks = survivor.compute_frameworks
         if not frameworks:
-            return False
+            return None
         folded = {host.uuid, survivor.uuid}
-        return all(
-            len(frameworks) == 1 and consumer in live and live[consumer].compute_frameworks == frameworks
-            for consumer, parents in self.feature_link_parents.items()
-            if parents & folded
-        )
+        narrow: list[Feature] = []
+        for consumer, parents in self.feature_link_parents.items():
+            if not parents & folded:
+                continue
+            if len(frameworks) != 1 or consumer not in live:
+                return None
+            if live[consumer].compute_frameworks == frameworks:
+                continue
+            if not self._can_narrow(live[consumer], frameworks, folded, live, owners, planned):
+                return None
+            narrow.append(live[consumer])
+        # Moving a consumer must not split its group across frameworks.
+        moved = {f.uuid for f in narrow}
+        groups = {owners[uid] for uid in moved}
+        if any(
+            owners.get(uid) in groups and uid not in moved and f.compute_frameworks != frameworks
+            for uid, f in live.items()
+        ):
+            return None
+        return narrow
+
+    def _can_narrow(
+        self,
+        consumer: Feature,
+        frameworks: set[type[ComputeFramework]],
+        folded: set[UUID],
+        live: Mapping[UUID, Feature],
+        owners: Mapping[UUID, type[FeatureGroup]],
+        planned: set[UUID],
+    ) -> bool:
+        (framework,) = frameworks
+        uid = consumer.uuid
+        group_class = owners.get(uid)
+        if (
+            group_class is None
+            or consumer.framework_pinned
+            or consumer.implementation_pin is not None
+            or framework not in (consumer.compute_frameworks or set())
+            or not self.feature_link_parents.get(uid, set()) <= folded
+            or any(uid in parents for parents in self.feature_link_parents.values())
+            or any(f.name == consumer.name and f is not consumer for f in live.values())
+            # An absorbed twin leaves no namesake in live, and its filter ties are remapped only after the loop.
+            or uid in planned
+            or uid in self.connection_dropped
+            or any(uid in tie for tie in self.filter_ties)
+        ):
+            return False
+        # The chooser only penalises a declared divergence; narrowing refuses on it.
+        return not applying_divergences(group_class, framework, [consumer], self.implementations)
+
+    def _narrow_consumer(self, group_class: type[FeatureGroup], consumer: Feature, survivor: Feature) -> None:
+        """Moves a consumer onto the survivor's framework and records why it left the others."""
+        (framework,) = survivor.compute_frameworks or set()
+        left = (consumer.compute_frameworks or set()) - {framework}
+        collection = self.feature_group_collection[group_class]
+        collection.discard(consumer)
+        consumer.compute_frameworks = {framework}
+        collection.add(consumer)
+        for cfw in left:
+            self.connection_reasons.setdefault(consumer.uuid, {})[cfw] = (
+                f"{cfw.get_class_name()}: narrowed to {framework.get_class_name()} "
+                f"to share the computation of '{survivor.name}'"
+            )
 
     @staticmethod
     def _producer_restricts(group_class: type[FeatureGroup], host: Feature) -> bool:
@@ -1511,15 +1588,28 @@ class Engine:
     def _probe_has_column(
         self, group: type[FeatureGroup], feature: Feature, column: str, read: bool = True
     ) -> SourceProbeOutcome | None:
-        """Asks the matched source whether it has the column, through the INPUT_DATA_MATCH gate."""
+        """Asks the matched source whether it has the column, through the INPUT_DATA_MATCH gate.
+        A False full name falls back to the base when resolution reads the column as a part; a refusal stops it."""
         if feature.input_data_match is None or not is_nominal_subclass(group, SourceFeatureGroup):
             return None
-        reader, match = feature.input_data_match
+        outcome = self._probe_column_name(group, feature, feature.input_data_match, column, read)
+        if outcome.refused is not None or outcome.result is not False:
+            return outcome
+        with collect_match_rejections(), feature_group_scope(current_feature_group_scope(), contain_aborts=True):
+            part = self._index_column_part(group, feature, column)
+        if part is None:
+            return outcome
+        return self._probe_column_name(group, feature, feature.input_data_match, part[0], read)
+
+    def _probe_column_name(
+        self, group: type[FeatureGroup], feature: Feature, source: tuple[Any, Any], name: str, read: bool
+    ) -> SourceProbeOutcome:
+        reader, match = source
         return probe_source_group(
             group,
-            lambda: None if not read or reader._declared_name(column) else reader.has_column(match, column),
+            lambda: None if not read or reader._declared_name(name) else reader.has_column(match, name),
             self.data_access_collection,
-            column,
+            name,
             feature.options._fork(),
         )
 

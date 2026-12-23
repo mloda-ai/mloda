@@ -44,6 +44,7 @@ from mloda.core.prepare.frame_map import (
     root_frames_of,
     same_framework_lineage,
     seeds_frame,
+    writes_overlap,
 )
 from mloda.core.prepare.graph.graph import Graph
 from mloda.core.prepare.graph.properties import NodeProperties
@@ -73,13 +74,14 @@ from mloda.core.core.step.join_step import JoinStep
 from mloda.core.core.step.transform_frame_work_step import TransformFrameworkStep
 from mloda.core.abstract_plugins.feature_group import FeatureGroup, format_feature_group_class
 from mloda.core.abstract_plugins.components.feature import Feature
+from mloda.core.abstract_plugins.components.feature_name import FeatureName
 from mloda.core.abstract_plugins.components.feature_set import (
     FeatureSet,
     eliminates_rows,
     merge_input_feature_edges,
     option_split_paragraph,
 )
-from mloda.core.abstract_plugins.components.hashable_dict import _deep_hashable
+from mloda.core.abstract_plugins.components.hashable_dict import _deep_equal, _deep_hashable
 from mloda.core.abstract_plugins.components.link import JoinType, Link
 from collections import defaultdict
 import logging
@@ -4022,9 +4024,26 @@ Available join types:
             self.group_features_by_compute_framework_and_options(features, declared_split_keys(feature_group))
         )
 
-        def no_variant_conflict(members: set[Feature]) -> bool:
+        namesakes: list[list[UUID]] = []
+        # Only a repeated name can end up shared by a merge.
+        if nodes is not None and len({f.name for f in features}) < len(features):
+            by_name: dict[FeatureName, list[UUID]] = defaultdict(list)
+            for uuid, node in nodes.items():
+                by_name[node.feature.name].append(uuid)
+            namesakes = [uuids for uuids in by_name.values() if len(uuids) > 1]
+
+        def readers_agree(members: set[Feature]) -> bool:
+            if len({f.name for f in members}) == len(members):
+                return True
+            read = {f.uuid for f in members}
+            return all(
+                len({frozenset(parent_to_children_mapping.get(u, set()) & read) for u in uuids} - {frozenset()}) < 2
+                for uuids in namesakes
+            )
+
+        def can_merge(members: set[Feature]) -> bool:
             assert nodes is not None
-            return (
+            return readers_agree(members) and (
                 len(
                     self._split_by_variant_conflicts(members, parent_to_children_mapping, nodes, raise_if_blocked=False)
                 )
@@ -4035,7 +4054,7 @@ Available join types:
             feature_group,
             features_grouped_by_framework_and_options,
             self.global_filter,
-            None if nodes is None else no_variant_conflict,
+            None if nodes is None else can_merge,
         )
         is_root = not any(parent_to_children_mapping.get(feature.uuid) for feature in features)
         split_keys = declared_split_keys(feature_group) | frozenset(
@@ -4279,6 +4298,8 @@ Available join types:
         """Greedily merge groups on one chosen framework that differ only in data type or allowed frameworks.
 
         Merged groups keep the first group's key; artifact groups are skipped (artifact is keyed by the set).
+        Same-named features block a merge when they write overlapping columns (a name, or a shared part),
+        differ in context options or are targeted by a global filter.
         """
         if len(groups) < 2 or feature_group.artifact() is not None:
             return groups
@@ -4319,10 +4340,17 @@ Available join types:
             names = {f.name for f in group}
             for index, (first_key, members, member_sig) in enumerate(merged):
                 union = members | group
+                shared = names & {f.name for f in members}
                 if (
                     sig is not None
                     and sig == member_sig
-                    and not names & {f.name for f in members}
+                    and not any(name in filters_by_name or writes_overlap(group, members, str(name)) for name in shared)
+                    and all(
+                        _deep_equal(a.options.context, b.options.context)
+                        for a in group
+                        for b in members
+                        if a.name == b.name
+                    )
                     and (can_merge is None or can_merge(union))
                 ):
                     merged[index] = (first_key, union, member_sig)
@@ -4339,7 +4367,9 @@ Available join types:
 
         When building steps, run_feature_group then merges groups on one chosen framework that differ only in
         data type or allowed frameworks (_merge_same_framework_groups), except artifact groups, overlapping
-        names, differing filters, or a variant conflict. choose_compute_frameworks uses the groups as returned.
+        written columns (a name, or a shared part of it), same-named features differing in context, filtered or read
+        by differing same-named features (in that merge only), differing filters, or a variant conflict.
+        choose_compute_frameworks uses the groups as returned.
 
         Features with data_type=None are "lenient" - they join existing groups
         with matching base properties (options + compute_frameworks).

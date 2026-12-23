@@ -17,18 +17,13 @@ except ImportError:
 class TestPyArrowMergeEngineHelperColumnCollision:
     """Regression: the different-index-name path must not collide with a user column."""
 
-    def test_merge_inner_different_index_names_with_existing_mloda_right_index(self) -> None:
-        """Merging with different left/right index names must not collide with a user column.
-
-        The different-index-name path copies the right index into an internal helper column.
-        When a user column is already named ``mloda_right_index``, the merge must still succeed,
-        preserve that user column's values, and not leak the helper into the output schema.
-        """
+    def test_merge_inner_different_index_names_with_existing_helper_name(self) -> None:
+        """A user column named like the first right-key helper survives, and no helper leaks."""
         left = pa.Table.from_pydict({"left_id": [1, 2, 3], "lval": ["a", "b", "c"]})
         right = pa.Table.from_pydict(
             {
                 "right_id": [2, 3, 4],
-                "mloda_right_index": [99, 88, 77],  # user column named like the internal helper
+                "mloda_right_join_key0__": [99, 88, 77],  # user column named like the internal helper
                 "rval": ["x", "y", "z"],
             }
         )
@@ -40,11 +35,11 @@ class TestPyArrowMergeEngineHelperColumnCollision:
         # Inner join on left_id == right_id matches right_id in {2, 3}
         by_key = {row["left_id"]: row for row in rows}
         assert set(by_key.keys()) == {2, 3}
-        # The user's mloda_right_index column must survive with its original values per matched row
-        assert by_key[2]["mloda_right_index"] == 99
-        assert by_key[3]["mloda_right_index"] == 88
+        # The user's column must survive with its original values per matched row
+        assert by_key[2]["mloda_right_join_key0__"] == 99
+        assert by_key[3]["mloda_right_join_key0__"] == 88
         # The synthetic join-key helper must NOT leak into the output schema.
-        assert set(result.column_names) == {"left_id", "lval", "right_id", "mloda_right_index", "rval"}
+        assert set(result.column_names) == {"left_id", "lval", "right_id", "mloda_right_join_key0__", "rval"}
 
     @pytest.mark.parametrize("jointype", [JoinType.INNER, JoinType.LEFT, JoinType.RIGHT, JoinType.OUTER])
     def test_merge_differing_keys_with_shared_payload_column(self, jointype: JoinType) -> None:

@@ -1,7 +1,8 @@
-"""Plan-time handling of twin steps that would write one column into one frame: fork the tested shape, refuse the rest."""
+"""Plan-time handling of steps that would write one column into one frame: fork the tested shape, refuse the rest."""
 
 from collections import defaultdict
 from collections.abc import Sequence
+from itertools import pairwise
 from typing import Any, cast
 from uuid import UUID
 
@@ -14,7 +15,7 @@ from mloda.core.abstract_plugins.compute_framework import ComputeFramework
 from mloda.core.core.step.feature_group_step import FeatureGroupStep
 from mloda.core.core.step.join_step import JoinStep
 from mloda.core.core.step.transform_frame_work_step import TransformFrameworkStep
-from mloda.core.prepare.frame_map import Collision, Frame, FrameMap, build_frame_map
+from mloda.core.prepare.frame_map import Collision, Frame, FrameMap, build_frame_map, edge_parents
 from mloda.core.prepare.graph.graph import Graph
 
 _FORKABLE_SHAPES = frozenset({"direct", "consumer", "hop", "join"})
@@ -24,6 +25,7 @@ _CONTEXT_REMEDY = (
     "Push the key to the input with cascade_context_keys, or request the two option sets in separate runs."
 )
 _FRAMEWORK_REMEDY = "Request the feature on one compute framework, or in separate runs."
+_GROUPS_REMEDY = "Request them in separate runs."
 
 
 def _twin_features(twins: Sequence[FeatureGroupStep], name: str) -> list[Feature]:
@@ -65,11 +67,11 @@ def _error(
     fmap: FrameMap,
     reason: str,
     detail: str,
-    copies: Sequence[Feature] | None = None,
+    features: Sequence[Feature],
 ) -> ColumnCollisionError:
-    features = list(copies) if copies is not None else _twin_features(twins, name)
     group, context = _differing_keys(features)
-    group_class = twins[0].feature_group.get_class_name()
+    classes = sorted(g.get_class_name() for g in {t.feature_group for t in twins})
+    group_class = ", ".join(classes)
     frameworks = sorted({t.compute_framework.get_class_name() for t in twins})
     nodes = graph.get_nodes()
     inputs = sorted({str(nodes[p].feature.name) for f in features for p in fmap.direct_parents(f.uuid) if p in nodes})
@@ -88,6 +90,11 @@ def _error(
             f"Feature '{name}' of {group_class} is requested under option sets that differ in "
             f"{_keys_text(group, context)}. The steps would write the column '{column}' into one frame"
             f"{where} because {_does_not_forward(group + context, inputs)}. {detail}"
+        )
+    elif reason == "feature_groups":
+        message = (
+            f"Feature '{name}' is served by the feature groups {_listing(classes)}, and their steps would write the "
+            f"column '{column}' into one frame on {_listing(frameworks)}. {detail}"
         )
     else:
         message = f"Feature '{name}' of {group_class} {detail}"
@@ -143,7 +150,7 @@ def _raise_on_artifact_twins(steps: Sequence[FeatureGroupStep], graph: Graph, fm
                 f"is requested under two option sets that both would save artifact '{artifact}'. "
                 "Pass the artifact through the options of each request, or request the option sets in separate runs."
             )
-            raise _error(twins, name, name, graph, fmap, "artifact", detail)
+            raise _error(twins, name, name, graph, fmap, "artifact", detail, _twin_features(twins, name))
 
 
 def _writers(twins: Sequence[FeatureGroupStep], collision: Collision) -> list[Feature]:
@@ -161,15 +168,12 @@ def _writers(twins: Sequence[FeatureGroupStep], collision: Collision) -> list[Fe
     ]
 
 
-def _data_types_error(
-    collision: Collision, twins: Sequence[FeatureGroupStep], graph: Graph, fmap: FrameMap
-) -> ColumnCollisionError | None:
+def _raise_on_data_types(collision: Collision, twins: Sequence[FeatureGroupStep], graph: Graph, fmap: FrameMap) -> None:
     copies = _writers(twins, collision)
     types = sorted({str(f.data_type) for f in copies if f.data_type is not None})
-    if len(types) < 2:
-        return None
-    detail = f"is requested as two data types {types}; request one type."
-    return _error(twins, collision.feature, collision.name, graph, fmap, "data_types", detail, copies)
+    if len(types) > 1:
+        detail = f"is requested as two data types {types}; request one type."
+        raise _error(twins, collision.feature, collision.name, graph, fmap, "data_types", detail, copies)
 
 
 def _twin_frames(twins: Sequence[FeatureGroupStep], fmap: FrameMap) -> set[Frame]:
@@ -180,16 +184,40 @@ def _names(step: FeatureGroupStep) -> str:
     return ", ".join(sorted({str(f.name) for f in step.features.features}))
 
 
-def _shape(twins: Sequence[FeatureGroupStep], steps: Sequence[Any], graph: Graph, fmap: FrameMap, remedy: str) -> str:
-    """A label from _FORKABLE_SHAPES, or the refusal detail."""
-    # frames_of is cached before any fork; visible_uuids reads own_frame live, as add_tfs does.
-    cannot = f"The plan cannot fork this consumer shape yet. {remedy}"
-    frames = _twin_frames(twins, fmap)
-    if any(f[0] == "join" for f in frames):
-        return cannot
+def _nearest_writers(
+    reader: FeatureGroupStep, index_of: dict[UUID, int], edges: dict[UUID, set[UUID]], fmap: FrameMap
+) -> set[int]:
+    """The writing steps reached from the reader without passing through another one."""
+    found: set[int] = set()
+    todo = list(reader.get_uuids())
+    seen: set[UUID] = set()
+    while todo:
+        node = todo.pop()
+        # The reduction misses a direct edge to a writer that is also behind another one.
+        for parent in edges.get(node, set()) | fmap.direct_parents(node):
+            if parent in index_of:
+                found.add(index_of[parent])
+            elif parent not in seen:
+                seen.add(parent)
+                todo.append(parent)
+    return found
+
+
+def _several_groups(twins: Sequence[FeatureGroupStep]) -> bool:
+    return len({t.feature_group for t in twins}) > 1
+
+
+def _colliding_uuids(twins: Sequence[FeatureGroupStep], column: str) -> dict[UUID, int]:
+    """The uuids standing for the colliding column, each with its step's index."""
+    # Across groups a step's other columns are not the colliding one; one group's twins are told apart as a whole.
+    several = _several_groups(twins)
+    return {f.uuid: i for i, t in enumerate(twins) for f in t.features.features if not several or str(f.name) == column}
+
+
+def _readers(twins: Sequence[FeatureGroupStep], steps: Sequence[Any], graph: Graph) -> list[FeatureGroupStep]:
     own = {u for t in twins for u in t.get_uuids()}
     ancestors = graph.parent_to_children_mapping
-    readers = sorted(
+    return sorted(
         (
             s
             for s in steps
@@ -199,14 +227,38 @@ def _shape(twins: Sequence[FeatureGroupStep], steps: Sequence[Any], graph: Graph
         ),
         key=_names,
     )
-    for reader in readers:
-        read = {
-            i
-            for i, t in enumerate(twins)
-            if any({*t.get_uuids()} & ancestors.get(u, set()) for u in reader.get_uuids())
-        }
-        if len(read) > 1:
-            return f"The feature '{_names(reader)}' reads both twins, but one step reads one frame. {remedy}"
+
+
+def _reads_two(
+    twins: Sequence[FeatureGroupStep], column: str, steps: Sequence[Any], graph: Graph, fmap: FrameMap, remedy: str
+) -> str | None:
+    """The refusal detail when one step reads the column of two of the twins."""
+    index_of = _colliding_uuids(twins, column)
+    edges = edge_parents(graph)
+    for reader in _readers(twins, steps, graph):
+        if len(_nearest_writers(reader, index_of, edges, fmap)) > 1:
+            both = "the column of two of these steps" if _several_groups(twins) else "both twins"
+            return f"The feature '{_names(reader)}' reads {both}, but one step reads one frame. {remedy}"
+    return None
+
+
+def _shape(
+    twins: Sequence[FeatureGroupStep], column: str, steps: Sequence[Any], graph: Graph, fmap: FrameMap, remedy: str
+) -> str:
+    """A label from _FORKABLE_SHAPES, or the refusal detail."""
+    several = _several_groups(twins)
+    # frames_of is cached before any fork; visible_uuids reads own_frame live, as add_tfs does.
+    cannot = f"The plan cannot fork this consumer shape yet. {remedy}"
+    frames = _twin_frames(twins, fmap)
+    if any(f[0] == "join" for f in frames):
+        return cannot
+    own = {u for t in twins for u in t.get_uuids()}
+    ancestors = graph.parent_to_children_mapping
+    readers = _readers(twins, steps, graph)
+    two = _reads_two(twins, column, steps, graph, fmap, remedy)
+    if two is not None:
+        return two
+    colliding = _colliding_uuids(twins, column)
     joins = [j for j in steps if isinstance(j, JoinStep)]
     lineage = set().union(*(ancestors.get(u, set()) for u in own))
     owner_of = {u: st.compute_framework for st in steps if isinstance(st, FeatureGroupStep) for u in st.get_uuids()}
@@ -216,16 +268,20 @@ def _shape(twins: Sequence[FeatureGroupStep], steps: Sequence[Any], graph: Graph
     visible = {r.uuid: fmap.visible_uuids(r) for r in readers}
     for reader in readers:
         joined_in = any(j.reads_join_frame(visible[reader.uuid]) for j in joins)
+        parents = {p for u in reader.get_uuids() for p in fmap.direct_parents(u)}
+        read_twins = {step_of[p].uuid for p in parents if p in step_of} & forking
         foreign = {
             p
-            for u in reader.get_uuids()
-            for p in fmap.direct_parents(u)
-            if p not in own
+            for p in parents
+            if p not in colliding
+            # A reader of one twin only sits on its frame, which holds all its columns.
+            and not (p in own and len(read_twins) == 1)
             and p not in reader_uuids
             and not any(p in step_of and fmap.seeds_frame(step_of[p], t, forking) for t in twins)
         }
         if foreign and not joined_in and any(owner_of.get(p) is reader.compute_framework for p in foreign):
-            return f"The feature '{_names(reader)}' reads a column from outside the twins' frame. {remedy}"
+            shared = "frame of the writing steps" if several else "twins' frame"
+            return f"The feature '{_names(reader)}' reads a column from outside the {shared}. {remedy}"
     hop_only = all(f[0] == "hop" for f in frames)
     own_joined = False
     for join in joins:
@@ -239,7 +295,7 @@ def _shape(twins: Sequence[FeatureGroupStep], steps: Sequence[Any], graph: Graph
                 continue
             if not join.destination_framework_uuids & lineage:
                 return cannot
-            if any(join.reads_join_frame(fmap.visible_uuids(t)) for t in twins):
+            if several or any(join.reads_join_frame(fmap.visible_uuids(t)) for t in twins):
                 return cannot
             group = twins[0].feature_group.get_class_name()
             return f"The join over the twins' consumer needs the Link to name {group} so the join runs on each twin's frame."
@@ -259,8 +315,52 @@ def _has_seed(framework: type[ComputeFramework]) -> bool:
     return bool(framework.seed_frame.__func__ is not ComputeFramework.seed_frame.__func__)  # type: ignore[attr-defined]
 
 
+def _only_injected_key(step: FeatureGroupStep, name: str, graph: Graph, fmap: FrameMap) -> bool:
+    """Whether a derived step holds `name` only as a link key nobody requests, feeds or computes from."""
+    return not fmap.is_root(step) and all(
+        not f.initial_requested_data
+        and not graph.parent_to_children_mapping.get(f.uuid)
+        and not graph.adjacency_list.get(f.uuid)
+        for f in step.features.features
+        if str(f.name) == name
+    )
+
+
+def _safely_ordered(writing: Sequence[FeatureGroupStep], name: str, steps: Sequence[Any], graph: Graph) -> bool:
+    """Whether the writers form one chain and each replaces `name` only after all its direct readers ran."""
+    ancestors = graph.parent_to_children_mapping
+
+    def before(a: FeatureGroupStep, b: FeatureGroupStep) -> bool:
+        return any(a.get_uuids() & ancestors.get(u, set()) for u in b.get_uuids())
+
+    chain = sorted(writing, key=lambda w: sum(before(other, w) for other in writing))
+    edges = edge_parents(graph)
+    for earlier, later in pairwise(chain):
+        column = {f.uuid for f in earlier.features.features if str(f.name) == name}
+        readers = [
+            s
+            for s in steps
+            if isinstance(s, FeatureGroupStep) and any(column & edges.get(u, set()) for u in s.get_uuids())
+        ]
+        if not before(earlier, later) or not all(r is later or before(r, later) for r in readers):
+            return False
+    return True
+
+
+def _fork_writers(shape: str, forks: Sequence[FeatureGroupStep]) -> str | None:
+    """Put each of forks on its own frame, or return why that cannot be done."""
+    if shape not in _FORKABLE_SHAPES:
+        return shape
+    if not all(_has_seed(t.compute_framework) for t in forks):
+        return "Implement ComputeFramework.seed_frame to let the framework fork the frame."
+    for step in forks:
+        step.own_frame = True
+        step.own_frame_reason = step.own_frame_reason or "twin"
+    return None
+
+
 def resolve_column_collisions(steps: Sequence[Any], graph: Graph) -> None:
-    """Refuse artifact and data type twins, fork forkable twins onto own frames, refuse the other collisions."""
+    """Refuse artifact and data type collisions, fork forkable writers onto own frames, refuse the other ones."""
     fmap = build_frame_map(steps, graph)
     fg_steps = [s for s in steps if isinstance(s, FeatureGroupStep)]
     _raise_on_artifact_twins(fg_steps, graph, fmap)
@@ -269,37 +369,51 @@ def resolve_column_collisions(steps: Sequence[Any], graph: Graph) -> None:
         by_group: dict[Any, list[FeatureGroupStep]] = defaultdict(list)
         for twin in collision.steps:
             by_group[twin.feature_group].append(twin)
-        for twins in by_group.values():
-            if len(twins) > 1:
+        pairs = [twins for twins in by_group.values() if len(twins) > 1]
+        writing = [s for s in collision.steps if not _only_injected_key(s, collision.feature, graph, fmap)]
+        if len({s.feature_group for s in writing}) < 2 or _safely_ordered(writing, collision.feature, steps, graph):
+            for twins in pairs:
                 _resolve_twins(collision, twins, steps, graph, fmap)
+        else:
+            for twins in pairs:
+                _raise_on_data_types(collision, twins, graph, fmap)
+            _separate_groups(collision, writing, steps, graph, fmap)
+
+
+def _separate_groups(
+    collision: Collision, writing: list[FeatureGroupStep], steps: Sequence[Any], graph: Graph, fmap: FrameMap
+) -> None:
+    writing = sorted(writing, key=lambda s: s.feature_group.get_class_name())
+    # A root step has no frame to seed from.
+    forks = [s for s in writing if not fmap.is_root(s)]
+    if all(s.own_frame for s in forks):
+        detail = _reads_two(writing, collision.feature, steps, graph, fmap, _GROUPS_REMEDY)
+    else:
+        shape = _shape(writing, collision.feature, steps, graph, fmap, _GROUPS_REMEDY)
+        detail = _fork_writers(shape, forks)
+    if detail is not None:
+        if not detail.endswith(_GROUPS_REMEDY):
+            detail = f"{detail} {_GROUPS_REMEDY}"
+        features = _writers(writing, collision)
+        raise _error(writing, collision.feature, collision.name, graph, fmap, "feature_groups", detail, features)
 
 
 def _resolve_twins(
     collision: Collision, twins: list[FeatureGroupStep], steps: Sequence[Any], graph: Graph, fmap: FrameMap
 ) -> None:
-    typed = _data_types_error(collision, twins, graph, fmap)
-    if typed is not None:
-        raise typed
-    group_keys, context_keys = _differing_keys(_twin_features(twins, collision.feature))
+    _raise_on_data_types(collision, twins, graph, fmap)
+    features = _writers(twins, collision)
+    group_keys, context_keys = _differing_keys(features)
     if not group_keys:
-        features = _twin_features(twins, collision.feature)
         split = declared_split_keys(twins[0].feature_group).union(
             *(t.features.grouping_split_keys for t in twins), *(f.options.split_context_keys for f in features)
         )
         if not split.intersection(context_keys) and len({t.compute_framework for t in twins}) == 1:
             return  # the engine refuses same-framework plain context twins (_reject_twins_sharing_a_frame)
     remedy = _REMEDY if group_keys else _CONTEXT_REMEDY if context_keys else _FRAMEWORK_REMEDY
-    shape = _shape(twins, steps, graph, fmap, remedy)
-    if shape not in _FORKABLE_SHAPES:
-        detail = shape
-    elif not all(_has_seed(t.compute_framework) for t in twins):
-        detail = "Implement ComputeFramework.seed_frame to let the framework fork the frame."
-    else:
-        for twin in twins:
-            twin.own_frame = True
-            twin.own_frame_reason = twin.own_frame_reason or "twin"
-        return
-    raise _error(twins, collision.feature, collision.name, graph, fmap, "options", detail)
+    detail = _fork_writers(_shape(twins, collision.feature, steps, graph, fmap, remedy), twins)
+    if detail is not None:
+        raise _error(twins, collision.feature, collision.name, graph, fmap, "options", detail, features)
 
 
 class _Stamper:

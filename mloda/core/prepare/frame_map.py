@@ -5,7 +5,7 @@ A frame is ("step", uuid) for a root or own-frame step, ("join", joins) for a st
 """
 
 from collections import Counter, defaultdict
-from collections.abc import Callable, Hashable, Iterable, Sequence
+from collections.abc import Callable, Hashable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from typing import Any, TypeVar
 from uuid import UUID
@@ -289,7 +289,7 @@ class FrameMap:
             return own.uuid if key <= names or any(key <= set(i.index) for i in declared) else None
         return own.uuid if all(self.seeds_frame(self._by_uuid[d], own, also_own) for d in dest) else None
 
-    def _is_root(self, step: FeatureGroupStep) -> bool:
+    def is_root(self, step: FeatureGroupStep) -> bool:
         return not any(self._ancestors.get(uuid) for uuid in step.get_uuids())
 
     def frames_of(self, step: FeatureGroupStep) -> frozenset[Frame]:
@@ -309,7 +309,7 @@ class FrameMap:
         # A forked appending step keeps its planned frame; its children sit on its own frame (("step", uuid)).
         if joined_on is not None:
             frames.add(("step", joined_on.uuid))
-        elif not (step.own_frame and step.feature_group.replaces_rows() or self._is_root(step)):
+        elif not (step.own_frame and step.feature_group.replaces_rows() or self.is_root(step)):
             visible = self.visible_uuids(step)
             serving = frozenset(j.uuid for j in self._joins if j.reads_join_frame(visible))
             parents = {p for uuid in step.get_uuids() for p in self.direct_parents(uuid)}
@@ -395,6 +395,21 @@ class FrameMap:
                     return True
         return False
 
+    def _clusters(self, group: list[FeatureGroupStep], name: str) -> Iterator[list[FeatureGroupStep]]:
+        """The connected components of the writers of `name` that meet and overlap, in step order."""
+        remaining = list(group)
+        while remaining:
+            cluster = [remaining.pop(0)]
+            for member in cluster:  # grows while iterating
+                near = [
+                    s
+                    for s in remaining
+                    if self._meet(member, s) and writes_overlap(member.features.features, s.features.features, name)
+                ]
+                remaining = [s for s in remaining if s not in near]
+                cluster += near
+            yield [s for s in group if s in cluster]
+
     def collisions(self) -> list[Collision]:
         by_name: dict[str, list[FeatureGroupStep]] = defaultdict(list)
         for step in self._steps:
@@ -402,21 +417,14 @@ class FrameMap:
                 by_name[name].append(step)
         found: list[Collision] = []
         for name, group in by_name.items():
-            involved = [
-                s
-                for s in group
-                if any(
-                    o is not s and self._meet(s, o) and writes_overlap(s.features.features, o.features.features, name)
-                    for o in group
+            for involved in self._clusters(group, name):
+                if len(involved) < 2:
+                    continue
+                written = [_parts(s.features.features, name) for s in involved]
+                shared = sorted(
+                    p for p in {p for w in written for p in w or ()} if sum(w is None or p in w for w in written) > 1
                 )
-            ]
-            if len(involved) < 2:
-                continue
-            written = [_parts(s.features.features, name) for s in involved]
-            shared = sorted(
-                p for p in {p for w in written for p in w or ()} if sum(w is None or p in w for w in written) > 1
-            )
-            found.append(Collision(f"{name}~{shared[0]}" if shared else name, tuple(involved), name))
+                found.append(Collision(f"{name}~{shared[0]}" if shared else name, tuple(involved), name))
         return sorted(found, key=lambda c: c.name)
 
 

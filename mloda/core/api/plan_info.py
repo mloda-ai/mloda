@@ -353,7 +353,7 @@ def _leaf_form(value: Any) -> Any:
         _, digits, exponent = value.as_tuple()
         if len(digits) + abs(int(exponent)) > _MAX_DECIMAL_SIZE:
             return value
-    # math.isfinite overflows on a big int or Decimal.
+    # Not math.isfinite: through float, a big int overflows and a big Decimal reads as infinite.
     finite = value == value and value not in (math.inf, -math.inf)
     return Fraction(value) if finite else float(value)
 
@@ -390,7 +390,7 @@ def _split_form(value: Any, ancestors: frozenset[int] = frozenset(), alike: bool
 
 
 def split_digest(value: Any) -> str:
-    """Keyed digest of a split value, shared by values grouping merges, apart from a few (truncated frame reprs)."""
+    """Per-process keyed digest of a split value; equal when grouping merges, bar rare types like truncated frames."""
     return hmac.new(_PROCESS_KEY, stable_text(_split_form(value)).encode(), hashlib.sha256).hexdigest()
 
 

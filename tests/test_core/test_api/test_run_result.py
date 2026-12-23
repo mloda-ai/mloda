@@ -64,6 +64,7 @@ from tests.test_core.test_abstract_plugins.test_multi_column_auto_resolution imp
 from mloda.core.abstract_plugins.components.data_access_collection import DataAccessCollection
 from mloda.core.abstract_plugins.components.credential_handle import handle_option_keys
 from mloda.core.abstract_plugins.components.failed_rows import FailedRows
+from mloda.core.abstract_plugins.components.hashable_dict import HashableDict
 from mloda.core.abstract_plugins.components.credential import Credential
 from mloda.core.abstract_plugins.components.run_outcome import RunOutcome
 from mloda.core.abstract_plugins.components.step_duration import StepDuration
@@ -973,6 +974,7 @@ _SAME_SPLIT_VALUE: list[tuple[str, Any, Any]] = [
     ("array_memory_layout", np.arange(6).reshape(2, 3), np.asfortranarray(np.arange(6).reshape(2, 3))),
     ("object_arrays", np.array([1, "a"], dtype=object), np.array([1, "a"], dtype=object)),
     ("self_referential_lists", _self_referential_list(), _self_referential_list()),
+    ("equal_bytearrays", bytearray(b"a"), bytearray(b"a")),
 ]
 
 _OTHER_SPLIT_VALUE: list[tuple[str, Any, Any]] = [
@@ -999,6 +1001,8 @@ _OTHER_SPLIT_VALUE: list[tuple[str, Any, Any]] = [
     ("arrays_with_equal_truncated_repr", np.arange(5000), _arange_with_zeroed_middle()),
     ("object_array_int_float", np.array([1, "a"], dtype=object), np.array([1.0, "a"], dtype=object)),
     ("cycle_literal", _self_referential_list(), ["<cycle>"]),
+    ("bytearrays", bytearray(b"a"), bytearray(b"b")),
+    ("hashable_dict_dict", HashableDict({"a": 1}), {"a": 1}),
 ]
 
 

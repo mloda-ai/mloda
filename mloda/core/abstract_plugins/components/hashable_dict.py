@@ -29,8 +29,9 @@ class _CycleMarker:
 # Feature._reduce. _deep_equal mirrors this normalization for the == that such a collision reaches;
 # residual: set values and containers whose type overrides __eq__ (including subclasses of a
 # registered node) fall back to plain == and reset the path. A cycle routed through a nested Feature
-# also resets the path and still raises RecursionError (grouping too, it compares options): Feature equality reads more fields than a
-# dict target can express, so it is not a registered node and carries its own guard in _reduce.
+# also resets the path and still raises RecursionError (grouping too, it compares options): Feature
+# equality reads more fields than a dict target can express, so it is not a registered node and
+# carries its own guard in _reduce.
 _CYCLE = _CycleMarker()
 
 # Nodes (Options, HashableDict) register themselves here: hashable_dict cannot import options,

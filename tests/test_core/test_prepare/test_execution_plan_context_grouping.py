@@ -391,6 +391,39 @@ def test_features_with_identical_propagated_context_share_one_group() -> None:
     )
 
 
+@pytest.mark.parametrize(
+    "first, second, differing",
+    [
+        (Options(group={"k": [1, 2]}), Options(group={"k": (1, 2)}), {"k"}),
+        (Options(group={"k": [[1]]}), Options(group={"k": [(1,)]}), {"k"}),
+        (Options(context={"k": [1, 2]}), Options(context={"k": (1, 2)}), set()),
+        (Options(context={"k": [[1]]}), Options(context={"k": ((1,),)}), set()),
+        (Options(group={"k": [1, 2]}), Options(context={"k": [1, 2]}), set()),
+        (Options(context={"k": (1, 2)}), Options(group={"k": [1, 2]}), {"k"}),
+        (Options(group={"k": {"a": 1}}), Options(group={"k": (("a", 1),)}), {"k"}),
+        (Options(group={"k": 1}), Options(), {"k"}),
+        (Options(context={"k": [1, 2]}), Options(context={"k": (1, 3)}), {"k"}),
+    ],
+    ids=[
+        "group",
+        "group-nested",
+        "split-context",
+        "split-context-nested",
+        "group-vs-split-context",
+        "split-context-vs-group",
+        "group-dict-items",
+        "group-vs-absent",
+        "split-context-unequal",
+    ],
+)
+def test_differing_option_keys_compare_values_like_grouping(
+    first: Options, second: Options, differing: set[str]
+) -> None:
+    representatives = [Feature("m", first), Feature("m", second)]
+
+    assert ExecutionPlan()._differing_option_keys(representatives, frozenset({"k"})) == differing
+
+
 def test_grouping_is_callable_on_the_class() -> None:
     features = {Feature("static_grouping_a", data_type=DataType.INT32), Feature("static_grouping_b")}
 

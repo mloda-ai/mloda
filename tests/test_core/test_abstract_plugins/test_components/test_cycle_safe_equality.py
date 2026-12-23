@@ -1,4 +1,4 @@
-"""Cycle-safe equality for Options, HashableDict and Feature, with acyclic values compared as before, array-likes aside."""
+"""Cycle-safe equality for Options, HashableDict and Feature; acyclic values compare as before, array-likes aside."""
 
 from __future__ import annotations
 
@@ -41,6 +41,17 @@ class _UnpicklableArrayLike:
 
     def __reduce__(self) -> Any:
         raise TypeError("cannot pickle")
+
+
+class _PicklableArrayLike:
+    def __eq__(self, other: object) -> Any:
+        return _AmbiguousTruth()
+
+    def __hash__(self) -> int:
+        return 0
+
+    def __repr__(self) -> str:
+        return "_PicklableArrayLike()"
 
 
 class _RaisingEq:
@@ -99,6 +110,8 @@ _ARRAY_LIKE_PAIRS: dict[str, tuple[Callable[[], tuple[Any, Any]], bool]] = {
     "frames-built-differently": (_frames_built_differently, True),
     "int64-vs-int": (_numpy_pair(lambda np: (np.int64(1), 1)), True),
     "int64-vs-int32": (_numpy_pair(lambda np: (np.int64(1), np.int32(1))), True),
+    "dtype": (_numpy_pair(lambda np: (np.array([1, 2], dtype=np.int32), np.array([1, 2], dtype=np.int64))), False),
+    "equal-by-pickle": (lambda: (_PicklableArrayLike(), _PicklableArrayLike()), True),
     "unequal": (_numpy_pair(lambda np: (np.array([1, 2]), np.array([1, 3]))), False),
     "shape": (_numpy_pair(lambda np: (np.array([1, 2]), np.array([[1, 2]]))), False),
     "shape-one-element": (_numpy_pair(lambda np: (np.array([1]), np.array([[1]]))), False),

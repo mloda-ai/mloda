@@ -1780,7 +1780,7 @@ def _conditional_sentence(group: type[FeatureGroup], key: str, hint: str = "") -
 
 def _part_group(case: str) -> type[FeatureGroup]:
     """A pattern group with output parts and one required handle, built per test."""
-    pattern, mapping = {
+    cases: dict[str, tuple[str, dict[str, PropertySpec]]] = {
         "unconditional": (r".*__chspartu$", {"chsc_pu_handle": credential_handle_spec("Handle.")}),
         "conditional": (
             r".*__chspartc$",
@@ -1795,7 +1795,8 @@ def _part_group(case: str) -> type[FeatureGroup]:
                 ),
             },
         ),
-    }[case]
+    }
+    pattern, mapping = cases[case]
 
     class ChsPartFG(FeatureChainParserMixin, ChsSource):
         PREFIX_PATTERN = pattern

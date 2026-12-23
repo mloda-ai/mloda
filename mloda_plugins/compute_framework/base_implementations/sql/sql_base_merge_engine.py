@@ -99,39 +99,10 @@ class SqlBaseMergeEngine(BaseMergeEngine):
             return list(data.columns)
         raise ValueError("Data does not have column names.")
 
-    def is_empty_data(self, data: Any) -> bool:
-        if hasattr(data, "__len__"):
-            return len(data) == 0
-        return False
-
     def column_exists_in_result(self, result: Any, column_name: str) -> bool:
         if hasattr(result, "columns"):
             return column_name in result.columns
         return False
-
-    def handle_empty_data(
-        self, left_data: Any, right_data: Any, left_idx: Any, right_idx: Any, join_type: JoinType = JoinType.INNER
-    ) -> Any:
-        left_empty = self.is_empty_data(left_data)
-        right_empty = self.is_empty_data(right_data)
-
-        if join_type == JoinType.INNER:
-            if left_empty or right_empty:
-                return left_data.limit(0)
-        elif join_type == JoinType.LEFT:
-            if left_empty:
-                return left_data.limit(0)
-            # right_empty: left join still returns all left rows — don't short-circuit
-        elif join_type == JoinType.RIGHT:
-            if right_empty:
-                return right_data.limit(0)
-            # left_empty: right join still returns all right rows — don't short-circuit
-        elif join_type == JoinType.OUTER:
-            if left_empty and right_empty:
-                return left_data.limit(0)
-            # one side empty: let the join handle it (outer join preserves both sides)
-
-        return None
 
     def join_logic(
         self,
@@ -152,10 +123,6 @@ class SqlBaseMergeEngine(BaseMergeEngine):
         require_exact_columns(left_cols, (left_idx,) if isinstance(left_idx, str) else left_idx)
         require_exact_columns(right_cols, (right_idx,) if isinstance(right_idx, str) else right_idx)
         ensure_distinct_identifiers([*left_cols, *(c for c in right_cols if c not in left_cols)], "join")
-
-        empty_result = self.handle_empty_data(left_data, right_data, left_idx, right_idx, join_type)
-        if empty_result is not None:
-            return empty_result
 
         left_aliased = self._set_alias(left_data, "left_rel")
         right_aliased = self._set_alias(right_data, "right_rel")

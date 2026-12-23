@@ -286,20 +286,6 @@ class TestDuckDBMergeEngine:
         columns = engine.get_column_names(data)
         assert set(columns) == {"col1", "col2", "col3"}
 
-    def test_is_empty_data_method(self, connection: Any) -> None:
-        """Test the is_empty_data method."""
-        engine = DuckDBMergeEngine(connection)
-
-        # Test with empty data
-        empty_arrow = pa.Table.from_pydict({"col": []})
-        empty_data = DuckdbRelation.from_arrow(connection, empty_arrow)
-        assert engine.is_empty_data(empty_data) is True
-
-        # Test with non-empty data
-        non_empty_arrow = pa.Table.from_pydict({"col": [1, 2]})
-        non_empty_data = DuckdbRelation.from_arrow(connection, non_empty_arrow)
-        assert engine.is_empty_data(non_empty_data) is False
-
     def test_column_exists_in_result_method(self, connection: Any) -> None:
         """Test the column_exists_in_result method."""
         engine = DuckDBMergeEngine(connection)

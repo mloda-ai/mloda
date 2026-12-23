@@ -204,6 +204,18 @@ class TestPolarsMergeEngine:
         result = engine.merge_inner(empty_df, empty_df, index_obj, index_obj)
         assert len(result) == 0
 
+        # Both empty, differing key dtypes: the left dtype wins unless it is Null.
+        for left_dtype, right_dtype, key_dtype in (
+            (pl.Null, pl.Int64, pl.Int64),
+            (pl.Int64, pl.Null, pl.Int64),
+            (pl.Int32, pl.Int64, pl.Int32),
+        ):
+            left = pl.DataFrame(schema={"idx": left_dtype, "lv": pl.String})
+            right = pl.DataFrame(schema={"idx": right_dtype, "rv": pl.String})
+            result = engine.merge_inner(left, right, index_obj, index_obj)
+            assert result.schema == pl.Schema({"idx": key_dtype, "lv": pl.String, "rv": pl.String})
+            assert len(result) == 0
+
     def test_merge_left_with_empty_right(self, index_obj: Any) -> None:
         """Left join against an empty right side must keep all left rows, right cols null."""
         left_data = pl.DataFrame({"idx": [1, 2, 3], "col1": ["a", "b", "c"]})
@@ -269,9 +281,11 @@ class TestPolarsMergeEngine:
 
         result = engine.merge_inner(left_data, right_data, index_obj, index_obj)
         assert len(result) == 0
+        assert result.columns == ["idx", "col1", "col2"]
 
         result = engine.merge_inner(right_data, left_data, index_obj, index_obj)
         assert len(result) == 0
+        assert result.columns == ["idx", "col2", "col1"]
 
     def test_merge_with_complex_data(self) -> None:
         """Test merge with more complex data structures."""

@@ -98,21 +98,6 @@ class TestSqliteMergeEngine:
         result_df = result.df()
         assert len(result_df) == 1
 
-    def test_merge_with_empty_datasets(self, connection: sqlite3.Connection, index_obj: Index) -> None:
-        empty = SqliteRelation.from_arrow(
-            connection,
-            pa.Table.from_pydict({"idx": pa.array([], type=pa.int64()), "col": pa.array([], type=pa.string())}),
-        )
-        non_empty = SqliteRelation.from_arrow(connection, pa.Table.from_pydict({"idx": [1], "col": ["a"]}))
-
-        engine = SqliteMergeEngine(connection)
-
-        result = engine.merge_inner(empty, non_empty, index_obj, index_obj)
-        assert len(result.df()) == 0
-
-        result = engine.merge_inner(non_empty, empty, index_obj, index_obj)
-        assert len(result.df()) == 0
-
     def test_framework_connection_error(self) -> None:
         engine = SqliteMergeEngine()
 
@@ -136,15 +121,6 @@ class TestSqliteMergeEngine:
         cols = engine.get_column_names(data)
         assert set(cols) == {"a", "b", "c"}
 
-    def test_is_empty_data(self, connection: sqlite3.Connection) -> None:
-        engine = SqliteMergeEngine(connection)
-
-        empty = SqliteRelation.from_arrow(connection, pa.Table.from_pydict({"col": pa.array([], type=pa.int64())}))
-        assert engine.is_empty_data(empty) is True
-
-        non_empty = SqliteRelation.from_arrow(connection, pa.Table.from_pydict({"col": [1]}))
-        assert engine.is_empty_data(non_empty) is False
-
     def test_merge_union_sequential_calls_dont_conflict(
         self, connection: sqlite3.Connection, left_data: SqliteRelation, right_data: SqliteRelation, index_obj: Index
     ) -> None:
@@ -158,48 +134,6 @@ class TestSqliteMergeEngine:
         # result2 must contain idx=10,20,30 not the original idx=1,3,1,2
         idx_values2 = sorted(result2.df()["idx"].tolist())
         assert idx_values2 == [10, 20, 30], f"Expected [10, 20, 30] but got {idx_values2}"
-
-    def test_left_join_with_empty_right_preserves_all_left_rows(
-        self, connection: sqlite3.Connection, index_obj: Index
-    ) -> None:
-        """LEFT JOIN with empty right side should return ALL left rows (not empty)."""
-        left = SqliteRelation.from_arrow(connection, pa.Table.from_pydict({"idx": [1, 2, 3], "val": ["a", "b", "c"]}))
-        empty_right = SqliteRelation.from_arrow(
-            connection,
-            pa.Table.from_pydict({"idx": pa.array([], type=pa.int64()), "score": pa.array([], type=pa.float64())}),
-        )
-        engine = SqliteMergeEngine(connection)
-        result = engine.merge_left(left, empty_right, index_obj, index_obj)
-        result_df = result.df()
-        assert len(result_df) == 3, f"Expected 3 rows (all left rows) but got {len(result_df)}"
-
-    def test_right_join_with_empty_left_preserves_all_right_rows(
-        self, connection: sqlite3.Connection, index_obj: Index
-    ) -> None:
-        """RIGHT JOIN with empty left side should return ALL right rows (not empty)."""
-        empty_left = SqliteRelation.from_arrow(
-            connection,
-            pa.Table.from_pydict({"idx": pa.array([], type=pa.int64()), "val": pa.array([], type=pa.string())}),
-        )
-        right = SqliteRelation.from_arrow(connection, pa.Table.from_pydict({"idx": [1, 2], "score": [10.0, 20.0]}))
-        engine = SqliteMergeEngine(connection)
-        result = engine.merge_right(empty_left, right, index_obj, index_obj)
-        result_df = result.df()
-        assert len(result_df) == 2, f"Expected 2 rows (all right rows) but got {len(result_df)}"
-
-    def test_outer_join_with_one_empty_side_preserves_non_empty(
-        self, connection: sqlite3.Connection, index_obj: Index
-    ) -> None:
-        """FULL OUTER JOIN with one empty side should return all rows from the non-empty side."""
-        left = SqliteRelation.from_arrow(connection, pa.Table.from_pydict({"idx": [1, 2], "val": ["a", "b"]}))
-        empty_right = SqliteRelation.from_arrow(
-            connection,
-            pa.Table.from_pydict({"idx": pa.array([], type=pa.int64()), "score": pa.array([], type=pa.float64())}),
-        )
-        engine = SqliteMergeEngine(connection)
-        result = engine.merge_full_outer(left, empty_right, index_obj, index_obj)
-        result_df = result.df()
-        assert len(result_df) == 2, f"Expected 2 rows from the non-empty side but got {len(result_df)}"
 
     def test_merge_full_outer(self, connection: sqlite3.Connection) -> None:
         """FULL OUTER JOIN: left=[1,2,3], right=[2,3,4] -> 4 rows with NULLs for unmatched sides."""
@@ -620,19 +554,29 @@ class TestSqliteTemporalEquiJoin:
         assert _pairs(out) == _JOIN_EXPECTED[join_type]
 
     @pytest.mark.parametrize(
-        ("join_type", "empty_side"), [(JoinType.LEFT, "right"), (JoinType.RIGHT, "left")], ids=["left", "right"]
+        ("join_type", "empty_side", "expected"),
+        [
+            (JoinType.LEFT, "right", [(1, None), (2, None)]),
+            (JoinType.RIGHT, "left", [(None, 8), (None, 9)]),
+            (JoinType.INNER, "right", []),
+            (JoinType.OUTER, "both", []),
+        ],
+        ids=["left", "right", "inner", "both_empty"],
     )
     def test_empty_side_keeps_other_rows_without_helper_column(
-        self, connection: sqlite3.Connection, join_type: JoinType, empty_side: str
+        self,
+        connection: sqlite3.Connection,
+        join_type: JoinType,
+        empty_side: str,
+        expected: list[tuple[int | None, int | None]],
     ) -> None:
         ltyp, rtyp = pa.timestamp("us", tz="+02:00"), pa.timestamp("us", tz="UTC")
-        full_left = empty_side == "right"
+        full_left, full_right = empty_side == "right", empty_side == "left"
         left = self._rel(connection, [_S, _L] if full_left else [], ltyp, "lv", [1, 2] if full_left else [])
-        right = self._rel(connection, [] if full_left else [_S, _R], rtyp, "rv", [] if full_left else [9, 8])
+        right = self._rel(connection, [_S, _R] if full_right else [], rtyp, "rv", [9, 8] if full_right else [])
         link = make_merge_link(join_type, Index(("t",)), Index(("t",)))
         out = SqliteMergeEngine(connection).merge(left, right, link).to_arrow_table()
         assert sorted(out.column_names) == ["lv", "rv", "t"]
-        expected = [(1, None), (2, None)] if full_left else [(None, 8), (None, 9)]
         assert sorted(_pairs(out), key=lambda p: (p[0] or 0, p[1] or 0)) == expected
 
     def test_dst_berlin_key_matches_utc_key(self, connection: sqlite3.Connection) -> None:

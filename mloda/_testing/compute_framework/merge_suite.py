@@ -805,6 +805,16 @@ def _has_null(rows: Rows, column: str) -> bool:
     return any(_norm(row.get(column)) is None for row in rows)
 
 
+def _without_rows(data: TypedTestData) -> TypedTestData:
+    """The same typed schema with no rows."""
+    return TypedTestData({name: (data_type, []) for name, data_type in data.types.items()})
+
+
+def _data_rows(data: TypedTestData) -> Rows:
+    columns = data.to_python_dict()
+    return [dict(zip(columns, values)) for values in zip(*columns.values())]
+
+
 class MergeEngineSuite(ComputeFrameworkSuite, suite_base=True):
     """Contract tests of the host's merge engine."""
 
@@ -1104,6 +1114,34 @@ class MergeEngineSuite(ComputeFrameworkSuite, suite_base=True):
         assert _multiset(actual) == _multiset(expected), (
             f"Merge conformance mismatch [{scenario_key} / {join_name}]:\n  expected={expected}\n  actual={actual}"
         )
+
+    @pytest.mark.parametrize("empty_side", ["left", "right", "both"])
+    @pytest.mark.parametrize("scenario_key", ["same_key", "diff_key", "multi_diff_key"])
+    @pytest.mark.parametrize("join_name", JOIN_TYPE_NAMES)
+    def test_join_with_empty_side_returns_both_sides_columns(
+        self, adapter: FrameworkAdapter, merge_engine: Any, join_name: str, scenario_key: str, empty_side: str
+    ) -> None:
+        """A side with a schema and no rows keeps its columns; kept rows of the other side get nulls in them."""
+        scenario = MERGE_CONFORMANCE_SCENARIOS[scenario_key]
+        empty = ("left", "right") if empty_side == "both" else (empty_side,)
+        data = {"left": scenario["left"], "right": scenario["right"]}
+        data = {side: _without_rows(table) if side in empty else table for side, table in data.items()}
+        left = self.frame(adapter, f"{scenario_key}_{empty_side}_left", data["left"])
+        right = self.frame(adapter, f"{scenario_key}_{empty_side}_right", data["right"])
+        link = make_merge_link(JoinType[join_name], Index(scenario["left_index"]), Index(scenario["right_index"]))
+
+        if len(scenario["left_index"]) > 1 and self.is_unsupported("join_multi_key_plain"):
+            with self.declared_error("join_multi_key_plain"):
+                merge_engine.merge(left, right, link)
+            return
+        result = merge_engine.merge(left, right, link)
+
+        columns = {*data["left"].types, *data["right"].types}
+        assert sorted(adapter.column_names(result)) == sorted(columns)
+        kept_sides = {"INNER": (), "LEFT": ("left",), "RIGHT": ("right",), "OUTER": ("left", "right")}[join_name]
+        expected = [{**dict.fromkeys(columns), **row} for side in kept_sides for row in _data_rows(data[side])]
+        actual = self.rows(adapter, result)
+        assert _multiset(actual) == _multiset(expected), f"expected={expected}\n  actual={actual}"
 
 
 class AsofMergeEngineSuite(ComputeFrameworkSuite, suite_base=True):

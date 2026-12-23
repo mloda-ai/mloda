@@ -175,67 +175,23 @@ class PolarsMergeEngine(BaseMergeEngine):
         """Check if column exists in result. Override in subclasses for different data types."""
         return column_name in result.columns
 
-    def handle_empty_data(
-        self,
-        left_data: Any,
-        right_data: Any,
-        left_idx: str | list[str],
-        right_idx: str | list[str],
-        join_type: str = "inner",
-    ) -> Any:
-        """Handle empty data cases. Override in subclasses for different data types."""
-        if self.is_empty_data(left_data) or self.is_empty_data(right_data):
-            # For empty datasets, create compatible schemas
-            if self.is_empty_data(left_data) and self.is_empty_data(right_data):
-                # Both empty - return empty with combined schema
-                combined_schema = {}
-                for col in self.get_column_names(left_data):
-                    combined_schema[col] = left_data[col].dtype
-                for col in self.get_column_names(right_data):
-                    if col not in combined_schema:
-                        combined_schema[col] = right_data[col].dtype
-                return pl.DataFrame(schema=combined_schema)
-            elif join_type != "inner":
-                # Left/right/outer with one side empty: let the native join run, it handles this correctly.
-                return None
-            elif self.is_empty_data(left_data):
-                # Left empty - ensure left has compatible schema with right join column
-                left_schema = dict(left_data.schema)
-                # Handle both single and multi-index
-                left_cols = [left_idx] if isinstance(left_idx, str) else left_idx
-                right_cols = [right_idx] if isinstance(right_idx, str) else right_idx
-                for i, left_col in enumerate(left_cols):
-                    if left_col in self.get_column_names(right_data):
-                        left_schema[left_col] = right_data[right_cols[i]].dtype
-                return pl.DataFrame(schema=left_schema)
-            else:
-                # Right empty - ensure right has compatible schema with left join column
-                right_schema = dict(right_data.schema)
-                # Handle both single and multi-index
-                left_cols = [left_idx] if isinstance(left_idx, str) else left_idx
-                right_cols = [right_idx] if isinstance(right_idx, str) else right_idx
-                for i, right_col in enumerate(right_cols):
-                    if right_col in self.get_column_names(left_data):
-                        right_schema[right_col] = left_data[left_cols[i]].dtype
-                return pl.DataFrame(schema=right_schema)
-        return None
-
     def _align_empty_side_join_key_dtypes(
         self, left_data: Any, right_data: Any, left_idx: str | list[str], right_idx: str | list[str]
     ) -> tuple[Any, Any]:
-        """Cast an empty side's join key column(s) to the non-empty side's dtype, no-op otherwise."""
+        """Cast an empty side's join key columns to the other side's dtype; a typed dtype wins over Null."""
         left_cols = [left_idx] if isinstance(left_idx, str) else left_idx
         right_cols = [right_idx] if isinstance(right_idx, str) else right_idx
         left_empty = self.is_empty_data(left_data)
         right_empty = self.is_empty_data(right_data)
-        if left_empty and not right_empty:
-            for l_col, r_col in zip(left_cols, right_cols):
-                if l_col in self.get_column_names(left_data) and r_col in self.get_column_names(right_data):
-                    left_data = left_data.with_columns(pl.col(l_col).cast(right_data[r_col].dtype))
-        elif right_empty and not left_empty:
-            for l_col, r_col in zip(left_cols, right_cols):
-                if l_col in self.get_column_names(left_data) and r_col in self.get_column_names(right_data):
-                    right_data = right_data.with_columns(pl.col(r_col).cast(left_data[l_col].dtype))
+        for l_col, r_col in zip(left_cols, right_cols):
+            if l_col not in self.get_column_names(left_data) or r_col not in self.get_column_names(right_data):
+                continue
+            left_dtype = left_data.collect_schema()[l_col]
+            right_dtype = right_data.collect_schema()[r_col]
+            if left_empty and (not right_empty or left_dtype == pl.Null):
+                left_data = left_data.with_columns(pl.col(l_col).cast(right_dtype))
+            elif right_empty:
+                right_data = right_data.with_columns(pl.col(r_col).cast(left_dtype))
         return left_data, right_data
 
     def join_logic(
@@ -244,12 +200,7 @@ class PolarsMergeEngine(BaseMergeEngine):
         left_keys = list(left_index.index)
         right_keys = list(right_index.index)
 
-        # Handle empty data cases
-        empty_result = self.handle_empty_data(left_data, right_data, left_keys, right_keys, join_type)
-        if empty_result is not None:
-            return empty_result
-
-        # An empty side's join key infers Null dtype, which polars' join rejects against the typed side.
+        # The native join rejects differing key dtypes, such as the Null an empty side's untyped key infers.
         left_data, right_data = self._align_empty_side_join_key_dtypes(left_data, right_data, left_keys, right_keys)
 
         left_cols = self.get_column_names(left_data)

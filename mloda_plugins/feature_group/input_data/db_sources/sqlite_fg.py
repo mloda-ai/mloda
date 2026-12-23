@@ -77,6 +77,16 @@ def _filter_affinity(
     return affinity if affinity in _AFFINITY_DATA_TYPE and data_types[name] == _AFFINITY_DATA_TYPE[affinity] else None
 
 
+def _declared_types(features: Any) -> dict[str, DataType | None]:
+    """Each name's single declared type, or None when it is untyped or its copies declare different types."""
+    declared: dict[str, set[DataType]] = {}
+    for feature in features.features:
+        types = declared.setdefault(feature.name, set())
+        if feature.data_type:
+            types.add(feature.data_type)
+    return {name: next(iter(types)) if len(types) == 1 else None for name, types in declared.items()}
+
+
 def _bound_ok(value: Any, affinity: str) -> bool:
     return isinstance(value, str) if affinity == "TEXT" else _numeric_bound_ok(value, affinity)
 
@@ -85,6 +95,7 @@ class SqliteFG(ReadDBFG):
     """Reads SQLite files from ``Credential(sqlite=<path>)``; ``table_name`` restricts the lookup to one table.
 
     The value is a plain file path, opened read-only; ``file:`` URIs and ``:memory:`` are not supported.
+    A column requested under two different data types loads by its stored values.
     """
 
     CREDENTIAL_KEY: ClassVar[str] = "sqlite"
@@ -141,7 +152,7 @@ class SqliteFG(ReadDBFG):
         filters = cls.rechecked_filters(features)
         if not filters:
             return "", [], {}
-        data_types = {f.name: f.data_type for f in features.features}
+        data_types = _declared_types(features)
         filter_names = {f.name for f in filters}
         typed_filters = [name for name in filter_names if data_types.get(name)]
         affinities: dict[str, str] = {}
@@ -174,7 +185,7 @@ class SqliteFG(ReadDBFG):
     def produce_rows(cls, connection: Any, table: str, features: Any) -> Any:
         pa = require("pyarrow", "reading SQLite into a pyarrow table")
         column_names, rows, arrow_types = cls._fetch(connection, table, features)
-        data_types = {feature.name: feature.data_type for feature in features.features}
+        data_types = _declared_types(features)
         arrays = []
         for index, name in enumerate(column_names):
             values = [row[index] for row in rows]

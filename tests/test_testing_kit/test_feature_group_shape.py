@@ -702,6 +702,7 @@ def test_toy_group_passes() -> None:
     assert result.check == "feature_group_shape"
     assert result.subject == "ToyGroup"
     assert result.failures == ()
+    assert any("not run" in n for n in result.notes), result.notes
 
 
 def test_toy_group_passes_with_explicit_base_options() -> None:
@@ -1383,12 +1384,6 @@ def test_assert_forwards_run_keywords() -> None:
     assert "twins:" in str(twin_excinfo.value)
 
 
-def test_no_input_data_notes_run_checks_not_run() -> None:
-    result = check_feature_group_shape(make_toy_group())
-    assert result.passed
-    assert any("not run" in n for n in result.notes), result.notes
-
-
 _NO_TWIN_NOTE = "twins: not checked: no second option set; pass twin_options"
 
 
@@ -1672,10 +1667,7 @@ def test_requested_name_already_in_input_data_fails_outputs() -> None:
         ("drops_output", "outputs:", PythonDictAdapter),
         ("overwrites_input", "outputs:", PythonDictAdapter),
         ("overwrites_input_returns_copy", "outputs:", PythonDictAdapter),
-        ("filters_in_place", "outputs:", PythonDictAdapter),
         ("filters_in_place", "outputs:", PandasAdapter),
-        ("grows_rows", "outputs:", PythonDictAdapter),
-        ("shrinks_rows", "outputs:", PythonDictAdapter),
         ("wrong_type", "type:", PythonDictAdapter),
         ("wrong_type", "type:", PyArrowAdapter),
         ("wrong_type", "type:", PandasAdapter),

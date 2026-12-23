@@ -62,6 +62,60 @@ class TestPyArrowMergeEngineHelperColumnCollision:
         assert "lk" in result.column_names
         assert "rk" in result.column_names
 
+    @pytest.mark.parametrize("shape", ["swapped", "chained"])
+    @pytest.mark.parametrize("jointype", [JoinType.INNER, JoinType.LEFT, JoinType.RIGHT, JoinType.OUTER])
+    def test_merge_swapped_key_names(self, jointype: JoinType, shape: str) -> None:
+        """(a, b) = (b, a) or (b, c) returns each name once, filled from the side that has the row."""
+        other = "a" if shape == "swapped" else "c"
+        left = pa.Table.from_pydict({"a": [1, 2], "b": [10, 20], "x": [1, 2]})
+        right = pa.Table.from_pydict({"b": [2, 3], other: [20, 30], "y": [2, 3]})
+        link = make_merge_link(jointype, Index(("a", "b")), Index(("b", other)))
+
+        result = PyArrowMergeEngine().merge(left, right, link)
+
+        # A right join takes the right values of the shared names.
+        if shape == "swapped":
+            matched = {"a": 2, "b": 20, "x": 2, "y": 2}
+            right_matched = {"a": 20, "b": 2, "x": 2, "y": 2}
+            left_only = {"a": 1, "b": 10, "x": 1, "y": None}
+            right_only = {"a": 30, "b": 3, "x": None, "y": 3}
+        else:
+            matched = {"a": 2, "b": 20, "c": 20, "x": 2, "y": 2}
+            right_matched = {"a": 2, "b": 2, "c": 20, "x": 2, "y": 2}
+            left_only = {"a": 1, "b": 10, "c": None, "x": 1, "y": None}
+            right_only = {"a": None, "b": 3, "c": 30, "x": None, "y": 3}
+        expected = {
+            JoinType.INNER: [matched],
+            JoinType.LEFT: [left_only, matched],
+            JoinType.RIGHT: [right_matched, right_only],
+            JoinType.OUTER: [left_only, matched, right_only],
+        }
+        assert sorted(result.column_names) == sorted(matched)
+        assert sorted(result.to_pylist(), key=lambda row: row["y"] or 0) == expected[jointype]
+
+    @pytest.mark.parametrize("multi", [False, True], ids=["single_key", "two_keys"])
+    @pytest.mark.parametrize("jointype", [JoinType.INNER, JoinType.LEFT, JoinType.RIGHT, JoinType.OUTER])
+    def test_merge_right_key_named_like_left_payload(self, jointype: JoinType, multi: bool) -> None:
+        """The shared name comes back once with the left values."""
+        left = pa.Table.from_pydict({"id": [1, 2], "id2": [10, 20], "rk": [100, 200], "lv": ["a", "b"]})
+        right = pa.Table.from_pydict({"rk": [2, 3], "rk2": [20, 30], "rv": ["y", "z"]})
+        left_index = Index(("id", "id2")) if multi else Index(("id",))
+        right_index = Index(("rk", "rk2")) if multi else Index(("rk",))
+
+        result = PyArrowMergeEngine().merge(left, right, make_merge_link(jointype, left_index, right_index))
+
+        assert sorted(result.column_names) == ["id", "id2", "lv", "rk", "rk2", "rv"]
+        matched = {"id": 2, "id2": 20, "rk": 200, "lv": "b", "rk2": 20, "rv": "y"}
+        left_only = {"id": 1, "id2": 10, "rk": 100, "lv": "a", "rk2": None, "rv": None}
+        right_only = {"id": None, "id2": None, "rk": None, "lv": None, "rk2": 30, "rv": "z"}
+        expected = {
+            JoinType.INNER: [matched],
+            JoinType.LEFT: [left_only, matched],
+            JoinType.RIGHT: [matched, right_only],
+            JoinType.OUTER: [left_only, matched, right_only],
+        }
+        assert sorted(result.to_pylist(), key=lambda row: row["rv"] or "") == expected[jointype]
+
 
 @pytest.mark.skipif(pa is None, reason="PyArrow is not installed. Skipping this test.")
 class TestPyArrowMergeEngineNestedColumns:

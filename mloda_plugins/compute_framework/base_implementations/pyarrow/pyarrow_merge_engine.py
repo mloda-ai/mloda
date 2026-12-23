@@ -336,47 +336,64 @@ class PyArrowMergeEngine(BaseMergeEngine):
     def join_logic(
         self, join_type: str, left_data: Any, right_data: Any, left_index: Index, right_index: Index, jointype: JoinType
     ) -> Any:
+        left_keys = list(left_index.index)
+        right_keys = list(right_index.index)
+        direct_keys = {left_key for left_key, right_key in zip(left_keys, right_keys) if left_key == right_key}
+        # Differently named right keys whose name the left frame has too.
+        clashing = [k for k in dict.fromkeys(right_keys) if k in left_data.column_names and k not in direct_keys]
+
+        # Join on helper copies of differently named keys so Arrow leaves both originals untouched;
+        # each then keeps its real value or NULL on its unmatched side.
+        taken = set(left_data.column_names) | set(right_data.column_names)
+        join_left_keys, join_right_keys = list(left_keys), list(right_keys)
         helper_columns: set[str] = set()
-        if left_index.is_multi_index() or right_index.is_multi_index():
-            left_keys = list(left_index.index)
-            right_keys = list(right_index.index)
-        elif left_index.index[0] != right_index.index[0]:
-            # Join on helper copies of BOTH keys so Arrow leaves the original lk/rk columns
-            # untouched; each then keeps its real value or NULL on its unmatched side.
-            taken = set(left_data.column_names) | set(right_data.column_names)
-            left_helper = pick_helper_column_name(taken=taken, prefix="mloda_left_join_key")
-            right_helper = pick_helper_column_name(taken=taken | {left_helper}, prefix="mloda_right_join_key")
-            left_data = left_data.append_column(left_helper, left_data[left_index.index[0]])
-            right_data = right_data.append_column(right_helper, right_data[right_index.index[0]])
-            left_keys = [left_helper]
-            right_keys = [right_helper]
-            helper_columns = {left_helper, right_helper}
-        else:
-            left_keys = [left_index.index[0]]
-            right_keys = [right_index.index[0]]
+        for i, (left_key, right_key) in enumerate(zip(left_keys, right_keys)):
+            if left_key == right_key:
+                continue
+            join_left_keys[i] = pick_helper_column_name(taken=taken, prefix="mloda_left_join_key")
+            taken.add(join_left_keys[i])
+            join_right_keys[i] = pick_helper_column_name(taken=taken, prefix="mloda_right_join_key")
+            taken.add(join_right_keys[i])
+            left_data = left_data.append_column(join_left_keys[i], left_data[left_key])
+            right_data = right_data.append_column(join_right_keys[i], right_data[right_key])
+            helper_columns |= {join_left_keys[i], join_right_keys[i]}
+
+        # A clashing right column is dropped, unless it is also a left key: then it is carried under a new name.
+        carried: dict[str, str] = {}
+        for key in clashing:
+            if key in left_keys:
+                carried[key] = pick_helper_column_name(taken=taken, prefix="mloda_right_key_carry")
+                taken.add(carried[key])
+        right_data = right_data.select([c for c in right_data.column_names if c not in clashing or c in carried])
+        right_data = right_data.rename_columns([carried.get(c, c) for c in right_data.column_names])
 
         # Normalize string types in join key columns to ensure compatibility
         # (e.g., string vs large_string are incompatible in PyArrow joins)
-        left_data = self._normalize_string_types(left_data, left_keys)
-        right_data = self._normalize_string_types(right_data, right_keys)
+        left_data = self._normalize_string_types(left_data, join_left_keys)
+        right_data = self._normalize_string_types(right_data, join_right_keys)
 
-        taken = set(left_data.column_names) | set(right_data.column_names)
         placeholders: dict[str, tuple[str, pa.ChunkedArray]] = {}
-        left_data = self._swap_out_payload_columns(left_data, left_keys, taken, placeholders, asof=False)
-        right_data = self._swap_out_payload_columns(right_data, right_keys, taken, placeholders, asof=False)
+        left_data = self._swap_out_payload_columns(left_data, join_left_keys, taken, placeholders, asof=False)
+        right_data = self._swap_out_payload_columns(right_data, join_right_keys, taken, placeholders, asof=False)
 
-        left_data = left_data.join(
+        result = left_data.join(
             right_data,
-            keys=left_keys,
-            right_keys=right_keys,
+            keys=join_left_keys,
+            right_keys=join_right_keys,
             join_type=join_type,
         )
 
-        left_data = self._restore_payload_columns(left_data, placeholders)
+        result = self._restore_payload_columns(result, placeholders)
 
-        if helper_columns:
-            # Drop helpers by index: a shared non-key column name would make a name-based select ambiguous.
-            keep = [i for i, name in enumerate(left_data.column_names) if name not in helper_columns]
-            left_data = left_data.select(keep)
+        # Inner and left joins keep the left values of a carried key.
+        if jointype in (JoinType.RIGHT, JoinType.OUTER):
+            for key, carry in carried.items():
+                values = result[carry] if jointype == JoinType.RIGHT else pc.coalesce(result[key], result[carry])
+                result = result.set_column(result.column_names.index(key), key, values)
 
-        return left_data
+        # Drop helpers by index: a shared non-key column name would make a name-based select ambiguous.
+        drop = helper_columns | set(carried.values())
+        if drop:
+            result = result.select([i for i, name in enumerate(result.column_names) if name not in drop])
+
+        return result

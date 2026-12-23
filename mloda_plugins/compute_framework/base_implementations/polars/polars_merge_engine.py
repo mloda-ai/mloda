@@ -1,4 +1,3 @@
-import inspect
 from collections.abc import Sequence
 from typing import Any
 
@@ -19,8 +18,6 @@ try:
     import polars as pl
 except ImportError:
     pl = None  # type: ignore[assignment]
-
-_JOIN_SUPPORTS_COALESCE = pl is not None and "coalesce" in inspect.signature(pl.DataFrame.join).parameters
 
 # Polars 2.0 no longer preserves row order by default, so pin it per join type.
 _JOIN_MAINTAIN_ORDER = {"inner": "left", "left": "left", "right": "right", "full": "left_right"}
@@ -244,34 +241,32 @@ class PolarsMergeEngine(BaseMergeEngine):
     def join_logic(
         self, join_type: str, left_data: Any, right_data: Any, left_index: Index, right_index: Index, jointype: JoinType
     ) -> Any:
-        left_idx: str | list[str]
-        right_idx: str | list[str]
-        if left_index.is_multi_index() or right_index.is_multi_index():
-            left_idx = list(left_index.index)
-            right_idx = list(right_index.index)
-        else:
-            left_idx = left_index.index[0]
-            right_idx = right_index.index[0]
+        left_keys = list(left_index.index)
+        right_keys = list(right_index.index)
 
         # Handle empty data cases
-        empty_result = self.handle_empty_data(left_data, right_data, left_idx, right_idx, join_type)
+        empty_result = self.handle_empty_data(left_data, right_data, left_keys, right_keys, join_type)
         if empty_result is not None:
             return empty_result
 
         # An empty side's join key infers Null dtype, which polars' join rejects against the typed side.
-        left_data, right_data = self._align_empty_side_join_key_dtypes(left_data, right_data, left_idx, right_idx)
+        left_data, right_data = self._align_empty_side_join_key_dtypes(left_data, right_data, left_keys, right_keys)
 
-        # For differing single-key names, keep both keys via coalesce=False (correct null semantics).
-        # Only pass coalesce when the installed polars supports it; older versions degrade to legacy behavior.
-        different_single_key = isinstance(left_idx, str) and isinstance(right_idx, str) and left_idx != right_idx
+        left_cols = self.get_column_names(left_data)
+        right_cols = self.get_column_names(right_data)
+        suffix = "_right"
+        while any(f"{col}{suffix}" in left_cols or f"{col}{suffix}" in right_cols for col in right_cols):
+            suffix += "_"
+
+        # coalesce=False keeps both sides' keys, each null where its side has no row.
         join_kwargs: dict[str, Any] = {
-            "left_on": left_idx,
-            "right_on": right_idx,
+            "left_on": left_keys,
+            "right_on": right_keys,
             "how": join_type,
             "maintain_order": _JOIN_MAINTAIN_ORDER[join_type],
+            "coalesce": False,
+            "suffix": suffix,
         }
-        if different_single_key and _JOIN_SUPPORTS_COALESCE:
-            join_kwargs["coalesce"] = False
 
         # Perform the join with nulls_equal=True to match null values (updated parameter name)
         try:
@@ -280,41 +275,15 @@ class PolarsMergeEngine(BaseMergeEngine):
             # Fallback for older polars versions
             result = left_data.join(right_data, join_nulls=True, **join_kwargs)
 
-        # Single-index specific post-processing
-        if isinstance(left_idx, str) and isinstance(right_idx, str):
-            # Handle duplicate join columns only for full outer joins when column names are the same
-            right_col_name = f"{right_idx}_right"
-            if self.column_exists_in_result(result, right_col_name) and join_type == "full" and left_idx == right_idx:
-                # For full outer joins with same column names, coalesce the columns
-                # Use the right column value when left is null, otherwise use left
-                result = result.with_columns(
-                    pl.when(pl.col(left_idx).is_null())
-                    .then(pl.col(right_col_name))
-                    .otherwise(pl.col(left_idx))
-                    .alias(left_idx)
-                ).drop(right_col_name)
+        # A key name both sides join on comes back once, from the side that has the row.
+        shared_keys = [key for key in dict.fromkeys(left_keys) if key in right_keys]
+        if join_type == "right":
+            result = result.with_columns([pl.col(f"{key}{suffix}").alias(key) for key in shared_keys])
+        elif join_type == "full":
+            result = result.with_columns([pl.coalesce(key, f"{key}{suffix}").alias(key) for key in shared_keys])
 
-            # Ensure consistent column ordering: join column first, then left columns, then right columns
-            left_cols = [col for col in self.get_column_names(left_data) if col != left_idx]
-            right_cols = [
-                col
-                for col in self.get_column_names(right_data)
-                if col != right_idx and col not in self.get_column_names(left_data)
-            ]
-
-            # For different join column names, include the right join column in the ordering
-            if left_idx != right_idx:
-                right_cols = [right_idx] + right_cols
-
-            # Build the desired column order
-            desired_order = [left_idx] + left_cols + right_cols
-
-            # Select columns in the desired order (only if they exist in result)
-            result_columns = self.get_column_names(result)
-            existing_cols = [col for col in desired_order if col in result_columns]
-            result = result.select(existing_cols)
-
-        return result
+        # Left keys and columns first, then the right ones; a shared name keeps its left position.
+        return result.select(list(dict.fromkeys([*left_keys, *left_cols, *right_keys, *right_cols])))
 
     @staticmethod
     def pl_concat() -> Any:

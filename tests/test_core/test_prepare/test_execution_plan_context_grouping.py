@@ -403,6 +403,8 @@ def test_features_with_identical_propagated_context_share_one_group() -> None:
         (Options(group={"k": {"a": 1}}), Options(group={"k": (("a", 1),)}), {"k"}),
         (Options(group={"k": 1}), Options(), {"k"}),
         (Options(context={"k": [1, 2]}), Options(context={"k": (1, 3)}), {"k"}),
+        (Options(context={"k": 1}), Options(context={"k": np.array([1])}), {"k"}),
+        (Options(group={"k": b"a"}), Options(group={"k": bytearray(b"a")}), {"k"}),
     ],
     ids=[
         "group",
@@ -414,6 +416,8 @@ def test_features_with_identical_propagated_context_share_one_group() -> None:
         "group-dict-items",
         "group-vs-absent",
         "split-context-unequal",
+        "split-context-int-vs-array",
+        "group-bytes-vs-bytearray",
     ],
 )
 def test_differing_option_keys_compare_values_like_grouping(
@@ -549,6 +553,14 @@ def _keeps_different_input_data_match() -> MergeCase:
     return _keeps_held("input_data_match", *COLLIDING_VALUES["dict-items"]())
 
 
+def _keeps_list_and_array_split_context() -> MergeCase:
+    return _keeps_held("inherited_context", [1], np.array([1]))
+
+
+def _keeps_int_and_array_input_data_match() -> MergeCase:
+    return _keeps_held("input_data_match", 1, np.array([1]))
+
+
 def _keeps_differing_filters() -> MergeCase:
     return _case(
         _chosen(Feature("m_a", data_type=DataType.INT32)),
@@ -629,6 +641,8 @@ def test_merge_same_framework_groups_merges(build: Callable[[], MergeCase], expe
         (_keeps_dict_and_items_split_context, [["m_a"], ["m_b"]]),
         (_keeps_equal_repr_arrays_split_context, [["m_a"], ["m_b"]]),
         (_keeps_different_input_data_match, [["m_a"], ["m_b"]]),
+        (_keeps_list_and_array_split_context, [["m_a"], ["m_b"]]),
+        (_keeps_int_and_array_input_data_match, [["m_a"], ["m_b"]]),
         (_keeps_differing_filters, [["m_a"], ["m_b"]]),
         (_keeps_artifact_group, [["m_a"], ["m_b"]]),
         (_keeps_when_can_merge_rejects, [["m_a"], ["m_b"]]),

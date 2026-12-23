@@ -672,7 +672,12 @@ class ExecutionPlan:
                 continue
             # A group holder goes first if there is one, so list and tuple are alike only among split context.
             in_context, first = min(held, key=lambda item: item[0])
-            if not all(_deep_equal(first, value, sequences_alike=in_context) for _, value in held):
+            # Grouping's dict lookup keeps == values with different hashes apart.
+            first_hash = hash(_deep_hashable(first))
+            if not all(
+                _deep_equal(first, value, sequences_alike=in_context) and hash(_deep_hashable(value)) == first_hash
+                for _, value in held
+            ):
                 differing_keys.add(key)
         return frozenset(differing_keys)
 
@@ -4376,7 +4381,9 @@ Available join types:
             rep = next(iter(group))
             filters = frozenset(single_filter for f in group for single_filter in filters_by_name.get(f.name, ()))
             split_context = rep._split_context_hashable(split_keys)
-            return (next(iter(chosen)), rep.options, split_context, rep._input_data_match_part(), filters)
+            sig = (next(iter(chosen)), rep.options, split_context, rep._input_data_match_part(), filters)
+            # The leading hash makes == follow a dict lookup, which checks hashes first.
+            return (hash(sig), sig)
 
         merged: list[tuple[Any, set[Feature], Any]] = []
         for key, group in sorted(groups.items(), key=lambda item: sort_key(item[1])):

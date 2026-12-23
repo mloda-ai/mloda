@@ -1002,6 +1002,7 @@ _OTHER_SPLIT_VALUE: list[tuple[str, Any, Any]] = [
     ("object_array_int_float", np.array([1, "a"], dtype=object), np.array([1.0, "a"], dtype=object)),
     ("cycle_literal", _self_referential_list(), ["<cycle>"]),
     ("bytearrays", bytearray(b"a"), bytearray(b"b")),
+    ("bytearray_repr_str", bytearray(b"a"), "bytearray(b'a')"),
     ("hashable_dict_dict", HashableDict({"a": 1}), {"a": 1}),
 ]
 

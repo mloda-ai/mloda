@@ -380,7 +380,7 @@ def _split_form(value: Any, ancestors: frozenset[int] = frozenset(), alike: bool
     if unhashable_part(value, catching=(TypeError,)) is None:
         return _leaf_form(value)
     if not (hasattr(value, "dtype") and hasattr(value, "tobytes")):
-        return repr(value)
+        return (type(value), repr(value))
     content = (
         (repr(value), _split_form(value.tolist(), ancestors, False))
         if value.dtype.hasobject

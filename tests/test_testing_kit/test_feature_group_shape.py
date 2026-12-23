@@ -1792,22 +1792,15 @@ def make_runtime_group(seen: list[Any], hook: str = "calculate", key: str = "rp_
 
 
 @pytest.mark.parametrize(
-    ("base", "expected"),
-    [(None, 2), (Options(context={"rp_factor": 5}), 5)],
-    ids=["default", "baseline"],
+    ("hook", "base", "expected"),
+    [("calculate", None, 2), ("calculate", Options(context={"rp_factor": 5}), 5), ("validate", Options(), 2)],
+    ids=["default", "baseline", "validate_hook"],
 )
-def test_run_reads_a_declared_runtime_parameter(base: Options | None, expected: int) -> None:
+def test_run_hooks_see_declared_defaults_and_baselines(hook: str, base: Options | None, expected: int) -> None:
     seen: list[Any] = []
-    result = check_feature_group_shape(make_runtime_group(seen), base, input_data=_toy_data())
+    result = check_feature_group_shape(make_runtime_group(seen, hook=hook), base, input_data=_toy_data())
     assert result.failures == (), result.failures
     assert set(seen) == {expected}, seen
-
-
-def test_run_fills_declared_defaults_before_validate_input_features() -> None:
-    seen: list[Any] = []
-    result = check_feature_group_shape(make_runtime_group(seen, hook="validate"), Options(), input_data=_toy_data())
-    assert result.failures == (), result.failures
-    assert set(seen) == {2}, seen
 
 
 def test_run_reading_a_plain_key_as_runtime_parameter_lists_only_runtime_keys() -> None:

@@ -427,8 +427,9 @@ def test_parents_linked_by_join_requires_genuine_opposite_sides() -> None:
 
 
 def _assert_linked_both_orders(a: UUID, b: UUID, join_step: JoinStep, graph: Graph, expected: bool) -> None:
-    assert ExecutionPlan._parents_linked_by_join(a, b, {join_step}, graph) is expected
-    assert ExecutionPlan._parents_linked_by_join(b, a, {join_step}, graph) is expected
+    adjacency = ExecutionPlan._join_adjacency({join_step})
+    assert ExecutionPlan._parents_linked_by_join(a, b, adjacency, graph) is expected
+    assert ExecutionPlan._parents_linked_by_join(b, a, adjacency, graph) is expected
 
 
 def _framework_graph(*nodes: tuple[UUID, str, type[ComputeFramework]]) -> Graph:
@@ -558,7 +559,7 @@ def _hub_matches_two_joins_scenario(
     feature_set = FeatureSet()
     feature_set.add(consumer)
     graph.parent_to_children_mapping[consumer.uuid] = {p.uuid, q.uuid}
-    consumer_step = FeatureGroupStep(MatchedJsConsumerFG, feature_set, set(), PandasDataFrame)
+    consumer_step = FeatureGroupStep(MatchedJsConsumerFG, feature_set, {p.uuid, q.uuid}, PandasDataFrame)
 
     return [hub_join_step, other_join_step, consumer_step], graph
 
@@ -748,8 +749,9 @@ def _sibling_bridge_scenario() -> SiblingBridgeScenario:
     consumer = _feature("sibling_consumer", PythonDictFramework)
     feature_set = FeatureSet()
     feature_set.add(consumer)
-    graph.parent_to_children_mapping[consumer.uuid] = {p_s1.uuid, p_s2.uuid, p_served.uuid}
-    consumer_step = FeatureGroupStep(SiblingConsumerFG, feature_set, set(), PythonDictFramework)
+    parents = {p_s1.uuid, p_s2.uuid, p_served.uuid}
+    graph.parent_to_children_mapping[consumer.uuid] = set(parents)
+    consumer_step = FeatureGroupStep(SiblingConsumerFG, feature_set, parents, PythonDictFramework)
 
     return SiblingBridgeScenario(producer_s1, producer_s2, join_step, consumer_step, graph)
 

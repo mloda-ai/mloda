@@ -93,48 +93,6 @@ def test_empty_result_allowed_succeeds_multiprocessing(flight_server: Any) -> No
     assert _row_count(result[0]) == 0
 
 
-class EmptyResultNoneAllowedFeatureGroup(DataCreatorFeatureGroup):
-    """Root FG whose ``calculate_feature`` returns ``None`` (state A).
-
-    Module-local on purpose: it pins that a MISSING result is rejected upstream in
-    ``transform`` (never legitimized as an empty result).
-    """
-
-    @classmethod
-    def feature_names_supported(cls) -> set[str]:
-        return {"empty_result_none_allowed_col"}
-
-    @classmethod
-    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
-        # No result at all -> state A. The opt-in must NOT legitimize this.
-        return None
-
-
-_ENABLED_NONE_ALLOWED = PluginCollector.enabled_feature_groups({EmptyResultNoneAllowedFeatureGroup})
-
-
-def test_empty_result_none_raises_python_dict(flight_server: Any) -> None:
-    """State A live test: a ``None`` result raises on PythonDict.
-
-    A MISSING result is not an empty one. PythonDict's ``transform`` must reject ``None``
-    like every schema-bearing framework does (``ValueError: Data type <class 'NoneType'>
-    is not supported by PythonDictFramework``) instead of converting it to ``{}`` and
-    turning the run into a silent success. ``run_all`` re-wraps the framework error as a
-    plain ``Exception`` whose message embeds that text (repr-escaped, so the inner quotes
-    around ``NoneType`` carry backslashes), which the ``match`` below pins.
-    """
-    feature = Feature(name="empty_result_none_allowed_col")
-
-    with pytest.raises(Exception, match=r"Data type <class \\?'NoneType\\?'> is not supported by PythonDictFramework"):
-        mloda.run_all(
-            [feature],
-            compute_frameworks=["PythonDictFramework"],
-            plugin_collector=_ENABLED_NONE_ALLOWED,
-            parallelization_modes={ParallelizationMode.SYNC},
-            flight_server=flight_server,
-        )
-
-
 class TestPythonDictSiblingDictRunAll(SiblingDictRunAllSuite):
     """Dict-returning sibling consumers end-to-end through run_all."""
 

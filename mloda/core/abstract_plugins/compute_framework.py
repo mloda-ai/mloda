@@ -676,6 +676,11 @@ class ComputeFramework(ABC):
             names = features.get_all_names()
 
             if not isinstance(data, self.expected_data_framework()):
+                if data is None:
+                    raise ValueError(
+                        f"{feature_group.get_class_name()}: calculate_feature is missing or returned None. "
+                        "It must return the data."
+                    )
                 # if data is not in the expected data framework, we need to transform it and for this, we may need the framework connection object
                 if self.framework_connection_object is None:
                     self.set_framework_connection_object(self.fallback_connection_object)

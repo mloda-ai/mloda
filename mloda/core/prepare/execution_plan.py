@@ -200,6 +200,8 @@ class ExecutionPlan:
         # Per root or replaces_rows feature_group class, the union of split_context_keys and split_key keys used to hash
         # its buckets (the actual split_keys `group_features_by_compute_framework_and_options` used).
         self._option_split_keys: dict[type[FeatureGroup], frozenset[Any]] = {}
+        # The graph's direct edges reversed, set only while the plan is built.
+        self._edge_parents: dict[UUID, set[UUID]] = {}
 
     def __iter__(self) -> Generator[TransformFrameworkStep | JoinStep | FeatureGroupStep, None, None]:
         yield from self.execution_plan
@@ -240,6 +242,7 @@ class ExecutionPlan:
         self.declared_frameworks = declared_frameworks if declared_frameworks is not None else {}
         self._option_split_buckets = {}
         self._option_split_keys = {}
+        self._edge_parents = edge_parents(graph)
 
         child_links = self.invert_link_trekker(link_trekker)
         pre_execution_plan = self.add_feature_group_step(
@@ -285,6 +288,7 @@ class ExecutionPlan:
         # ResolveComputeFrameworks's own dict must not linger past the plan build that needs it, and
         # neither must the engine's resolved_input_feature_names map that run_feature_group read.
         self.declared_frameworks = {}
+        self._edge_parents = {}
         self.data_access_collection = None
         self.resolved_input_feature_names = None
         self.input_feature_columns = None
@@ -883,7 +887,9 @@ class ExecutionPlan:
         nodes: dict[UUID, NodeProperties],
         raise_if_blocked: bool = True,
     ) -> list[set[Feature]]:
-        """Bucket members so none holds two that read one name from differing variants of one source class."""
+        """Bucket members so no two read one name from differing variants of one source class, unless both reads go through
+        other groups and one member's producer steps cover the bucket: each member reads exactly those, or a single one
+        of them from inputs on its own compute framework."""
         producer_index = self._feature_set_index()
 
         def producer_of(uuid: UUID) -> int:
@@ -921,12 +927,37 @@ class ExecutionPlan:
                 found.update(direct_parents(ancestor))
             return sorted(found)
 
+        def inputs_of(feature: Feature) -> set[UUID]:
+            found: set[UUID] = set()
+            for member in (feature, *same_group_ancestors(feature)):
+                # The edges keep a raw read that the transitive reduction drops.
+                found |= ExecutionPlan.direct_ancestors(member.uuid, parent_to_children_mapping)
+                found |= self._edge_parents.get(member.uuid, set())
+            return {uuid for uuid in found if uuid in producer_index}
+
+        inputs = {f.uuid: inputs_of(f) for f in features}
+        producers = {uuid: frozenset(producer_of(p) for p in parents) for uuid, parents in inputs.items()}
+        joined_sets = set(producers.values())
+
+        def on_own_framework(feature: Feature) -> bool:
+            framework = feature.get_compute_framework()
+            return all(nodes[u].feature.get_compute_framework() == framework for u in inputs[feature.uuid])
+
+        keys = {f.uuid: (producers[f.uuid], on_own_framework(f)) for f in features}
+
+        def share_a_frame(members: list[Feature]) -> bool:
+            distinct = {keys[f.uuid] for f in members}
+            return any(
+                all(p == joined or (own and len(p) == 1 and p <= joined) for p, own in distinct)
+                for joined in joined_sets
+            )
+
         read_names: set[str] = set()
 
-        def conflicts(parents_a: list[UUID], parents_b: list[UUID]) -> bool:
-            found = False
-            for a in parents_a:
-                for b in parents_b:
+        def conflicts(first: Feature, second: Feature) -> list[tuple[UUID, UUID]]:
+            pairs = []
+            for a in parents_of[first.uuid]:
+                for b in parents_of[second.uuid]:
                     if (
                         producer_of(a) == producer_of(b)
                         or nodes[a].feature_group_class is not nodes[b].feature_group_class
@@ -934,23 +965,34 @@ class ExecutionPlan:
                         continue
                     split_keys = self._option_split_keys.get(nodes[a].feature_group_class)
                     if self._variant_conflict(nodes[a].feature, nodes[b].feature, split_keys) is not None:
-                        read_names.add(str(nodes[a].feature.name))
-                        found = True
-            return found
+                        pairs.append((a, b))
+            return pairs
 
-        buckets: list[list[tuple[Feature, list[UUID]]]] = []
+        def fits(feature: Feature, bucket: list[Feature]) -> bool:
+            pairs: list[tuple[UUID, UUID]] = []
+            direct = False
+            for other in bucket:
+                for a, b in conflicts(feature, other):
+                    pairs.append((a, b))
+                    direct = direct or a in inputs[feature.uuid] or b in inputs[other.uuid]
+            if not pairs or (not direct and share_a_frame([*bucket, feature])):
+                return True
+            read_names.update(str(nodes[a].feature.name) for a, _ in pairs)
+            return False
+
+        parents_of = {f.uuid: effective_parents(f) for f in features}
+        buckets: list[list[Feature]] = []
         bucket_of: dict[UUID, int] = {}
         ordered = sorted(features, key=lambda f: (str(f.name), str(f.data_type), stable_text(f.options), str(f.uuid)))
         for feature in ordered:
-            parents = effective_parents(feature)
             for index, bucket in enumerate(buckets):
-                if not any(conflicts(parents, other) for _, other in bucket):
-                    bucket.append((feature, parents))
+                if fits(feature, bucket):
+                    bucket.append(feature)
                     bucket_of[feature.uuid] = index
                     break
             else:
                 bucket_of[feature.uuid] = len(buckets)
-                buckets.append([(feature, parents)])
+                buckets.append([feature])
         if len(buckets) > 1 and raise_if_blocked:
             blocked = sorted(
                 str(f.name)
@@ -965,7 +1007,7 @@ class ExecutionPlan:
                     f"so its step cannot be split: members {blocked} serve every feature. "
                     "Align the options of the differing requests or request the features in separate runs."
                 )
-        return [{feature for feature, _ in bucket} for bucket in buckets]
+        return [set(bucket) for bucket in buckets]
 
     @staticmethod
     def _conflicting_variants_error(

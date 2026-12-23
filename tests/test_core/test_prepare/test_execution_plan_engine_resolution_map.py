@@ -3,6 +3,8 @@ onto each step's FeatureSet; a plan built without one keeps the runtime fallback
 carries no engine bookkeeping.
 """
 
+from uuid import uuid4
+
 from mloda.core.abstract_plugins.components.feature_set import merge_input_feature_edges
 from mloda.core.prepare.execution_plan import ExecutionPlan
 from mloda.core.prepare.graph.graph import Graph
@@ -205,9 +207,13 @@ class TestExecutionPlanEngineResolutionMap:
     def test_plan_drops_the_columns_map_after_build(self) -> None:
         plan = ExecutionPlan(input_feature_columns={Feature("x").uuid: ("src",)})
 
-        plan.create_execution_plan([], Graph(), LinkTrekker())
+        graph = Graph()
+        graph.adjacency_list[uuid4()].append(uuid4())
+
+        plan.create_execution_plan([], graph, LinkTrekker())
 
         assert plan.input_feature_columns is None
+        assert not plan._edge_parents
 
     def test_feature_carries_no_engine_bookkeeping(self) -> None:
         feature = Feature("plain_feature")

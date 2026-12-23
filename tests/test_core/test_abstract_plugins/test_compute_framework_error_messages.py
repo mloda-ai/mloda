@@ -37,6 +37,22 @@ class _RaisingFeatureGroup(FeatureGroup):
         raise _UNRAISED
 
 
+class _MissingCalculateFeatureGroup(FeatureGroup):
+    """Defines no calculate_feature."""
+
+
+class _NoneFeatureGroup(FeatureGroup):
+    @classmethod
+    def calculate_feature(cls, data: Any, features: Any) -> Any:
+        return None
+
+
+@pytest.mark.parametrize("group", [_MissingCalculateFeatureGroup, _NoneFeatureGroup])
+def test_missing_or_none_calculate_feature_names_the_group(group: type[FeatureGroup]) -> None:
+    with pytest.raises(ValueError, match=rf"{group.__name__}: calculate_feature is missing or returned None"):
+        _make_cfw().run_calculation(group, FeatureSet([Feature("a")]), location=None)
+
+
 class TestIsMissingColumnError:
     def test_default_is_false(self) -> None:
         assert ComputeFramework.is_missing_column_error(KeyError("x")) is False

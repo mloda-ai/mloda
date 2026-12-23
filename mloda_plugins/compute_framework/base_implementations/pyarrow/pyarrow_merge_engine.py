@@ -369,8 +369,8 @@ class PyArrowMergeEngine(BaseMergeEngine):
 
         # Normalize string types in join key columns to ensure compatibility
         # (e.g., string vs large_string are incompatible in PyArrow joins)
-        left_data = self._normalize_string_types(left_data, join_left_keys)
-        right_data = self._normalize_string_types(right_data, join_right_keys)
+        left_data = self._normalize_string_types(left_data, [*join_left_keys, *carried])
+        right_data = self._normalize_string_types(right_data, [*join_right_keys, *carried.values()])
 
         placeholders: dict[str, tuple[str, pa.ChunkedArray]] = {}
         left_data = self._swap_out_payload_columns(left_data, join_left_keys, taken, placeholders, asof=False)
@@ -385,10 +385,14 @@ class PyArrowMergeEngine(BaseMergeEngine):
 
         result = self._restore_payload_columns(result, placeholders)
 
-        # Inner and left joins keep the left values of a carried key.
+        # Inner and left joins keep the left values of a carried key, as does an outer join of two types.
         if jointype in (JoinType.RIGHT, JoinType.OUTER):
             for key, carry in carried.items():
-                values = result[carry] if jointype == JoinType.RIGHT else pc.coalesce(result[key], result[carry])
+                values = result[carry]
+                if jointype == JoinType.OUTER:
+                    if result[key].type != values.type:
+                        continue
+                    values = pc.coalesce(result[key], values)
                 result = result.set_column(result.column_names.index(key), key, values)
 
         # Drop helpers by index: a shared non-key column name would make a name-based select ambiguous.

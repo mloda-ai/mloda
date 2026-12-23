@@ -88,6 +88,37 @@ class TestPyArrowMergeEngineHelperColumnCollision:
         assert sorted(result.column_names) == sorted(matched)
         assert sorted(result.to_pylist(), key=lambda row: row["y"] or 0) == expected[jointype]
 
+    def test_merge_swapped_key_names_of_differing_types(self) -> None:
+        """An outer join keeps the left columns and their types when a swapped name differs in type."""
+        left = pa.Table.from_pydict({"a": [1, 2], "b": ["x", "y"], "x": [1, 2]})
+        right = pa.Table.from_pydict({"b": [2, 3], "a": ["y", "z"], "y": [2, 3]})
+        link = make_merge_link(JoinType.OUTER, Index(("a", "b")), Index(("b", "a")))
+
+        result = PyArrowMergeEngine().merge(left, right, link)
+
+        assert sorted(result.column_names) == ["a", "b", "x", "y"]
+        assert result.schema.field("a").type == pa.int64()
+        assert result.schema.field("b").type == pa.string()
+        assert sorted(result.to_pylist(), key=lambda row: row["y"] or 0) == [
+            {"a": 1, "b": "x", "x": 1, "y": None},
+            {"a": 2, "b": "y", "x": 2, "y": 2},
+            {"a": None, "b": None, "x": None, "y": 3},
+        ]
+
+    def test_merge_repeated_key_name_on_one_side_returns_each_column_once(self) -> None:
+        left = pa.Table.from_pydict({"k": [1, 2], "lv": ["a", "b"]})
+        right = pa.Table.from_pydict({"k": [1, 3], "r2": [1, 3], "rv": ["x", "z"]})
+        link = make_merge_link(JoinType.OUTER, Index(("k", "k")), Index(("k", "r2")))
+
+        result = PyArrowMergeEngine().merge(left, right, link)
+
+        assert sorted(result.column_names) == ["k", "lv", "r2", "rv"]
+        assert sorted(result.to_pylist(), key=lambda row: row["k"]) == [
+            {"k": 1, "lv": "a", "r2": 1, "rv": "x"},
+            {"k": 2, "lv": "b", "r2": None, "rv": None},
+            {"k": 3, "lv": None, "r2": 3, "rv": "z"},
+        ]
+
     @pytest.mark.parametrize("multi", [False, True], ids=["single_key", "two_keys"])
     @pytest.mark.parametrize("jointype", [JoinType.INNER, JoinType.LEFT, JoinType.RIGHT, JoinType.OUTER])
     def test_merge_right_key_named_like_left_payload(self, jointype: JoinType, multi: bool) -> None:

@@ -280,7 +280,11 @@ class PolarsMergeEngine(BaseMergeEngine):
         if join_type == "right":
             result = result.with_columns([pl.col(f"{key}{suffix}").alias(key) for key in shared_keys])
         elif join_type == "full":
-            result = result.with_columns([pl.coalesce(key, f"{key}{suffix}").alias(key) for key in shared_keys])
+            # Swapped or chained names can hold two types: those are folded only if the dtypes match.
+            own_pairs = {left_key for left_key, right_key in zip(left_keys, right_keys) if left_key == right_key}
+            left_schema, right_schema = left_data.collect_schema(), right_data.collect_schema()
+            folded = [key for key in shared_keys if key in own_pairs or left_schema[key] == right_schema[key]]
+            result = result.with_columns([pl.coalesce(key, f"{key}{suffix}").alias(key) for key in folded])
 
         # Left keys and columns first, then the right ones; a shared name keeps its left position.
         return result.select(list(dict.fromkeys([*left_keys, *left_cols, *right_keys, *right_cols])))

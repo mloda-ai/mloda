@@ -419,14 +419,39 @@ class TestPolarsMergeEngine:
         }
         assert sorted(result.to_dicts(), key=lambda row: row["rv"] or "") == expected[jointype]
 
-    def test_merge_repeated_key_name_on_one_side_does_not_raise(self) -> None:
+    def test_merge_repeated_key_name_on_one_side_returns_each_column_once(self) -> None:
         left = pl.DataFrame({"k": [1, 2], "lv": ["a", "b"]})
         right = pl.DataFrame({"k": [1, 3], "r2": [1, 3], "rv": ["x", "z"]})
         link = make_merge_link(JoinType.OUTER, Index(("k", "k")), Index(("k", "r2")))
 
         result = PolarsMergeEngine().merge(left, right, link)
 
-        assert result.height == 3
+        assert sorted(result.to_dicts(), key=lambda row: row["k"]) == [
+            {"k": 1, "lv": "a", "r2": 1, "rv": "x"},
+            {"k": 2, "lv": "b", "r2": None, "rv": None},
+            {"k": 3, "lv": None, "r2": 3, "rv": "z"},
+        ]
+
+    @pytest.mark.parametrize("lazy", [False, True], ids=["eager", "lazy"])
+    def test_merge_swapped_key_names_of_differing_types(self, lazy: bool) -> None:
+        """An outer join keeps the left columns and their types when a swapped name differs in type."""
+        left = pl.DataFrame({"a": [1, 2], "b": ["x", "y"], "x": [1, 2]})
+        right = pl.DataFrame({"b": [2, 3], "a": ["y", "z"], "y": [2, 3]})
+        engine = PolarsLazyMergeEngine() if lazy else PolarsMergeEngine()
+        link = make_merge_link(JoinType.OUTER, Index(("a", "b")), Index(("b", "a")))
+
+        result = engine.merge(left.lazy() if lazy else left, right.lazy() if lazy else right, link)
+        if lazy:
+            result = result.collect()
+
+        assert result.columns == ["a", "b", "x", "y"]
+        assert result.schema["a"] == pl.Int64
+        assert result.schema["b"] == pl.String
+        assert sorted(result.to_dicts(), key=lambda row: row["y"] or 0) == [
+            {"a": 1, "b": "x", "x": 1, "y": None},
+            {"a": 2, "b": "y", "x": 2, "y": 2},
+            {"a": None, "b": None, "x": None, "y": 3},
+        ]
 
 
 class TestPolarsMergeEngineMultiIndex(MergeEngineSuite):

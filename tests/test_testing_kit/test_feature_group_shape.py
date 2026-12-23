@@ -27,7 +27,7 @@ from mloda.core.abstract_plugins.components.feature_name import FeatureName
 from mloda.core.abstract_plugins.components.input_data.source_feature_group import SourceFeatureGroup
 from mloda.core.abstract_plugins.components.options import Options
 from mloda.core.abstract_plugins.components.utils import escalate_match_abort
-from mloda.core.abstract_plugins.components.property_spec import PropertySpec
+from mloda.core.abstract_plugins.components.property_spec import PropertySpec, property_spec
 from mloda.core.abstract_plugins.compute_framework import ComputeFramework
 from mloda.core.abstract_plugins.feature_group import FeatureGroup
 from mloda.core.abstract_plugins.implementation import Implementation
@@ -1755,6 +1755,65 @@ def test_run_that_raises_without_touching_its_input_reports_the_error() -> None:
     assert any(f.startswith("outputs: run raised: ") and "broke untouched" in f for f in result.failures), (
         result.failures
     )
+
+
+def make_runtime_group(seen: list[Any], hook: str = "calculate", key: str = "rp_factor") -> type[FeatureGroup]:
+    """A group with runtime key rp_factor and plain key rp_plain that records what one hook reads."""
+
+    class RuntimeGroup(FeatureGroup):
+        PROPERTY_MAPPING = {
+            "rp_factor": property_spec("Factor.", default=2, runtime=True),
+            "rp_plain": property_spec("Plain.", default="p"),
+        }
+
+        @classmethod
+        def feature_names_supported(cls) -> set[str]:
+            return {"rp_out"}
+
+        def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
+            return {Feature("toy_src")}
+
+        @classmethod
+        def return_data_type_rule(cls, feature: Feature) -> DataType | None:
+            return DataType.INT64
+
+        @classmethod
+        def validate_input_features(cls, data: Any, features: Any) -> None:
+            if hook == "validate":
+                seen.append(next(iter(features.features)).options.get(key))
+
+        @classmethod
+        def calculate_feature(cls, data: Any, features: Any) -> Any:
+            if hook == "calculate":
+                seen.append(features.runtime_parameter(key, next(iter(features.features))))
+            return _double_into(data, "rp_out", "toy_src")
+
+    return RuntimeGroup
+
+
+@pytest.mark.parametrize(
+    ("base", "expected"),
+    [(None, 2), (Options(context={"rp_factor": 5}), 5)],
+    ids=["default", "baseline"],
+)
+def test_run_reads_a_declared_runtime_parameter(base: Options | None, expected: int) -> None:
+    seen: list[Any] = []
+    result = check_feature_group_shape(make_runtime_group(seen), base, input_data=_toy_data())
+    assert result.failures == (), result.failures
+    assert set(seen) == {expected}, seen
+
+
+def test_run_fills_declared_defaults_before_validate_input_features() -> None:
+    seen: list[Any] = []
+    result = check_feature_group_shape(make_runtime_group(seen, hook="validate"), Options(), input_data=_toy_data())
+    assert result.failures == (), result.failures
+    assert set(seen) == {2}, seen
+
+
+def test_run_reading_a_plain_key_as_runtime_parameter_lists_only_runtime_keys() -> None:
+    result = check_feature_group_shape(make_runtime_group([], key="rp_plain"), input_data=_toy_data())
+    expected = "'rp_plain' is not a declared runtime parameter of this step: ['rp_factor']"
+    assert any(f.startswith("outputs: run raised: ") and expected in f for f in result.failures), result.failures
 
 
 def test_in_place_change_carried_into_the_result_is_reported_once() -> None:

@@ -45,7 +45,7 @@ from mloda.core.abstract_plugins.components.match_rejection import CoreDeclineCo
 from mloda.core.abstract_plugins.components.input_data.source_feature_group import SourceFeatureGroup
 from mloda.core.abstract_plugins.components.options import Options
 from mloda.core.abstract_plugins.components.parallelization_modes import ParallelizationMode
-from mloda.core.abstract_plugins.components.property_spec import PropertySpec, is_no_default
+from mloda.core.abstract_plugins.components.property_spec import PropertySpec, is_no_default, runtime_parameter_keys
 from mloda.core.abstract_plugins.components.utils import is_nominal_subclass, safe_field_with_error
 from mloda.core.abstract_plugins.feature_group import FeatureGroup
 from mloda.core.abstract_plugins.implementation import (
@@ -478,6 +478,8 @@ def _run(
         features.implementation = _serving_implementation(cls, adapter)
         for name in names:
             features.add(Feature(name, options=base))
+        features.runtime_parameters = tuple(sorted(runtime_parameter_keys(cls)))
+        features.materialize_option_defaults(cls)
         cfw = adapter.compute_framework()(mode=ParallelizationMode.SYNC, children_if_root=frozenset())
         cfw.run_calculation(cls, features, None, adapter.from_typed(data, arrow_types) if frame is None else frame)
         cls.validate_output_features(cfw.data, features)

@@ -33,7 +33,7 @@ from mloda.core.abstract_plugins.components.divergence import Divergence
 from mloda.core.abstract_plugins.components.credential_handle import credential_handle_keys
 from mloda.core.abstract_plugins.components.error_utils import internal_invariant_error
 from mloda.core.abstract_plugins.components.handle_option_names import CONNECTION_HANDLE_OPTION
-from mloda.core.abstract_plugins.components.hashable_dict import _deep_hashable
+from mloda.core.abstract_plugins.components.hashable_dict import _CYCLE, _node_target
 from mloda.core.abstract_plugins.components.input_data.input_data_load import (
     _is_fallback_identity,
 )
@@ -46,7 +46,7 @@ from mloda.core.abstract_plugins.components.input_data.claim_route import Source
 from mloda.core.abstract_plugins.components.input_data.api_data_scope import ApiDataRef
 from mloda.core.abstract_plugins.components.property_spec import declared_split_keys
 from mloda.core.abstract_plugins.components.options import Options, _safe_deepcopy
-from mloda.core.abstract_plugins.components.utils import as_str, is_nominal_subclass, safe_field
+from mloda.core.abstract_plugins.components.utils import as_str, is_nominal_subclass, safe_field, unhashable_part
 from mloda.core.core.step.feature_group_step import FeatureGroupStep
 from mloda.core.core.step.join_step import JoinStep
 from mloda.core.prepare.choose_compute_frameworks import _refine
@@ -332,15 +332,11 @@ _MAX_DECIMAL_SIZE = 400
 
 
 def _leaf_form(value: Any) -> Any:
-    """One form for the leaves of a `_deep_hashable` value that compare equal."""
+    """One form for hashable leaves that compare equal."""
     if isinstance(value, str):
         return str.__str__(value)
     if isinstance(value, bytes):
         return bytes(value)
-    if isinstance(value, tuple):
-        return tuple(_leaf_form(item) for item in value)
-    if isinstance(value, frozenset):
-        return frozenset(_leaf_form(item) for item in value)
     # Never import numpy here. Not recursive: a long double's item() is itself.
     numpy = sys.modules.get("numpy")
     if numpy is not None and isinstance(value, numpy.generic) and value.dtype.kind in "biufc":
@@ -362,10 +358,40 @@ def _leaf_form(value: Any) -> Any:
     return Fraction(value) if finite else float(value)
 
 
+def _split_form(value: Any, ancestors: frozenset[int] = frozenset(), alike: bool = True) -> Any:
+    """Hashable form of a split value; alike=False where grouping uses the value's own ==."""
+    node = _node_target(value, "__eq__")
+    if node is not None or isinstance(value, (Mapping, list, tuple, set, frozenset, Credential)):
+        if id(value) in ancestors:
+            return _CYCLE
+        ancestors = ancestors | {id(value)}
+    if node is not None:
+        return (node[0], _split_form(node[1], ancestors, alike))
+    if isinstance(value, Credential):
+        return (Credential, _split_form(value.data, ancestors, False))
+    if isinstance(value, Mapping):
+        items = value.items()
+        return (dict, frozenset((_split_form(k, ancestors, False), _split_form(v, ancestors, alike)) for k, v in items))
+    if isinstance(value, (list, tuple)):
+        forms = tuple(_split_form(item, ancestors, alike) for item in value)
+        return forms if alike else (list if isinstance(value, list) else tuple, forms)
+    if isinstance(value, (set, frozenset)):
+        return frozenset(_split_form(item, ancestors, False) for item in value)
+    if unhashable_part(value, catching=(TypeError,)) is None:
+        return _leaf_form(value)
+    if not (hasattr(value, "dtype") and hasattr(value, "tobytes")):
+        return repr(value)
+    content = (
+        (repr(value), _split_form(value.tolist(), ancestors, False))
+        if value.dtype.hasobject
+        else hashlib.sha256(value.tobytes()).hexdigest()
+    )
+    return (type(value), value.dtype, value.shape, content)
+
+
 def split_digest(value: Any) -> str:
-    """Per-process keyed digest of a raw split-context value, shared by values grouping merges, bar unusual types."""
-    text = stable_text(_leaf_form(_deep_hashable(_canonical(value))))
-    return hmac.new(_PROCESS_KEY, text.encode(), hashlib.sha256).hexdigest()
+    """Keyed digest of a split value, shared by values grouping merges, apart from a few (truncated frame reprs)."""
+    return hmac.new(_PROCESS_KEY, stable_text(_split_form(value)).encode(), hashlib.sha256).hexdigest()
 
 
 def step_split_keys(step: FeatureGroupStep) -> set[str]:

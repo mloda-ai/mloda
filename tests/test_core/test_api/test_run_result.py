@@ -931,6 +931,18 @@ class _PlainMapping(collections.abc.Mapping[str, int]):
         return len(self._data)
 
 
+def _self_referential_list() -> list[Any]:
+    items: list[Any] = []
+    items.append(items)
+    return items
+
+
+def _arange_with_zeroed_middle() -> Any:
+    array = np.arange(5000)
+    array[2500] = 0
+    return array
+
+
 _SAME_SPLIT_VALUE: list[tuple[str, Any, Any]] = [
     ("set_int_float", {1}, {1.0}),
     ("dict_key_bool_int", {1: "x"}, {True: "x"}),
@@ -940,7 +952,6 @@ _SAME_SPLIT_VALUE: list[tuple[str, Any, Any]] = [
     ("float_fraction", 0.5, Fraction(1, 2)),
     ("float_decimal", 0.5, Decimal("0.5")),
     ("infinite_decimal_float", Decimal("inf"), float("inf")),
-    ("empty_dict_list", {}, []),
     ("set_in_list_in_dict", {"k": [{1}]}, {"k": [{True}]}),
     ("frozenset_in_tuple_dict_key", {(frozenset({1}),): "x"}, {(frozenset({1.0}),): "x"}),
     ("str_enum_str", _StrEnumValue.A, "a"),
@@ -958,6 +969,10 @@ _SAME_SPLIT_VALUE: list[tuple[str, Any, Any]] = [
     ("np_bytes_bytes", np.bytes_(b"a"), b"a"),
     ("np_longdoubles", np.longdouble(0.5), np.longdouble(0.5)),
     ("dataclass_with_dtype_field", _DtypeField(np.dtype("float32")), _DtypeField(np.dtype("float32"))),
+    ("options_in_frozenset", frozenset({Options(group={"a": 1})}), frozenset({Options(group={"a": 1.0})})),
+    ("array_memory_layout", np.arange(6).reshape(2, 3), np.asfortranarray(np.arange(6).reshape(2, 3))),
+    ("object_arrays", np.array([1, "a"], dtype=object), np.array([1, "a"], dtype=object)),
+    ("self_referential_lists", _self_referential_list(), _self_referential_list()),
 ]
 
 _OTHER_SPLIT_VALUE: list[tuple[str, Any, Any]] = [
@@ -971,6 +986,19 @@ _OTHER_SPLIT_VALUE: list[tuple[str, Any, Any]] = [
     ("tiny_decimal_zero", Decimal("1E-5000"), 0),
     ("np_timedeltas", np.timedelta64(1, "s"), np.timedelta64(2, "s")),
     ("default_repr_mappings", _PlainMapping({"a": 1}), _PlainMapping({"a": 2})),
+    ("empty_dict_list", {}, []),
+    ("dict_items_nested", [{"a": 1}], [(("a", 1),)]),
+    ("options_dict", Options(group={"a": 1}), {"a": 1}),
+    ("credential_dict", Credential(a=1), {"a": 1}),
+    ("credential_list_tuple", Credential(a=[1]), Credential(a=(1,))),
+    (
+        "options_list_tuple_in_frozenset",
+        frozenset({Options(group={"a": [1]})}),
+        frozenset({Options(group={"a": (1,)})}),
+    ),
+    ("arrays_with_equal_truncated_repr", np.arange(5000), _arange_with_zeroed_middle()),
+    ("object_array_int_float", np.array([1, "a"], dtype=object), np.array([1.0, "a"], dtype=object)),
+    ("cycle_literal", _self_referential_list(), ["<cycle>"]),
 ]
 
 
@@ -1176,7 +1204,7 @@ class TestRunResultFrameFor:
     def test_split_digests_agree_exactly_when_grouping_merges_the_values(self, a: Any, b: Any, expected: bool) -> None:
         keys = [Feature("x", Options(context={"k": v}))._split_context_hashable(frozenset({"k"})) for v in (a, b)]
 
-        assert (keys[0] == keys[1]) is expected
+        assert (len(set(keys)) == 1) is expected
         assert (_split_digest(a) == _split_digest(b)) is expected
 
     def test_split_context_narrowing_with_feature_groups_lacking_a_property_mapping(self) -> None:

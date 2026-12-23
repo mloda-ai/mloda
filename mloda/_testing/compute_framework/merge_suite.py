@@ -252,6 +252,93 @@ MERGE_CONFORMANCE_SCENARIOS: dict[str, MergeConformanceScenario] = {
             ],
         },
     },
+    "multi_same_key": {
+        "description": "Shared key names; each comes back once, filled from the side that has the row.",
+        "left": TypedTestData({"k": (_I, [1, 2, 3]), "m": (_I, [10, 20, 30]), "lv": (_S, ["a", "b", "c"])}),
+        "right": TypedTestData({"k": (_I, [1, 2, 4]), "m": (_I, [10, 20, 40]), "rv": (_S, ["x", "y", "z"])}),
+        "left_index": ("k", "m"),
+        "right_index": ("k", "m"),
+        "expected": {
+            "INNER": [
+                {"k": 1, "m": 10, "lv": "a", "rv": "x"},
+                {"k": 2, "m": 20, "lv": "b", "rv": "y"},
+            ],
+            "LEFT": [
+                {"k": 1, "m": 10, "lv": "a", "rv": "x"},
+                {"k": 2, "m": 20, "lv": "b", "rv": "y"},
+                {"k": 3, "m": 30, "lv": "c", "rv": None},
+            ],
+            "RIGHT": [
+                {"k": 1, "m": 10, "lv": "a", "rv": "x"},
+                {"k": 2, "m": 20, "lv": "b", "rv": "y"},
+                {"k": 4, "m": 40, "lv": None, "rv": "z"},
+            ],
+            "OUTER": [
+                {"k": 1, "m": 10, "lv": "a", "rv": "x"},
+                {"k": 2, "m": 20, "lv": "b", "rv": "y"},
+                {"k": 3, "m": 30, "lv": "c", "rv": None},
+                {"k": 4, "m": 40, "lv": None, "rv": "z"},
+            ],
+        },
+    },
+    "multi_diff_key": {
+        "description": "Differing key names; both sides' keys survive, null where that side has no row.",
+        "left": TypedTestData({"lk1": (_I, [1, 2, 3]), "lk2": (_I, [10, 20, 30]), "lv": (_S, ["a", "b", "c"])}),
+        "right": TypedTestData({"rk1": (_I, [1, 2, 4]), "rk2": (_I, [10, 20, 40]), "rv": (_S, ["x", "y", "z"])}),
+        "left_index": ("lk1", "lk2"),
+        "right_index": ("rk1", "rk2"),
+        "expected": {
+            "INNER": [
+                {"lk1": 1, "lk2": 10, "lv": "a", "rk1": 1, "rk2": 10, "rv": "x"},
+                {"lk1": 2, "lk2": 20, "lv": "b", "rk1": 2, "rk2": 20, "rv": "y"},
+            ],
+            "LEFT": [
+                {"lk1": 1, "lk2": 10, "lv": "a", "rk1": 1, "rk2": 10, "rv": "x"},
+                {"lk1": 2, "lk2": 20, "lv": "b", "rk1": 2, "rk2": 20, "rv": "y"},
+                {"lk1": 3, "lk2": 30, "lv": "c", "rk1": None, "rk2": None, "rv": None},
+            ],
+            "RIGHT": [
+                {"lk1": 1, "lk2": 10, "lv": "a", "rk1": 1, "rk2": 10, "rv": "x"},
+                {"lk1": 2, "lk2": 20, "lv": "b", "rk1": 2, "rk2": 20, "rv": "y"},
+                {"lk1": None, "lk2": None, "lv": None, "rk1": 4, "rk2": 40, "rv": "z"},
+            ],
+            "OUTER": [
+                {"lk1": 1, "lk2": 10, "lv": "a", "rk1": 1, "rk2": 10, "rv": "x"},
+                {"lk1": 2, "lk2": 20, "lv": "b", "rk1": 2, "rk2": 20, "rv": "y"},
+                {"lk1": 3, "lk2": 30, "lv": "c", "rk1": None, "rk2": None, "rv": None},
+                {"lk1": None, "lk2": None, "lv": None, "rk1": 4, "rk2": 40, "rv": "z"},
+            ],
+        },
+    },
+    "multi_mixed_key": {
+        "description": "A shared key name 'k' beside differing names 'l2' and 'r2'.",
+        "left": TypedTestData({"k": (_I, [1, 2, 3]), "l2": (_I, [10, 20, 30]), "lv": (_S, ["a", "b", "c"])}),
+        "right": TypedTestData({"k": (_I, [1, 2, 4]), "r2": (_I, [10, 20, 40]), "rv": (_S, ["x", "y", "z"])}),
+        "left_index": ("k", "l2"),
+        "right_index": ("k", "r2"),
+        "expected": {
+            "INNER": [
+                {"k": 1, "l2": 10, "lv": "a", "r2": 10, "rv": "x"},
+                {"k": 2, "l2": 20, "lv": "b", "r2": 20, "rv": "y"},
+            ],
+            "LEFT": [
+                {"k": 1, "l2": 10, "lv": "a", "r2": 10, "rv": "x"},
+                {"k": 2, "l2": 20, "lv": "b", "r2": 20, "rv": "y"},
+                {"k": 3, "l2": 30, "lv": "c", "r2": None, "rv": None},
+            ],
+            "RIGHT": [
+                {"k": 1, "l2": 10, "lv": "a", "r2": 10, "rv": "x"},
+                {"k": 2, "l2": 20, "lv": "b", "r2": 20, "rv": "y"},
+                {"k": 4, "l2": None, "lv": None, "r2": 40, "rv": "z"},
+            ],
+            "OUTER": [
+                {"k": 1, "l2": 10, "lv": "a", "r2": 10, "rv": "x"},
+                {"k": 2, "l2": 20, "lv": "b", "r2": 20, "rv": "y"},
+                {"k": 3, "l2": 30, "lv": "c", "r2": None, "rv": None},
+                {"k": 4, "l2": None, "lv": None, "r2": 40, "rv": "z"},
+            ],
+        },
+    },
 }
 
 _ASOF_LEFT = TypedTestData({"k": (_I, [1, 1, 2]), "t": (_I, [10, 20, 15]), "lv": (_I, [100, 200, 300])})
@@ -613,7 +700,11 @@ _EQUI_INSTANT_CASES: list[tuple[str, _Spec, _Spec, datetime, datetime, bool]] = 
     ("join_dst_utc_vs_berlin", _US, ("us", "Europe/Berlin"), _REPEATED_FIRST, _REPEATED_FIRST, True),
 ]
 _EQUI_SHAPE_CASES = ["join_multi_key", "join_null_key"]
-_EQUI_CASE_IDS = frozenset(c[0] for c in _EQUI_INSTANT_CASES) | frozenset(_EQUI_SHAPE_CASES) | {"join_overflow"}
+_EQUI_CASE_IDS = (
+    frozenset(c[0] for c in _EQUI_INSTANT_CASES)
+    | frozenset(_EQUI_SHAPE_CASES)
+    | {"join_multi_key_plain", "join_overflow"}
+)
 
 
 _HOUR = timedelta(hours=1)
@@ -994,13 +1085,20 @@ class MergeEngineSuite(ComputeFrameworkSuite, suite_base=True):
     def test_merge_conformance(
         self, adapter: FrameworkAdapter, merge_engine: Any, scenario_key: str, join_name: str
     ) -> None:
-        """Single-key equi-joins give one canonical result, compared as a null-normalized bag."""
+        """Equi-joins give one canonical result, compared as a null-normalized bag."""
         scenario = MERGE_CONFORMANCE_SCENARIOS[scenario_key]
         left = self.frame(adapter, f"{scenario_key}_left", scenario["left"])
         right = self.frame(adapter, f"{scenario_key}_right", scenario["right"])
         link = make_merge_link(JoinType[join_name], Index(scenario["left_index"]), Index(scenario["right_index"]))
 
-        actual = self.rows(adapter, merge_engine.merge(left, right, link))
+        def run_declared_join() -> list[dict[str, Any]]:
+            return self.rows(adapter, merge_engine.merge(left, right, link))
+
+        if len(scenario["left_index"]) > 1 and self.is_unsupported("join_multi_key_plain"):
+            with self.declared_error("join_multi_key_plain"):
+                run_declared_join()
+            return
+        actual = run_declared_join()
 
         expected = scenario["expected"][join_name]
         assert _multiset(actual) == _multiset(expected), (

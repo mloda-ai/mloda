@@ -119,6 +119,7 @@ class TestSparkMergeEngineSuite(MergeEngineSuite):
     adapter_class = SparkAdapter
     unsupported_cases = {
         "join_multi_key": (Cause.NOT_IMPLEMENTED, "Multi-key shape case: Spark merge engine has no multi-index join"),
+        "join_multi_key_plain": (Cause.NOT_IMPLEMENTED, "Spark merge engine has no multi-index join"),
     }
 
     @classmethod

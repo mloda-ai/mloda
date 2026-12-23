@@ -63,6 +63,7 @@ KEY_MODES: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     "same_key": (("idx",), ("idx",)),
     "diff_key": (("lk",), ("rk",)),
     "multi_key": (("k1", "k2"), ("k1", "k2")),
+    "multi_diff_key": (("lk1", "lk2"), ("rk1", "rk2")),
 }
 
 ENGINES: dict[str, tuple[type[BaseMergeEngine], bool]] = {

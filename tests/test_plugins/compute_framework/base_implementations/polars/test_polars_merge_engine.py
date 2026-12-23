@@ -375,6 +375,91 @@ class TestPolarsMergeEngine:
         expected = pl.DataFrame({"a": [1, 2, 3, 4]})
         assert result.equals(expected)
 
+    @pytest.mark.parametrize("lazy", [False, True], ids=["eager", "lazy"])
+    @pytest.mark.parametrize("jointype", [JoinType.INNER, JoinType.LEFT, JoinType.RIGHT, JoinType.OUTER])
+    def test_merge_partly_shared_keys_keeps_left_payload(self, jointype: JoinType, lazy: bool) -> None:
+        """A shared payload and a left 'k_right' column keep the left values, with no extra suffixed column."""
+        left = pl.DataFrame({"k": [1, 2], "l2": [10, 20], "v": [100, 200], "k_right": [7, 8]})
+        right = pl.DataFrame({"k": [2, 3], "r2": [20, 30], "v": [900, 901]})
+        engine = PolarsLazyMergeEngine() if lazy else PolarsMergeEngine()
+        link = make_merge_link(jointype, Index(("k", "l2")), Index(("k", "r2")))
+
+        result = engine.merge(left.lazy() if lazy else left, right.lazy() if lazy else right, link)
+        if lazy:
+            result = result.collect()
+
+        matched = {"k": 2, "l2": 20, "v": 200, "k_right": 8, "r2": 20}
+        left_only = {"k": 1, "l2": 10, "v": 100, "k_right": 7, "r2": None}
+        right_only = {"k": 3, "l2": None, "v": None, "k_right": None, "r2": 30}
+        expected = {
+            JoinType.INNER: [matched],
+            JoinType.LEFT: [left_only, matched],
+            JoinType.RIGHT: [matched, right_only],
+            JoinType.OUTER: [left_only, matched, right_only],
+        }
+        assert sorted(result.to_dicts(), key=lambda row: row["k"]) == expected[jointype]
+
+    @pytest.mark.parametrize("shape", ["swapped", "chained"])
+    @pytest.mark.parametrize("jointype", [JoinType.INNER, JoinType.LEFT, JoinType.RIGHT, JoinType.OUTER])
+    def test_merge_swapped_key_names(self, jointype: JoinType, shape: str) -> None:
+        """(a, b) = (b, a) or (b, c) returns each name once, filled from the side that has the row."""
+        other = "a" if shape == "swapped" else "c"
+        left = pl.DataFrame({"a": [1, 2], "b": [10, 20], "x": [1, 2]})
+        right = pl.DataFrame({"b": [2, 3], other: [20, 30], "y": [2, 3]})
+        link = make_merge_link(jointype, Index(("a", "b")), Index(("b", other)))
+
+        result = PolarsMergeEngine().merge(left, right, link)
+
+        # A right join takes the right values of the shared names.
+        if shape == "swapped":
+            matched = {"a": 2, "b": 20, "x": 2, "y": 2}
+            right_matched = {"a": 20, "b": 2, "x": 2, "y": 2}
+            left_only = {"a": 1, "b": 10, "x": 1, "y": None}
+            right_only = {"a": 30, "b": 3, "x": None, "y": 3}
+        else:
+            matched = {"a": 2, "b": 20, "c": 20, "x": 2, "y": 2}
+            right_matched = {"a": 2, "b": 2, "c": 20, "x": 2, "y": 2}
+            left_only = {"a": 1, "b": 10, "c": None, "x": 1, "y": None}
+            right_only = {"a": None, "b": 3, "c": 30, "x": None, "y": 3}
+        expected = {
+            JoinType.INNER: [matched],
+            JoinType.LEFT: [left_only, matched],
+            JoinType.RIGHT: [right_matched, right_only],
+            JoinType.OUTER: [left_only, matched, right_only],
+        }
+        assert sorted(result.to_dicts(), key=lambda row: row["y"] or 0) == expected[jointype]
+
+    @pytest.mark.parametrize("multi", [False, True], ids=["single_key", "two_keys"])
+    @pytest.mark.parametrize("jointype", [JoinType.INNER, JoinType.LEFT, JoinType.RIGHT, JoinType.OUTER])
+    def test_merge_right_key_named_like_left_payload(self, jointype: JoinType, multi: bool) -> None:
+        """The shared name comes back once with the left values."""
+        left = pl.DataFrame({"id": [1, 2], "id2": [10, 20], "rk": [100, 200], "lv": ["a", "b"]})
+        right = pl.DataFrame({"rk": [2, 3], "rk2": [20, 30], "rv": ["y", "z"]})
+        left_index = Index(("id", "id2")) if multi else Index(("id",))
+        right_index = Index(("rk", "rk2")) if multi else Index(("rk",))
+
+        result = PolarsMergeEngine().merge(left, right, make_merge_link(jointype, left_index, right_index))
+
+        matched = {"id": 2, "id2": 20, "rk": 200, "lv": "b", "rk2": 20, "rv": "y"}
+        left_only = {"id": 1, "id2": 10, "rk": 100, "lv": "a", "rk2": None, "rv": None}
+        right_only = {"id": None, "id2": None, "rk": None, "lv": None, "rk2": 30, "rv": "z"}
+        expected = {
+            JoinType.INNER: [matched],
+            JoinType.LEFT: [left_only, matched],
+            JoinType.RIGHT: [matched, right_only],
+            JoinType.OUTER: [left_only, matched, right_only],
+        }
+        assert sorted(result.to_dicts(), key=lambda row: row["rv"] or "") == expected[jointype]
+
+    def test_merge_repeated_key_name_on_one_side_does_not_raise(self) -> None:
+        left = pl.DataFrame({"k": [1, 2], "lv": ["a", "b"]})
+        right = pl.DataFrame({"k": [1, 3], "r2": [1, 3], "rv": ["x", "z"]})
+        link = make_merge_link(JoinType.OUTER, Index(("k", "k")), Index(("k", "r2")))
+
+        result = PolarsMergeEngine().merge(left, right, link)
+
+        assert result.height == 3
+
 
 class TestPolarsMergeEngineMultiIndex(MergeEngineSuite):
     """Test PolarsMergeEngine using the shared merge suite."""

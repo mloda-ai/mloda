@@ -39,7 +39,10 @@ from mloda.core.abstract_plugins.components.credential_handle import (
     validate_credential_handles,
 )
 from mloda.core.abstract_plugins.components.credential_scrub import scrub_credentials
-from mloda.core.abstract_plugins.components.feature_chainer.feature_chain_parser import FeatureChainParser
+from mloda.core.abstract_plugins.components.feature_chainer.feature_chain_parser import (
+    ANY_OUTPUT_PART,
+    FeatureChainParser,
+)
 from mloda.core.abstract_plugins.components.default_options_key import DefaultOptionKeys
 from mloda.core.abstract_plugins.components.feature_chainer.feature_chain_parser_mixin import FeatureChainParserMixin
 from mloda.core.abstract_plugins.components.data_access_collection import DataAccessCollection
@@ -923,6 +926,13 @@ class IdentifyFeatureGroupClass:
             for k in [*options.group, *options.context]
         )
 
+    @staticmethod
+    def _patterns_own(feature_group: type[FeatureGroup], feature_name: FeatureName | str) -> bool:
+        """True when a mixin group's name patterns own the name, or cannot read it."""
+        return is_nominal_subclass(feature_group, FeatureChainParserMixin) and safe_field(
+            lambda: feature_group.resolve_feature_name(feature_name).owned, True, catching=(ValueError, re.error)
+        )
+
     def _absent_required_reason(
         self, feature_group: type[FeatureGroup], feature: Feature, options: Options
     ) -> str | None:
@@ -946,9 +956,7 @@ class IdentifyFeatureGroupClass:
         """The absent-required reason that depends only on group, name and options."""
         if not IdentifyFeatureGroupClass._selects_by_required_own_key(feature_group, options):
             return None
-        if is_nominal_subclass(feature_group, FeatureChainParserMixin) and safe_field(
-            lambda: feature_group.resolve_feature_name(feature_name).owned, True, catching=(ValueError, re.error)
-        ):
+        if IdentifyFeatureGroupClass._patterns_own(feature_group, feature_name):
             return None
         mapping = feature_group.PROPERTY_MAPPING or {}
         absent = FeatureChainParser._config_path_missing_required_keys(options, mapping)
@@ -970,6 +978,72 @@ class IdentifyFeatureGroupClass:
             return FeatureChainParser._first_rejecting_guard(options, mapping, _NEAR_MISS_LOG) is None
         except Exception:  # noqa: BLE001  (a guard that raises, even a marked abort, declines the group)
             return False
+
+    def _handle_name(self, feature_group: type[FeatureGroup], feature: Feature) -> str:
+        """The name handle ownership and bindings read: the base for a declared output part, matched or not."""
+        if feature_group in self._matched_options:
+            return self._hook_name(feature_group, feature)
+        name = str(feature.name)
+
+        def read() -> str:
+            split = feature_group.split_output_part(name)
+            if split is None:
+                return name
+            base, part = split
+            declared = feature_group.output_parts(base, feature.options._fork())
+            return base if declared is not None and (ANY_OUTPUT_PART in declared or part in declared) else name
+
+        return safe_field(read, name)
+
+    def _handle_options(self, feature_group: type[FeatureGroup], feature: Feature, options: Options) -> Options:
+        """The options handle checks read: declared defaults and name bindings filled in."""
+        if not credential_handle_keys(feature_group):
+            return options
+        bindings = feature_group.name_bindings(self._handle_name(feature_group, feature))
+        return feature_group.options_with_defaults(options, bindings)
+
+    def _note_missing_handles(
+        self, feature_group: type[FeatureGroup], feature: Feature, rejection: MatchRejection | None
+    ) -> None:
+        """Queue a non-match's missing-handle abort, or record a config-path group's absent-key near-miss."""
+        config_path = self._is_config_path_group(feature_group)
+        claims_name = False
+        if rejection is None:
+            if not config_path:
+                return
+        elif rejection.code == CoreDeclineCode.REQUIRED_OPTION_ABSENT and rejection.stage != INPUT_DATA_STAGE:
+            if not credential_handle_keys(feature_group):
+                return
+            claims_name = not config_path or self._patterns_own(
+                feature_group, self._handle_name(feature_group, feature)
+            )
+        else:
+            return
+        options = self._matched_options.get(feature_group, feature.options)
+        handle_options = self._handle_options(feature_group, feature, options)
+        # Hard: aborts as is. Otherwise only a misspelled handle key does, and no guard may decline.
+        hard: tuple[str, ...] = ()
+        if rejection is not None:
+            hard = missing_credential_handle_keys(feature_group, handle_options)
+            keys = credential_handle_keys(feature_group)
+            if not claims_name and all(keys[key].required_when is not None for key in hard):
+                hard = ()
+        absent = hard or misspelled_handle_key_abort_keys(feature_group, handle_options)
+        if not absent:
+            if rejection is None:
+                reason = self._absent_required_reason(feature_group, feature, options)
+                if reason is not None:
+                    self._record_elimination(
+                        feature_group, "value_rejection", reason, CoreDeclineCode.REQUIRED_OPTION_ABSENT
+                    )
+            return
+        if not self._filter_feature_group_by_domain(feature_group, feature) or inspect.isabstract(feature_group):
+            return
+        if not hard and not self._no_guard_declines(feature_group, options):
+            return
+        close = () if hard else close_handle_option_keys(feature_group, absent, handle_options)
+        abort = missing_credential_handle_abort(feature_group, handle_options, absent)
+        self._missing_handle_aborts[feature_group] = (absent, abort, close)
 
     def _collect_candidates(
         self,
@@ -1013,41 +1087,7 @@ class IdentifyFeatureGroupClass:
                     self._record_elimination(feature_group, "matcher_error", matcher_error)
                     continue
                 rejection = self._value_rejection(feature_group)
-                if (
-                    rejection is not None
-                    and rejection.code == CoreDeclineCode.REQUIRED_OPTION_ABSENT
-                    and rejection.stage != INPUT_DATA_STAGE
-                    and self._filter_feature_group_by_domain(feature_group, feature)
-                    and not inspect.isabstract(feature_group)
-                ):
-                    absent_options = self._matched_options.get(feature_group, feature.options)
-                    absent = missing_credential_handle_keys(feature_group, absent_options)
-                    if absent:
-                        self._missing_handle_aborts[feature_group] = (
-                            absent,
-                            missing_credential_handle_abort(feature_group, absent_options, absent),
-                            (),
-                        )
-                elif rejection is None and self._is_config_path_group(feature_group):
-                    typo_options = self._matched_options.get(feature_group, feature.options)
-                    typo_absent = misspelled_handle_key_abort_keys(feature_group, typo_options)
-                    if typo_absent:
-                        if (
-                            self._filter_feature_group_by_domain(feature_group, feature)
-                            and not inspect.isabstract(feature_group)
-                            and self._no_guard_declines(feature_group, typo_options)
-                        ):
-                            self._missing_handle_aborts[feature_group] = (
-                                typo_absent,
-                                missing_credential_handle_abort(feature_group, typo_options, typo_absent),
-                                close_handle_option_keys(feature_group, typo_absent, typo_options),
-                            )
-                    else:
-                        absent_reason = self._absent_required_reason(feature_group, feature, typo_options)
-                        if absent_reason is not None:
-                            self._record_elimination(
-                                feature_group, "value_rejection", absent_reason, CoreDeclineCode.REQUIRED_OPTION_ABSENT
-                            )
+                self._note_missing_handles(feature_group, feature, rejection)
                 if rejection is not None:
                     # The shared mapper owns the projection, so both seams spell the taxonomy the same way.
                     self._record_elimination(
@@ -1140,14 +1180,18 @@ class IdentifyFeatureGroupClass:
             identified[feature_group] = supported_frameworks
 
     def _validate_new_handles(
-        self, identified: FeatureGroupEnvironmentMapping, data_access_collection: DataAccessCollection | None
+        self,
+        feature: Feature,
+        identified: FeatureGroupEnvironmentMapping,
+        data_access_collection: DataAccessCollection | None,
     ) -> None:
         """Validate matched groups not yet checked, skipping an ancestor a surviving strict subclass replaces."""
         for fg in sorted(self._criteria_matched_feature_groups - self._validated_handles, key=_candidate_sort_key):
             if any(other is not fg and is_nominal_subclass(other, fg) for other in identified):
                 continue
             self._validated_handles.add(fg)
-            validate_credential_handles(fg, self._matched_options[fg], data_access_collection)
+            options = self._handle_options(fg, feature, self._matched_options[fg])
+            validate_credential_handles(fg, options, data_access_collection)
 
     def _raise_uncovered_missing_handle_abort(
         self, feature: Feature, identified: FeatureGroupEnvironmentMapping
@@ -1229,7 +1273,7 @@ class IdentifyFeatureGroupClass:
         sources = [item for item in items if is_nominal_subclass(item[0], SourceFeatureGroup)]
         # Non-source candidates go first so a searched source route can step aside for a name one of them computes.
         self._collect_candidates(feature, others, links, data_access_collection, identified)
-        self._validate_new_handles(identified, data_access_collection)
+        self._validate_new_handles(feature, identified, data_access_collection)
         if sources:
             computing = [fg for fg in identified if fg not in self._output_parts]
             narrowed = self.filter_subclasses({fg: identified[fg] for fg in computing})
@@ -1244,7 +1288,7 @@ class IdentifyFeatureGroupClass:
                         raise
                     # Outside the scope, so the chain check stacks like an eager one and a cycle cannot see it unanswered.
                     check.answer = any(self._computes(fg, feature) for fg in sorted(narrowed, key=_candidate_sort_key))
-        self._validate_new_handles(identified, data_access_collection)
+        self._validate_new_handles(feature, identified, data_access_collection)
         self._raise_uncovered_missing_handle_abort(feature, identified)
         _identified_feature_groups = identified
 

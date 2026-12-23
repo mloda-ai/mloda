@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import re
 from array import array
-from collections.abc import ItemsView, KeysView, Mapping, Sequence, ValuesView
+from collections.abc import Callable, ItemsView, KeysView, Mapping, Sequence, ValuesView
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, fields, is_dataclass
 from difflib import get_close_matches
@@ -80,9 +80,11 @@ class CredentialHandleSpec(PropertySpec):
             )
         if self.element_validator is not _handle_element_validator:
             raise ValueError(f"{prefix}: the handle element validator is fixed.")
-        for name in ("match_guard", "allowed_values", "required_when", "name_converter"):
+        for name in ("match_guard", "allowed_values", "name_converter"):
             if getattr(self, name) is not None:
                 raise ValueError(f"{prefix}: {name} must stay None for a credential handle.")
+        if self.required_when is not None and self.default is not NO_DEFAULT and self.default is not None:
+            raise ValueError(f"{prefix}: required_when cannot be combined with a default other than None.")
         object.__setattr__(self, "required_fields", _field_names(self, "required_fields", self.required_fields))
         object.__setattr__(self, "public_fields", _field_names(self, "public_fields", self.public_fields))
 
@@ -93,6 +95,7 @@ def credential_handle_spec(
     default: Any = NO_DEFAULT,
     required_fields: tuple[str, ...] = (),
     public_fields: tuple[str, ...] = (),
+    required_when: Callable[[Any], Any] | None = None,
 ) -> CredentialHandleSpec:
     """Build a spec for an option naming a credential handle registered in the DataAccessCollection."""
     return CredentialHandleSpec(
@@ -105,6 +108,7 @@ def credential_handle_spec(
         forward_to_inputs=False,
         required_fields=required_fields,
         public_fields=public_fields,
+        required_when=required_when,
     )
 
 
@@ -377,24 +381,40 @@ def close_handle_option_keys(
 def missing_handle_sentence(feature_group: type[FeatureGroup], key: str, options: Options) -> str:
     close = _close_option_key(feature_group, key, options)
     hint = f" (did you mean '{close}'?)" if close else ""
-    return f"{feature_group.__name__} requires credential handle option '{key}', which is not set{hint}."
+    condition = "" if credential_handle_keys(feature_group)[key].required_when is None else " for these options"
+    return f"{feature_group.__name__} requires credential handle option '{key}'{condition}, which is not set{hint}."
+
+
+def _predicate_verdict(key: str, spec: PropertySpec, options: Options) -> bool | None:
+    """The required_when verdict: False without a predicate, None when it raised."""
+    # Function-local: avoids an import cycle through the feature chain parser.
+    from mloda.core.abstract_plugins.components.property_values_validation import _contained_call
+
+    if spec.required_when is None:
+        return False
+    return _contained_call(spec.required_when, options, key, "required_when")
 
 
 def missing_credential_handle_keys(feature_group: type[FeatureGroup], options: Options) -> tuple[str, ...]:
-    """The group's declared handle keys that are required and absent from the options."""
+    """Handle keys absent from the resolved options and required, unconditionally or by a true required_when."""
     # Function-local: avoids an import cycle through the feature chain parser.
-    from mloda.core.abstract_plugins.components.feature_chainer.feature_chain_parser import FeatureChainParser
+    from mloda.core.abstract_plugins.components.feature_chainer.feature_chain_parser import (
+        FeatureChainParser,
+        option_key_is_present,
+    )
 
     keys = credential_handle_keys(feature_group)
-    if not keys:
-        return ()
-    mapping = feature_group.PROPERTY_MAPPING or {}
-    absent = FeatureChainParser._name_path_missing_required_keys(feature_group.options_with_defaults(options), mapping)
-    return tuple(key for key in absent if key in keys)
+    unconditional = FeatureChainParser._name_path_missing_required_keys(options, keys)
+    return tuple(
+        key
+        for key, spec in keys.items()
+        if key in unconditional
+        or (not option_key_is_present(spec, key, options) and _predicate_verdict(key, spec, options))
+    )
 
 
 def only_missing_handle_keys(feature_group: type[FeatureGroup], options: Options) -> tuple[str, ...]:
-    """The absent required handle keys when every absent required key is a handle key; else empty."""
+    """The absent required handle keys, unless an unconditionally required plain key is absent too."""
     # Function-local: avoids an import cycle through the feature chain parser.
     from mloda.core.abstract_plugins.components.feature_chainer.feature_chain_parser import FeatureChainParser
 
@@ -402,7 +422,7 @@ def only_missing_handle_keys(feature_group: type[FeatureGroup], options: Options
     if not missing:
         return ()
     mapping = feature_group.PROPERTY_MAPPING or {}
-    absent = FeatureChainParser._name_path_missing_required_keys(feature_group.options_with_defaults(options), mapping)
+    absent = FeatureChainParser._name_path_missing_required_keys(options, mapping)
     if any(key not in missing for key in absent):
         return ()
     return missing
@@ -436,9 +456,16 @@ def validate_credential_handles(
                 f"Option '{key}' declares a credential handle for {feature_group.__name__} and must be a "
                 f"group option, not a context option."
             )
-    for key, handle in _declared(feature_group, options).items():
-        if handle is None:
-            if keys[key].default is NO_DEFAULT:
-                raise _refuse(missing_handle_sentence(feature_group, key, options))
+    resolved = feature_group.options_with_defaults(options)
+    for key, spec in keys.items():
+        handle = resolved.get(key)
+        if handle is not None:
+            _check_one(feature_group, key, spec, handle, dac)
             continue
-        _check_one(feature_group, key, keys[key], handle, dac)
+        if spec.required_when is None:
+            required = spec.default is NO_DEFAULT
+        else:
+            # A raising predicate refuses too: the step must not run without a handle it may need.
+            required = _predicate_verdict(key, spec, resolved) is not False
+        if required:
+            raise _refuse(missing_handle_sentence(feature_group, key, options))

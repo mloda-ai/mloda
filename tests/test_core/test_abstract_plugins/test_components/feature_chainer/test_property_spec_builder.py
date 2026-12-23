@@ -920,7 +920,6 @@ class TestCredentialHandleSpecBuilder:
             {"forward_to_inputs": True},
             {"match_guard": lambda value: True, "expected": "a name"},
             {"allowed_values": ("vault-x",)},
-            {"required_when": lambda options: True},
             {"name_converter": str},
         ],
     )

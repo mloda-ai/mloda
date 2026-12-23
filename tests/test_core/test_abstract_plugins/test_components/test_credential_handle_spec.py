@@ -1284,6 +1284,14 @@ def test_deferred_binding_is_fixed_on_a_credential_handle_spec() -> None:
         dataclasses.replace(credential_handle_spec("Handle."), deferred_binding=True)
 
 
+def test_required_when_is_refused_beside_a_str_default() -> None:
+    with pytest.raises(ValueError) as exc:
+        credential_handle_spec("Handle.", default="vault-x", required_when=lambda options: True)
+
+    assert "required_when" in str(exc.value)
+    assert "default" in str(exc.value)
+
+
 class TestMissingHandleKeyAborts:
     """A required handle key that is absent aborts planning instead of falling back to another group."""
 
@@ -1584,6 +1592,497 @@ class TestMissingHandleKeyAborts:
         session = _prepare([feature], None, _plugins(ChsDomRaisingFG, ChsDomWinnerFG))
 
         assert _steps(session, ChsDomWinnerFG)
+
+
+def _option_is(key: str, value: str) -> Callable[[Any], bool]:
+    return lambda options: bool(options.get(key) == value)
+
+
+def _always(options: Any) -> bool:
+    return True
+
+
+def _raising(options: Any) -> bool:
+    raise RuntimeError("chsc predicate failure")
+
+
+def _raising_on_boom(options: Any) -> bool:
+    if options.get("chsc_late_backend") == "boom":
+        raise RuntimeError("chsc predicate failure")
+    return False
+
+
+class ChsCondFG(ChsSource):
+    PROPERTY_MAPPING = {
+        "chsc_backend": property_spec("Backend.", default="local"),
+        "chsc_handle": credential_handle_spec(
+            "Conditional handle.", required_when=_option_is("chsc_backend", "remote")
+        ),
+    }
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"chsc_a"}
+
+
+class ChsCondNoneDefaultFG(ChsSource):
+    PROPERTY_MAPPING = {
+        "chsc_backend": property_spec("Backend.", default="local"),
+        "chsc_handle": credential_handle_spec(
+            "Conditional handle.", default=None, required_when=_option_is("chsc_backend", "remote")
+        ),
+    }
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"chsc_a"}
+
+
+class ChsCondPlainFirstFG(ChsSource):
+    PROPERTY_MAPPING = {
+        "chsc_pair_plain": property_spec("Conditional plain key.", required_when=_always),
+        "chsc_pair_handle": credential_handle_spec("Conditional handle.", required_when=_always),
+    }
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"chsc_pair_a"}
+
+
+class ChsCondBeatenFG(ChsSource):
+    PROPERTY_MAPPING = {"chsc_win_handle": credential_handle_spec("Conditional handle.", required_when=_always)}
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"chsc_win_a"}
+
+
+class ChsCondOptionalSiblingFG(ChsSource):
+    PROPERTY_MAPPING = {"chsc_win_handle": credential_handle_spec("Optional handle.", default=None)}
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"chsc_win_a"}
+
+
+class ChsCondRemoteNameFG(FeatureChainParserMixin, ChsSource):
+    PREFIX_PATTERN = r".*__(?P<chsc_rn_backend>\w+)_chscrn$"
+    MIN_IN_FEATURES = 0
+    PROPERTY_MAPPING = {
+        "chsc_rn_backend": property_spec("Backend."),
+        "chsc_rn_handle": credential_handle_spec(
+            "Conditional handle.", required_when=_option_is("chsc_rn_backend", "remote")
+        ),
+    }
+
+    def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
+        return None
+
+
+class ChsCondNotLocalNameFG(FeatureChainParserMixin, ChsSource):
+    PREFIX_PATTERN = r".*__(?P<chsc_nl_backend>\w+)_chscnl$"
+    MIN_IN_FEATURES = 0
+    PROPERTY_MAPPING = {
+        "chsc_nl_backend": property_spec("Backend."),
+        "chsc_nl_handle": credential_handle_spec(
+            "Conditional handle.", required_when=lambda options: options.get("chsc_nl_backend") != "local"
+        ),
+    }
+
+    def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
+        return None
+
+
+class ChsCondDefaultBackendFG(ChsSource):
+    PROPERTY_MAPPING = {
+        "chsc_def_backend": property_spec("Backend.", default="remote"),
+        "chsc_def_handle": credential_handle_spec(
+            "Conditional handle.", required_when=_option_is("chsc_def_backend", "remote")
+        ),
+    }
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"chsc_def_a"}
+
+
+class ChsCondCfgFG(FeatureChainParserMixin, ChsSource):
+    """Config-path group (matches on options only) with a conditional handle key."""
+
+    RECOGNITION_ONLY_PATTERN = True
+    PREFIX_PATTERN = r".*__chsccfgnever$"
+    MIN_IN_FEATURES = 0
+    PROPERTY_MAPPING = {
+        "chsc_cfg_op": property_spec("Op.", allowed_values={"sum"}),
+        "chsc_cfg_handle": credential_handle_spec("Cfg handle.", required_when=_option_is("chsc_cfg_op", "sum")),
+    }
+
+    def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
+        return None
+
+
+class ChsCondCfgPlainSiblingFG(FeatureChainParserMixin, ChsSource):
+    """Config-path sibling declaring a plain option close to ChsCondCfgFG's handle key."""
+
+    RECOGNITION_ONLY_PATTERN = True
+    PREFIX_PATTERN = r".*__chsccfgplainnever$"
+    MIN_IN_FEATURES = 0
+    PROPERTY_MAPPING = {
+        "chsc_cfg_op": property_spec("Op.", allowed_values={"sum"}),
+        "chsc_cfg_handler": property_spec("Plain handler name."),
+    }
+
+    def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
+        return None
+
+
+class ChsCondRaisingFG(ChsSource):
+    PROPERTY_MAPPING = {"chsc_raise_handle": credential_handle_spec("Conditional handle.", required_when=_raising)}
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"chsc_raise_a"}
+
+
+class ChsCondLateRaisingFG(ChsSource):
+    PROPERTY_MAPPING = {
+        "chsc_late_backend": property_spec("Backend.", default="boom"),
+        "chsc_late_handle": credential_handle_spec("Conditional handle.", required_when=_raising_on_boom),
+    }
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"chsc_late_a"}
+
+
+class ChsCondOverrideFG(ChsSource):
+    PROPERTY_MAPPING = {"chsc_ovr_handle": credential_handle_spec("Conditional handle.", required_when=_always)}
+
+    @classmethod
+    def match_feature_group_criteria(
+        cls,
+        feature_name: FeatureName | str,
+        options: Options,
+        data_access_collection: DataAccessCollection | None = None,
+    ) -> bool:
+        return str(feature_name) == "chsc_ovr_a"
+
+
+class ChsCondFallbackFG(ChsSource):
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"chsc_a", "chsc_pair_a", "x__remote_chscrn", "chsc_raise_a", "chsc_ovr_a"}
+
+
+def _conditional_sentence(group: type[FeatureGroup], key: str, hint: str = "") -> str:
+    return f"{group.__name__} requires credential handle option '{key}' for these options, which is not set{hint}."
+
+
+def _part_group(case: str) -> type[FeatureGroup]:
+    """A pattern group with output parts and one required handle, built per test."""
+    pattern, mapping = {
+        "unconditional": (r".*__chspartu$", {"chsc_pu_handle": credential_handle_spec("Handle.")}),
+        "conditional": (
+            r".*__chspartc$",
+            {"chsc_pc_handle": credential_handle_spec("Handle.", required_when=_always)},
+        ),
+        "base-name-binding": (
+            r".*__(?P<chsc_pb_backend>\w+)_chspartb$",
+            {
+                "chsc_pb_backend": property_spec("Backend."),
+                "chsc_pb_handle": credential_handle_spec(
+                    "Handle.", required_when=_option_is("chsc_pb_backend", "remote")
+                ),
+            },
+        ),
+    }[case]
+
+    class ChsPartFG(FeatureChainParserMixin, ChsSource):
+        PREFIX_PATTERN = pattern
+        MIN_IN_FEATURES = 0
+        OUTPUT_PARTS = ("a", "b")
+        PROPERTY_MAPPING = mapping
+
+        def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
+            return None
+
+    return ChsPartFG
+
+
+class ChsPartFallbackFG(ChsSource):
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"x__chspartu~a", "x__chspartc~a", "x__remote_chspartb~a"}
+
+
+def _claiming_group(mapping: dict[str, Any]) -> type[FeatureGroup]:
+    """A mixin group whose overridden matcher claims a name it has no pattern for."""
+
+    class ChsClaimingFG(FeatureChainParserMixin, ChsSource):
+        MIN_IN_FEATURES = 0
+        PROPERTY_MAPPING = mapping
+
+        @classmethod
+        def match_feature_group_criteria(
+            cls,
+            feature_name: FeatureName | str,
+            options: Options,
+            data_access_collection: DataAccessCollection | None = None,
+        ) -> bool:
+            return str(feature_name) == "chsc_claim_a"
+
+        def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
+            return None
+
+    return ChsClaimingFG
+
+
+class ChsClaimFallbackFG(ChsSource):
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"chsc_claim_a"}
+
+
+class ChsCondCfgPlainUncondFG(FeatureChainParserMixin, ChsSource):
+    """Config-path group: unconditional handle and a plain key with a true required_when."""
+
+    RECOGNITION_ONLY_PATTERN = True
+    PREFIX_PATTERN = r".*__chsccfgununever$"
+    MIN_IN_FEATURES = 0
+    PROPERTY_MAPPING = {
+        "chsc_eu_op": property_spec("Op.", allowed_values={"sum"}),
+        "chsc_eu_plain": property_spec("Conditional plain key.", required_when=_always),
+        "chsc_eu_handle": credential_handle_spec("Cfg handle."),
+    }
+
+    def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
+        return None
+
+
+class ChsCondCfgPlainCondFG(FeatureChainParserMixin, ChsSource):
+    """Config-path group: conditional handle and a plain key with a true required_when."""
+
+    RECOGNITION_ONLY_PATTERN = True
+    PREFIX_PATTERN = r".*__chsccfgcondnever$"
+    MIN_IN_FEATURES = 0
+    PROPERTY_MAPPING = {
+        "chsc_ec_op": property_spec("Op.", allowed_values={"sum"}),
+        "chsc_ec_plain": property_spec("Conditional plain key.", required_when=_always),
+        "chsc_ec_handle": credential_handle_spec("Cfg handle.", required_when=_always),
+    }
+
+    def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
+        return None
+
+
+class TestConditionalHandle:
+    """A handle with required_when is required only for the options its predicate selects."""
+
+    @pytest.mark.parametrize("options", [{}, {"chsc_backend": "local"}], ids=["defaulted", "explicit"])
+    @pytest.mark.parametrize("group", [ChsCondFG, ChsCondNoneDefaultFG], ids=["no-default", "none-default"])
+    def test_a_false_predicate_plans_without_the_handle(
+        self, group: type[FeatureGroup], options: dict[str, str]
+    ) -> None:
+        session = _prepare([Feature("chsc_a", options=options)], None, _plugins(group))
+
+        assert [step.credential_handles for step in _steps(session, group)] == [()]
+
+    @pytest.mark.parametrize(
+        "entry, group",
+        [*((entry, ChsCondFG) for entry in ENTRY_POINTS), (_prepare, ChsCondNoneDefaultFG)],
+        ids=["prepare", "explain", "run-all", "none-default"],
+    )
+    def test_a_true_predicate_aborts_despite_a_fallback_group(self, entry: Entry, group: type[FeatureGroup]) -> None:
+        feature = Feature("chsc_a", options={"chsc_backend": "remote"})
+
+        message = _abort_refusal(entry, [feature], None, group, ChsCondFallbackFG)
+
+        assert _conditional_sentence(group, "chsc_handle") in message
+
+    def test_a_true_predicate_with_a_registered_handle_records_it(self) -> None:
+        feature = Feature("chsc_a", options={"chsc_backend": "remote", "chsc_handle": "vault-main"})
+
+        session = _prepare([feature], _dac(**{"vault-main": {"key": SECRET}}), _plugins(ChsCondFG))
+
+        assert [step.credential_handles for step in _steps(session, ChsCondFG)] == [("vault-main",)]
+
+    def test_a_misspelled_conditional_handle_key_names_the_close_match(self) -> None:
+        feature = Feature("chsc_a", options={"chsc_backend": "remote", "chsc_handel": "vault-main"})
+        dac = _dac(**{"vault-main": {"key": SECRET}})
+
+        message = _abort_refusal(_prepare, [feature], dac, ChsCondFG, ChsCondFallbackFG)
+
+        assert _conditional_sentence(ChsCondFG, "chsc_handle", " (did you mean 'chsc_handel'?)") in message
+        assert SECRET not in message
+
+    def test_a_conditional_plain_key_declared_first_does_not_hide_the_handle(self) -> None:
+        message = _abort_refusal(_prepare, [Feature("chsc_pair_a")], None, ChsCondPlainFirstFG, ChsCondFallbackFG)
+
+        assert _conditional_sentence(ChsCondPlainFirstFG, "chsc_pair_handle") in message
+
+    def test_a_matching_group_declaring_the_key_optionally_wins_over_the_abort(self) -> None:
+        session = _prepare([Feature("chsc_win_a")], None, _plugins(ChsCondBeatenFG, ChsCondOptionalSiblingFG))
+
+        assert _steps(session, ChsCondOptionalSiblingFG)
+        assert not _steps(session, ChsCondBeatenFG)
+
+    def test_a_backend_bound_from_the_name_makes_the_handle_required(self) -> None:
+        feature = Feature("x__remote_chscrn")
+
+        message = _abort_refusal(_prepare, [feature], None, ChsCondRemoteNameFG, ChsCondFallbackFG)
+
+        assert _conditional_sentence(ChsCondRemoteNameFG, "chsc_rn_handle") in message
+
+    def test_a_backend_bound_from_the_name_can_make_the_handle_optional(self) -> None:
+        session = _prepare([Feature("x__local_chscnl")], None, _plugins(ChsCondNotLocalNameFG))
+
+        assert [step.credential_handles for step in _steps(session, ChsCondNotLocalNameFG)] == [()]
+
+    def test_a_predicate_true_through_a_declared_default_aborts(self) -> None:
+        message = _abort_refusal(_prepare, [Feature("chsc_def_a")], None, ChsCondDefaultBackendFG)
+
+        assert _conditional_sentence(ChsCondDefaultBackendFG, "chsc_def_handle") in message
+
+    def test_a_config_path_group_missing_its_conditional_handle_keeps_the_fallback(self) -> None:
+        feature = Feature("chs_cfg_col", options={"chsc_cfg_op": "sum"})
+
+        session = _prepare([feature], None, _plugins(ChsCondCfgFG, ChsCfgFallbackFG))
+
+        assert _steps(session, ChsCfgFallbackFG)
+        assert not _steps(session, ChsCondCfgFG)
+
+    def test_a_config_path_group_missing_its_conditional_handle_records_a_near_miss(self) -> None:
+        feature = Feature("chs_cfg_col", options={"chsc_cfg_op": "sum"})
+
+        with pytest.raises(FeatureResolutionError) as exc:
+            _prepare([feature], None, _plugins(ChsCondCfgFG))
+
+        assert "chsc_cfg_handle" in str(exc.value)
+        assert exc.value.result.eliminations[ChsCondCfgFG].code == CoreDeclineCode.REQUIRED_OPTION_ABSENT
+
+    @pytest.mark.parametrize("with_fallback", [True, False])
+    def test_a_config_path_group_aborts_on_a_misspelled_conditional_handle_key(self, with_fallback: bool) -> None:
+        feature = Feature("chs_cfg_col", options={"chsc_cfg_op": "sum", "chsc_cfg_handel": "vault-main"})
+        groups: tuple[type[FeatureGroup], ...] = (ChsCondCfgFG, ChsCfgFallbackFG) if with_fallback else (ChsCondCfgFG,)
+
+        message = _abort_refusal(_prepare, [feature], _dac(**{"vault-main": {"key": SECRET}}), *groups)
+
+        hint = " (did you mean 'chsc_cfg_handel'?)"
+        assert _conditional_sentence(ChsCondCfgFG, "chsc_cfg_handle", hint) in message
+        assert SECRET not in message
+
+    def test_a_config_path_sibling_declaring_the_close_key_wins_over_the_abort(self) -> None:
+        feature = Feature("chs_cfg_col", options={"chsc_cfg_op": "sum", "chsc_cfg_handler": "x"})
+
+        session = _prepare([feature], None, _plugins(ChsCondCfgFG, ChsCondCfgPlainSiblingFG))
+
+        assert _steps(session, ChsCondCfgPlainSiblingFG)
+        assert not _steps(session, ChsCondCfgFG)
+
+    def test_a_predicate_raising_on_the_declared_options_keeps_the_fallback(self) -> None:
+        session = _prepare([Feature("chsc_raise_a")], None, _plugins(ChsCondRaisingFG, ChsCondFallbackFG))
+
+        assert _steps(session, ChsCondFallbackFG)
+        assert not _steps(session, ChsCondRaisingFG)
+
+    def test_a_predicate_raising_only_once_defaults_are_filled_is_refused(self) -> None:
+        message = _abort_refusal(_prepare, [Feature("chsc_late_a")], None, ChsCondLateRaisingFG)
+
+        assert _conditional_sentence(ChsCondLateRaisingFG, "chsc_late_handle") in message
+
+    def test_an_overridden_matcher_still_aborts_on_a_missing_conditional_handle(self) -> None:
+        message = _abort_refusal(_prepare, [Feature("chsc_ovr_a")], None, ChsCondOverrideFG, ChsCondFallbackFG)
+
+        assert _conditional_sentence(ChsCondOverrideFG, "chsc_ovr_handle") in message
+
+    @pytest.mark.parametrize(
+        "case, name, key",
+        [
+            ("unconditional", "x__chspartu~a", "chsc_pu_handle"),
+            ("conditional", "x__chspartc~a", "chsc_pc_handle"),
+            ("base-name-binding", "x__remote_chspartb~a", "chsc_pb_handle"),
+        ],
+        ids=["unconditional", "conditional", "base-name-binding"],
+    )
+    def test_an_output_part_request_aborts_on_a_missing_handle(self, case: str, name: str, key: str) -> None:
+        group = _part_group(case)
+
+        message = _abort_refusal(_prepare, [Feature(name)], None, group, ChsPartFallbackFG)
+
+        assert group.__name__ in message
+        assert f"requires credential handle option '{key}'" in message
+
+    def test_a_claimed_unowned_name_keeps_the_fallback_on_a_missing_conditional_handle(self) -> None:
+        group = _claiming_group({"chsc_cl_handle": credential_handle_spec("Handle.", required_when=_always)})
+
+        session = _prepare([Feature("chsc_claim_a")], None, _plugins(group, ChsClaimFallbackFG))
+
+        assert _steps(session, ChsClaimFallbackFG)
+        assert not _steps(session, group)
+
+    def test_a_claimed_unowned_name_aborts_on_a_misspelled_conditional_handle_key(self) -> None:
+        group = _claiming_group({"chsc_cl_handle": credential_handle_spec("Handle.", required_when=_always)})
+        feature = Feature("chsc_claim_a", options={"chsc_cl_handel": "vault-main"})
+
+        message = _abort_refusal(
+            _prepare, [feature], _dac(**{"vault-main": {"key": SECRET}}), group, ChsClaimFallbackFG
+        )
+
+        hint = " (did you mean 'chsc_cl_handel'?)"
+        assert _conditional_sentence(group, "chsc_cl_handle", hint) in message
+
+    def test_a_claimed_unowned_name_aborts_on_an_unconditional_handle_beside_a_conditional_plain_key(self) -> None:
+        group = _claiming_group(
+            {
+                "chsc_cl_plain": property_spec("Conditional plain key.", required_when=_always),
+                "chsc_cl_handle": credential_handle_spec("Handle."),
+            }
+        )
+
+        message = _abort_refusal(_prepare, [Feature("chsc_claim_a")], None, group, ChsClaimFallbackFG)
+
+        assert f"{group.__name__} requires credential handle option 'chsc_cl_handle', which is not set." in message
+
+    @pytest.mark.parametrize(
+        "group, prefix, condition",
+        [(ChsCondCfgPlainUncondFG, "chsc_eu", ""), (ChsCondCfgPlainCondFG, "chsc_ec", " for these options")],
+        ids=["unconditional", "conditional"],
+    )
+    def test_a_config_path_misspelled_handle_key_aborts_beside_a_missing_conditional_plain_key(
+        self, group: type[FeatureGroup], prefix: str, condition: str
+    ) -> None:
+        typo = f"{prefix}_handel"
+        feature = Feature("chs_cfg_col", options={f"{prefix}_op": "sum", typo: "vault-main"})
+        dac = _dac(**{"vault-main": {"key": SECRET}})
+
+        message = _abort_refusal(_prepare, [feature], dac, group, ChsCfgFallbackFG)
+
+        sentence = f"{group.__name__} requires credential handle option '{prefix}_handle'{condition}, which is not set"
+        assert f"{sentence} (did you mean '{typo}'?)." in message
+        assert SECRET not in message
+
+    @staticmethod
+    def _config_default_group() -> type[FeatureGroup]:
+        class ChsCfgDefaultBackendFG(FeatureChainParserMixin, ChsSource):
+            MIN_IN_FEATURES = 0
+            PROPERTY_MAPPING = {
+                "chsc_g_backend": property_spec("Backend.", default="remote"),
+                "chsc_g_handle": credential_handle_spec(
+                    "Cfg handle.", required_when=_option_is("chsc_g_backend", "remote")
+                ),
+            }
+
+            def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
+                return None
+
+        return ChsCfgDefaultBackendFG
+
+    def test_a_config_path_predicate_true_through_a_declared_default_aborts(self) -> None:
+        group = self._config_default_group()
+
+        message = _abort_refusal(_prepare, [Feature("chs_cfg_col")], None, group, ChsCfgFallbackFG)
+
+        assert _conditional_sentence(group, "chsc_g_handle") in message
 
 
 class ChsCredDefaultFG(ChsSource):
@@ -1947,6 +2446,23 @@ class TestGlobalFilterFeatures:
 
         assert HANDLE_KEY in str(exc.value)
         assert "group" in str(exc.value)
+
+    def test_a_filter_feature_missing_its_conditional_handle_is_dropped_with_a_warning(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        global_filter = GlobalFilter()
+        global_filter.add_filter(Feature("y__remote_chscrn"), FilterType.EQUAL, {"value": 1})
+
+        mloda.prepare(
+            [Feature("x__local_chscrn")],
+            compute_frameworks=[PandasDataFrame],
+            plugin_collector=_plugins(ChsCondRemoteNameFG),
+            global_filter=global_filter,
+        )
+
+        assert "Filter feature 'y__remote_chscrn' matched no feature group." in caplog.text
+        assert "'chsc_rn_handle' is absent" in caplog.text
+        assert "required_option_absent" in caplog.text
 
 
 class TestPlanRecords:

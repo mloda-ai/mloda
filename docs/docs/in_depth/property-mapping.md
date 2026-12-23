@@ -556,6 +556,8 @@ carries a near-miss line for it; entries with `required_when` are otherwise opti
 declared with `context=True` (the default), the reason also names the same context remedy as on the string-named path. The predicate must be pure and must not raise. It
 is callable by construction, and a non-bool truthy return counts as `True`.
 
+A missing conditional [credential handle](named-data-access-handles.md#declaring-a-credential-handle) in a group that owns the feature name aborts planning instead of being a plain non-match.
+
 The enforcement is installed on the class, not on one matcher, so overriding
 `match_feature_group_criteria` does not lose it: the predicates still run after the override
 returns `True`. Nested guards (an override that delegates into an already guarded parent) do

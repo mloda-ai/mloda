@@ -173,15 +173,15 @@ class TestPythonDictTextCleaning:
         assert "Visit  for info" in result[0]
         assert "Email  for help" in result[1]
 
-    def test_remove_stopwords_operation(self) -> None:
+    def test_remove_stopwords_operation(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """Test the remove_stopwords operation."""
+        pytest.importorskip("nltk")
+        monkeypatch.setattr(TextCleaningFeatureGroup, "_load_english_stopwords", lambda _: {"is", "a", "the"})
         text = ["This is a test with stopwords", "The quick brown fox"]
+
         result = PythonDictTextCleaning._remove_stopwords(text)
 
-        # Note: This test may pass even if NLTK is not available, as the method
-        # gracefully falls back to returning the original text
-        assert isinstance(result, list)
-        assert len(result) == len(text)
+        assert result == ["This test with stopwords", "quick brown fox"]
 
     def test_apply_operation(self) -> None:
         """Test the apply_operation method."""

@@ -87,6 +87,10 @@ class TextCleaningFeatureGroup(FeatureChainParserMixin, OperationFeatureGroup):
         "remove_urls": "Remove URLs and email addresses",
     }
 
+    NLTK_MISSING_MESSAGE = (
+        "nltk is required for the remove_stopwords operation. Install with: pip install 'mloda[text_cleaning]'"
+    )
+
     # Define prefix pattern
     PREFIX_PATTERN = r".*__cleaned_text$"
 
@@ -146,7 +150,13 @@ class TextCleaningFeatureGroup(FeatureChainParserMixin, OperationFeatureGroup):
             return set(nltk.corpus.stopwords.words("english"))
         except LookupError:
             nltk.download("stopwords", quiet=True)
+        try:
             return set(nltk.corpus.stopwords.words("english"))
+        except LookupError as error:
+            raise LookupError(
+                "The NLTK English stopword list is missing and could not be downloaded. "
+                "Install with: python -m nltk.downloader stopwords"
+            ) from error
 
     @classmethod
     def clean(

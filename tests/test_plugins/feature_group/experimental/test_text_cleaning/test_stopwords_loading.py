@@ -87,13 +87,35 @@ def test_importing_the_backends_does_not_import_nltk() -> None:
     assert result.stdout.strip() == "ok"
 
 
-def test_remove_stopwords_without_nltk_returns_text_unchanged(
+def test_remove_stopwords_without_nltk_raises_with_install_hint(
     remove_stopwords: Callable[[list[str]], list[str]], nltk_io: Mock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setitem(sys.modules, "nltk", None)
-    text = ["The River is wide", "and the", ""]
 
-    result = remove_stopwords(text)
+    with pytest.raises(ImportError, match=r"nltk is required.*pip install 'mloda\[text_cleaning\]'"):
+        remove_stopwords(["The River is wide"])
 
-    assert result == text
     nltk_io.words.assert_not_called()
+
+
+def test_remove_stopwords_without_stopword_list_raises_with_install_hint(
+    remove_stopwords: Callable[[list[str]], list[str]], nltk_io: Mock
+) -> None:
+    nltk_io.words.side_effect = LookupError("missing stopwords")
+    nltk_io.download.return_value = False
+
+    with pytest.raises(LookupError, match=r"English stopword list is missing.*python -m nltk\.downloader stopwords"):
+        remove_stopwords(["The River is wide"])
+
+    nltk_io.download.assert_called_once_with("stopwords", quiet=True)
+
+
+def test_remove_stopwords_propagates_other_errors(
+    remove_stopwords: Callable[[list[str]], list[str]], nltk_io: Mock
+) -> None:
+    nltk_io.words.side_effect = OSError("unreadable corpus")
+
+    with pytest.raises(OSError, match="unreadable corpus"):
+        remove_stopwords(["The River is wide"])
+
+    nltk_io.download.assert_not_called()

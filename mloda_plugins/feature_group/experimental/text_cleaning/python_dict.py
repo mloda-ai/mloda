@@ -143,22 +143,25 @@ class PythonDictTextCleaning(Implementation[TextCleaningFeatureGroup]):
 
         Returns:
             The text with stopwords removed
+
+        Raises:
+            ImportError: If nltk is not installed
+            LookupError: If the English stopword list is missing and cannot be downloaded
         """
         try:
             import nltk  # imported here: nltk pulls in scipy, which plugin import should not pay
+        except ImportError as error:
+            raise ImportError(TextCleaningFeatureGroup.NLTK_MISSING_MESSAGE) from error
 
-            stop_words = TextCleaningFeatureGroup._load_english_stopwords(nltk)
+        stop_words = TextCleaningFeatureGroup._load_english_stopwords(nltk)
 
-            result = []
-            for input_str in text:
-                words = input_str.split()
-                filtered_words = [word for word in words if word.lower() not in stop_words]
-                result.append(" ".join(filtered_words))
+        result = []
+        for input_str in text:
+            words = input_str.split()
+            filtered_words = [word for word in words if word.lower() not in stop_words]
+            result.append(" ".join(filtered_words))
 
-            return result
-        except Exception:
-            # If there's an error, return the original text
-            return text
+        return result
 
     @classmethod
     def _remove_punctuation(cls, text: list[str]) -> list[str]:

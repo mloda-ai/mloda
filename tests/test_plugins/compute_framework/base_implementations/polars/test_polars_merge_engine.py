@@ -195,14 +195,17 @@ class TestPolarsMergeEngine:
         # Empty left
         result = engine.merge_inner(empty_df, non_empty_df, index_obj, index_obj)
         assert len(result) == 0
+        assert result.columns == ["idx", "col"]
 
         # Empty right
         result = engine.merge_inner(non_empty_df, empty_df, index_obj, index_obj)
         assert len(result) == 0
+        assert result.columns == ["idx", "col"]
 
         # Both empty
         result = engine.merge_inner(empty_df, empty_df, index_obj, index_obj)
         assert len(result) == 0
+        assert result.columns == ["idx", "col"]
 
         # Both empty, differing key dtypes: the left dtype wins unless it is Null.
         for left_dtype, right_dtype, key_dtype in (
@@ -215,6 +218,14 @@ class TestPolarsMergeEngine:
             result = engine.merge_inner(left, right, index_obj, index_obj)
             assert result.schema == pl.Schema({"idx": key_dtype, "lv": pl.String, "rv": pl.String})
             assert len(result) == 0
+
+        # Both empty, two keys with the Null side differing per key.
+        left = pl.DataFrame(schema={"a": pl.Null, "b": pl.Int64})
+        right = pl.DataFrame(schema={"a": pl.Int64, "b": pl.Null})
+        index = Index(("a", "b"))
+        result = engine.merge_inner(left, right, index, index)
+        assert result.schema == pl.Schema({"a": pl.Int64, "b": pl.Int64})
+        assert len(result) == 0
 
     def test_merge_left_with_empty_right(self, index_obj: Any) -> None:
         """Left join against an empty right side must keep all left rows, right cols null."""
@@ -272,8 +283,8 @@ class TestPolarsMergeEngine:
         assert result_sorted["col2"].to_list() == ["x", "y", "z"]
         assert result_sorted["col1"].to_list() == [None, None, None]
 
-    def test_merge_inner_with_empty_side_still_zero_rows(self, index_obj: Any) -> None:
-        """Inner join with either side empty is correctly 0 rows (guard, not the bug)."""
+    def test_merge_inner_with_untyped_empty_side_returns_all_columns(self, index_obj: Any) -> None:
+        """Inner join with an untyped empty side gives 0 rows and the columns of both sides."""
         left_data = pl.DataFrame({"idx": [1, 2, 3], "col1": ["a", "b", "c"]})
         right_data = pl.DataFrame({"idx": [], "col2": []})
 

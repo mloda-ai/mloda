@@ -178,7 +178,9 @@ class PolarsMergeEngine(BaseMergeEngine):
     def _align_empty_side_join_key_dtypes(
         self, left_data: Any, right_data: Any, left_idx: str | list[str], right_idx: str | list[str]
     ) -> tuple[Any, Any]:
-        """Cast an empty side's join key columns to the other side's dtype; a typed dtype wins over Null."""
+        """Cast an empty side's join key columns to the other side's dtype;
+        if both are empty, left wins unless it is Null.
+        """
         left_cols = [left_idx] if isinstance(left_idx, str) else left_idx
         right_cols = [right_idx] if isinstance(right_idx, str) else right_idx
         left_empty = self.is_empty_data(left_data)

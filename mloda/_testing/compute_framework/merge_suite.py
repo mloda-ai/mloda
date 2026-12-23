@@ -1132,7 +1132,7 @@ class MergeEngineSuite(ComputeFrameworkSuite, suite_base=True):
 
         if len(scenario["left_index"]) > 1 and self.is_unsupported("join_multi_key_plain"):
             with self.declared_error("join_multi_key_plain"):
-                merge_engine.merge(left, right, link)
+                self.rows(adapter, merge_engine.merge(left, right, link))
             return
         result = merge_engine.merge(left, right, link)
 

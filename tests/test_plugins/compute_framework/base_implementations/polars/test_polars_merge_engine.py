@@ -134,6 +134,13 @@ class TestPolarsMergeEngine:
         assert result.schema == pl.Schema({"a": pl.Int64, "b": pl.Int64})
         assert len(result) == 0
 
+        # A typed empty side keeps its key dtype against a non-empty Null key, in both directions.
+        typed_empty = pl.DataFrame(schema={"idx": pl.Int64, "lv": pl.String})
+        null_keyed = pl.DataFrame({"idx": [None], "rv": ["x"]})
+        for left, right in ((typed_empty, null_keyed), (null_keyed, typed_empty)):
+            result = engine.merge_inner(left, right, index_obj, index_obj)
+            assert result.schema["idx"] == pl.Int64
+
     def test_merge_with_complex_data(self) -> None:
         """Test merge with more complex data structures."""
         left_data = pl.DataFrame({"id": [1, 2, 3], "name": ["Alice", "Bob", "Charlie"], "age": [25, 30, 35]})

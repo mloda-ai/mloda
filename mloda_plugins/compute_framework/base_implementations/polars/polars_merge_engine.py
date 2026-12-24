@@ -190,7 +190,7 @@ class PolarsMergeEngine(BaseMergeEngine):
                 continue
             left_dtype = left_data.collect_schema()[l_col]
             right_dtype = right_data.collect_schema()[r_col]
-            if left_dtype == pl.Null or (left_empty and not right_empty):
+            if left_dtype == pl.Null or (left_empty and not right_empty and right_dtype != pl.Null):
                 left_data = left_data.with_columns(pl.col(l_col).cast(right_dtype))
             elif right_dtype == pl.Null or right_empty:
                 right_data = right_data.with_columns(pl.col(r_col).cast(left_dtype))

@@ -228,9 +228,6 @@ class HashableDict:
             return False
         return _deep_equal(self.data, other.data)
 
-    def items(self) -> Any:
-        return self.data.items()
-
 
 class SequencesAlikeDict(HashableDict):
     """HashableDict whose values compare equal across list and tuple, as split context does."""

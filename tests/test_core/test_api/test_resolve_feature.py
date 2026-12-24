@@ -767,10 +767,26 @@ class TestResolveFeatureWithOptions:
 
     def test_options_default_is_equivalent_to_explicit_empty_options(self) -> None:
         """options=None must behave exactly like a fresh, empty Options, on every resolution outcome."""
-        for feature_name in (OPTION_GATED_FEATURE, OPTION_CAP_FEATURE, ALL_REJECTED_CAP_FEATURE, SPLIT_CAP_FEATURE):
-            implicit = resolve_feature(feature_name)
-            explicit = resolve_feature(feature_name, options=Options())
+        expected_candidates: dict[str, list[type[FeatureGroup]]] = {
+            OPTION_GATED_FEATURE: [],
+            OPTION_CAP_FEATURE: [OptionCapResolveFeatureGroup],
+            ALL_REJECTED_CAP_FEATURE: [AllRejectedCapResolveFeatureGroup],
+            SPLIT_CAP_FEATURE: [SplitCapResolveFeatureGroup],
+        }
+        # An unscoped call scans every group loaded in the worker, which is slow in a full run.
+        collector = PluginCollector.enabled_feature_groups(
+            {
+                OptionGatedResolveFeatureGroup,
+                OptionCapResolveFeatureGroup,
+                AllRejectedCapResolveFeatureGroup,
+                SplitCapResolveFeatureGroup,
+            }
+        )
+        for feature_name, candidates in expected_candidates.items():
+            implicit = resolve_feature(feature_name, plugin_collector=collector)
+            explicit = resolve_feature(feature_name, options=Options(), plugin_collector=collector)
 
+            assert implicit.candidates == candidates, feature_name
             assert explicit.feature_group is implicit.feature_group, feature_name
             assert explicit.candidates == implicit.candidates, feature_name
             assert explicit.error == implicit.error, feature_name
@@ -778,7 +794,9 @@ class TestResolveFeatureWithOptions:
             assert explicit.unsupported_compute_frameworks == implicit.unsupported_compute_frameworks, feature_name
 
         # Guard against a trivially-passing comparison: options must actually be threaded through.
-        gated = resolve_feature(OPTION_GATED_FEATURE, options=Options(group={PARTITION_BY_KEY: ["id"]}))
+        gated = resolve_feature(
+            OPTION_GATED_FEATURE, options=Options(group={PARTITION_BY_KEY: ["id"]}), plugin_collector=collector
+        )
         assert gated.feature_group is OptionGatedResolveFeatureGroup
 
     def test_supports_compute_framework_sees_default_options(self) -> None:

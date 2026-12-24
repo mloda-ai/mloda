@@ -61,7 +61,7 @@ tests/
 │   └── sklearn_integration/        # Tests for the sklearn integration example
 ├── test_interfaces/                # Tests for the MCP server, the CLI and their service layer
 │   ├── cli/                        # Tests for the `mloda` command
-│   ├── mcp/                        # Tests for the MCP adapter; stdio smoke tests run via `tox -e mcp`
+│   ├── mcp/                        # Tests for the MCP adapter; stdio and http smoke tests run via `tox -e mcp`
 │   └── service/                    # Tests for settings, requests, catalog, planner and runner
 ├── test_testing_kit/               # Tests for the non-public mloda._testing package
 └── test_plugins/                   # Tests for plugin implementations

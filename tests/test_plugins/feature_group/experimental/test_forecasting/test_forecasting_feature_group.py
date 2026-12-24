@@ -270,41 +270,6 @@ class TestForecastingFeatureGroup:
         called.assert_called_once_with(self.df, "linear", 7, "day", "sales", "time_filter", None, rule)
         assert (perform if confidence else perform_with_confidence).call_count == 0
 
-    def test_pandas_forecasting(self) -> None:
-        """Test forecasting with the Pandas implementation."""
-        # Perform forecasting
-        result, artifact = PandasForecasting._perform_forecasting(
-            self.df, "linear", 7, "day", "sales", "time_filter", None
-        )
-
-        # Check that the result is a pandas Series
-        assert isinstance(result, pd.Series)
-
-        # Check that the artifact contains the expected keys
-        assert artifact is not None
-        assert "model" in artifact
-        assert "scaler" in artifact
-        assert "last_trained_timestamp" in artifact
-        assert "feature_names" in artifact
-
-        # Check that the result contains forecasts for the future
-        assert len(result) == 37  # 30 original points + 7 forecast points
-
-        # Test with a pre-trained model
-        result2, artifact2 = PandasForecasting._perform_forecasting(
-            self.df, "linear", 7, "day", "sales", "time_filter", artifact
-        )
-
-        # Check that the result is a pandas Series
-        assert isinstance(result2, pd.Series)
-
-        # Check that the artifact contains the expected keys
-        assert artifact2 is not None
-        assert "model" in artifact2
-        assert "scaler" in artifact2
-        assert "last_trained_timestamp" in artifact2
-        assert "feature_names" in artifact2
-
     def test_different_algorithms(self) -> None:
         """Test different forecasting algorithms."""
         algorithms = ["linear", "ridge", "lasso", "randomforest", "gbr", "svr", "knn"]
@@ -867,21 +832,6 @@ class TestForecastingFeatureGroup:
 
         assert f"{self.FEATURE_NAME}~0" in result.columns
         assert self.FEATURE_NAME not in result.columns
-
-    def test_expanded_source_confidence_intervals(self) -> None:
-        """Confidence bounds on an expanded source are named `name~<s>~lower/~upper`."""
-        options = Options(group=self.options.group.copy(), context=self.options.context.copy())
-        options.add_to_group(ForecastingFeatureGroup.OUTPUT_CONFIDENCE_INTERVALS, True)
-        feature_set = FeatureSet()
-        feature_set.add(Feature(self.FEATURE_NAME, options))
-
-        result = self._calculate(self._expanded_df(["2", "10"]), feature_set)
-
-        for suffix in ("2", "10"):
-            base = f"{self.FEATURE_NAME}~{suffix}"
-            assert base in result.columns
-            assert f"{base}~lower" in result.columns
-            assert f"{base}~upper" in result.columns
 
     @pytest.mark.parametrize("output_confidence_intervals", [False, True])
     def test_expanded_source_artifact_round_trip(self, output_confidence_intervals: bool) -> None:

@@ -25,9 +25,6 @@ def _validator() -> Any:
 class TestValidateReferenceTimeColumn:
     """Unit-level tests for the shared reference-time contract validator."""
 
-    def test_validate_reference_time_column_exists(self) -> None:
-        assert hasattr(TimeReferenceMixin, "_validate_reference_time_column")
-
     @pytest.mark.parametrize("kind", [ColumnKind.INSTANT, ColumnKind.WALL_TIME, ColumnKind.DATE], ids=lambda k: k.name)
     def test_accepts_point_in_time_kinds(self, kind: ColumnKind) -> None:
         _validator()(ColumnSemantics(kind), "reference_time")

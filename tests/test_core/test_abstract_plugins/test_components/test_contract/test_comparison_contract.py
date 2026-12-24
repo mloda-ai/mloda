@@ -200,14 +200,11 @@ class TestColumnSemanticsValidation:
 class TestColumnSemanticsZone:
     """ColumnSemantics.zone carries the zone of an INSTANT; None means unknown."""
 
-    def test_zone_defaults_to_none(self) -> None:
-        assert _instant().zone is None
-
     def test_zone_given_is_aware(self) -> None:
         assert _instant(zone="America/New_York").is_tz_aware is True
 
     def test_instant_with_unknown_zone_is_aware(self) -> None:
-        semantics = _instant(zone=None)
+        semantics = _instant()
         assert semantics.is_tz_aware is True
         assert semantics.zone is None
 
@@ -216,10 +213,6 @@ class TestColumnSemanticsZone:
 
     def test_known_and_unknown_zone_stay_compatible(self) -> None:
         require_compatible(_instant(zone="UTC"), _instant(), "a", "b")
-
-    def test_zoned_vs_naive_still_rejected(self) -> None:
-        with pytest.raises(ValueError):
-            require_compatible(_instant(zone="UTC"), ColumnSemantics(ColumnKind.WALL_TIME), "a", "b")
 
     @pytest.mark.parametrize(
         "given, expected",

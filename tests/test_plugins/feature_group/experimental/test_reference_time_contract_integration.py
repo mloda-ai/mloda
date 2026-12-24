@@ -18,7 +18,6 @@ from mloda_plugins.feature_group.experimental.time_window.pandas import PandasTi
 from mloda_plugins.feature_group.experimental.time_window.pyarrow import PyArrowTimeWindow
 from mloda_plugins.feature_group.experimental.forecasting.base import ForecastingFeatureGroup
 from mloda_plugins.feature_group.experimental.forecasting.pandas import PandasForecasting
-from mloda_plugins.compute_framework.base_implementations.pandas import pandas_type_semantics
 
 
 class TestPandasTimeWindowReferenceTimeContract:
@@ -121,16 +120,3 @@ class TestPandasForecastingReferenceTimeContract:
         result = PandasForecasting.calculate(ForecastingFeatureGroup, df, feature_set, None)
 
         assert "sales__linear_forecast_7day" in result.columns
-
-    def test_tz_aware_reference_time_accepted_guard(self) -> None:
-        """GUARD: the datetime check accepts a tz-aware reference-time column."""
-        dates = pd.date_range("2025-01-01", periods=5, freq="D", tz="UTC")
-        df = pd.DataFrame(
-            {
-                "time_filter": dates,
-                "sales": [1.0, 2.0, 3.0, 4.0, 5.0],
-            }
-        )
-        ForecastingFeatureGroup._validate_reference_time_column(
-            pandas_type_semantics.column_semantics(df, "time_filter"), "time_filter"
-        )

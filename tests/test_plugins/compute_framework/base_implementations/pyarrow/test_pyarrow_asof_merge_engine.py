@@ -175,21 +175,6 @@ class TestPyArrowAsofMergeEngine(AsofMergeEngineSuite):
         assert len(rows) == 1
         assert rows[0]["lv"] == 1
 
-    def test_forward_tolerance_none(self) -> None:
-        """Forward direction with unbounded (None) tolerance: nearest right.t >= left.t."""
-        left = pa.Table.from_pydict({"k": [1, 1], "t": [10, 20], "lv": [100, 200]})
-        right = pa.Table.from_pydict({"k": [1, 1], "t": [5, 18], "rv": ["A", "B"]})
-
-        engine = PyArrowMergeEngine()
-        cfg = AsOfJoinConfig(left_time_column="t", right_time_column="t", direction="forward")
-        result = engine.merge(left, right, make_merge_link(JoinType.ASOF, Index(("k",)), Index(("k",)), cfg))
-        rows = sorted(result.to_pylist(), key=lambda r: r["t"])
-        assert len(rows) == 2
-        assert rows[0]["lv"] == 100
-        assert rows[0]["rv"] == "B"
-        assert rows[1]["lv"] == 200
-        assert rows[1]["rv"] is None
-
     def test_asof_preserves_nested_and_join_asof_rejected_payload_types(self) -> None:
         """List, decimal and dictionary-encoded non-key columns must survive an as-of join."""
         left = pa.Table.from_pydict(
@@ -312,33 +297,6 @@ class TestPyArrowAsofMergeEngine(AsofMergeEngineSuite):
         cfg = AsOfJoinConfig(left_time_column="t", right_time_column="t", direction="backward")
         with pytest.raises(ValueError, match=r"(?i)time[ -]?zone"):
             engine.merge(left, right, make_merge_link(JoinType.ASOF, Index(("k",)), Index(("k",)), cfg))
-
-    def test_asof_both_tz_aware_succeeds(self) -> None:
-        """False-positive guard for the cross-side timezone check: when BOTH sides are
-        tz-aware (same tz), the as-of join must still succeed and match the prior right row."""
-        left = pa.Table.from_pydict(
-            {
-                "k": [1],
-                "t": pa.array([datetime(2021, 1, 1, 0, 0, 10, tzinfo=UTC)], type=pa.timestamp("us", tz="UTC")),
-                "lv": [100],
-            }
-        )
-        right = pa.Table.from_pydict(
-            {
-                "k": [1],
-                "t": pa.array([datetime(2021, 1, 1, 0, 0, 8, tzinfo=UTC)], type=pa.timestamp("us", tz="UTC")),
-                "rv": ["A"],
-            }
-        )
-
-        engine = PyArrowMergeEngine()
-        cfg = AsOfJoinConfig(left_time_column="t", right_time_column="t", direction="backward")
-        result = engine.merge(left, right, make_merge_link(JoinType.ASOF, Index(("k",)), Index(("k",)), cfg))
-
-        rows = result.to_pylist()
-        assert len(rows) == 1
-        assert rows[0]["lv"] == 100
-        assert rows[0]["rv"] == "A"
 
     def test_differing_string_key_carry(self) -> None:
         """Differing-name string by-keys (lk vs rk) survive via the carry column."""

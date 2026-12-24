@@ -237,7 +237,6 @@ class PlannedRequest:
 
     parsed: ParsedRequest
     names: tuple[str, ...]
-    sources: Mapping[str, SourceConfig]
     steps: tuple[PlanStep, ...]
     aliases: tuple[str | None, ...]
     producers: Mapping[str, tuple[PlanStep, str | None]]
@@ -404,7 +403,6 @@ class Planner:
         return PlannedRequest(
             parsed=parsed,
             names=tuple(dict.fromkeys(_feature_name(feature) for feature in parsed.features)),
-            sources=sources,
             steps=tuple(steps),
             aliases=aliases,
             producers=producers,

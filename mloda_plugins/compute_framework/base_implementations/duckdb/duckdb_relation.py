@@ -352,7 +352,6 @@ class DuckdbRelation(SqlBaseRelation):
 
     def drop(self) -> None:
         """No-op: native relations have no persistent state to clean up."""
-        pass
 
     def to_arrow_table(self) -> pa.Table:
         table = self._relation.arrow().read_all()

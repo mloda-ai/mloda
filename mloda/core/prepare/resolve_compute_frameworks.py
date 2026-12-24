@@ -3,14 +3,12 @@ from typing import Any
 from collections import defaultdict
 from uuid import UUID
 from mloda.core.abstract_plugins.compute_framework import ComputeFramework
-from mloda.core.prepare.graph.graph import Graph
 from mloda.core.prepare.resolve_links import LinkFrameworkTrekker, LinkTrekker
 from mloda.core.abstract_plugins.components.link import JoinType, Link
 
 
 class ResolveComputeFrameworks:
-    def __init__(self, graph: Graph) -> None:
-        self.graph = graph
+    def __init__(self) -> None:
         self.to_invert_trekker_collection: list[LinkFrameworkTrekker] = []
         self.declared_frameworks: dict[UUID, frozenset[type[ComputeFramework]]] = {}
 

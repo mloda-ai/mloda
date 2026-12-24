@@ -5,7 +5,6 @@ from typing import Any
 from mloda.core.abstract_plugins.components.feature import Feature
 from mloda.core.abstract_plugins.components.link import JoinSpec, Link
 from mloda.core.abstract_plugins.feature_group import FeatureGroup
-from mloda.core.prepare.graph.graph import Graph
 from mloda.core.prepare.resolve_compute_frameworks import ResolveComputeFrameworks
 from mloda.core.prepare.resolve_links import LinkTrekker
 from mloda_plugins.compute_framework.base_implementations.pandas.dataframe import PandasDataFrame
@@ -27,7 +26,7 @@ def _links_call(planned_queue: list[Any], features: list[Feature]) -> Any:
     link_trekker = LinkTrekker()
     link_trekker.data_ordered[trekker] = {feature.uuid for feature in features}
 
-    return ResolveComputeFrameworks(Graph()).links(planned_queue, link_trekker)
+    return ResolveComputeFrameworks().links(planned_queue, link_trekker)
 
 
 def test_features_remain_set_members_after_links() -> None:

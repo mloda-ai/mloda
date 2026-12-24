@@ -3392,7 +3392,6 @@ Available join types:
                 )
 
         return JoinDecision(
-            attempted_key=attempted_key,
             link_fw=link_fw,
             consumers=frozenset(children_uuids),
             parent_uuids=frozenset(parent_uuids),
@@ -4155,7 +4154,6 @@ Available join types:
                 feature_set.grouping_split_keys = split_keys
                 for feature in sub_features:
                     feature_set.add(feature)
-                    feature.name
 
                 self._append_feature_set(feature_set.get_all_feature_ids())
 

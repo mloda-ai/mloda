@@ -8,7 +8,6 @@ import pytest
 from mloda.core.abstract_plugins.components.feature import Feature
 from mloda.core.abstract_plugins.components.link import JoinSpec, Link
 from mloda.core.abstract_plugins.feature_group import FeatureGroup
-from mloda.core.prepare.graph.graph import Graph
 from mloda.core.prepare.resolve_compute_frameworks import ResolveComputeFrameworks
 from mloda.core.prepare.resolve_links import LinkTrekker
 from mloda_plugins.compute_framework.base_implementations.pandas.dataframe import PandasDataFrame
@@ -64,7 +63,7 @@ def _resolve_cross_group_scenario(reverse_groups: bool = False) -> tuple[Feature
     if reverse_groups:
         planned_queue.reverse()
 
-    ResolveComputeFrameworks(Graph()).links(planned_queue, link_trekker)
+    ResolveComputeFrameworks().links(planned_queue, link_trekker)
     return feature_a, feature_b, link_trekker, trekker
 
 
@@ -111,7 +110,7 @@ def test_cross_group_disagreement_raises_at_planning_time() -> None:
     ]
 
     with pytest.raises(ValueError, match="No compute framework agreement"):
-        ResolveComputeFrameworks(Graph()).links(planned_queue, link_trekker)
+        ResolveComputeFrameworks().links(planned_queue, link_trekker)
 
 
 def test_group_order_does_not_change_the_outcome() -> None:
@@ -136,7 +135,7 @@ def test_untrekked_feature_keeps_its_own_framework() -> None:
     link_trekker, _ = _make_trekker({trekked.uuid})
     planned_queue: list[Any] = [(CrossGroupChildAFG, {trekked, untrekked})]
 
-    ResolveComputeFrameworks(Graph()).links(planned_queue, link_trekker)
+    ResolveComputeFrameworks().links(planned_queue, link_trekker)
 
     assert untrekked.compute_frameworks == {PandasDataFrame}
     assert untrekked.get_compute_framework() is PandasDataFrame

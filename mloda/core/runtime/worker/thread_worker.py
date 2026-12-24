@@ -1,4 +1,3 @@
-import logging
 from collections.abc import Callable
 from typing import Any
 from uuid import UUID
@@ -12,9 +11,6 @@ from mloda.core.abstract_plugins.components.credential_scrub import (
     redact_exception,
     registered_secrets_scope,
 )
-
-
-logger = logging.getLogger(__name__)
 
 
 def thread_worker(

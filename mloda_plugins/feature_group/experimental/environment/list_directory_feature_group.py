@@ -1,14 +1,11 @@
 import fnmatch
 import os
 from typing import Any
-import logging
 
 from mloda.provider import FeatureGroup
 from mloda.provider import FeatureSet
 from mloda.provider import ComputeFramework
 from mloda.user.pandas import PandasDataFrame
-
-logger = logging.getLogger(__name__)
 
 
 class ListDirectoryFeatureGroup(FeatureGroup):

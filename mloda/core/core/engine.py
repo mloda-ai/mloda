@@ -176,8 +176,6 @@ class Engine:
         LinkValidator.validate_links(links)
         self.links = set(links) if links is not None else None
 
-        self.plugin_collector = plugin_collector
-
         self.data_access_collection = data_access_collection
         self.column_ordering = column_ordering
         self.request_feature_order: list[str] = [str(f.name) for f in features]

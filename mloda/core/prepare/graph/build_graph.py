@@ -36,7 +36,7 @@ class BuildGraph:
         flattened_mapping = {}
         for feature_group_class, feature_set in feature_group_collection.items():
             for feature in feature_set:
-                flattened_mapping[feature.uuid] = NodeProperties(feature, feature_group_class).return_self()
+                flattened_mapping[feature.uuid] = NodeProperties(feature, feature_group_class)
         return flattened_mapping
 
     def _create_edge_properties(self, parent: UUID, child: UUID) -> EdgeProperties:
@@ -46,4 +46,4 @@ class BuildGraph:
         parent_feature_group_class = self.property_mapping[parent].feature_group_class
         child_feature_group_class = self.property_mapping[child].feature_group_class
 
-        return EdgeProperties(parent_feature_group_class, child_feature_group_class).return_self()
+        return EdgeProperties(parent_feature_group_class, child_feature_group_class)

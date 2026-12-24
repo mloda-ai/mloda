@@ -1,14 +1,9 @@
 from collections.abc import Callable
 from typing import Any
-from uuid import uuid4
 
 import os
 
-import logging
-
 from mloda.core.optional_dependency import require
-
-logger = logging.getLogger(__name__)
 
 _FLIGHT_REASON = "Flight-based (multiprocessing/distributed) data transport"
 
@@ -62,8 +57,6 @@ class FlightServer:
         )
         location_prefix = str(self.location).rsplit(":", 1)[0]
         self.location = f"{location_prefix}:{self.port}"
-
-        self.uuid = uuid4()
 
     def do_put(self, context: Any, descriptor: Any, reader: Any, writer: Any) -> None:
         path = descriptor.path[0]  # Path descriptor to identify the dataset

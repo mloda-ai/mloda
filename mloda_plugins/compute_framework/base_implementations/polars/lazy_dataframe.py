@@ -117,18 +117,6 @@ class PolarsLazyDataFrame(PolarsDataFrame):
             raise ImportError("Polars is not installed. To be able to use this framework, please install polars.")
         return pl.LazyFrame
 
-    @classmethod
-    def pl_dataframe(cls) -> Any:
-        if pl is None:
-            raise ImportError("Polars is not installed. To be able to use this framework, please install polars.")
-        return pl.DataFrame
-
-    @classmethod
-    def pl_series(cls) -> Any:
-        if pl is None:
-            raise ImportError("Polars is not installed. To be able to use this framework, please install polars.")
-        return pl.Series
-
     def transform(
         self,
         data: Any,

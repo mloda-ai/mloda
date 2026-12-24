@@ -152,7 +152,7 @@ class RedefinitionConflictError(ValueError):
 
 
 class FrameworkDeclarationError(ValueError):
-    """A FeatureGroup raised while declaring its compute frameworks; carries the culprit's identity.
+    """A FeatureGroup raised while declaring its compute frameworks; names the culprit in its message.
 
     The environment build always attributes the culprit on every path (engine and resolve_feature), so the
     broken plugin is named rather than its raw exception propagated (#850). The message is a complete
@@ -160,7 +160,6 @@ class FrameworkDeclarationError(ValueError):
     """
 
     def __init__(self, feature_group_identity: str, original: BaseException) -> None:
-        self.feature_group_identity = feature_group_identity
         super().__init__(
             f"Failed to build the plugin environment: {type(original).__name__}: {original} "
             f"(raised by {feature_group_identity} while declaring its compute frameworks)"

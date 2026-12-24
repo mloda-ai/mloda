@@ -1,4 +1,3 @@
-import logging
 from collections.abc import Mapping, Sequence
 from typing import Any
 from mloda_plugins.compute_framework.base_implementations.duckdb import duckdb_type_semantics
@@ -29,8 +28,6 @@ try:
     import pyarrow as pa
 except ImportError:
     pa = None  # type: ignore[assignment, unused-ignore]
-
-logger = logging.getLogger(__name__)
 
 
 def holds_aware_nanoseconds_at_microseconds() -> bool:

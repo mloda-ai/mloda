@@ -30,7 +30,6 @@ class DeclinedJoin:
 class JoinDecision:
     """Every side and framework choice for one part; building only reads it."""
 
-    attempted_key: LinkFrameworkTrekker
     link_fw: LinkFrameworkTrekker
     consumers: frozenset[UUID]
     parent_uuids: frozenset[UUID]

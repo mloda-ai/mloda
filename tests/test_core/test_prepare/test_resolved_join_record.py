@@ -2076,7 +2076,7 @@ def test_the_resolver_snapshots_the_frameworks_a_feature_declared_and_never_narr
         (ResolvedJoinChild, {child}),
     ]
 
-    resolver = ResolveComputeFrameworks(Graph())
+    resolver = ResolveComputeFrameworks()
     resolver.links(queue, link_trekker)
 
     assert child.compute_frameworks == {PyArrowTable, PandasDataFrame}, "resolution never narrows the allowed set"

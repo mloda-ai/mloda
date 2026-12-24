@@ -584,7 +584,7 @@ def test_the_prefix_path_rewrap_keeps_the_credential_abort_mark(value: Any) -> N
     spec = credential_handle_spec("Handle.")
 
     with pytest.raises(ValueError) as exc:
-        FeatureChainParser._validate_property_value(value, value, HANDLE_KEY, spec)
+        FeatureChainParser._validate_property_value(value, HANDLE_KEY, spec)
 
     assert is_match_abort(exc.value)
     assert is_credential_abort(exc.value)

@@ -246,7 +246,7 @@ class TestPolarsMergeEngine:
         engine = PolarsMergeEngine()
 
         # Test inner join through join_logic
-        result = engine.join_logic("inner", left_data, right_data, index_obj, index_obj, JoinType.INNER)
+        result = engine.join_logic("inner", left_data, right_data, index_obj, index_obj)
         expected = pl.DataFrame({"idx": [1], "col1": ["a"], "col2": ["x"]})
         assert result.equals(expected)
 

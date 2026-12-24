@@ -353,10 +353,7 @@ class FeatureGroup(ABC, metaclass=_FeatureGroupMeta):
             return None
         if spec is not None:
             # Mirror matcher normalization: unwrap singleton containers and validate.
-            extracted = FeatureChainParser.extract_property_values(spec)
-            normalized = safe_field(
-                lambda: FeatureChainParser._process_found_property_value(value, extracted, key, spec), None
-            )
+            normalized = safe_field(lambda: FeatureChainParser._process_found_property_value(value, key, spec), None)
             if normalized is not None and len(normalized) == 1:
                 return str(next(iter(normalized)))
         return str(value)

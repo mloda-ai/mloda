@@ -420,7 +420,7 @@ A simplified MergeEngine implementation looks like this:
 ```py
 class PandasMergeEngine(BaseMergeEngine):
     def _merge_inner(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
-        return self.join_logic("inner", left_data, right_data, left_index, right_index, JoinType.INNER)
+        return self.join_logic("inner", left_data, right_data, left_index, right_index)
 
     def _merge_left(...)
         ...
@@ -432,7 +432,7 @@ class PandasMergeEngine(BaseMergeEngine):
         ...
 
     def join_logic(
-        self, join_type: str, left_data: Any, right_data: Any, left_index: Index, right_index: Index, jointype: JoinType
+        self, join_type: str, left_data: Any, right_data: Any, left_index: Index, right_index: Index
     ) -> Any:
         left_idx: str | list[str]
         right_idx: str | list[str]

@@ -11,7 +11,6 @@ from mloda.core.abstract_plugins.components.contract.time_value import (
 )
 from mloda.core.abstract_plugins.components.link import AsOfJoinConfig
 from mloda.user import Index
-from mloda.user import JoinType
 from mloda.provider import BaseMergeEngine
 from mloda_plugins.compute_framework.base_implementations.pandas import pandas_type_semantics
 
@@ -47,16 +46,16 @@ class PandasMergeEngine(BaseMergeEngine):
             raise ImportError("Pandas is not installed. To be able to use this framework, please install pandas.")
 
     def _merge_inner(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
-        return self.join_logic("inner", left_data, right_data, left_index, right_index, JoinType.INNER)
+        return self.join_logic("inner", left_data, right_data, left_index, right_index)
 
     def _merge_left(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
-        return self.join_logic("left", left_data, right_data, left_index, right_index, JoinType.LEFT)
+        return self.join_logic("left", left_data, right_data, left_index, right_index)
 
     def _merge_right(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
-        return self.join_logic("right", left_data, right_data, left_index, right_index, JoinType.RIGHT)
+        return self.join_logic("right", left_data, right_data, left_index, right_index)
 
     def _merge_full_outer(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
-        return self.join_logic("outer", left_data, right_data, left_index, right_index, JoinType.OUTER)
+        return self.join_logic("outer", left_data, right_data, left_index, right_index)
 
     def _merge_append(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
         return self.pd_concat()([left_data, right_data], ignore_index=True)
@@ -184,9 +183,7 @@ class PandasMergeEngine(BaseMergeEngine):
     def _project_columns(self, data: Any, columns: Sequence[tuple[str, str]]) -> Any:
         return pd.concat([data[source].rename(target) for target, source in columns], axis=1)
 
-    def join_logic(
-        self, join_type: str, left_data: Any, right_data: Any, left_index: Index, right_index: Index, jointype: JoinType
-    ) -> Any:
+    def join_logic(self, join_type: str, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
         left_idx: str | list[str]
         right_idx: str | list[str]
         if left_index.is_multi_index() or right_index.is_multi_index():

@@ -1258,9 +1258,7 @@ def test_deciding_a_key_reports_what_planning_builds_and_writes_nothing(
     before = _plan_state(pending.plan)
     key = (link, orientation[0], orientation[1])
 
-    decided = pending.plan.decide_link_joins(
-        link, [key], pending.link_trekker, pending.graph, pending.pre_execution_plan
-    )
+    decided = pending.plan.decide_link_joins([key], pending.link_trekker, pending.graph, pending.pre_execution_plan)
 
     assert list(decided) == [key]
     assert len(decided[key]) == 1
@@ -1280,7 +1278,7 @@ def test_deciding_a_key_reports_what_planning_builds_and_writes_nothing(
     assert _plan_state(pending.plan) == before
 
     # Uuids and tokens differ between plans, so the decision is built in its own plan.
-    [own_step] = pending.plan._build_decisions([decision], pending.graph)
+    [own_step] = pending.plan._build_decisions([decision])
     own_record = pending.plan.planned_records[-1]
     assert decision.token == own_record.token == own_step.uuid
     assert decision.buckets[0] == own_record.destination_uuids
@@ -1292,9 +1290,7 @@ def test_deciding_a_declined_orientation_returns_a_declined_join_and_records_not
     pending = _pending(planned, link)
     key = (link, PandasDataFrame, PyArrowTable)
 
-    decided = pending.plan.decide_link_joins(
-        link, [key], pending.link_trekker, pending.graph, pending.pre_execution_plan
-    )
+    decided = pending.plan.decide_link_joins([key], pending.link_trekker, pending.graph, pending.pre_execution_plan)
 
     assert decided[key] == [DeclinedJoin(key)]
     assert pending.plan.declined_orientations == []
@@ -1307,7 +1303,7 @@ def test_deciding_a_flipped_key_declines_with_the_orientation_it_attempted() -> 
     queued_key = (link, PandasDataFrame, PyArrowTable)
 
     decided = pending.plan.decide_link_joins(
-        link, [queued_key], pending.link_trekker, pending.graph, pending.pre_execution_plan
+        [queued_key], pending.link_trekker, pending.graph, pending.pre_execution_plan
     )
 
     assert decided[queued_key] == [DeclinedJoin((link, PyArrowTable, PandasDataFrame))]
@@ -1417,9 +1413,7 @@ def test_deciding_both_keys_of_a_link_together_equals_deciding_each_alone() -> N
     assert len(keys) == 2
 
     def decide(wanted: list[Any]) -> dict[Any, list[Any]]:
-        return pending.plan.decide_link_joins(
-            link, wanted, pending.link_trekker, pending.graph, pending.pre_execution_plan
-        )
+        return pending.plan.decide_link_joins(wanted, pending.link_trekker, pending.graph, pending.pre_execution_plan)
 
     together = decide(keys)
     assert list(together) == keys
@@ -1436,9 +1430,7 @@ def test_a_link_with_two_trekker_keys_still_plans_one_record_per_key() -> None:
     planned, link, declared = _polymorphic_sides_on_two_frameworks()
     pending = _pending(planned, link, declared)
     keys = list(pending.link_trekker.data)
-    decided = pending.plan.decide_link_joins(
-        link, keys, pending.link_trekker, pending.graph, pending.pre_execution_plan
-    )
+    decided = pending.plan.decide_link_joins(keys, pending.link_trekker, pending.graph, pending.pre_execution_plan)
 
     fresh, fresh_link, fresh_declared = _polymorphic_sides_on_two_frameworks()
     fresh.plan.create_execution_plan(fresh.queue, fresh.graph, fresh.link_trekker, fresh_declared)

@@ -141,11 +141,11 @@ class TestPythonDictMergeEngine:
         """Test that join_logic method works correctly."""
         engine = PythonDictMergeEngine()
 
-        result = engine.join_logic("inner", left_data, right_data, index_obj, index_obj, JoinType.INNER)
+        result = engine.join_logic("inner", left_data, right_data, index_obj, index_obj)
         assert result == {"idx": [1], "col1": ["a"], "col2": ["x"]}
 
         with pytest.raises(ValueError, match="Join type unsupported is not supported"):
-            engine.join_logic("unsupported", left_data, right_data, index_obj, index_obj, JoinType.INNER)
+            engine.join_logic("unsupported", left_data, right_data, index_obj, index_obj)
 
     def test_merge_method_integration(self, left_data: Any, right_data: Any, index_obj: Any) -> None:
         """Test the main merge method that dispatches to specific join types."""

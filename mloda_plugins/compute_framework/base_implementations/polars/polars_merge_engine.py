@@ -170,10 +170,6 @@ class PolarsMergeEngine(BaseMergeEngine):
         """Check if data is empty. Override in subclasses for different data types."""
         return len(data) == 0
 
-    def column_exists_in_result(self, result: Any, column_name: str) -> bool:
-        """Check if column exists in result. Override in subclasses for different data types."""
-        return column_name in result.columns
-
     def _align_empty_side_join_key_dtypes(
         self, left_data: Any, right_data: Any, left_idx: str | list[str], right_idx: str | list[str]
     ) -> tuple[Any, Any]:

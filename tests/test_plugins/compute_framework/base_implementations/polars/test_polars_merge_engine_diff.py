@@ -54,22 +54,6 @@ class TestPolarsMergeEngineDifferences:
         # Lazy engine should always return False (skip empty checking)
         assert lazy_engine.is_empty_data(empty_lazy_df) is False
 
-    def test_column_exists_in_result_difference(self) -> None:
-        """Test that column_exists_in_result uses different methods."""
-        eager_engine = PolarsMergeEngine()
-        lazy_engine = PolarsLazyMergeEngine()
-
-        # Create DataFrame and LazyFrame with same data
-        df = pl.DataFrame(self.test_data_left)
-        lazy_df = df.lazy()
-
-        # Both should detect existing columns but use different methods
-        assert eager_engine.column_exists_in_result(df, "idx") is True
-        assert eager_engine.column_exists_in_result(df, "nonexistent") is False
-
-        assert lazy_engine.column_exists_in_result(lazy_df, "idx") is True
-        assert lazy_engine.column_exists_in_result(lazy_df, "nonexistent") is False
-
     def test_join_logic_equivalence(self) -> None:
         """Test that join_logic produces equivalent results despite different implementations."""
         eager_engine = PolarsMergeEngine()

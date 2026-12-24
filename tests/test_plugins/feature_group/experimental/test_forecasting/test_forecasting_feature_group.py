@@ -71,11 +71,8 @@ def _forecast_once(df: pd.DataFrame, unit: str = "day", confidence: bool = False
 
 
 class _ColumnModel:
-    def __init__(self, column: int) -> None:
-        self.column = column
-
     def predict(self, inputs: Any) -> Any:
-        return np.asarray(inputs, dtype=float)[:, self.column]
+        return np.asarray(inputs, dtype=float)[:, 0]
 
 
 class TestForecastingFeatureGroup:
@@ -550,6 +547,8 @@ class TestForecastingFeatureGroup:
         forecast_values = result_df[feature_name].to_numpy()
         assert np.allclose(forecast_values[:30], df_unsorted["sales"].to_numpy())
         assert np.isfinite(forecast_values[30:]).all()
+        sorted_values = self._calculate(self.df)[feature_name].to_numpy()
+        np.testing.assert_allclose(forecast_values[30:], sorted_values[30:])
 
     def test_calculate_feature_multiple_horizons_not_truncated(self) -> None:
         """Requesting two horizons together must not truncate the longer forecast; the shorter is NaN-padded."""
@@ -581,10 +580,11 @@ class TestForecastingFeatureGroup:
     def test_a_weekly_series_keeps_its_week_over_the_horizon(self, algorithm: str, confidence: bool) -> None:
         week = [10.0, 80.0, 30.0, 95.0, 20.0, 60.0, 45.0]
         times = [datetime(2025, 1, 1) + timedelta(days=i) for i in range(84)]
-        df = pd.DataFrame({"time_filter": times, "sales": week * 12})
+        # The wobble keeps the trees from agreeing exactly, so their spread is not zero.
+        df = pd.DataFrame({"time_filter": times, "sales": np.array(week * 12) + np.sin(np.arange(84))})
 
         if confidence:
-            result, lower, upper, _ = PandasForecasting._perform_forecasting_with_confidence(
+            result, lower, upper, artifact = PandasForecasting._perform_forecasting_with_confidence(
                 df, algorithm, 14, "day", "sales", "time_filter", None
             )
         else:
@@ -597,21 +597,32 @@ class TestForecastingFeatureGroup:
             np.testing.assert_allclose((low + high) / 2, forecasts)
             if algorithm == "linear":
                 np.testing.assert_allclose(high - low, np.full(14, high[0] - low[0]), atol=1e-9)
+            else:
+                assert artifact is not None
+                future = [times[-1] + timedelta(days=i) for i in range(1, 15)]
+                _, inputs = PandasForecasting._forecast_steps(artifact, df, future, "sales", "time_filter")
+                model = artifact["model"]
+                np.testing.assert_allclose(model.predict(inputs), forecasts)
+                spread = np.std([tree.predict(inputs) for tree in model.estimators_], axis=0)
+                assert spread.max() > 0
+                np.testing.assert_allclose(high - low, 2 * 1.96 * spread, atol=1e-9)
 
     @pytest.mark.parametrize(
-        ("history", "lag", "expected"),
+        ("history", "lag", "scaled", "expected"),
         [
-            ([1.0, 2.0, 3.0, 4.0, 5.0], 2, [4.0, 5.0, 4.0, 5.0]),
-            ([1.0, 2.0], 3, [1.0, 1.0, 2.0, 1.0]),
+            ([1.0, 2.0, 3.0, 4.0, 5.0], 2, True, [4.0, 5.0, 4.0, 5.0]),
+            ([1.0, 2.0], 3, True, [1.0, 1.0, 2.0, 1.0]),
+            ([1.0, 2.0, 3.0, 4.0, 5.0], 2, False, [4.0, 5.0, 4.0, 5.0]),
         ],
-        ids=["within_history", "before_first_row"],
+        ids=["within_history", "before_first_row", "without_scaler"],
     )
     def test_each_step_reads_its_lag_from_history_then_forecasts(
-        self, history: list[float], lag: int, expected: list[float]
+        self, history: list[float], lag: int, scaled: bool, expected: list[float]
     ) -> None:
         names = [f"sales_lag_{lag}"]
         identity = StandardScaler(with_mean=False, with_std=False).fit(pd.DataFrame([[0.0]], columns=names))
-        artifact = {"model": _ColumnModel(0), "scaler": identity, "feature_names": names, "lag_features": [lag]}
+        scaler = identity if scaled else None
+        artifact = {"model": _ColumnModel(), "scaler": scaler, "feature_names": names, "lag_features": [lag]}
         times = [datetime(2025, 1, 1) + timedelta(days=i) for i in range(len(history))]
         df = pd.DataFrame({"time_filter": times, "sales": history})
 
@@ -636,12 +647,22 @@ class TestForecastingFeatureGroup:
     ) -> None:
         assert PandasForecasting._determine_lag_features(time_unit, data_size) == expected
 
-    def test_a_null_at_a_lag_a_later_step_reads_raises(self) -> None:
+    @pytest.mark.parametrize(("dtype", "null"), [("float64", np.nan), ("Float64", pd.NA)])
+    def test_a_null_at_a_lag_a_later_step_reads_raises(self, dtype: str, null: Any) -> None:
         df = self.df.copy()
-        df.loc[len(df) - 5, "sales"] = np.nan
+        df["sales"] = df["sales"].astype(dtype)
+        df.loc[len(df) - 5, "sales"] = null
 
         with pytest.raises(ValueError, match="NaN"):
             _forecast_once(df)
+
+    def test_a_null_no_step_reads_gives_finite_forecasts(self) -> None:
+        df = self.df.copy()
+        df.loc[5, "sales"] = np.nan
+
+        result, _ = _forecast_once(df)
+
+        assert np.isfinite(result.to_numpy()[len(df) :]).all()
 
     def test_replaces_rows_is_declared(self) -> None:
         assert ForecastingFeatureGroup.replaces_rows() is True

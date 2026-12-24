@@ -9,24 +9,23 @@ from typing import Any, ClassVar
 import pytest
 
 from mloda.core.abstract_plugins.components.utils import escalate_match_abort
-from mloda.core.abstract_plugins.components.credential_handle import credential_handle_spec
 from mloda.core.abstract_plugins.components.data_access_collection import DataAccessCollection
 from mloda.core.abstract_plugins.components.feature_name import FeatureName
 from mloda.core.abstract_plugins.components.options import RESERVED_READER_OPTION_KEY
 from mloda.core.abstract_plugins.components.options import Options
 from mloda.core.abstract_plugins.compute_framework import ComputeFramework
 from mloda.core.abstract_plugins.feature_group import FeatureGroup
-from mloda.interfaces.service import catalog as catalog_module
 from mloda.interfaces.service.catalog import (
     MAX_DESCRIPTION_LENGTH,
     MAX_SEARCH_LIMIT,
     Catalog,
+    _options,
     plugin_collector_for,
     sanitize_text,
 )
 from mloda.interfaces.service.config import Settings, SourceConfig
 from mloda.interfaces.service.errors import is_error
-from mloda.provider import FeatureChainParserMixin, property_spec
+from mloda.provider import FeatureChainParserMixin, credential_handle_spec, property_spec
 from mloda.core.abstract_plugins.components.plugin_option.plugin_collector import VALID_STRICT_MODES
 from mloda.user import PluginCollector
 from mloda_plugins.compute_framework.base_implementations.python_dict.python_dict_framework import PythonDictFramework
@@ -543,22 +542,19 @@ class TestDescribe:
         def needs_it(options: Any) -> bool:
             raise AssertionError("the catalog must not evaluate required_when")
 
-        handle = credential_handle_spec("Login.")
-        # credential_handle_spec has no required_when argument yet.
-        object.__setattr__(handle, "required_when", needs_it)
-
         class ConditionalOptions(FeatureGroup):
             PROPERTY_MAPPING = {
                 "co_plain": property_spec("Plain.", required_when=needs_it),
                 "co_none": property_spec("With default.", required_when=needs_it, default=None),
-                "co_handle": handle,
+                "co_handle": credential_handle_spec("Login.", required_when=needs_it),
+                "co_handle_none": credential_handle_spec("Login.", required_when=needs_it, default=None),
                 "co_always": property_spec("Always."),
             }
 
-        options, _ = catalog_module._options(ConditionalOptions, ())
+        options, _ = _options(ConditionalOptions, ())
 
         by_name = {entry["name"]: entry for entry in options}
-        for name in ("co_plain", "co_none", "co_handle"):
+        for name in ("co_plain", "co_none", "co_handle", "co_handle_none"):
             assert by_name[name]["required"] is False
             assert by_name[name]["conditionally_required"] is True
         assert by_name["co_always"]["required"] is True

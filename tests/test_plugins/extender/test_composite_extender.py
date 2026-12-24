@@ -287,27 +287,6 @@ class TestExtenderErrorResilience:
 class TestGetFunctionExtenderWithComposite:
     """Test that get_function_extender returns CompositeExtender for multiple matches."""
 
-    def test_get_function_extender_returns_composite_for_multiple_matches(self) -> None:
-        """Test that get_function_extender returns a CompositeExtender when multiple extenders match."""
-
-        # Create a mock ComputeFramework with multiple extenders
-        extender1 = MockExtender("first", priority=10)
-        extender2 = MockExtender("second", priority=20)
-
-        # This will fail until get_function_extender supports multiple extenders
-        # Currently it raises ValueError for multiple matches
-        compute_fw = Mock(spec=ComputeFramework)
-        compute_fw._hook_extenders = None
-        compute_fw.function_extender = [extender1, extender2]
-        compute_fw.get_function_extender = ComputeFramework.get_function_extender.__get__(compute_fw)
-
-        result = compute_fw.get_function_extender(ExtenderHook.FEATURE_GROUP_CALCULATE_FEATURE)
-
-        assert isinstance(result, CompositeExtender), (
-            "get_function_extender should return CompositeExtender for multiple matches"
-        )
-        assert isinstance(result, Extender), "CompositeExtender should be a Extender"
-
     def test_get_function_extender_preserves_priority_order(self) -> None:
         """Test that get_function_extender creates CompositeExtender with correct priority order."""
 
@@ -321,7 +300,6 @@ class TestGetFunctionExtenderWithComposite:
         compute_fw.function_extender = [extender_high, extender_low, extender_mid]
         compute_fw.get_function_extender = ComputeFramework.get_function_extender.__get__(compute_fw)
 
-        # This will fail until CompositeExtender sorts extenders by priority
         result = compute_fw.get_function_extender(ExtenderHook.FEATURE_GROUP_CALCULATE_FEATURE)
 
         assert isinstance(result, CompositeExtender), "Should return CompositeExtender"

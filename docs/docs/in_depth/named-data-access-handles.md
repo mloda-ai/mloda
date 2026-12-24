@@ -190,16 +190,34 @@ PROPERTY_MAPPING = {
 }
 ```
 
+If only some options need a handle, add `required_when`, a predicate over the options:
+
+```python
+from mloda.provider import credential_handle_spec, property_spec
+
+PROPERTY_MAPPING = {
+    "backend": property_spec("Backend.", default="local"),
+    "http_token_handle": credential_handle_spec(
+        "Credential handle for the HTTP backend.",
+        required_when=lambda options: options.get("backend") == "http",
+    ),
+}
+```
+
+At match time, the predicate sees the options without the declared defaults, so test positively (`== "http"`, not `!= "local"`). `required_when` cannot be combined with a `str` default; the class definition refuses it.
+
 A handle value is a public name, never a secret: it appears in the plan and the content hash. Errors withhold an unregistered value; registered names and a `str` default stay readable.
 
 The option is a group option (never context), strictly validated, and never settable by an MCP caller. Planning
 fails, in `prepare()`, `explain()` and `run_all()` alike, with an error naming the option and group (never a credential or unregistered handle value) when:
 
 - the key is set in `Options.context` instead of the group options;
-- a matched group whose required handle is absent (for example one with an overridden matcher), or a required handle key (no default) absent from the options of a group that owns the feature name, even when another group matches the feature; the message names a close option key when one exists.
+- a matched group whose required handle is absent (for example one with an overridden matcher), or a required handle key (no default and no `required_when`, or a true `required_when`) absent from the options of a group that owns the feature name, even when another group matches the feature; the message names a close option key when one exists.
     - A matching group suppresses the refusal only when it is a strict subclass of the refusing group, declares the same missing key, or declares a handle key the request itself set (a forwarded key counts, a default does not).
     - A config-path group refuses a misspelled handle key the same way, when the handle key is the only one missing, a close supplied key exists and no `match_guard` declines the options.
     - On the configuration path, a group missing only its handle key, with none close, while the request sets one of its own required non-handle keys and no `match_guard` declines it, is listed as a near-miss in the "No feature groups found" error;
+    - These configuration-path rules also apply to a conditional key. For such a key, they cover a mixin group with an overridden matcher too, if its patterns do not own the name. A predicate that is true only through a declared default does not get them: the group has already matched, so planning aborts.
+- a handle is unset and its `required_when` predicate raises on the resolved options;
 - the value is not a non-empty `str`;
 - the handle is not registered, or is registered under another kind (the message lists the named credential handles);
 - the handle is an unnamed credential (a declared handle must be named);

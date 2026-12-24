@@ -148,6 +148,7 @@ class BaseMergeEngine(ABC):
     ) -> tuple[Any, Any]:
         self.check_import()
         self._check_index_lengths(left_index, right_index)
+        self._check_join_columns_not_repeated(left_data, right_data, left_index, right_index)
         self._validate_equi_join_time_columns(left_data, right_data, left_index, right_index)
         pairs = list(zip(left_index.index, right_index.index))
         return self._align_pairs(left_data, right_data, pairs)
@@ -202,6 +203,7 @@ class BaseMergeEngine(ABC):
         if type(self)._merge_asof is BaseMergeEngine._merge_asof:
             return self._merge_asof(left_data, right_data, left_index, right_index, asof_config)
         self._check_asof_columns_present(left_data, right_data, asof_config)
+        self._check_join_columns_not_repeated(left_data, right_data, left_index, right_index, asof_config)
         if type(self).column_classifier is None:
             raise TimeValueError(
                 f"{type(self).__name__} has no column_classifier; as-of joins need one to check the time columns."
@@ -266,6 +268,29 @@ class BaseMergeEngine(ABC):
                 f"Left has {len(left_index.index)} columns {left_index.index}, "
                 f"right has {len(right_index.index)} columns {right_index.index}."
             )
+
+    def _check_join_columns_not_repeated(
+        self,
+        left_data: Any,
+        right_data: Any,
+        left_index: Index,
+        right_index: Index,
+        asof_config: AsOfJoinConfig | None = None,
+    ) -> None:
+        """Refuse a key or as-of time column that its side holds more than once: the name is ambiguous."""
+        left_cols, right_cols = list(left_index.index), list(right_index.index)
+        if asof_config is not None:
+            left_cols.append(asof_config.left_time_column)
+            right_cols.append(asof_config.right_time_column)
+        for side, data, columns in (("left", left_data, left_cols), ("right", right_data, right_cols)):
+            names = self.get_column_names(data) or []
+            for column in columns:
+                if names.count(column) > 1:
+                    raise ValueError(
+                        f"Cannot join on column '{column}': it occurs more than once on the {side} side. "
+                        f"Left index: {left_index.index}, right index: {right_index.index}. "
+                        f"Rename the column in one of the feature groups that return it."
+                    )
 
     def validate_asof_time_columns(
         self, left_data: Any, right_data: Any, asof_config: AsOfJoinConfig

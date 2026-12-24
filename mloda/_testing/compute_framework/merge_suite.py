@@ -8,7 +8,7 @@ import re
 import warnings
 from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
-from typing import TYPE_CHECKING, Any, Literal, TypedDict
+from typing import TYPE_CHECKING, Any, ClassVar, Literal, TypedDict
 
 import pytest
 
@@ -336,6 +336,82 @@ MERGE_CONFORMANCE_SCENARIOS: dict[str, MergeConformanceScenario] = {
                 {"k": 2, "l2": 20, "lv": "b", "r2": 20, "rv": "y"},
                 {"k": 3, "l2": 30, "lv": "c", "r2": None, "rv": None},
                 {"k": 4, "l2": None, "lv": None, "r2": 40, "rv": "z"},
+            ],
+        },
+    },
+    "multi_repeated_key": {
+        "description": "A key name repeated on one side comes back once.",
+        "left": TypedTestData({"k": (_I, [1, 2]), "lv": (_S, ["a", "b"])}),
+        "right": TypedTestData({"k": (_I, [1, 3]), "r2": (_I, [1, 3]), "rv": (_S, ["x", "z"])}),
+        "left_index": ("k", "k"),
+        "right_index": ("k", "r2"),
+        "expected": {
+            "INNER": [{"k": 1, "lv": "a", "r2": 1, "rv": "x"}],
+            "LEFT": [{"k": 2, "lv": "b", "r2": None, "rv": None}, {"k": 1, "lv": "a", "r2": 1, "rv": "x"}],
+            "RIGHT": [{"k": 1, "lv": "a", "r2": 1, "rv": "x"}, {"k": 3, "lv": None, "r2": 3, "rv": "z"}],
+            "OUTER": [
+                {"k": 2, "lv": "b", "r2": None, "rv": None},
+                {"k": 1, "lv": "a", "r2": 1, "rv": "x"},
+                {"k": 3, "lv": None, "r2": 3, "rv": "z"},
+            ],
+        },
+    },
+    "multi_swapped_key": {
+        "description": "(a, b) = (b, a): each name comes back once, filled from the side that has the row.",
+        "left": TypedTestData({"a": (_I, [1, 2]), "b": (_I, [10, 20]), "x": (_I, [1, 2])}),
+        "right": TypedTestData({"b": (_I, [2, 3]), "a": (_I, [20, 30]), "y": (_I, [2, 3])}),
+        "left_index": ("a", "b"),
+        "right_index": ("b", "a"),
+        "expected": {
+            "INNER": [{"a": 2, "b": 20, "x": 2, "y": 2}],
+            "LEFT": [{"a": 1, "b": 10, "x": 1, "y": None}, {"a": 2, "b": 20, "x": 2, "y": 2}],
+            "RIGHT": [{"a": 20, "b": 2, "x": 2, "y": 2}, {"a": 30, "b": 3, "x": None, "y": 3}],
+            "OUTER": [
+                {"a": 1, "b": 10, "x": 1, "y": None},
+                {"a": 2, "b": 20, "x": 2, "y": 2},
+                {"a": 30, "b": 3, "x": None, "y": 3},
+            ],
+        },
+    },
+    "multi_chained_key": {
+        "description": "(a, b) = (b, c): each name comes back once, filled from the side that has the row.",
+        "left": TypedTestData({"a": (_I, [1, 2]), "b": (_I, [10, 20]), "x": (_I, [1, 2])}),
+        "right": TypedTestData({"b": (_I, [2, 3]), "c": (_I, [20, 30]), "y": (_I, [2, 3])}),
+        "left_index": ("a", "b"),
+        "right_index": ("b", "c"),
+        "expected": {
+            "INNER": [{"a": 2, "b": 20, "c": 20, "x": 2, "y": 2}],
+            "LEFT": [{"a": 1, "b": 10, "c": None, "x": 1, "y": None}, {"a": 2, "b": 20, "c": 20, "x": 2, "y": 2}],
+            "RIGHT": [{"a": 2, "b": 2, "c": 20, "x": 2, "y": 2}, {"a": None, "b": 3, "c": 30, "x": None, "y": 3}],
+            "OUTER": [
+                {"a": 1, "b": 10, "c": None, "x": 1, "y": None},
+                {"a": 2, "b": 20, "c": 20, "x": 2, "y": 2},
+                {"a": None, "b": 3, "c": 30, "x": None, "y": 3},
+            ],
+        },
+    },
+    "multi_right_key_is_left_payload": {
+        "description": "A right key named like a left non-key column; a pinning engine keeps the left column.",
+        "left": TypedTestData(
+            {"id": (_I, [1, 2]), "id2": (_I, [10, 20]), "rk": (_I, [100, 200]), "lv": (_S, ["a", "b"])}
+        ),
+        "right": TypedTestData({"rk": (_I, [2, 3]), "rk2": (_I, [20, 30]), "rv": (_S, ["y", "z"])}),
+        "left_index": ("id", "id2"),
+        "right_index": ("rk", "rk2"),
+        "expected": {
+            "INNER": [{"id": 2, "id2": 20, "rk": 200, "lv": "b", "rk2": 20, "rv": "y"}],
+            "LEFT": [
+                {"id": 1, "id2": 10, "rk": 100, "lv": "a", "rk2": None, "rv": None},
+                {"id": 2, "id2": 20, "rk": 200, "lv": "b", "rk2": 20, "rv": "y"},
+            ],
+            "RIGHT": [
+                {"id": 2, "id2": 20, "rk": 200, "lv": "b", "rk2": 20, "rv": "y"},
+                {"id": None, "id2": None, "rk": None, "lv": None, "rk2": 30, "rv": "z"},
+            ],
+            "OUTER": [
+                {"id": 1, "id2": 10, "rk": 100, "lv": "a", "rk2": None, "rv": None},
+                {"id": 2, "id2": 20, "rk": 200, "lv": "b", "rk2": 20, "rv": "y"},
+                {"id": None, "id2": None, "rk": None, "lv": None, "rk2": 30, "rv": "z"},
             ],
         },
     },
@@ -820,6 +896,8 @@ class MergeEngineSuite(ComputeFrameworkSuite, suite_base=True):
 
     aspect = "merge"
     case_ids = _EQUI_CASE_IDS
+    pins_shared_columns: ClassVar[bool] = False
+    """True compares the contested columns too, whose value is otherwise engine-defined."""
     temporal_case_limits = {
         "join_differing_key_names": frozenset({TemporalLimit.NON_UTC_ZONES, TemporalLimit.TIMESTAMP_UNITS}),
         "join_dst_repeated_hour": frozenset({TemporalLimit.NON_UTC_ZONES}),
@@ -1101,16 +1179,27 @@ class MergeEngineSuite(ComputeFrameworkSuite, suite_base=True):
         right = self.frame(adapter, f"{scenario_key}_right", scenario["right"])
         link = make_merge_link(JoinType[join_name], Index(scenario["left_index"]), Index(scenario["right_index"]))
 
-        def run_declared_join() -> list[dict[str, Any]]:
-            return self.rows(adapter, merge_engine.merge(left, right, link))
+        def run_declared_join() -> tuple[list[str], Rows]:
+            result = merge_engine.merge(left, right, link)
+            return adapter.column_names(result), self.rows(adapter, result)
 
         if len(scenario["left_index"]) > 1 and self.is_unsupported("join_multi_key_plain"):
             with self.declared_error("join_multi_key_plain"):
                 run_declared_join()
             return
-        actual = run_declared_join()
+        names, actual = run_declared_join()
 
         expected = scenario["expected"][join_name]
+        left_names, right_names = set(scenario["left"].types), set(scenario["right"].types)
+        same_name_keys = {lk for lk, rk in zip(scenario["left_index"], scenario["right_index"]) if lk == rk}
+        contested = (left_names & right_names) - same_name_keys
+        compared = left_names | right_names
+        if contested and not self.pins_shared_columns:
+            compared -= contested
+            names = [name for name in names if name in compared]
+            actual = [{name: value for name, value in row.items() if name in compared} for row in actual]
+            expected = [{name: value for name, value in row.items() if name in compared} for row in expected]
+        assert sorted(names) == sorted(compared), f"Merge conformance columns [{scenario_key} / {join_name}]: {names}"
         assert _multiset(actual) == _multiset(expected), (
             f"Merge conformance mismatch [{scenario_key} / {join_name}]:\n  expected={expected}\n  actual={actual}"
         )

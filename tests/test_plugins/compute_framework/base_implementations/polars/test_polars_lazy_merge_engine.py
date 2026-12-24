@@ -8,6 +8,7 @@ class TestPolarsLazyMergeEngine(MergeEngineSuite):
     """Test PolarsLazyMergeEngine using the shared merge suite."""
 
     adapter_class = PolarsLazyAdapter
+    pins_shared_columns = True
     unsupported_cases = {"join_overflow": (Cause.BACKEND, "Polars raises when a key overflows nanoseconds")}
 
     @classmethod

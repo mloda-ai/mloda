@@ -12,7 +12,7 @@ from mloda.core.core.step.feature_group_step import FeatureGroupStep
 from mloda.core.core.step.transform_frame_work_step import TransformFrameworkStep
 from mloda.core.runtime.run import ExecutionOrchestrator
 from mloda.provider import ComputeFramework, FeatureGroup, FeatureSet, DataCreatorFeatureGroup
-from mloda.user import Feature, FeatureName, Link, Options, ParallelizationMode, PluginCollector, mloda
+from mloda.user import Feature, FeatureName, JoinSpec, Link, Options, ParallelizationMode, PluginCollector, mloda
 from mloda_plugins.compute_framework.base_implementations.pandas.dataframe import PandasDataFrame
 from mloda_plugins.compute_framework.base_implementations.pyarrow.table import PyArrowTable
 from tests.helpers.probe_runner import run_probes
@@ -233,9 +233,10 @@ class _Consumer(FeatureGroup):
     OUTPUT: ClassVar[str] = ""
     ADD: ClassVar[int] = 0
     FRAMEWORK: ClassVar[type[ComputeFramework]] = PyArrowTable
+    PINNED: ClassVar[dict[str, type[FeatureGroup]]] = {}
 
     def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
-        return {Feature(name) for name in self.INPUTS}
+        return {Feature(name, feature_group=self.PINNED.get(name)) for name in self.INPUTS}
 
     @classmethod
     def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
@@ -381,6 +382,213 @@ def test_unlinked_parents_raise_missing_links_error_regardless_of_framework(
     assert "Link" in error_message
     for name in named:
         assert name in error_message
+
+
+# A join that only another requested reader needs must not link this reader's parents.
+
+
+class BridgeRootA(_Root):
+    DATA = {"br_ka": [1, 2, 3], "br_a": [1, 2, 3], "br_x": [7, 8, 9]}
+
+
+class BridgeRootD(_Root):
+    DATA = {"br_kd": [1, 2, 3], "br_d": [1, 2, 3], "br_x": [7, 8, 9]}
+
+
+class BridgeRootB(_Root):
+    DATA = {"br_kb": [1, 2, 3], "br_b": [1, 2, 3], "br_x": [7, 8, 9]}
+
+
+class BridgeReadsAB(_Consumer):
+    INPUTS = ("br_a", "br_b")
+    OUTPUT = "br_reads_ab"
+
+
+class BridgeReadsAll(_Consumer):
+    INPUTS = ("br_a", "br_d", "br_b")
+    OUTPUT = "br_reads_all"
+
+
+class SharedReadsAB(_Consumer):
+    INPUTS = ("br_x", "br_a", "br_b")
+    OUTPUT = "br_shared_reads_ab"
+    PINNED = {"br_x": BridgeRootA}
+
+
+class SharedReadsAll(_Consumer):
+    INPUTS = ("br_x", "br_a", "br_d", "br_b")
+    OUTPUT = "br_shared_reads_all"
+    PINNED = {"br_x": BridgeRootA}
+
+
+class OtherFwReadsAB(BridgeReadsAB):
+    FRAMEWORK = PandasDataFrame
+
+
+def _bridge_links(
+    root_a: type[FeatureGroup], root_d: type[FeatureGroup], root_b: type[FeatureGroup], tag: str
+) -> set[Link]:
+    return {
+        Link.inner(JoinSpec(root_a, f"{tag}_ka"), JoinSpec(root_d, f"{tag}_kd")),
+        Link.left(JoinSpec(root_d, f"{tag}_kd"), JoinSpec(root_b, f"{tag}_kb")),
+    }
+
+
+def _planning_error(
+    feature_names: list[str],
+    groups: set[type[FeatureGroup]],
+    links: set[Link],
+    frameworks: list[type[ComputeFramework]],
+) -> str:
+    with pytest.raises(ValueError) as exc_info:
+        mloda.prepare(
+            features=[Feature(name) for name in feature_names],
+            links=links,
+            compute_frameworks=frameworks,
+            plugin_collector=PluginCollector.enabled_feature_groups(groups),
+        )
+    return str(exc_info.value)
+
+
+@pytest.mark.parametrize(
+    "reads_ab,reads_all,frameworks",
+    [
+        (BridgeReadsAB, BridgeReadsAll, [PyArrowTable]),
+        (SharedReadsAB, SharedReadsAll, [PyArrowTable]),
+        (OtherFwReadsAB, BridgeReadsAll, [PandasDataFrame, PyArrowTable]),
+    ],
+    ids=["one_framework", "shared_column_name", "reader_on_another_framework"],
+)
+def test_a_join_only_another_reader_needs_does_not_link_this_readers_parents(
+    reads_ab: type[_Consumer],
+    reads_all: type[_Consumer],
+    frameworks: list[type[ComputeFramework]],
+) -> None:
+    groups: set[type[FeatureGroup]] = {BridgeRootA, BridgeRootD, BridgeRootB, reads_ab, reads_all}
+    links = _bridge_links(BridgeRootA, BridgeRootD, BridgeRootB, "br")
+
+    alone = _planning_error([reads_ab.OUTPUT], groups, links, frameworks)
+    together = _planning_error([reads_ab.OUTPUT, reads_all.OUTPUT], groups, links, frameworks)
+
+    assert together == alone
+    assert "2 unlinked sources (missing Links)" in alone
+    assert "BridgeRootA" in alone
+    assert "BridgeRootB" in alone
+
+
+class PandasRootA(BridgeRootA):
+    FRAMEWORK = PandasDataFrame
+
+
+class PandasRootD(BridgeRootD):
+    FRAMEWORK = PandasDataFrame
+
+
+class DerivedFromA(_Consumer):
+    INPUTS = ("br_a",)
+    OUTPUT = "br_derived"
+    FRAMEWORK = PandasDataFrame
+
+
+class ReadsDerivedAndB(_Consumer):
+    INPUTS = ("br_derived", "br_b")
+    OUTPUT = "br_reads_derived"
+    FRAMEWORK = PandasDataFrame
+
+
+class PandasReadsAll(BridgeReadsAll):
+    FRAMEWORK = PandasDataFrame
+
+
+def test_a_join_only_another_reader_needs_does_not_link_a_derived_parent_to_a_hop() -> None:
+    groups: set[type[FeatureGroup]] = {
+        PandasRootA,
+        PandasRootD,
+        BridgeRootB,
+        DerivedFromA,
+        ReadsDerivedAndB,
+        PandasReadsAll,
+    }
+    links = _bridge_links(PandasRootA, PandasRootD, BridgeRootB, "br")
+    frameworks: list[type[ComputeFramework]] = [PandasDataFrame, PyArrowTable]
+
+    alone = _planning_error([ReadsDerivedAndB.OUTPUT], groups, links, frameworks)
+    together = _planning_error([ReadsDerivedAndB.OUTPUT, PandasReadsAll.OUTPUT], groups, links, frameworks)
+
+    assert together == alone
+    assert "2 unlinked sources (missing Links)" in alone
+    assert "DerivedFromA" in alone
+    assert "BridgeRootB" in alone
+
+
+class TransitiveRootA(_Root):
+    DATA = {"tr_ka": [1, 2, 3], "tr_a": [1, 2, 3]}
+
+
+class TransitiveRootD(_Root):
+    DATA = {"tr_kd": [3, 1, 2], "tr_d": [300, 100, 200]}
+
+
+class TransitiveRootB(_Root):
+    DATA = {"tr_kb": [2, 3, 1], "tr_b": [20, 30, 10]}
+
+
+class TransitiveK(_Consumer):
+    INPUTS = ("tr_d",)
+    OUTPUT = "tr_k"
+    ADD = 1000
+
+
+class TransitiveReader(_Consumer):
+    INPUTS = ("tr_a", "tr_b", "tr_k")
+    OUTPUT = "tr_result"
+
+
+def test_a_reader_reaching_the_middle_source_only_through_a_consumer_of_it_is_joined() -> None:
+    results = mloda.run_all(
+        [Feature("tr_result")],
+        links=_bridge_links(TransitiveRootA, TransitiveRootD, TransitiveRootB, "tr"),
+        compute_frameworks=[PyArrowTable],
+        plugin_collector=PluginCollector.enabled_feature_groups(
+            {TransitiveRootA, TransitiveRootD, TransitiveRootB, TransitiveK, TransitiveReader}
+        ),
+    )
+
+    assert sorted(_column_values(results, "tr_result")) == [1111, 1222, 1333]
+
+
+class OwnFrameKo(_Consumer):
+    """replaces_rows() consumer of d, returning its own column only."""
+
+    INPUTS = ("br_d",)
+    OUTPUT = "of_ko"
+
+    @classmethod
+    def replaces_rows(cls) -> bool:
+        return True
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        import pyarrow as pa
+
+        return pa.table({cls.OUTPUT: data["br_d"]})
+
+
+class OwnFrameReader(_Consumer):
+    INPUTS = ("br_a", "br_b", "of_ko")
+    OUTPUT = "of_result"
+
+
+def test_a_reader_of_an_own_frame_output_is_refused_for_the_frames_not_for_missing_links() -> None:
+    error_message = _planning_error(
+        ["of_result"],
+        {BridgeRootA, BridgeRootD, BridgeRootB, OwnFrameKo, OwnFrameReader},
+        _bridge_links(BridgeRootA, BridgeRootD, BridgeRootB, "br"),
+        [PyArrowTable],
+    )
+
+    assert "on different frames" in error_message
+    assert "missing Links" not in error_message
 
 
 # Regression guards: shapes that share one root or one class must keep planning and running.

@@ -138,8 +138,7 @@ class _JoinServedParent(NamedTuple):
 class _LineageMemo:
     """Per-add_tfs memo of lineages, per-node direct parents and reverse edges (the latter built on first use)."""
 
-    def __init__(self, join_adjacency: dict[UUID, set[UUID]] | None = None) -> None:
-        self.join_adjacency = join_adjacency
+    def __init__(self) -> None:
         self.lineages: dict[UUID, set[UUID]] = {}
         self.direct_parents: dict[UUID, set[UUID]] = {}
         self._edge_parents: dict[UUID, set[UUID]] | None = None
@@ -808,7 +807,7 @@ class ExecutionPlan:
         return bool(closure_a & closure_b)
 
     @staticmethod
-    def _join_adjacency(join_steps: set[JoinStep]) -> dict[UUID, set[UUID]]:
+    def _join_adjacency(join_steps: Collection[JoinStep]) -> dict[UUID, set[UUID]]:
         """Feature uuid to the uuids it is joined with through a JoinStep's sides and carriers."""
         adjacency: dict[UUID, set[UUID]] = defaultdict(set)
         for js in join_steps:
@@ -826,7 +825,7 @@ class ExecutionPlan:
     def _parents_linked_by_join(
         uuid_a: UUID,
         uuid_b: UUID,
-        join_steps: set[JoinStep],
+        adjacency: dict[UUID, set[UUID]],
         graph: Graph,
         memo: _LineageMemo | None = None,
     ) -> bool:
@@ -834,11 +833,6 @@ class ExecutionPlan:
         Sides widen only through same-framework ancestors."""
         if uuid_a == uuid_b:
             return True
-
-        if memo is not None and memo.join_adjacency is not None:
-            adjacency = memo.join_adjacency
-        else:
-            adjacency = ExecutionPlan._join_adjacency(join_steps)
 
         starts = ExecutionPlan._same_framework_lineage(uuid_a, graph, memo)
         targets = ExecutionPlan._same_framework_lineage(uuid_b, graph, memo)
@@ -1326,9 +1320,7 @@ Available join types:
                 else:
                     frontier.append(upstream)
 
-        joined = any(js.reads_join_frame(consumer.required_uuids) for js in join_steps) or any(
-            self._parents_linked_by_join(parent, source, join_steps, graph, memo) for source in hop.required_uuids
-        )
+        joined = any(js.reads_join_frame(consumer.required_uuids) for js in join_steps)
         producer_of = {token: step.uuid for step in plan for token in step.get_uuids()}
 
         if not targets:
@@ -1746,7 +1738,8 @@ Available join types:
                     for required in plan_step.required_uuids & join_side_uuids:
                         required_by[required].append(position)
 
-        memo = _LineageMemo(self._join_adjacency(left_join_frameworks))
+        memo = _LineageMemo()
+        adjacency_of: dict[frozenset[JoinStep], dict[UUID, set[UUID]]] = {}
         joins_by_feature: dict[UUID, list[JoinStep]] = defaultdict(list)
         for js in left_join_frameworks:
             for side_uuid in js.destination_framework_uuids | js.source_framework_uuids | js.carriers:
@@ -2192,6 +2185,12 @@ Available join types:
                     else:
                         same_framework_entries.append((parent_node_property.feature_group_class, parent))
 
+                # Not serving_joins(ep): hiding inputs behind own-frame parents would report missing Links, not frames.
+                read_joins = frozenset(js for js in left_join_frameworks if js.reads_join_frame(ep.required_uuids))
+                if read_joins not in adjacency_of:
+                    adjacency_of[read_joins] = self._join_adjacency(read_joins)
+                step_adjacency = adjacency_of[read_joins]
+
                 def _conflicting_variants(
                     parent_a: UUID, parent_b: UUID
                 ) -> tuple[Feature, Feature, frozenset[Any]] | None:
@@ -2237,7 +2236,7 @@ Available join types:
                         join_adjacent = isinstance(hop_a, _JoinServedParent) or isinstance(hop_b, _JoinServedParent)
                         if join_adjacent or self._shares_graph_ancestor(parent_a, parent_b, graph):
                             return True
-                    return self._parents_linked_by_join(parent_a, parent_b, left_join_frameworks, graph, memo)
+                    return self._parents_linked_by_join(parent_a, parent_b, step_adjacency, graph, memo)
 
                 def _add_to_groups(
                     groups: list[list[tuple[TransformFrameworkStep | _JoinServedParent | _SameFrameworkParent, UUID]]],
@@ -2350,7 +2349,7 @@ Available join types:
                                 other is not bh
                                 and other.from_feature_group is not bh.from_feature_group
                                 and other.from_framework == bh.from_framework
-                                and self._parents_linked_by_join(bp, other_parent, left_join_frameworks, graph, memo)
+                                and self._parents_linked_by_join(bp, other_parent, step_adjacency, graph, memo)
                             ):
                                 bh.required_uuids |= snapshot[id(other)] - bh.get_uuids()
 

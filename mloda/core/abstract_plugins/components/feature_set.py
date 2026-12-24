@@ -252,9 +252,6 @@ class FeatureSet:
         if self.any_uuid is None:
             self.any_uuid = feature.uuid
 
-    def remove(self, feature: Feature) -> None:
-        self.features.discard(feature)
-
     def _resolve_option_defaults(
         self, feature_group: "type[FeatureGroup]"
     ) -> tuple[list[tuple[Feature, Options]], Options | None]:

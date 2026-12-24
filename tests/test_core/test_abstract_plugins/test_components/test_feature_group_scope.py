@@ -35,9 +35,9 @@ class _OtherScopeDummyFeatureGroup(FeatureGroup):
 class _NotAFeatureGroup:
     """A non-FeatureGroup class that nonetheless exposes get_class_name().
 
-    ComputeFramework and several other mloda base classes also expose a
-    ``get_class_name`` classmethod, so a mere ``hasattr(x, "get_class_name")``
-    guard is not sufficient to prove ``x`` is a FeatureGroup subclass.
+    ComputeFramework also exposes a ``get_class_name`` classmethod, so a mere
+    ``hasattr(x, "get_class_name")`` guard is not sufficient to prove ``x``
+    is a FeatureGroup subclass.
     """
 
     @classmethod

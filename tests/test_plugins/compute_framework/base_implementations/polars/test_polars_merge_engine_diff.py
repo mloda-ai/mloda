@@ -70,25 +70,6 @@ class TestPolarsMergeEngineDifferences:
         assert lazy_engine.column_exists_in_result(lazy_df, "idx") is True
         assert lazy_engine.column_exists_in_result(lazy_df, "nonexistent") is False
 
-    def test_handle_empty_data_difference(self) -> None:
-        """Test that handle_empty_data behaves differently."""
-        eager_engine = PolarsMergeEngine()
-        lazy_engine = PolarsLazyMergeEngine()
-
-        # Create empty DataFrame and LazyFrame
-        empty_df = pl.DataFrame({"idx": []})
-        non_empty_df = pl.DataFrame(self.test_data_left)
-        empty_lazy_df = empty_df.lazy()
-        non_empty_lazy_df = non_empty_df.lazy()
-
-        # Eager engine should handle empty data
-        eager_result = eager_engine.handle_empty_data(empty_df, non_empty_df, "idx", "idx")
-        assert eager_result is not None  # Should return a DataFrame
-
-        # Lazy engine should skip empty data handling
-        lazy_result = lazy_engine.handle_empty_data(empty_lazy_df, non_empty_lazy_df, "idx", "idx")
-        assert lazy_result is None  # Should return None (skip handling)
-
     def test_join_logic_equivalence(self) -> None:
         """Test that join_logic produces equivalent results despite different implementations."""
         eager_engine = PolarsMergeEngine()

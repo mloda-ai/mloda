@@ -372,15 +372,17 @@ If one feature group produces a Link side and also reads that Link's merged fram
 
 #### Columns both sides return
 
-> **Warning**: After a join, do not read a column that both sides return, unless it is a join key with the same name on both sides (exception: `polars`, below). Depending on the backend, the read fails or returns the wrong side's values without an error. Rename the column in one of the two feature groups ([example](access-feature-data.md#reading-the-same-column-from-two-files)).
+> **Warning**: After a join, do not read a column that both sides return, unless it is a join key with the same name on both sides. Depending on the backend, the read fails or returns the wrong side's values without an error. Rename the column in one of the two feature groups ([example](access-feature-data.md#reading-the-same-column-from-two-files)).
 
 What an inner, left, right or outer join does today (not a contract, do not rely on it):
 
 -   `pandas` keeps both, renamed with `_x`/`_y`, so the read raises `MissingInputFeatureError`.
--   `pyarrow` and `spark` keep both under one name, so a read by name fails.
--   `polars` (eager and lazy) keeps the left column. In an outer join on several keys this includes the keys, which are then null on rows without a left match.
+-   `pyarrow` and `spark` keep both under one name, so a read by name fails. `pyarrow` drops a differently named right key whose name is also a left non-key column, and keeps the left column.
+-   `polars` (eager and lazy) keeps the left column. In `polars` and `pyarrow`, a name that is a key on both sides in different pairs, such as `(a, b) = (b, a)`, comes back once: a right join takes the right value, and an outer join fills right-only rows from the right.
 -   `duckdb` and `sqlite` keep the left column, but the right one in a right join. In an outer join, rows without a left match take the right value; `duckdb` also fills other nulls in the left column from the right one.
 -   `python_dict` keeps the right column. In a left join, rows without a match keep the left value, so one column mixes both sides.
+
+The shipped `MergeEngineSuite` does not check these values unless the host sets `pins_shared_keys = True`.
 
 As-of joins differ, see the overlapping columns caveat under [JoinType](#jointype). `APPEND` and `UNION` links stack rows, so shared columns are expected there.
 

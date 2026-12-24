@@ -148,7 +148,7 @@ class TestDuckDBMergeEngine:
         assert result_df["col2"].tolist()[0] == "x"
 
     def test_merge_with_empty_datasets(self, connection: Any, index_obj: Any) -> None:
-        """Test merge operations with empty datasets."""
+        """An inner join with an untyped empty side keeps the columns."""
         empty_arrow = pa.Table.from_pydict({"idx": [], "col": []})
         non_empty_arrow = pa.Table.from_pydict({"idx": [1], "col": ["a"]})
 
@@ -160,14 +160,17 @@ class TestDuckDBMergeEngine:
         # Empty left
         result = engine.merge_inner(empty_df, non_empty_df, index_obj, index_obj)
         assert len(result.df()) == 0
+        assert list(result.columns) == ["idx", "col"]
 
         # Empty right
         result = engine.merge_inner(non_empty_df, empty_df, index_obj, index_obj)
         assert len(result.df()) == 0
+        assert list(result.columns) == ["idx", "col"]
 
         # Both empty
         result = engine.merge_inner(empty_df, empty_df, index_obj, index_obj)
         assert len(result.df()) == 0
+        assert list(result.columns) == ["idx", "col"]
 
     def test_merge_with_complex_data(self, connection: Any) -> None:
         """Test merge with more complex data structures."""
@@ -286,20 +289,6 @@ class TestDuckDBMergeEngine:
         columns = engine.get_column_names(data)
         assert set(columns) == {"col1", "col2", "col3"}
 
-    def test_is_empty_data_method(self, connection: Any) -> None:
-        """Test the is_empty_data method."""
-        engine = DuckDBMergeEngine(connection)
-
-        # Test with empty data
-        empty_arrow = pa.Table.from_pydict({"col": []})
-        empty_data = DuckdbRelation.from_arrow(connection, empty_arrow)
-        assert engine.is_empty_data(empty_data) is True
-
-        # Test with non-empty data
-        non_empty_arrow = pa.Table.from_pydict({"col": [1, 2]})
-        non_empty_data = DuckdbRelation.from_arrow(connection, non_empty_arrow)
-        assert engine.is_empty_data(non_empty_data) is False
-
     def test_column_exists_in_result_method(self, connection: Any) -> None:
         """Test the column_exists_in_result method."""
         engine = DuckDBMergeEngine(connection)
@@ -320,19 +309,10 @@ class TestDuckDBMergeEngine:
         with pytest.raises(ValueError, match="rename"):
             getattr(engine, method)(left, right, index_obj, index_obj)
 
-    @pytest.mark.parametrize(
-        "method,empty_side",
-        [("merge_inner", "right"), ("merge_inner", "left"), ("merge_left", "left"), ("merge_right", "right")],
-    )
-    def test_join_case_only_collision_raises_with_empty_side(
-        self, connection: Any, method: str, empty_side: str
-    ) -> None:
-        full_left = pa.Table.from_pydict({"id": [1], "Val": [10]})
-        full_right = pa.Table.from_pydict({"id": [1], "val": [20]})
-        empty_left = pa.table({"id": pa.array([], pa.int64()), "Val": pa.array([], pa.int64())})
-        empty_right = pa.table({"id": pa.array([], pa.int64()), "val": pa.array([], pa.int64())})
-        left = DuckdbRelation.from_arrow(connection, empty_left if empty_side == "left" else full_left)
-        right = DuckdbRelation.from_arrow(connection, empty_right if empty_side == "right" else full_right)
+    @pytest.mark.parametrize("method", ["merge_inner", "merge_left", "merge_right", "merge_full_outer"])
+    def test_join_case_only_collision_raises(self, connection: Any, method: str) -> None:
+        left = DuckdbRelation.from_arrow(connection, pa.Table.from_pydict({"id": [1], "Val": [10]}))
+        right = DuckdbRelation.from_arrow(connection, pa.Table.from_pydict({"id": [1], "val": [20]}))
         index_obj = Index(("id",))
         engine = DuckDBMergeEngine(connection)
         with pytest.raises(ValueError, match="rename"):

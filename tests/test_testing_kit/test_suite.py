@@ -1290,6 +1290,83 @@ def test_merge_tests_assert_the_error_of_a_declared_temporal_case(pytester: pyte
     assert any("TestAsofDeclaredRaises" in line for line in passed), passed
 
 
+SHARED_KEY_MERGE_INNER = """
+import re
+from types import SimpleNamespace
+
+import pytest
+
+from mloda._testing.compute_framework.merge_suite import MergeEngineSuite
+from mloda._testing.framework_adapter import PandasAdapter, PyArrowAdapter
+
+
+def _wrapped(change):
+    @pytest.fixture
+    def merge_engine(self, adapter, framework):
+        engine = framework.merge_engine()(adapter.connection)
+        return SimpleNamespace(merge=lambda left, right, link: change(engine.merge(left, right, link)))
+
+    return merge_engine
+
+
+def _right_values(table):
+    rows = table.to_pylist()
+    for row in rows:
+        if row["x"] is not None and row["y"] is not None:
+            row["a"], row["b"] = row["b"], row["a"]
+    return type(table).from_pylist(rows, schema=table.schema)
+
+
+class TestRightValues(MergeEngineSuite):
+    adapter_class = PyArrowAdapter
+    merge_engine = _wrapped(_right_values)
+
+
+class TestRightValuesPinned(TestRightValues):
+    pins_shared_keys = True
+
+
+class TestDuplicatedShared(MergeEngineSuite):
+    adapter_class = PandasAdapter
+    merge_engine = _wrapped(lambda frame: frame.rename(columns=lambda name: re.sub("_[xy]$", "", name)))
+
+
+class TestLeakedHelper(MergeEngineSuite):
+    adapter_class = PyArrowAdapter
+    merge_engine = _wrapped(lambda table: table.append_column("helper", table.column("x")))
+
+
+class TestDroppedShared(MergeEngineSuite):
+    adapter_class = PyArrowAdapter
+    merge_engine = _wrapped(lambda table: table.drop_columns(["a", "b"]))
+"""
+
+
+def test_merge_conformance_checks_shared_key_names_and_pins_their_values(pytester: pytest.Pytester) -> None:
+    pytester.makepyfile(test_inner=SHARED_KEY_MERGE_INNER)
+
+    result = pytester.runpytest_inprocess(
+        "-p",
+        "no:cacheprovider",
+        "-p",
+        "no:randomly",
+        "--tb=short",
+        "-rA",
+        "-k",
+        "test_merge_conformance and multi_swapped_key and OUTER",
+    )
+
+    lines = result.stdout.str().splitlines()
+    outcomes = {line.split("::")[1]: line.split()[0] for line in lines if line.startswith(("PASSED ", "FAILED "))}
+    assert outcomes == {
+        "TestRightValues": "PASSED",
+        "TestRightValuesPinned": "FAILED",
+        "TestDuplicatedShared": "PASSED",
+        "TestLeakedHelper": "FAILED",
+        "TestDroppedShared": "FAILED",
+    }, result.stdout.str()
+
+
 TEMPORAL_LIMIT_INNER = """
 from mloda._testing.compute_framework.dtype_suite import DataTypeValidatorSuite, DtypeExtractionSuite
 from mloda._testing.compute_framework.frame_suite import AppendColumnsSuite
@@ -1507,7 +1584,7 @@ def _temporal_case_keys() -> dict[str, frozenset[str]]:
         "dtype": frozenset(dtype_suite._TEMPORAL_SEMANTIC_CASES),
         "validator": frozenset(dtype_suite._TEMPORAL_CASES) | frozenset(dtype_suite._ZONED_CASES),
         "filter": suites["filter"].case_ids,
-        "merge": suites["merge"].case_ids - {"join_multi_key", "join_null_key"},
+        "merge": suites["merge"].case_ids - {"join_multi_key", "join_multi_key_plain", "join_null_key"},
         "asof": suites["asof"].case_ids,
     }
 

@@ -8,7 +8,7 @@ import re
 import warnings
 from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
-from typing import TYPE_CHECKING, Any, Literal, TypedDict
+from typing import TYPE_CHECKING, Any, ClassVar, Literal, TypedDict
 
 import pytest
 
@@ -249,6 +249,169 @@ MERGE_CONFORMANCE_SCENARIOS: dict[str, MergeConformanceScenario] = {
                 {"lk": 2, "lv": "b", "rk": 2, "rv": "y"},
                 {"lk": 3, "lv": "c", "rk": None, "rv": None},
                 {"lk": None, "lv": None, "rk": 4, "rv": "z"},
+            ],
+        },
+    },
+    "multi_same_key": {
+        "description": "Shared key names; each comes back once, filled from the side that has the row.",
+        "left": TypedTestData({"k": (_I, [1, 2, 3]), "m": (_I, [10, 20, 30]), "lv": (_S, ["a", "b", "c"])}),
+        "right": TypedTestData({"k": (_I, [1, 2, 4]), "m": (_I, [10, 20, 40]), "rv": (_S, ["x", "y", "z"])}),
+        "left_index": ("k", "m"),
+        "right_index": ("k", "m"),
+        "expected": {
+            "INNER": [
+                {"k": 1, "m": 10, "lv": "a", "rv": "x"},
+                {"k": 2, "m": 20, "lv": "b", "rv": "y"},
+            ],
+            "LEFT": [
+                {"k": 1, "m": 10, "lv": "a", "rv": "x"},
+                {"k": 2, "m": 20, "lv": "b", "rv": "y"},
+                {"k": 3, "m": 30, "lv": "c", "rv": None},
+            ],
+            "RIGHT": [
+                {"k": 1, "m": 10, "lv": "a", "rv": "x"},
+                {"k": 2, "m": 20, "lv": "b", "rv": "y"},
+                {"k": 4, "m": 40, "lv": None, "rv": "z"},
+            ],
+            "OUTER": [
+                {"k": 1, "m": 10, "lv": "a", "rv": "x"},
+                {"k": 2, "m": 20, "lv": "b", "rv": "y"},
+                {"k": 3, "m": 30, "lv": "c", "rv": None},
+                {"k": 4, "m": 40, "lv": None, "rv": "z"},
+            ],
+        },
+    },
+    "multi_diff_key": {
+        "description": "Differing key names; both sides' keys survive, null where that side has no row.",
+        "left": TypedTestData({"lk1": (_I, [1, 2, 3]), "lk2": (_I, [10, 20, 30]), "lv": (_S, ["a", "b", "c"])}),
+        "right": TypedTestData({"rk1": (_I, [1, 2, 4]), "rk2": (_I, [10, 20, 40]), "rv": (_S, ["x", "y", "z"])}),
+        "left_index": ("lk1", "lk2"),
+        "right_index": ("rk1", "rk2"),
+        "expected": {
+            "INNER": [
+                {"lk1": 1, "lk2": 10, "lv": "a", "rk1": 1, "rk2": 10, "rv": "x"},
+                {"lk1": 2, "lk2": 20, "lv": "b", "rk1": 2, "rk2": 20, "rv": "y"},
+            ],
+            "LEFT": [
+                {"lk1": 1, "lk2": 10, "lv": "a", "rk1": 1, "rk2": 10, "rv": "x"},
+                {"lk1": 2, "lk2": 20, "lv": "b", "rk1": 2, "rk2": 20, "rv": "y"},
+                {"lk1": 3, "lk2": 30, "lv": "c", "rk1": None, "rk2": None, "rv": None},
+            ],
+            "RIGHT": [
+                {"lk1": 1, "lk2": 10, "lv": "a", "rk1": 1, "rk2": 10, "rv": "x"},
+                {"lk1": 2, "lk2": 20, "lv": "b", "rk1": 2, "rk2": 20, "rv": "y"},
+                {"lk1": None, "lk2": None, "lv": None, "rk1": 4, "rk2": 40, "rv": "z"},
+            ],
+            "OUTER": [
+                {"lk1": 1, "lk2": 10, "lv": "a", "rk1": 1, "rk2": 10, "rv": "x"},
+                {"lk1": 2, "lk2": 20, "lv": "b", "rk1": 2, "rk2": 20, "rv": "y"},
+                {"lk1": 3, "lk2": 30, "lv": "c", "rk1": None, "rk2": None, "rv": None},
+                {"lk1": None, "lk2": None, "lv": None, "rk1": 4, "rk2": 40, "rv": "z"},
+            ],
+        },
+    },
+    "multi_mixed_key": {
+        "description": "A shared key name 'k' beside differing names 'l2' and 'r2'.",
+        "left": TypedTestData({"k": (_I, [1, 2, 3]), "l2": (_I, [10, 20, 30]), "lv": (_S, ["a", "b", "c"])}),
+        "right": TypedTestData({"k": (_I, [1, 2, 4]), "r2": (_I, [10, 20, 40]), "rv": (_S, ["x", "y", "z"])}),
+        "left_index": ("k", "l2"),
+        "right_index": ("k", "r2"),
+        "expected": {
+            "INNER": [
+                {"k": 1, "l2": 10, "lv": "a", "r2": 10, "rv": "x"},
+                {"k": 2, "l2": 20, "lv": "b", "r2": 20, "rv": "y"},
+            ],
+            "LEFT": [
+                {"k": 1, "l2": 10, "lv": "a", "r2": 10, "rv": "x"},
+                {"k": 2, "l2": 20, "lv": "b", "r2": 20, "rv": "y"},
+                {"k": 3, "l2": 30, "lv": "c", "r2": None, "rv": None},
+            ],
+            "RIGHT": [
+                {"k": 1, "l2": 10, "lv": "a", "r2": 10, "rv": "x"},
+                {"k": 2, "l2": 20, "lv": "b", "r2": 20, "rv": "y"},
+                {"k": 4, "l2": None, "lv": None, "r2": 40, "rv": "z"},
+            ],
+            "OUTER": [
+                {"k": 1, "l2": 10, "lv": "a", "r2": 10, "rv": "x"},
+                {"k": 2, "l2": 20, "lv": "b", "r2": 20, "rv": "y"},
+                {"k": 3, "l2": 30, "lv": "c", "r2": None, "rv": None},
+                {"k": 4, "l2": None, "lv": None, "r2": 40, "rv": "z"},
+            ],
+        },
+    },
+    "multi_repeated_key": {
+        "description": "A key name repeated on one side comes back once.",
+        "left": TypedTestData({"k": (_I, [1, 2]), "lv": (_S, ["a", "b"])}),
+        "right": TypedTestData({"k": (_I, [1, 3]), "r2": (_I, [1, 3]), "rv": (_S, ["x", "z"])}),
+        "left_index": ("k", "k"),
+        "right_index": ("k", "r2"),
+        "expected": {
+            "INNER": [{"k": 1, "lv": "a", "r2": 1, "rv": "x"}],
+            "LEFT": [{"k": 2, "lv": "b", "r2": None, "rv": None}, {"k": 1, "lv": "a", "r2": 1, "rv": "x"}],
+            "RIGHT": [{"k": 1, "lv": "a", "r2": 1, "rv": "x"}, {"k": 3, "lv": None, "r2": 3, "rv": "z"}],
+            "OUTER": [
+                {"k": 2, "lv": "b", "r2": None, "rv": None},
+                {"k": 1, "lv": "a", "r2": 1, "rv": "x"},
+                {"k": 3, "lv": None, "r2": 3, "rv": "z"},
+            ],
+        },
+    },
+    "multi_swapped_key": {
+        "description": "(a, b) = (b, a): each name comes back once, filled from the side that has the row.",
+        "left": TypedTestData({"a": (_I, [1, 2]), "b": (_I, [10, 20]), "x": (_I, [1, 2])}),
+        "right": TypedTestData({"b": (_I, [2, 3]), "a": (_I, [20, 30]), "y": (_I, [2, 3])}),
+        "left_index": ("a", "b"),
+        "right_index": ("b", "a"),
+        "expected": {
+            "INNER": [{"a": 2, "b": 20, "x": 2, "y": 2}],
+            "LEFT": [{"a": 1, "b": 10, "x": 1, "y": None}, {"a": 2, "b": 20, "x": 2, "y": 2}],
+            "RIGHT": [{"a": 20, "b": 2, "x": 2, "y": 2}, {"a": 30, "b": 3, "x": None, "y": 3}],
+            "OUTER": [
+                {"a": 1, "b": 10, "x": 1, "y": None},
+                {"a": 2, "b": 20, "x": 2, "y": 2},
+                {"a": 30, "b": 3, "x": None, "y": 3},
+            ],
+        },
+    },
+    "multi_chained_key": {
+        "description": "(a, b) = (b, c): each name comes back once, filled from the side that has the row.",
+        "left": TypedTestData({"a": (_I, [1, 2]), "b": (_I, [10, 20]), "x": (_I, [1, 2])}),
+        "right": TypedTestData({"b": (_I, [2, 3]), "c": (_I, [20, 30]), "y": (_I, [2, 3])}),
+        "left_index": ("a", "b"),
+        "right_index": ("b", "c"),
+        "expected": {
+            "INNER": [{"a": 2, "b": 20, "c": 20, "x": 2, "y": 2}],
+            "LEFT": [{"a": 1, "b": 10, "c": None, "x": 1, "y": None}, {"a": 2, "b": 20, "c": 20, "x": 2, "y": 2}],
+            "RIGHT": [{"a": 2, "b": 2, "c": 20, "x": 2, "y": 2}, {"a": None, "b": 3, "c": 30, "x": None, "y": 3}],
+            "OUTER": [
+                {"a": 1, "b": 10, "c": None, "x": 1, "y": None},
+                {"a": 2, "b": 20, "c": 20, "x": 2, "y": 2},
+                {"a": None, "b": 3, "c": 30, "x": None, "y": 3},
+            ],
+        },
+    },
+    "multi_right_key_is_left_payload": {
+        "description": "A right key named like a left non-key column; a pinning engine keeps the left column.",
+        "left": TypedTestData(
+            {"id": (_I, [1, 2]), "id2": (_I, [10, 20]), "rk": (_I, [100, 200]), "lv": (_S, ["a", "b"])}
+        ),
+        "right": TypedTestData({"rk": (_I, [2, 3]), "rk2": (_I, [20, 30]), "rv": (_S, ["y", "z"])}),
+        "left_index": ("id", "id2"),
+        "right_index": ("rk", "rk2"),
+        "expected": {
+            "INNER": [{"id": 2, "id2": 20, "rk": 200, "lv": "b", "rk2": 20, "rv": "y"}],
+            "LEFT": [
+                {"id": 1, "id2": 10, "rk": 100, "lv": "a", "rk2": None, "rv": None},
+                {"id": 2, "id2": 20, "rk": 200, "lv": "b", "rk2": 20, "rv": "y"},
+            ],
+            "RIGHT": [
+                {"id": 2, "id2": 20, "rk": 200, "lv": "b", "rk2": 20, "rv": "y"},
+                {"id": None, "id2": None, "rk": None, "lv": None, "rk2": 30, "rv": "z"},
+            ],
+            "OUTER": [
+                {"id": 1, "id2": 10, "rk": 100, "lv": "a", "rk2": None, "rv": None},
+                {"id": 2, "id2": 20, "rk": 200, "lv": "b", "rk2": 20, "rv": "y"},
+                {"id": None, "id2": None, "rk": None, "lv": None, "rk2": 30, "rv": "z"},
             ],
         },
     },
@@ -613,7 +776,11 @@ _EQUI_INSTANT_CASES: list[tuple[str, _Spec, _Spec, datetime, datetime, bool]] = 
     ("join_dst_utc_vs_berlin", _US, ("us", "Europe/Berlin"), _REPEATED_FIRST, _REPEATED_FIRST, True),
 ]
 _EQUI_SHAPE_CASES = ["join_multi_key", "join_null_key"]
-_EQUI_CASE_IDS = frozenset(c[0] for c in _EQUI_INSTANT_CASES) | frozenset(_EQUI_SHAPE_CASES) | {"join_overflow"}
+_EQUI_CASE_IDS = (
+    frozenset(c[0] for c in _EQUI_INSTANT_CASES)
+    | frozenset(_EQUI_SHAPE_CASES)
+    | {"join_multi_key_plain", "join_overflow"}
+)
 
 
 _HOUR = timedelta(hours=1)
@@ -714,11 +881,24 @@ def _has_null(rows: Rows, column: str) -> bool:
     return any(_norm(row.get(column)) is None for row in rows)
 
 
+def _without_rows(data: TypedTestData) -> TypedTestData:
+    """The same typed schema with no rows."""
+    return TypedTestData({name: (data_type, []) for name, data_type in data.types.items()})
+
+
+def _data_rows(data: TypedTestData) -> Rows:
+    columns = data.to_python_dict()
+    return [dict(zip(columns, values)) for values in zip(*columns.values())]
+
+
 class MergeEngineSuite(ComputeFrameworkSuite, suite_base=True):
     """Contract tests of the host's merge engine."""
 
     aspect = "merge"
     case_ids = _EQUI_CASE_IDS
+    pins_shared_keys: ClassVar[bool] = False
+    """True compares a shared name used as a key: inner and left keep the left value, a left non-key column is always
+    kept, and a key on both sides takes the right value in a right join and in an outer join's right-only rows."""
     temporal_case_limits = {
         "join_differing_key_names": frozenset({TemporalLimit.NON_UTC_ZONES, TemporalLimit.TIMESTAMP_UNITS}),
         "join_dst_repeated_hour": frozenset({TemporalLimit.NON_UTC_ZONES}),
@@ -989,23 +1169,80 @@ class MergeEngineSuite(ComputeFrameworkSuite, suite_base=True):
         assert _norm(rows[0]["ts"]) == datetime(2500, 1, 1), f"the left key was lost or wrapped: {rows}"
         assert _norm(rows[0].get("rv")) is None, f"the ns wrap-around matched the year 2500 key: {rows}"
 
+    @staticmethod
+    def _assert_column_names(names: list[str], compared: set[str], ignored: set[str], label: str) -> None:
+        """Each compared name exactly once; every other name is an ignored one, prefixed or suffixed, and none is lost."""
+        assert sorted(name for name in names if name in compared) == sorted(compared), f"{label} columns: {names}"
+        others = [name for name in names if name not in compared]
+        for name in others:
+            assert any(name.startswith(i) or name.endswith(i) for i in ignored), f"{label} extra column: {names}"
+        for i in ignored:
+            assert any(name.startswith(i) or name.endswith(i) for name in others), f"{label} lost '{i}': {names}"
+
     @pytest.mark.parametrize("scenario_key", list(MERGE_CONFORMANCE_SCENARIOS))
     @pytest.mark.parametrize("join_name", JOIN_TYPE_NAMES)
     def test_merge_conformance(
         self, adapter: FrameworkAdapter, merge_engine: Any, scenario_key: str, join_name: str
     ) -> None:
-        """Single-key equi-joins give one canonical result, compared as a null-normalized bag."""
+        """Equi-joins give one canonical result, compared as a null-normalized bag."""
         scenario = MERGE_CONFORMANCE_SCENARIOS[scenario_key]
         left = self.frame(adapter, f"{scenario_key}_left", scenario["left"])
         right = self.frame(adapter, f"{scenario_key}_right", scenario["right"])
         link = make_merge_link(JoinType[join_name], Index(scenario["left_index"]), Index(scenario["right_index"]))
 
-        actual = self.rows(adapter, merge_engine.merge(left, right, link))
+        left_names, right_names = set(scenario["left"].types), set(scenario["right"].types)
+        same_name_keys = {lk for lk, rk in zip(scenario["left_index"], scenario["right_index"]) if lk == rk}
+        contested = (left_names & right_names) - same_name_keys
+        columns = left_names | right_names
+        compared = columns if self.pins_shared_keys else columns - contested
 
-        expected = scenario["expected"][join_name]
-        assert _multiset(actual) == _multiset(expected), (
-            f"Merge conformance mismatch [{scenario_key} / {join_name}]:\n  expected={expected}\n  actual={actual}"
-        )
+        def read(result: Any) -> Rows:
+            names = adapter.column_names(result)
+            if len(names) == len(set(names)):
+                return [{n: v for n, v in row.items() if n in compared} for row in self.rows(adapter, result)]
+            # Per column only for a repeated name: a lazy engine may reorder rows between reads.
+            values = [self.column_values(adapter, result, name) for name in compared]
+            return [dict(zip(compared, row)) for row in zip(*values, strict=True)]
+
+        if len(scenario["left_index"]) > 1 and self.is_unsupported("join_multi_key_plain"):
+            with self.declared_error("join_multi_key_plain"):
+                read(merge_engine.merge(left, right, link))
+            return
+        result = merge_engine.merge(left, right, link)
+
+        label = f"Merge conformance [{scenario_key} / {join_name}]"
+        self._assert_column_names(adapter.column_names(result), compared, columns - compared, label)
+        actual = read(result)
+        expected = [{n: v for n, v in row.items() if n in compared} for row in scenario["expected"][join_name]]
+        assert _multiset(actual) == _multiset(expected), f"{label}:\n  expected={expected}\n  actual={actual}"
+
+    @pytest.mark.parametrize("empty_side", ["left", "right", "both"])
+    @pytest.mark.parametrize("scenario_key", ["same_key", "diff_key", "multi_diff_key"])
+    @pytest.mark.parametrize("join_name", JOIN_TYPE_NAMES)
+    def test_join_with_empty_side_returns_both_sides_columns(
+        self, adapter: FrameworkAdapter, merge_engine: Any, join_name: str, scenario_key: str, empty_side: str
+    ) -> None:
+        """A side with a schema and no rows keeps its columns; kept rows of the other side get nulls in them."""
+        scenario = MERGE_CONFORMANCE_SCENARIOS[scenario_key]
+        empty = ("left", "right") if empty_side == "both" else (empty_side,)
+        data = {"left": scenario["left"], "right": scenario["right"]}
+        data = {side: _without_rows(table) if side in empty else table for side, table in data.items()}
+        left = self.frame(adapter, f"{scenario_key}_{empty_side}_left", data["left"])
+        right = self.frame(adapter, f"{scenario_key}_{empty_side}_right", data["right"])
+        link = make_merge_link(JoinType[join_name], Index(scenario["left_index"]), Index(scenario["right_index"]))
+
+        if len(scenario["left_index"]) > 1 and self.is_unsupported("join_multi_key_plain"):
+            with self.declared_error("join_multi_key_plain"):
+                self.rows(adapter, merge_engine.merge(left, right, link))
+            return
+        result = merge_engine.merge(left, right, link)
+
+        columns = {*data["left"].types, *data["right"].types}
+        assert sorted(adapter.column_names(result)) == sorted(columns)
+        kept_sides = {"INNER": (), "LEFT": ("left",), "RIGHT": ("right",), "OUTER": ("left", "right")}[join_name]
+        expected = [{**dict.fromkeys(columns), **row} for side in kept_sides for row in _data_rows(data[side])]
+        actual = self.rows(adapter, result)
+        assert _multiset(actual) == _multiset(expected), f"expected={expected}\n  actual={actual}"
 
 
 class AsofMergeEngineSuite(ComputeFrameworkSuite, suite_base=True):

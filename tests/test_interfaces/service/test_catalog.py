@@ -530,6 +530,7 @@ class TestDescribe:
         mode = by_name["mcp3_mode"]
         assert mode["explanation"] == "Aggregation mode."
         assert mode["required"] is False
+        assert "conditionally_required" not in mode
         assert mode["default"] == "sum"
         assert sorted(mode["allowed_values"]) == ["mean", "sum"]
 

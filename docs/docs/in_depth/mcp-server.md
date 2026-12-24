@@ -103,9 +103,9 @@ the only registered credential; with several, set `data_access_handle` in `[mcp.
 | `mloda_run_request` | Runs a `plan_id`; only offered when `mode = "execute"` |
 | `mloda_fetch_rows` | Pages through a run result by `result_id`; only offered when `mode = "execute"` and `result_paging = true` |
 
-In a describe result, `required: true` marks an option that is always required. An option with
-[`required_when`](property-mapping.md#conditional-requirements-with-required_when) shows `required: false` and
-`conditionally_required: true`; the condition itself is not shown.
+In a describe result, `required: true` marks an option with no default and no
+[`required_when`](property-mapping.md#conditional-requirements-with-required_when); the feature name may supply it.
+An option with `required_when` shows `required: false` and `conditionally_required: true`, without the condition itself.
 
 Each run table has `requests`, the indices of the request features it answers (the address of a table when twins share a feature name), and, for trusted callers only, `twin_key`.
 

@@ -177,14 +177,6 @@ def _(mo):
     For features to share a FeatureSet, they must also have the same configuration and compute_framework.
     If the configurations differ, mloda will automatically create separate FeatureSets.
 
-    ```python
-    def similarity_hash(self) -> int:
-        compute_frameworks_hashable = (
-            frozenset(self.compute_frameworks) if self.compute_frameworks is not None else None
-        )
-        return hash((self.options, compute_frameworks_hashable))
-    ```
-
     Examples:
 
      - Testing migrations: Feature(A, Polars), Feature(B, Pandas)

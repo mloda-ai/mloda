@@ -1,4 +1,4 @@
-"""Cycle-safe equality for Options, HashableDict and Feature, with acyclic semantics unchanged."""
+"""Cycle-safe equality for Options, HashableDict and Feature; acyclic values compare as before, array-likes aside."""
 
 from __future__ import annotations
 
@@ -25,6 +25,101 @@ class _NeverEqual:
 
     def __hash__(self) -> int:
         return 0
+
+
+class _AmbiguousTruth:
+    def __bool__(self) -> bool:
+        raise ValueError("ambiguous truth value")
+
+
+class _UnpicklableArrayLike:
+    def __eq__(self, other: object) -> Any:
+        return _AmbiguousTruth()
+
+    def __hash__(self) -> int:
+        return 0
+
+    def __reduce__(self) -> Any:
+        raise TypeError("cannot pickle")
+
+
+class _PicklableArrayLike:
+    def __eq__(self, other: object) -> Any:
+        return _AmbiguousTruth()
+
+    def __hash__(self) -> int:
+        return 0
+
+    def __repr__(self) -> str:
+        return "_PicklableArrayLike()"
+
+
+class _RaisingEq:
+    def __eq__(self, other: object) -> bool:
+        raise RuntimeError("cannot compare")
+
+    def __hash__(self) -> int:
+        return 0
+
+    def __reduce__(self) -> Any:
+        raise TypeError("cannot pickle")
+
+
+def _numpy_pair(build: Callable[[Any], tuple[Any, Any]]) -> Callable[[], tuple[Any, Any]]:
+    return lambda: build(pytest.importorskip("numpy"))
+
+
+def _strided_and_copy(np: Any) -> tuple[Any, Any]:
+    values = np.arange(6)
+    return values[::2], values[::2].copy()
+
+
+def _c_and_fortran_order(np: Any) -> tuple[Any, Any]:
+    values = np.arange(6).reshape(2, 3)
+    return values, np.asfortranarray(values)
+
+
+def _shared_and_separate_strings(np: Any) -> tuple[Any, Any]:
+    shared = "".join(["a", "b"])
+    separate = ["".join(["a", "b"]), "".join(["a", "b"])]
+    return np.array([shared, shared], dtype=object), np.array(separate, dtype=object)
+
+
+def _frames_built_differently() -> tuple[Any, Any]:
+    pd = pytest.importorskip("pandas")
+    grown = pd.DataFrame({"a": [1, 2]})
+    grown["b"] = [3, 4]
+    return pd.DataFrame({"a": [1, 2], "b": [3, 4]}), grown
+
+
+def _equal_repr_frames() -> tuple[Any, Any]:
+    pd = pytest.importorskip("pandas")
+    left = pd.DataFrame({"a": range(5000)})
+    right = left.copy()
+    right.iloc[2500, 0] = 0
+    assert repr(left) == repr(right)
+    return left, right
+
+
+_ARRAY_LIKE_PAIRS: dict[str, tuple[Callable[[], tuple[Any, Any]], bool]] = {
+    "equal": (_numpy_pair(lambda np: (np.array([1, 2]), np.array([1, 2]))), True),
+    "strided-vs-copy": (_numpy_pair(_strided_and_copy), True),
+    "c-vs-fortran-order": (_numpy_pair(_c_and_fortran_order), True),
+    "nan": (_numpy_pair(lambda np: (np.array([np.nan]), np.array([np.nan]))), True),
+    "object-strings": (_numpy_pair(_shared_and_separate_strings), True),
+    "frames-built-differently": (_frames_built_differently, True),
+    "int64-vs-int": (_numpy_pair(lambda np: (np.int64(1), 1)), True),
+    "int64-vs-int32": (_numpy_pair(lambda np: (np.int64(1), np.int32(1))), True),
+    "dtype": (_numpy_pair(lambda np: (np.array([1, 2], dtype=np.int32), np.array([1, 2], dtype=np.int64))), False),
+    "equal-by-pickle": (lambda: (_PicklableArrayLike(), _PicklableArrayLike()), True),
+    "unequal": (_numpy_pair(lambda np: (np.array([1, 2]), np.array([1, 3]))), False),
+    "shape": (_numpy_pair(lambda np: (np.array([1, 2]), np.array([[1, 2]]))), False),
+    "shape-one-element": (_numpy_pair(lambda np: (np.array([1]), np.array([[1]]))), False),
+    "array-vs-list": (_numpy_pair(lambda np: (np.array([1, 2]), [1, 2])), False),
+    "equal-repr-frames": (_equal_repr_frames, False),
+    "unpicklable": (lambda: (_UnpicklableArrayLike(), _UnpicklableArrayLike()), False),
+    "eq-raises": (lambda: (_RaisingEq(), _RaisingEq()), False),
+}
 
 
 def _self_referential_list() -> list[Any]:
@@ -362,7 +457,7 @@ class TestEqualityAgreesWithHashing:
 
 
 class TestAcyclicParityWithPlainEquality:
-    """Cases where the walk must reproduce plain container == exactly."""
+    """Cases where the walk must match plain container ==, except that array-like leaves compare to a bool."""
 
     def test_equal_but_not_identical_string_keys_match(self) -> None:
         left = {"".join(["ab", "cd"]): 1}
@@ -393,14 +488,20 @@ class TestAcyclicParityWithPlainEquality:
         assert Options(group={"k": [nan]}) == Options(group={"k": [nan]})
         assert Options(group={"k": {"n": nan}}) == Options(group={"k": {"n": nan}})
 
-    def test_a_non_bool_eq_leaf_raises_as_plain_equality_did(self) -> None:
-        np = pytest.importorskip("numpy")
+    @pytest.mark.parametrize("kind", _ARRAY_LIKE_PAIRS)
+    def test_a_non_bool_eq_leaf_compares_to_a_bool(self, kind: str) -> None:
+        build, equal = _ARRAY_LIKE_PAIRS[kind]
+        left, right = (Options(group={"k": [value]}) for value in build())
 
-        with pytest.raises(ValueError):
-            _ = Options(group={"k": [np.array([1, 2])]}) == Options(group={"k": [np.array([1, 2])]})
+        assert (left == right) is equal
+        if equal:
+            assert hash(left) == hash(right)
 
-    def test_a_top_level_non_bool_eq_value_raises_as_plain_equality_did(self) -> None:
-        np = pytest.importorskip("numpy")
+    @pytest.mark.parametrize("kind", _ARRAY_LIKE_PAIRS)
+    def test_a_top_level_non_bool_eq_value_compares_to_a_bool(self, kind: str) -> None:
+        build, equal = _ARRAY_LIKE_PAIRS[kind]
+        left, right = (Options(group={"k": value}) for value in build())
 
-        with pytest.raises(ValueError):
-            _ = Options(group={"k": np.array([1, 2])}) == Options(group={"k": np.array([1, 2])})
+        assert (left == right) is equal
+        if equal:
+            assert hash(left) == hash(right)

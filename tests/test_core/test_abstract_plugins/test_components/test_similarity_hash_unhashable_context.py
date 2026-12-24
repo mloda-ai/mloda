@@ -1,7 +1,7 @@
 """Regression tests for similarity hashing over an unhashable INHERITED context value.
 
 Feature.similarity_hash / base_similarity_hash now fold INHERITED context VALUES into
-the grouping hash via _split_context_hashable -> _deep_hashable. _deep_hashable unwraps
+the grouping key via _split_context_hashable, hashed by _deep_hashable. _deep_hashable unwraps
 dict/list/tuple/set and coerces a leaf whose hash raises TypeError (e.g. an object whose
 __hash__ is None) to its repr; any other raise propagates. Pre-PR the context was never
 hashed, so propagated/inherited unhashable context values are a regression: grouping must

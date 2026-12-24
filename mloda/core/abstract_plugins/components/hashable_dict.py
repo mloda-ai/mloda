@@ -1,8 +1,9 @@
 import math
+import pickle  # nosec B403
 from collections.abc import Callable
 from typing import Any
 
-from mloda.core.abstract_plugins.components.utils import unhashable_part
+from mloda.core.abstract_plugins.components.utils import safe_field, unhashable_part
 
 
 class _CycleMarker:
@@ -28,8 +29,9 @@ class _CycleMarker:
 # Feature._reduce. _deep_equal mirrors this normalization for the == that such a collision reaches;
 # residual: set values and containers whose type overrides __eq__ (including subclasses of a
 # registered node) fall back to plain == and reset the path. A cycle routed through a nested Feature
-# also resets the path and still raises RecursionError: Feature equality reads more fields than a
-# dict target can express, so it is not a registered node and carries its own guard in _reduce.
+# also resets the path and still raises RecursionError (grouping too, it compares options): Feature
+# equality reads more fields than a dict target can express, so it is not a registered node and
+# carries its own guard in _reduce.
 _CYCLE = _CycleMarker()
 
 # Nodes (Options, HashableDict) register themselves here: hashable_dict cannot import options,
@@ -98,9 +100,7 @@ def _reduce_dict_items(items: list[tuple[Any, Any]]) -> tuple[Any, ...]:
 # _deep_hashable's output is hash-only and deliberately untagged: collisions between unrelated
 # types are legal for its equality-checked callers (Options.__hash__, HashableDict.__hash__, each
 # paired with a _deep_equal tiebreak), since tagging would break hash/eq consistency for subclasses
-# with inherited dunders. Feature.similarity_hash/base_similarity_hash (feature.py) are the
-# exception: they feed this hash straight into ExecutionPlan's dict-keyed grouping with no equality
-# tiebreak, so a collision there would silently merge unrelated feature groups.
+# with inherited dunders. ExecutionPlan's grouping key (Feature.grouping_key) has that tiebreak too.
 # Feature._reduce's output (feature.py) is an equality key instead, so it must stay tagged: its
 # ("feature", ...), ("options", ...), ("hashable_dict", ...) markers are load-bearing, not decoration.
 def _deep_hashable(value: Any, seen: frozenset[int] = frozenset()) -> Any:
@@ -144,12 +144,46 @@ def _container_kind(value: Any) -> type | None:
     return None
 
 
-def _deep_equal(a: Any, b: Any) -> bool:
-    """Compare two values structurally, matching a back-reference only against another back-reference."""
-    return _walk_equal(a, b, set(), set())
+def _arrays_equal(a: Any, b: Any) -> bool:
+    """Equal dtype, shape and content; decided without ==, which broadcasts and never matches NaN."""
+    if a.dtype != b.dtype or a.shape != b.shape:
+        return False
+    if a.dtype.hasobject:
+        return _deep_equal(a.tolist(), b.tolist())
+    return bool(a.tobytes() == b.tobytes())
 
 
-def _walk_equal(a: Any, b: Any, path_a: set[int], path_b: set[int]) -> bool:
+def _leaf_equal(a: Any, b: Any) -> bool:
+    """== as a bool that also covers arrays (numpy scalars have shape ()) and values with no truth value."""
+    if a is b:
+        return True
+    shapes = (getattr(a, "shape", None), getattr(b, "shape", None))
+    if type(a) is type(b) and all(isinstance(s, tuple) for s in shapes) and any(shapes):
+        if hasattr(a, "dtype") and hasattr(a, "tobytes"):
+            return _arrays_equal(a, b)
+    equal: bool | None = safe_field(lambda: bool(a == b), None)
+    if equal is not None:
+        return equal
+    # The repr check keeps equal consistent with the hash, which falls back to repr.
+    return safe_field(
+        lambda: (
+            type(a) is type(b)
+            and repr(a) == repr(b)
+            and bool(a.equals(b) if hasattr(a, "equals") else pickle.dumps(a) == pickle.dumps(b))
+        ),
+        False,
+    )
+
+
+def _deep_equal(a: Any, b: Any, sequences_alike: bool = False) -> bool:
+    """Compare two values structurally, matching a back-reference only against another back-reference.
+
+    sequences_alike makes a list equal to a tuple with equal items, at any depth.
+    """
+    return _walk_equal(a, b, set(), set(), sequences_alike)
+
+
+def _walk_equal(a: Any, b: Any, path_a: set[int], path_b: set[int], sequences_alike: bool) -> bool:
     # _container_kind's exact-type fast path runs first; no registered kind is a dict/list/tuple
     # subclass, so consulting the node registry only when it finds nothing is equivalent.
     kind = _container_kind(a)
@@ -159,10 +193,11 @@ def _walk_equal(a: Any, b: Any, path_a: set[int], path_b: set[int]) -> bool:
             node_b = _node_target(b, "__eq__")
             # Only matching kinds are walked; a differing or absent node keeps its own type identity.
             if node_b is not None and node_b[0] is node_a[0]:
-                return _walk_equal(node_a[1], node_b[1], path_a, path_b)
-        return a is b or bool(a == b)
-    if _container_kind(b) is not kind:
-        return a is b or bool(a == b)
+                return _walk_equal(node_a[1], node_b[1], path_a, path_b, sequences_alike)
+        return _leaf_equal(a, b)
+    other_kind = _container_kind(b)
+    if other_kind is not kind and not (sequences_alike and {kind, other_kind} == {list, tuple}):
+        return _leaf_equal(a, b)
     on_a, on_b = id(a) in path_a, id(b) in path_b
     if on_a or on_b:
         # A back-reference matches only another back-reference, as _deep_hashable's marker does.
@@ -173,9 +208,9 @@ def _walk_equal(a: Any, b: Any, path_a: set[int], path_b: set[int]) -> bool:
     path_b.add(id(b))
     if kind is dict:
         # Keys keep their own hash and __eq__; only values are walked.
-        equal = all(k in b and _walk_equal(v, b[k], path_a, path_b) for k, v in a.items())
+        equal = all(k in b and _walk_equal(v, b[k], path_a, path_b, sequences_alike) for k, v in a.items())
     else:
-        equal = all(_walk_equal(x, y, path_a, path_b) for x, y in zip(a, b))
+        equal = all(_walk_equal(x, y, path_a, path_b, sequences_alike) for x, y in zip(a, b))
     path_a.discard(id(a))
     path_b.discard(id(b))
     return equal
@@ -195,6 +230,18 @@ class HashableDict:
 
     def items(self) -> Any:
         return self.data.items()
+
+
+class SequencesAlikeDict(HashableDict):
+    """HashableDict whose values compare equal across list and tuple, as split context does."""
+
+    def __hash__(self) -> int:
+        return super().__hash__()
+
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, HashableDict):
+            return False
+        return _deep_equal(self.data, other.data, sequences_alike=True)
 
 
 register_deep_node(HashableDict, lambda node: node.data)

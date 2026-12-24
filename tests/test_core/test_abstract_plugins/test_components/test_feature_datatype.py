@@ -70,14 +70,6 @@ def test_base_similarity_hash_excludes_data_type() -> None:
     )
 
 
-def test_similarity_hash_returns_int() -> None:
-    """Verify similarity_hash() and base_similarity_hash() exist and return int."""
-    feature = Feature.int32_of("age")
-
-    assert isinstance(feature.similarity_hash(), int)
-    assert isinstance(feature.base_similarity_hash(), int)
-
-
 def test_old_method_names_removed() -> None:
     """Verify the old method names no longer exist on Feature."""
     feature = Feature.int32_of("age")
@@ -107,7 +99,7 @@ def test_similarity_hash_differs_when_inherited_context_differs() -> None:
     """Two features identical except for an INHERITED context value must have DIFFERENT similarity hashes.
 
     Options.__hash__ is group-only by design, but the execution plan groups features
-    into FeatureSets by similarity_hash(). If inherited context is excluded there, two
+    into FeatureSets by Feature.grouping_key(). If inherited context is excluded there, two
     same-named features that pulled different context values (tenant via
     inherit_context_keys) collapse into one FeatureSet and one consumer silently
     receives the other's data.

@@ -40,6 +40,7 @@ class ForecastingFeatureGroup(TimeReferenceMixin, FeatureChainParserMixin, Opera
 
     Forecasting feature groups generate forecasts for time series data using various algorithms.
     They allow you to predict future values based on historical patterns and trends.
+    Each step reads its lags from the history, then from the steps already forecast.
     Supports both string-based feature creation and configuration-based creation with proper
     group/context parameter separation.
 
@@ -120,7 +121,7 @@ class ForecastingFeatureGroup(TimeReferenceMixin, FeatureChainParserMixin, Opera
     - The `time_rule` group option (a mapping of `TimeRule` knobs) sets how horizon steps are computed
     """
 
-    CONTRACT_VERSION = 2
+    CONTRACT_VERSION = 3
 
     # Option keys for forecasting configuration
     ALGORITHM = "algorithm"

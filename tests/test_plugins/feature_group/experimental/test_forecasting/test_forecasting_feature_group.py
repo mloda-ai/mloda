@@ -12,6 +12,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 from unittest.mock import Mock
 import pytest
+from sklearn.preprocessing import StandardScaler
 
 from mloda._testing.time_rule import SHIFT_CASES, ShiftCase, assert_time_rule
 from mloda.provider import DEFAULT_TIME_RULE, TimeRule, TimeValueError
@@ -67,6 +68,16 @@ def _forecast_once(df: pd.DataFrame, unit: str = "day", confidence: bool = False
         )
         return result[0], result[3]
     return PandasForecasting._perform_forecasting(df, "linear", 7, unit, "sales", "time_filter", None)
+
+
+class _ColumnModel:
+    """Predicts the value of one input column."""
+
+    def __init__(self, column: int) -> None:
+        self.column = column
+
+    def predict(self, inputs: Any) -> Any:
+        return np.asarray(inputs, dtype=float)[:, self.column]
 
 
 class TestForecastingFeatureGroup:
@@ -374,6 +385,7 @@ class TestForecastingFeatureGroup:
 
         # Check that the result contains the forecast feature
         assert feature_name in result_df2.columns
+        assert np.allclose(result_df2[feature_name].to_numpy(), result_df[feature_name].to_numpy())
 
     @pytest.mark.parametrize("confidence", [False, True])
     def test_calculate_feature_accepts_object_date_reference_column(
@@ -489,9 +501,8 @@ class TestForecastingFeatureGroup:
         self, zone: str, local: datetime, expected_hour: int
     ) -> None:
         step = local.replace(tzinfo=ZoneInfo(zone))
-        df = _history(pd.Series([datetime(2025, 1, 1)], dtype="datetime64[us]"))
 
-        features = PandasForecasting._create_future_features(df, [step], "sales", "time_filter", [1])
+        features = PandasForecasting._create_future_features([step], "time_filter")
 
         assert features["hour"].tolist() == [expected_hour]
 
@@ -562,6 +573,77 @@ class TestForecastingFeatureGroup:
 
         assert np.allclose(result_df["sales__linear_forecast_14day"].to_numpy()[:30], self.df["sales"].to_numpy())
         assert np.allclose(result_df["sales__linear_forecast_7day"].to_numpy()[:30], self.df["sales"].to_numpy())
+        assert np.allclose(
+            result_df["sales__linear_forecast_14day"].to_numpy()[:37],
+            result_df["sales__linear_forecast_7day"].to_numpy()[:37],
+        )
+
+    @pytest.mark.parametrize("confidence", [False, True], ids=["point", "bounds"])
+    @pytest.mark.parametrize("algorithm", ["linear", "randomforest"])
+    def test_a_weekly_series_keeps_its_week_over_the_horizon(self, algorithm: str, confidence: bool) -> None:
+        week = [10.0, 80.0, 30.0, 95.0, 20.0, 60.0, 45.0]
+        times = [datetime(2025, 1, 1) + timedelta(days=i) for i in range(84)]
+        df = pd.DataFrame({"time_filter": times, "sales": week * 12})
+
+        if confidence:
+            result, lower, upper, _ = PandasForecasting._perform_forecasting_with_confidence(
+                df, algorithm, 14, "day", "sales", "time_filter", None
+            )
+        else:
+            result, _ = PandasForecasting._perform_forecasting(df, algorithm, 14, "day", "sales", "time_filter", None)
+
+        forecasts = result.to_numpy()[84:]
+        np.testing.assert_allclose(forecasts, week * 2, atol=5.0)
+        if confidence:
+            low, high = lower.to_numpy()[84:], upper.to_numpy()[84:]
+            np.testing.assert_allclose((low + high) / 2, forecasts)
+            if algorithm == "linear":
+                np.testing.assert_allclose(high - low, np.full(14, high[0] - low[0]), atol=1e-9)
+
+    @pytest.mark.parametrize(
+        ("history", "lag", "expected"),
+        [
+            ([1.0, 2.0, 3.0, 4.0, 5.0], 2, [4.0, 5.0, 4.0, 5.0]),
+            ([1.0, 2.0], 3, [1.0, 1.0, 2.0, 1.0]),
+        ],
+        ids=["within_history", "before_first_row"],
+    )
+    def test_each_step_reads_its_lag_from_history_then_forecasts(
+        self, history: list[float], lag: int, expected: list[float]
+    ) -> None:
+        names = [f"sales_lag_{lag}"]
+        identity = StandardScaler(with_mean=False, with_std=False).fit(pd.DataFrame([[0.0]], columns=names))
+        artifact = {"model": _ColumnModel(0), "scaler": identity, "feature_names": names, "lag_features": [lag]}
+        times = [datetime(2025, 1, 1) + timedelta(days=i) for i in range(len(history))]
+        df = pd.DataFrame({"time_filter": times, "sales": history})
+
+        result, _ = PandasForecasting._perform_forecasting(df, "linear", 4, "day", "sales", "time_filter", artifact)
+
+        assert result.tolist()[len(history) :] == expected
+
+    @pytest.mark.parametrize(
+        ("time_unit", "data_size", "expected"),
+        [
+            ("hour", 47, [1, 2, 3]),
+            ("hour", 48, [1, 2, 3, 24]),
+            ("day", 30, [1, 2, 3, 7]),
+            ("week", 56, [1, 2, 3]),
+            ("week", 57, [1, 2, 3, 52]),
+            ("month", 16, [1, 2, 3]),
+            ("month", 17, [1, 2, 3, 12]),
+        ],
+    )
+    def test_lag_features_follow_the_cycle_of_the_time_unit(
+        self, time_unit: str, data_size: int, expected: list[int]
+    ) -> None:
+        assert PandasForecasting._determine_lag_features(time_unit, data_size) == expected
+
+    def test_a_null_at_a_lag_a_later_step_reads_raises(self) -> None:
+        df = self.df.copy()
+        df.loc[len(df) - 5, "sales"] = np.nan
+
+        with pytest.raises(ValueError, match="NaN"):
+            _forecast_once(df)
 
     def test_replaces_rows_is_declared(self) -> None:
         assert ForecastingFeatureGroup.replaces_rows() is True

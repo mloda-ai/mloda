@@ -123,8 +123,8 @@ class PandasForecasting(Implementation[ForecastingFeatureGroup]):
         # Generate future timestamps for forecasting
         future_timestamps = cls._generate_future_timestamps(last_timestamp, horizon, time_unit, rule)
 
-        # Determine appropriate lag features based on horizon, time unit, and data size
-        lag_features = cls._determine_lag_features(horizon, time_unit, len(df))
+        # Determine appropriate lag features based on time unit and data size
+        lag_features = cls._determine_lag_features(time_unit, len(df))
 
         source_feature_name = source_column
 
@@ -145,34 +145,11 @@ class PandasForecasting(Implementation[ForecastingFeatureGroup]):
                 "lag_features": lag_features,
             }
         else:
-            # Load the model from the artifact
-            model = model_artifact["model"]
-            scaler = model_artifact["scaler"]
-            _feature_names = model_artifact["feature_names"]
-            lag_features = model_artifact["lag_features"]
-
             # Update the artifact with the new last timestamp
             artifact = model_artifact.copy()
             artifact["last_trained_timestamp"] = last_timestamp
 
-        # Create features for future timestamps
-        future_features = cls._create_future_features(
-            df, future_timestamps, source_feature_name, time_filter_feature, lag_features
-        )
-
-        # Scale the features if a scaler is available
-        if scaler is not None:
-            if isinstance(future_features, pd.DataFrame):
-                # Ensure the columns match the training data
-                future_features = future_features[artifact["feature_names"]]
-                future_features_scaled = scaler.transform(future_features)
-            else:
-                future_features_scaled = scaler.transform(future_features.reshape(1, -1))
-        else:
-            future_features_scaled = future_features
-
-        # Generate forecasts
-        forecasts = model.predict(future_features_scaled)
+        forecasts, _ = cls._forecast_steps(artifact, df, future_timestamps, source_feature_name, time_filter_feature)
 
         # Historical actuals in the ORIGINAL row order, then the horizon forecasts; positionally
         # aligned so _add_result_to_data extends the frame without relying on a datetime-index join.
@@ -224,12 +201,11 @@ class PandasForecasting(Implementation[ForecastingFeatureGroup]):
         return [rule.shift(last_timestamp, i, time_unit) for i in range(1, horizon + 1)]
 
     @classmethod
-    def _determine_lag_features(cls, horizon: int, time_unit: str, data_size: int) -> list[int]:
+    def _determine_lag_features(cls, time_unit: str, data_size: int) -> list[int]:
         """
-        Determine appropriate lag features based on horizon, time unit, and data size.
+        Determine appropriate lag features based on time unit and data size.
 
         Args:
-            horizon: The forecast horizon
             time_unit: The time unit for the horizon
             data_size: The size of the available data
 
@@ -241,16 +217,14 @@ class PandasForecasting(Implementation[ForecastingFeatureGroup]):
 
         # Add seasonal lags based on time unit
         seasonal_lags = []
-        if time_unit in ["hour", "day"]:
-            # For hourly/daily data, add weekly seasonality if we have enough data
-            if data_size > 10:  # Need at least 10 samples after lag 7
-                seasonal_lags.append(7)
-        elif time_unit in ["week", "month"]:
-            # For weekly/monthly data, add yearly seasonality if we have enough data
-            if time_unit == "week" and data_size > 55:  # Need at least 55 samples after lag 52
-                seasonal_lags.append(52)
-            elif time_unit == "month" and data_size > 15:  # Need at least 15 samples after lag 12
-                seasonal_lags.append(12)
+        if time_unit == "hour" and data_size >= 48:  # Daily cycle, needs two full days
+            seasonal_lags.append(24)
+        elif time_unit == "day" and data_size > 10:  # Weekly cycle
+            seasonal_lags.append(7)
+        elif time_unit == "week" and data_size > 55:  # Yearly cycle
+            seasonal_lags.append(52)
+        elif time_unit == "month" and data_size > 15:  # Yearly cycle
+            seasonal_lags.append(12)
 
         # Combine base and seasonal lags
         all_lags = base_lags + seasonal_lags
@@ -380,55 +354,47 @@ class PandasForecasting(Implementation[ForecastingFeatureGroup]):
         return df
 
     @classmethod
-    def _create_future_features(
+    def _create_future_features(cls, future_timestamps: list[Any], time_filter_feature: str) -> pd.DataFrame:
+        """Time features of the future steps, without the time column."""
+        future_df = pd.DataFrame({time_filter_feature: datetime_series(future_timestamps)})
+        future_df = cls._create_time_features(future_df, time_filter_feature)
+        return future_df.drop([time_filter_feature], axis=1)
+
+    @classmethod
+    def _forecast_steps(
         cls,
+        artifact: dict[str, Any],
         df: pd.DataFrame,
         future_timestamps: list[Any],
         in_features: str,
         time_filter_feature: str,
-        lag_features: list[int],
-    ) -> pd.DataFrame:
-        """
-        Create features for future timestamps.
+    ) -> tuple[np.ndarray[Any, Any], np.ndarray[Any, Any]]:
+        """Forecast step by step from time sorted history; returns the forecasts and the (scaled) model inputs."""
+        model, scaler = artifact["model"], artifact["scaler"]
+        feature_names = artifact["feature_names"]
+        lag_columns = {lag: feature_names.index(f"{in_features}_lag_{lag}") for lag in artifact["lag_features"]}
 
-        Args:
-            df: The pandas DataFrame with historical data
-            future_timestamps: List of future timestamps to create features for
-            in_features: The name of the source feature
-            time_filter_feature: The name of the time filter feature
-            lag_features: List of lag periods to use
+        time_features = cls._create_future_features(future_timestamps, time_filter_feature)
+        matrix = np.empty((len(future_timestamps), len(feature_names)))
+        for column, name in enumerate(feature_names):
+            if column not in lag_columns.values():
+                matrix[:, column] = time_features[name].to_numpy(dtype=float)
 
-        Returns:
-            A DataFrame with features for future timestamps
-        """
-        # Create a DataFrame with future timestamps
-        future_df = pd.DataFrame({time_filter_feature: datetime_series(future_timestamps)})
+        values = df[in_features].to_numpy(dtype=float, na_value=np.nan).tolist()
+        history_size = len(values)
+        model_inputs = np.empty_like(matrix)
+        for step in range(len(future_timestamps)):
+            for lag, column in lag_columns.items():
+                # A lag reaching before the first row reads the oldest value
+                matrix[step, column] = values[-min(lag, len(values))]
+            row = matrix[step : step + 1]
+            if scaler is not None:
+                # The scaler was fitted with column names
+                row = scaler.transform(pd.DataFrame(row, columns=feature_names))
+            model_inputs[step] = row[0]
+            values.append(float(model.predict(row)[0]))
 
-        # Create time-based features
-        future_df = cls._create_time_features(future_df, time_filter_feature)
-
-        # Get the most recent values for lag features
-        max_lag = max(lag_features)
-        available_values = min(len(df), max_lag)
-        last_values = df[in_features].iloc[-available_values:].tolist()
-        last_values.reverse()  # Reverse to get [t-n, ..., t-2, t-1]
-
-        # Pad with the last value if we don't have enough history
-        while len(last_values) < max_lag:
-            last_values.append(last_values[-1] if last_values else 0)
-
-        # Create lag features for future timestamps (only for the lags we actually used)
-        for lag in lag_features:
-            lag_index = lag - 1  # Convert lag to index (lag 1 = index 0)
-            if lag_index < len(last_values):
-                future_df[f"{in_features}_lag_{lag}"] = last_values[lag_index]
-            else:
-                future_df[f"{in_features}_lag_{lag}"] = last_values[-1]
-
-        # Drop the time filter feature
-        future_df = future_df.drop([time_filter_feature], axis=1)
-
-        return future_df
+        return np.array(values[history_size:]), model_inputs
 
     @classmethod
     def _train_model(cls, X: pd.DataFrame, y: pd.Series, algorithm: str) -> tuple[Any, StandardScaler | None]:
@@ -527,8 +493,8 @@ class PandasForecasting(Implementation[ForecastingFeatureGroup]):
         # Generate future timestamps for forecasting
         future_timestamps = cls._generate_future_timestamps(last_timestamp, horizon, time_unit, rule)
 
-        # Determine appropriate lag features based on horizon, time unit, and data size
-        lag_features = cls._determine_lag_features(horizon, time_unit, len(df))
+        # Determine appropriate lag features based on time unit and data size
+        lag_features = cls._determine_lag_features(time_unit, len(df))
 
         source_feature_name = source_column
 
@@ -558,39 +524,21 @@ class PandasForecasting(Implementation[ForecastingFeatureGroup]):
         else:
             # Load the model from the artifact
             model = model_artifact["model"]
-            scaler = model_artifact["scaler"]
-            _feature_names = model_artifact["feature_names"]
-            lag_features = model_artifact["lag_features"]
             std_error = model_artifact.get("std_error", 0.0)  # Use stored error or default to 0
 
             # Update the artifact with the new last timestamp
             artifact = model_artifact.copy()
             artifact["last_trained_timestamp"] = last_timestamp
 
-        # Create features for future timestamps
-        future_features = cls._create_future_features(
-            df, future_timestamps, source_feature_name, time_filter_feature, lag_features
+        forecasts, model_inputs = cls._forecast_steps(
+            artifact, df, future_timestamps, source_feature_name, time_filter_feature
         )
-
-        # Scale the features if a scaler is available
-        if scaler is not None:
-            if isinstance(future_features, pd.DataFrame):
-                # Ensure the columns match the training data
-                future_features = future_features[artifact["feature_names"]]
-                future_features_scaled = scaler.transform(future_features)
-            else:
-                future_features_scaled = scaler.transform(future_features.reshape(1, -1))
-        else:
-            future_features_scaled = future_features
-
-        # Generate forecasts
-        forecasts = model.predict(future_features_scaled)
 
         # Compute confidence intervals based on algorithm
         if algorithm in ["randomforest", "gbr"]:
             # For ensemble methods, use prediction variance
             lower_bound_values, upper_bound_values = cls._compute_ensemble_confidence_intervals(
-                model, future_features_scaled, forecasts, algorithm
+                model, model_inputs, forecasts, algorithm
             )
         elif algorithm in ["linear", "ridge", "lasso"]:
             # For linear models, use prediction intervals based on standard error

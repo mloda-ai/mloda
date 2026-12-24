@@ -74,6 +74,60 @@ class TestPyArrowMergeEngineHelperColumnCollision:
             {"a": None, "b": None, "x": None, "y": 3},
         ]
 
+    def test_merge_swapped_key_names_with_untyped_empty_left(self) -> None:
+        """An outer join keeps the right values in both swapped names when the empty left side is untyped."""
+        left = pa.table({name: pa.array([], pa.null()) for name in ("a", "b", "x")})
+        right = pa.Table.from_pydict({"b": [2, 3], "a": ["y", "z"], "y": [2, 3]})
+        link = make_merge_link(JoinType.OUTER, Index(("a", "b")), Index(("b", "a")))
+
+        result = PyArrowMergeEngine().merge(left, right, link)
+
+        assert sorted(result.column_names) == ["a", "b", "x", "y"]
+        assert sorted(result.to_pylist(), key=lambda row: row["y"]) == [
+            {"a": "y", "b": 2, "x": None, "y": 2},
+            {"a": "z", "b": 3, "x": None, "y": 3},
+        ]
+
+    @pytest.mark.parametrize(("left_key", "right_key"), [("k", "k"), ("lk", "rk")])
+    @pytest.mark.parametrize("jointype", [JoinType.INNER, JoinType.LEFT, JoinType.RIGHT, JoinType.OUTER])
+    def test_merge_key_untyped_on_both_sides_stays_untyped(
+        self, jointype: JoinType, left_key: str, right_key: str
+    ) -> None:
+        """A key that is null-typed on both sides stays null-typed."""
+        left = pa.table({left_key: pa.nulls(1), "lv": ["a"]})
+        right = pa.table({right_key: pa.nulls(1), "rv": ["x"]})
+        link = make_merge_link(jointype, Index((left_key,)), Index((right_key,)))
+
+        result = PyArrowMergeEngine().merge(left, right, link)
+
+        assert sorted(result.column_names) == sorted({left_key, right_key, "lv", "rv"})
+        assert result.schema.field(left_key).type == pa.null()
+        assert result.schema.field(right_key).type == pa.null()
+        assert result.num_rows == {JoinType.INNER: 0, JoinType.LEFT: 1, JoinType.RIGHT: 1, JoinType.OUTER: 2}[jointype]
+
+    @pytest.mark.parametrize(
+        ("untyped_side", "jointype"),
+        [("left", JoinType.LEFT), ("left", JoinType.OUTER), ("right", JoinType.RIGHT), ("right", JoinType.OUTER)],
+    )
+    def test_merge_untyped_all_null_key_with_typed_key(self, untyped_side: str, jointype: JoinType) -> None:
+        """A null-typed key on either non-empty side joins a typed key and matches nothing."""
+        untyped_payload, typed_payload = ("lv", "rv") if untyped_side == "left" else ("rv", "lv")
+        untyped = pa.table({"k": pa.nulls(2), untyped_payload: ["a", "b"]})
+        typed = pa.table({"k": [1, 2], typed_payload: ["x", "y"]})
+        left, right = (untyped, typed) if untyped_side == "left" else (typed, untyped)
+        index = Index(("k",))
+
+        result = PyArrowMergeEngine().merge(left, right, make_merge_link(jointype, index, index))
+
+        expected: list[dict[str, Any]] = [{"k": None, untyped_payload: v, typed_payload: None} for v in ("a", "b")]
+        if jointype == JoinType.OUTER:
+            expected += [{"k": k, untyped_payload: None, typed_payload: v} for k, v in ((1, "x"), (2, "y"))]
+        assert sorted(result.column_names) == ["k", "lv", "rv"]
+        assert (
+            sorted(result.to_pylist(), key=lambda row: (row[untyped_payload] or "~", row[typed_payload] or ""))
+            == expected
+        )
+
     @pytest.mark.parametrize("jointype", [JoinType.INNER, JoinType.LEFT, JoinType.RIGHT, JoinType.OUTER])
     def test_merge_right_key_named_like_left_payload(self, jointype: JoinType) -> None:
         """The shared name comes back once with the left values."""

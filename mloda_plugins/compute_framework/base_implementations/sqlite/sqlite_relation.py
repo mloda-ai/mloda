@@ -400,6 +400,8 @@ def _compatible_arrow_type(left_type: pa.DataType | None, right_type: pa.DataTyp
         return None
     if left_type == right_type:
         return left_type
+    if pa.types.is_null(left_type):
+        return right_type
     if pa.types.is_integer(left_type) and pa.types.is_integer(right_type):
         if pa.types.is_signed_integer(left_type) or pa.types.is_signed_integer(right_type):
             width = max(left_type.bit_width, right_type.bit_width)

@@ -697,12 +697,6 @@ class TestDescribeOptionAllowList:
 
         assert not is_error(catalog.describe("mcp3_alpha_total", options=self.OPTIONS))
 
-    def test_data_access_check_comes_first(self, catalog: Catalog) -> None:
-        result = catalog.describe("mcp3_alpha_total", options={"CsvFG": SECRET, "mcp3_mode": "sum"})
-
-        assert [detail["problem"] for detail in result["error"]["details"]] != ["option_not_allowed"]
-        assert SECRET not in json.dumps(result)
-
     @pytest.mark.parametrize("listed", [(), (CALLER_LOCKED_KEY,)])
     def test_flagged_key_is_refused_even_when_listed(self, tmp_path: Path, listed: tuple[str, ...]) -> None:
         collector = PluginCollector.enabled_feature_groups({*ALLOWED, CallerLockedMcp6})

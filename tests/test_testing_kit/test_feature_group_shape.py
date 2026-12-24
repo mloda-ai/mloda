@@ -1795,6 +1795,38 @@ def test_run_hooks_see_declared_defaults_and_baselines(hook: str, base: Options 
     assert set(seen) == {expected}, seen
 
 
+def test_a_runtime_key_in_group_base_options_fails() -> None:
+    result = check_feature_group_shape(make_runtime_group([]), Options(group={"rp_factor": 5}), input_data=_toy_data())
+    assert any("'rp_factor' is a runtime parameter" in f and "base_options" in f for f in result.failures), (
+        result.failures
+    )
+
+
+def test_a_runtime_key_in_group_twin_options_fails() -> None:
+    result = check_feature_group_shape(
+        make_runtime_group([]), input_data=_toy_data(), twin_options=Options(group={"rp_factor": 5})
+    )
+    assert any("'rp_factor' is a runtime parameter" in f and "twin_options" in f for f in result.failures), (
+        result.failures
+    )
+
+
+def test_the_kit_places_runtime_keys_in_context() -> None:
+    class RequiredRuntimeGroup(make_runtime_group([])):  # type: ignore[misc]
+        PROPERTY_MAPPING = {
+            "rp_factor": property_spec("Factor.", allowed_values=(2, 3), strict=True, runtime=True),
+            "rp_plain": property_spec("Plain.", default="p"),
+        }
+
+    base = fgs._base_options(RequiredRuntimeGroup)
+    assert base is not None
+    assert "rp_factor" in base.context and "rp_factor" not in base.group
+    moved = fgs._with_value(RequiredRuntimeGroup, base, "rp_factor", 3)
+    assert moved.context["rp_factor"] == 3 and "rp_factor" not in moved.group
+    result = check_feature_group_shape(RequiredRuntimeGroup, input_data=_toy_data())
+    assert result.failures == (), result.failures
+
+
 def test_run_reading_a_plain_key_as_runtime_parameter_lists_only_runtime_keys() -> None:
     result = check_feature_group_shape(make_runtime_group([], key="rp_plain"), input_data=_toy_data())
     expected = "'rp_plain' is not a declared runtime parameter of this step: ['rp_factor']"

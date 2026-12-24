@@ -33,17 +33,6 @@ class DokuExtender(Extender):
         return result
 
 
-class DokuValidateInputFeatureExtender(Extender):
-    def wraps(self) -> set[ExtenderHook]:
-        return {ExtenderHook.VALIDATE_INPUT_FEATURE}
-
-    def __call__(self, func: Any, *args: Any, **kwargs: Any) -> Any:
-        start = time.time()
-        result = func(*args, **kwargs)
-        print(f"Time taken: {time.time() - start}")
-        return result
-
-
 _DOC_CHECK_DRIVER = """\
 import sys
 from pathlib import Path

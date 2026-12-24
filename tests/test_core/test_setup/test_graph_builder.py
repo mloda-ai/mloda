@@ -9,7 +9,6 @@ from mloda.core.prepare.graph.build_graph import BuildGraph
 from mloda.provider import FeatureGroup
 from mloda.user import Feature
 from mloda.user import Options
-from mloda.user import Index
 from tests.test_core.test_abstract_plugins.test_abstract_feature_group import BaseTestFeatureGroup1
 
 
@@ -28,24 +27,6 @@ class BaseTestGraphFeatureGroup3(BaseTestFeatureGroup1):
     @classmethod
     def compute_framework_rule(cls) -> set[type[ComputeFramework]]:
         return {GraphComputeFramework2, GraphComputeFramework3}
-
-
-class BaseTestGraphFeatureGroup4(BaseTestGraphFeatureGroup3):
-    @classmethod
-    def match_feature_group_criteria(
-        cls,
-        feature_name: FeatureName | str,
-        options: Options,
-        data_access_collection: DataAccessCollection | None = None,
-    ) -> bool:
-        if "GraphFeatureIndex" in str(feature_name):
-            return True
-        return False
-
-    @classmethod
-    def index_columns(cls) -> list[Index] | None:
-        index_1 = Index(tuple(["Index1"]))
-        return [index_1]
 
 
 class GraphComputeFramework1(ComputeFramework):

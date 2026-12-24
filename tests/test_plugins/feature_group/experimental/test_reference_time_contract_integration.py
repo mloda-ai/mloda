@@ -1,18 +1,6 @@
-"""Red-phase integration tests for reference-time contract validation (epic #518, Phase 5).
+"""Reference-time column validation in the time-window and forecasting feature groups.
 
-Behavior that Phase 5 must preserve while unifying the per-framework datetime
-checks onto the shared ComparisonContract:
-
-- A NON-temporal reference-time column still raises a clear ValueError that
-  names the column. The assertions match on the column NAME only (not the exact
-  wording), so they hold both for the current per-framework messages
-  ("... must be a datetime/timestamp column ...") and for the future contract
-  message ("Column '...' must be ordered/temporal."), avoiding any contradiction
-  with the Green refactor.
-- A tz-AWARE datetime reference column is ACCEPTED (does not raise). These are
-  GUARDS: they pass today (pandas ``is_datetime64_any_dtype`` and pyarrow
-  ``is_timestamp`` both accept tz-aware) and must keep passing after the refactor
-  (the contract has no tz policy: both naive and aware pass validate).
+A column that is not a point in time raises a ValueError naming it; a timezone-aware one is accepted.
 """
 
 from __future__ import annotations

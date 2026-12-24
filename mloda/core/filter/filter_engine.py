@@ -7,10 +7,10 @@ from mloda.core.abstract_plugins.components.contract.comparison_contract import 
     ColumnClassifier,
     ColumnKind,
     ColumnSemantics,
-    ComparisonContract,
     TimeValueError,
     _REMOVED_HOOKS,
     classify,
+    require_compatible,
 )
 from mloda.core.abstract_plugins.components.contract.time_value import (
     TimeKind,
@@ -265,9 +265,8 @@ class BaseFilterEngine(ABC):
                 f"Filter column {column!r} holds text, which does not compare with a date, datetime or NaT bound. "
                 "Parse the column to a date or datetime first (for a CSV file, set the date_format option)."
             )
-        contract = ComparisonContract(required=frozenset())
         for bound in bounds:
-            contract.require_compatible(col_sem, bound_semantics(bound, col_sem.kind), column, "filter bound")
+            require_compatible(col_sem, bound_semantics(bound, col_sem.kind), column, "filter bound")
 
     @classmethod
     def get_min_max_operator(cls, filter_feature: SingleFilter) -> Any:

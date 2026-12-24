@@ -243,12 +243,9 @@ class TestPyArrowAsofMergeEngine(AsofMergeEngineSuite):
         assert rows[0]["rv"] == "X"
 
     def test_asof_tz_aware_left_naive_right_raises(self) -> None:
-        """Cross-side timezone guard (epic #518, Phase 2): a tz-AWARE left time column joined
-        against a tz-NAIVE right time column must raise a clear ValueError mentioning timezone.
-
-        Both columns are ordered timestamps, so the ordered-only guard admits them; the new
-        ComparisonContract.require_compatible cross-side check must reject the naive-vs-aware
-        mix BEFORE Acero surfaces its low-level on-key type-mismatch error.
+        """Cross-side timezone guard: a tz-AWARE left time column joined against a tz-NAIVE right
+        time column must raise a clear ValueError mentioning timezone, BEFORE Acero surfaces its
+        low-level on-key type-mismatch error.
         """
         left = pa.Table.from_pydict(
             {

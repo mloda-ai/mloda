@@ -246,13 +246,9 @@ class TestPandasAsofMergeEngine(AsofMergeEngineSuite):
         assert link_on.asof_config.tolerance == td
 
     def test_asof_tz_aware_left_naive_right_raises(self) -> None:
-        """Cross-side timezone guard (epic #518, Phase 2): joining a tz-AWARE left time column
-        against a tz-NAIVE right time column must raise a clear ValueError mentioning timezone.
-
-        Both columns are ordered datetime64 dtypes, so the existing ordered-only guard passes
-        them through; the naive-vs-aware mix is the silent footgun the epic targets. The new
-        ComparisonContract.require_compatible cross-side check must reject it BEFORE pandas'
-        merge_asof surfaces its low-level 'incompatible merge keys' dtype error.
+        """Cross-side timezone guard: joining a tz-AWARE left time column against a tz-NAIVE right
+        time column must raise a clear ValueError mentioning timezone, BEFORE pandas' merge_asof
+        surfaces its low-level 'incompatible merge keys' dtype error.
         """
         left = pd.DataFrame(
             {

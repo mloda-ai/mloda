@@ -62,9 +62,8 @@ def _both_tz_aware() -> tuple[Any, Any]:
 class _PolarsAsofTzChecks:
     """Cross-side timezone as-of guard tests shared by the eager and lazy polars hosts.
 
-    Two ordered Datetime columns whose timezone-awareness differs must be
-    rejected by ComparisonContract.require_compatible with a ValueError mentioning timezone,
-    instead of the silent/low-level failure polars' join_asof gives today.
+    Two ordered Datetime columns whose timezone-awareness differs must be rejected by
+    require_compatible with a ValueError mentioning timezone.
     """
 
     @staticmethod

@@ -14,7 +14,8 @@ timezone-aware column (which clock applies, daylight saving lengths, the zone of
 These raise `TimeValueError`, a `ValueError` subclass exported from `mloda.provider`:
 
 - zone naming and the builders' zone checks
-- the comparison contract (a column that must be temporal, mixed timezone awareness)
+- the comparison contract (mixed timezone awareness, a date against a timestamp)
+- an as-of time column that is not an as-of key, or a reference time column that is not a point in time
 - SQLite date/timestamp bounds, SQLite duration cells, and SQLite text against a date or datetime bound or key
 - Spark aware datetimes in nested columns
 - DuckDB zones it cannot keep, and `with_time_zone` on a column without a zone
@@ -23,8 +24,6 @@ These raise `TimeValueError`, a `ValueError` subclass exported from `mloda.provi
 
 ## The pieces
 
-- `ComparisonContract` declares the semantics an operation requires: a set of
-  `SemanticDimension` values (`ORDERED`, `TEMPORAL`).
 - `ColumnSemantics(kind, unit=None, zone=None, is_integer=False)` is the framework-neutral view of one
   column, exported with `ColumnKind` from `mloda.provider`. `kind` is one of nine `ColumnKind` values:
 
@@ -62,10 +61,9 @@ These raise `TimeValueError`, a `ValueError` subclass exported from `mloda.provi
   days on a date key and is rejected on a timestamp key. Columns without a date or timestamp type hint
   (such as raw SQL projection outputs) still order as text, as do aggregates written as raw SQL
   (such as `MIN` or `MAX` in a `window` function, or GROUP BY in plugin SQL).
-- `ComparisonContract.validate(semantics, column)` checks a single column against the required
-  dimensions. `require_compatible(left, right, ...)` checks two columns are comparable, using a
-  **strict timezone model**: mixing timezone-aware and timezone-naive temporal columns is an error, and
-  so is comparing a date with a timestamp.
+- `require_compatible(left, right, left_column, right_column)` checks that two columns are comparable,
+  using a **strict timezone model**: mixing timezone-aware and timezone-naive temporal columns is an
+  error, and so is comparing a date with a timestamp.
 
 ## Where it is applied
 

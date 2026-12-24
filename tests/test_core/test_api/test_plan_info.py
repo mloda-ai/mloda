@@ -3444,7 +3444,7 @@ class TestJoinOrientationOnResolvedPlans:
         planner = session.engine.execution_planner
 
         with pytest.raises(ValueError, match="no resolved join record"):
-            build_plan_steps(list(planner), ResolvedJoinPlan((), ()))
+            build_plan_steps(list(planner), ResolvedJoinPlan(()))
 
 
 class TestInvertedCrossFrameworkJoin:

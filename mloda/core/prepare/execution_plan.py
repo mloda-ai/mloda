@@ -32,7 +32,7 @@ from mloda.core.prepare.declared_sides import (
     several_consumers_members_reason,
     split_by_declared_side,
 )
-from mloda.core.prepare.join_decision import AppendOrUnionSides, DeclinedJoin, JoinDecision
+from mloda.core.prepare.join_decision import AppendOrUnionSides, JoinDecision
 from mloda.core.prepare.joinstep_collection import JoinStepCollection
 from mloda.core.prepare.column_collision import resolve_column_collisions, stamp_planned_frames
 from mloda.core.prepare.frame_map import (
@@ -51,7 +51,6 @@ from mloda.core.prepare.graph.properties import NodeProperties
 from mloda.core.prepare.stable_text import stable_text
 from mloda.core.prepare.resolve_links import LinkFrameworkTrekker, LinkTrekker, trekker_content_key
 from mloda.core.prepare.resolved_join import (
-    DeclinedOrientation,
     JoinSide,
     ResolvedJoin,
     ResolvedJoinPlan,
@@ -186,9 +185,8 @@ class ExecutionPlan:
         self.reported_unmatched: set[tuple[type[FeatureGroup], str, tuple[str, ...]]] = set()
 
         self.planned_records: list[ResolvedJoin] = []
-        self.declined_orientations: list[LinkFrameworkTrekker] = []
         self.declared_frameworks: DeclaredFrameworks = {}
-        self.resolved_join_plan = ResolvedJoinPlan((), ())
+        self.resolved_join_plan = ResolvedJoinPlan(())
 
         # Per root feature_group class, the distinct option/context buckets run_feature_group split
         # it into: grouping key -> (a representative feature, the union of feature uuids in that bucket).
@@ -234,7 +232,6 @@ class ExecutionPlan:
         validate: bool = True,
     ) -> None:
         self.planned_records = []
-        self.declined_orientations = []
         self.tfs_collection = {}
         self.joinstep_collection = JoinStepCollection()
         self.feature_set_collections = []
@@ -265,8 +262,7 @@ class ExecutionPlan:
         # Built before add_tfs, whose write serialization edges are not part of the join decision.
         join_steps = [step for step in fw_execution_plan if isinstance(step, JoinStep)]
         resolved_records = wire_join_dependencies(self.planned_records, join_steps)
-        declined = tuple(DeclinedOrientation(key[0].uuid, key[1], key[2]) for key in self.declined_orientations)
-        self.resolved_join_plan = ResolvedJoinPlan(resolved_records, declined)
+        self.resolved_join_plan = ResolvedJoinPlan(resolved_records)
         raise_on_join_plan_divergence(self.resolved_join_plan, join_steps)
         raise_on_dishonest_join_record(self.resolved_join_plan, join_steps, graph)
         if validate:
@@ -690,7 +686,7 @@ class ExecutionPlan:
         child_links = self.invert_link_trekker(link_trekker)
 
         owning_steps = self._owning_steps(pre_execution_plan)
-        decided: dict[UUID, dict[LinkFrameworkTrekker, list[JoinDecision | DeclinedJoin]]] = {}
+        decided: dict[UUID, dict[LinkFrameworkTrekker, list[JoinDecision]]] = {}
         keys_by_link: dict[UUID, list[LinkFrameworkTrekker]] = defaultdict(list)
         for pex in pre_execution_plan:
             if isinstance(pex, tuple):
@@ -2903,14 +2899,9 @@ Available join types:
                 )
             )
 
-    def _build_decisions(self, decisions: list[JoinDecision | DeclinedJoin]) -> list[JoinStep]:
-        """Build each decision in order; a declined orientation is recorded once."""
+    def _build_decisions(self, decisions: list[JoinDecision]) -> list[JoinStep]:
         join_steps: list[JoinStep] = []
         for decision in decisions:
-            if isinstance(decision, DeclinedJoin):
-                if decision.attempted_key not in self.declined_orientations:
-                    self.declined_orientations.append(decision.attempted_key)
-                continue
             js = self._build_join(decision)
             if decision.fanned_out:
                 js.split_consumers = decision.consumers
@@ -2925,7 +2916,7 @@ Available join types:
         pre_execution_plan: list[LinkFrameworkTrekker | FeatureGroupStep],
         child_links: dict[UUID, set[LinkFrameworkTrekker]] | None = None,
         owning_steps: Mapping[UUID, UUID] | None = None,
-    ) -> dict[LinkFrameworkTrekker, list[JoinDecision | DeclinedJoin]]:
+    ) -> dict[LinkFrameworkTrekker, list[JoinDecision]]:
         """Phase 1: decide every part of each key of one link; writes nothing to the plan."""
         if child_links is None:
             child_links = self.invert_link_trekker(link_trekker)
@@ -2944,17 +2935,17 @@ Available join types:
 
     def _order_link_joins(
         self,
-        decided: dict[LinkFrameworkTrekker, list[JoinDecision | DeclinedJoin]],
+        decided: dict[LinkFrameworkTrekker, list[JoinDecision]],
         pre_execution_plan: list[LinkFrameworkTrekker | FeatureGroupStep],
         owning_steps: Mapping[UUID, UUID] | None = None,
-    ) -> dict[LinkFrameworkTrekker, list[JoinDecision | DeclinedJoin]]:
-        """Name each accepted decision's order, destination owner and the earlier joins of its link it runs after."""
-        accepted = [d for decisions in decided.values() for d in decisions if isinstance(d, JoinDecision)]
+    ) -> dict[LinkFrameworkTrekker, list[JoinDecision]]:
+        """Name each decision's destination owner and the earlier joins of its link it runs after."""
+        accepted = [d for decisions in decided.values() for d in decisions]
         owning_step_of = owning_steps if owning_steps is not None else self._owning_steps(pre_execution_plan)
         open_by_framework: dict[type[ComputeFramework], set[UUID]] = defaultdict(set)
         ordered: list[JoinDecision] = []
         replaced: dict[UUID, JoinDecision] = {}
-        for index, decision in enumerate(accepted):
+        for decision in accepted:
             destination_uuids = self._join_side_uuids(decision)[2]
             owner = frozenset(owning_step_of.get(u, u) for u in destination_uuids)
             destination, source = decision.destination_framework, decision.source_framework
@@ -2965,13 +2956,10 @@ Available join types:
             else:
                 runs_after = {e.token for e in ordered if e.destination_owner & owner}
                 open_by_framework[destination].add(decision.token)
-            placed = replace(decision, order=index, destination_owner=owner, runs_after=frozenset(runs_after))
+            placed = replace(decision, destination_owner=owner, runs_after=frozenset(runs_after))
             ordered.append(placed)
             replaced[decision.token] = placed
-        return {
-            key: [replaced[d.token] if isinstance(d, JoinDecision) else d for d in decisions]
-            for key, decisions in decided.items()
-        }
+        return {key: [replaced[d.token] for d in decisions] for key, decisions in decided.items()}
 
     def _decide_key(
         self,
@@ -2980,7 +2968,7 @@ Available join types:
         graph: Graph,
         pre_execution_plan: list[LinkFrameworkTrekker | FeatureGroupStep],
         child_links: dict[UUID, set[LinkFrameworkTrekker]],
-    ) -> list[JoinDecision | DeclinedJoin]:
+    ) -> list[JoinDecision]:
         link = link_fw[0]
         destination_framework = link_fw[1]
         source_framework = link_fw[2]
@@ -2991,7 +2979,6 @@ Available join types:
 
         # This gets the id of the children which needs the link to be calculated.
         children_uuids: set[UUID] = set()
-        attempted_key = link_fw
 
         children_uuids.update(link_trekker.data.get(link_fw, set()))
 
@@ -3010,9 +2997,8 @@ Available join types:
             source_framework = link_fw[1]
             # The join then executes in the right feature group's framework, so the merge arguments are inverted.
             swap_merge_sides = True
-            attempted_key = (link, destination_framework, source_framework)
 
-            children_uuids.update(link_trekker.data.get(attempted_key, set()))
+            children_uuids.update(link_trekker.data.get((link, destination_framework, source_framework), set()))
 
             if len(children_uuids) == 0:
                 raise ValueError(f"Link {link} has no matching uuids.")
@@ -3026,7 +3012,7 @@ Available join types:
                     link, component, varying_side, {destination_framework, source_framework}, graph
                 )
                 parts.extend((members, side, beside, len(pieces) > 1) for members, side, beside in pieces)
-        return [
+        decisions = (
             self._decide_part(
                 link_fw,
                 link_trekker,
@@ -3036,13 +3022,13 @@ Available join types:
                 destination_framework,
                 source_framework,
                 swap_merge_sides,
-                attempted_key,
                 varying_side,
                 beside_carried,
                 is_split,
             )
             for component, varying_side, beside_carried, is_split in parts
-        ]
+        )
+        return [decision for decision in decisions if decision is not None]
 
     def _split_by_star(
         self, link: Link, children: set[UUID], child_links: Mapping[UUID, set[LinkFrameworkTrekker]]
@@ -3205,11 +3191,11 @@ Available join types:
         destination_framework: type[ComputeFramework],
         source_framework: type[ComputeFramework],
         swap_merge_sides: bool,
-        attempted_key: LinkFrameworkTrekker,
         varying_side: JoinSide | None,
         beside_carried: bool,
         fanned_out: bool,
-    ) -> JoinDecision | DeclinedJoin:
+    ) -> JoinDecision | None:
+        """The decision for one part, or None when a consumer does not accept the orientation."""
         link = link_fw[0]
         entered_same_framework = destination_framework == source_framework
 
@@ -3312,7 +3298,7 @@ Available join types:
             # This runs with the assumption that children_uuids is exactly 1.
             result = self.is_valid_join_step(link_fw, children_fw, children_uuid, graph)
             if result is False:
-                return DeclinedJoin(attempted_key)
+                return None
             elif result is True:
                 pass
             elif carried_left is None:

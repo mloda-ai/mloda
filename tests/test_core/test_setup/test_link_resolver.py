@@ -5,7 +5,7 @@ import uuid
 import pytest
 from mloda.core.prepare.resolve_links import ResolveLinks
 from mloda.core.prepare.graph.graph import Graph
-from mloda.core.prepare.graph.properties import EdgeProperties, NodeProperties
+from mloda.core.prepare.graph.properties import NodeProperties
 from mloda.core.prepare.choose_compute_frameworks import ChooseComputeFrameworks
 from mloda.core.prepare.resolve_graph import ResolveGraph
 from mloda.provider import FeatureGroup
@@ -95,41 +95,13 @@ class TestResolveGraph:
             NodeProperties(f7, BaseLinkTestFeatureGroup1),
         )
 
-        graph.add_edge(
-            uuid_1,
-            uuid_2,
-            EdgeProperties(BaseLinkTestFeatureGroup1, BaseTestGraphFeatureGroup3),
-        )
-        graph.add_edge(
-            uuid_2,
-            uuid_3,
-            EdgeProperties(BaseTestGraphFeatureGroup3, BaseTestGraphFeatureGroup3),
-        )
-        graph.add_edge(
-            uuid_2,
-            uuid_4,
-            EdgeProperties(BaseTestGraphFeatureGroup3, BaseTestGraphFeatureGroup3),
-        )
-        graph.add_edge(
-            uuid_5,
-            uuid_4,
-            EdgeProperties(BaseTestGraphFeatureGroup3, BaseTestGraphFeatureGroup3),
-        )
-        graph.add_edge(
-            uuid_1,
-            uuid_5,
-            EdgeProperties(BaseTestGraphFeatureGroup3, BaseTestGraphFeatureGroup3),
-        )
-        graph.add_edge(
-            uuid_2,
-            uuid_7,
-            EdgeProperties(BaseTestGraphFeatureGroup3, BaseTestGraphFeatureGroup3),
-        )
-        graph.add_edge(
-            uuid_6,
-            uuid_7,
-            EdgeProperties(BaseTestGraphFeatureGroup3, BaseTestGraphFeatureGroup3),
-        )
+        graph.add_edge(uuid_1, uuid_2)
+        graph.add_edge(uuid_2, uuid_3)
+        graph.add_edge(uuid_2, uuid_4)
+        graph.add_edge(uuid_5, uuid_4)
+        graph.add_edge(uuid_1, uuid_5)
+        graph.add_edge(uuid_2, uuid_7)
+        graph.add_edge(uuid_6, uuid_7)
         return graph
 
     def test_base_link(self, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -201,7 +173,7 @@ class TestResolveGraph:
         self.node(graph, uuid_3, "LinkChild", LinkChildFeatureGroup)
         self.node(graph, uuid_4, "Grandchild", LinkChildFeatureGroup)
         for parent, child in [(uuid_1, uuid_3), (uuid_2, uuid_3), (uuid_3, uuid_4)]:
-            graph.add_edge(parent, child, EdgeProperties(LinkChildFeatureGroup, LinkChildFeatureGroup))
+            graph.add_edge(parent, child)
 
         assert self.recorded_link_consumers(graph) == {uuid_3}
 
@@ -210,9 +182,8 @@ class TestResolveGraph:
         self.node(graph, uuid_1, "A", BaseLinkTestFeatureGroup1)
         self.node(graph, uuid_2, "D", BaseTestGraphFeatureGroup3)
         self.node(graph, uuid_3, "C", LinkChildFeatureGroup)
-        edge = EdgeProperties(LinkChildFeatureGroup, LinkChildFeatureGroup)
         for parent, child in [(uuid_1, uuid_2), (uuid_1, uuid_3), (uuid_2, uuid_3)]:
-            graph.add_edge(parent, child, edge)
+            graph.add_edge(parent, child)
 
         assert self.recorded_link_consumers(graph) == {uuid_3}
 
@@ -253,11 +224,7 @@ def _build_graph(nodes: Sequence[tuple[str, type[FeatureGroup]]], edges: list[tu
     for i, (name, fg) in enumerate(nodes, start=1):
         TestResolveGraph.node(graph, _uid(i), name, fg)
     for parent, child in edges:
-        graph.add_edge(
-            _uid(parent + 1),
-            _uid(child + 1),
-            EdgeProperties(LinkChildFeatureGroup, LinkChildFeatureGroup),
-        )
+        graph.add_edge(_uid(parent + 1), _uid(child + 1))
     graph.set_direct_parents_for_each_child()
     graph.set_all_parents_for_each_child()
     return graph

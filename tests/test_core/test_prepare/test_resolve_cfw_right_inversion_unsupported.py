@@ -7,7 +7,7 @@ from mloda.core.abstract_plugins.components.link import JoinSpec, Link
 from mloda.core.abstract_plugins.feature_group import FeatureGroup
 from mloda.core.prepare.choose_compute_frameworks import ChooseComputeFrameworks
 from mloda.core.prepare.graph.graph import Graph
-from mloda.core.prepare.graph.properties import EdgeProperties, NodeProperties
+from mloda.core.prepare.graph.properties import NodeProperties
 from mloda_plugins.compute_framework.base_implementations.pandas.dataframe import PandasDataFrame
 from mloda_plugins.compute_framework.base_implementations.pyarrow.table import PyArrowTable
 from mloda_plugins.compute_framework.base_implementations.python_dict.python_dict_framework import PythonDictFramework
@@ -38,8 +38,8 @@ def test_right_join_onto_an_unreachable_framework_is_infeasible() -> None:
     graph.add_node(left.uuid, NodeProperties(left, RightInversionLeftFG))
     graph.add_node(right.uuid, NodeProperties(right, RightInversionRightFG))
     graph.add_node(child.uuid, NodeProperties(child, RightInversionChildFG))
-    graph.add_edge(left.uuid, child.uuid, EdgeProperties(RightInversionLeftFG, RightInversionChildFG))
-    graph.add_edge(right.uuid, child.uuid, EdgeProperties(RightInversionRightFG, RightInversionChildFG))
+    graph.add_edge(left.uuid, child.uuid)
+    graph.add_edge(right.uuid, child.uuid)
 
     link = Link.right(JoinSpec(RightInversionLeftFG, "idx"), JoinSpec(RightInversionRightFG, "idx"))
     nodes: dict[type[FeatureGroup], set[Feature]] = {

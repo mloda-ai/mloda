@@ -104,10 +104,7 @@ class TestGraphBuildGraph:
         assert nodes[g2.uuid].feature.compute_frameworks is None, "Should be None as it is not set in this test!"
 
         # Assert edges
-        edges = graph.edges
-        assert len(edges) == 1
-        assert edges[g2.uuid, g3.uuid].parent_feature_group_class == BaseTestGraphFeatureGroup3
-        assert edges[g2.uuid, g3.uuid].child_feature_group_class == BaseTestGraphFeatureGroup3
+        assert list(graph.edges) == [(g2.uuid, g3.uuid)]
 
     def test_add_compute_framework(self) -> None:
         """

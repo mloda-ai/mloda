@@ -12,7 +12,7 @@ from mloda.core.abstract_plugins.compute_framework import ComputeFramework
 from mloda.core.abstract_plugins.feature_group import FeatureGroup
 from mloda.core.prepare.choose_compute_frameworks import ChooseComputeFrameworks
 from mloda.core.prepare.graph.graph import Graph
-from mloda.core.prepare.graph.properties import EdgeProperties, NodeProperties
+from mloda.core.prepare.graph.properties import NodeProperties
 from mloda.core.prepare.resolve_compute_frameworks import ResolveComputeFrameworks
 from mloda.core.prepare.resolve_links import LinkFrameworkTrekker, LinkTrekker
 from mloda_plugins.compute_framework.base_implementations.pandas.dataframe import PandasDataFrame
@@ -185,7 +185,7 @@ def test_dropped_link_joining_in_one_unsupported_framework_is_infeasible_for_the
         graph.add_node(feature.uuid, NodeProperties(feature, fg))
     for parent in (left, right, other_left, other_right):
         for child in (one, two):
-            graph.add_edge(parent.uuid, child.uuid, EdgeProperties(CfwPerFeatureLeftFG, CfwPerFeatureRightFG))
+            graph.add_edge(parent.uuid, child.uuid)
 
     first = Link.inner(JoinSpec(CfwPerFeatureLeftFG, "idx"), JoinSpec(CfwPerFeatureRightFG, "idx"))
     second = Link.inner(JoinSpec(CfwPerFeatureLeftFG, "second_idx"), JoinSpec(CfwPerFeatureRightFG, "second_idx"))

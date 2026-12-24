@@ -3,13 +3,13 @@ from collections.abc import Iterator
 from copy import copy
 from uuid import UUID
 
-from mloda.core.prepare.graph.properties import EdgeProperties, NodeProperties
+from mloda.core.prepare.graph.properties import NodeProperties
 
 
 class Graph:
     def __init__(self) -> None:
         self.nodes: defaultdict[UUID, NodeProperties] = defaultdict(lambda: NodeProperties(None, None))  # type: ignore[arg-type]
-        self.edges: defaultdict[tuple[UUID, UUID], EdgeProperties] = defaultdict(lambda: EdgeProperties(None, None))  # type: ignore[arg-type]
+        self.edges: dict[tuple[UUID, UUID], None] = {}
 
         self.adjacency_list: dict[UUID, list[UUID]] = defaultdict(list)
 
@@ -25,8 +25,8 @@ class Graph:
     def add_node(self, node: UUID, node_properties: NodeProperties) -> None:
         self.nodes[node] = node_properties
 
-    def add_edge(self, parent: UUID, child: UUID, edge_properties: EdgeProperties) -> None:
-        self.edges[(parent, child)] = edge_properties
+    def add_edge(self, parent: UUID, child: UUID) -> None:
+        self.edges[(parent, child)] = None
 
         self.adjacency_list[parent].append(child)
 

@@ -289,17 +289,6 @@ class TestDuckDBMergeEngine:
         columns = engine.get_column_names(data)
         assert set(columns) == {"col1", "col2", "col3"}
 
-    def test_column_exists_in_result_method(self, connection: Any) -> None:
-        """Test the column_exists_in_result method."""
-        engine = DuckDBMergeEngine(connection)
-
-        arrow_table = pa.Table.from_pydict({"col1": [1, 2], "col2": ["a", "b"]})
-        data = DuckdbRelation.from_arrow(connection, arrow_table)
-
-        assert engine.column_exists_in_result(data, "col1") is True
-        assert engine.column_exists_in_result(data, "col2") is True
-        assert engine.column_exists_in_result(data, "nonexistent") is False
-
     @pytest.mark.parametrize("method", ["merge_union", "merge_append"])
     def test_set_operation_case_only_collision_raises(self, connection: Any, method: str) -> None:
         left = DuckdbRelation.from_arrow(connection, pa.Table.from_pydict({"id": [1], "Val": [10]}))

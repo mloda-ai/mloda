@@ -2117,9 +2117,10 @@ class TestCredentialGrantHelper:
 
         assert grant is not None
         lookup = grant.open()
-        assert lookup.credential("declared")["host"] == _GRANT_HOST
-        with pytest.raises(KeyError, match="undeclared"):
-            lookup.credential("undeclared")
+        snapshot = lookup.snapshot()
+        assert snapshot is not None
+        assert set(snapshot) == {"declared"}
+        assert snapshot["declared"]["host"] == _GRANT_HOST
 
     def test_the_default_kind_carries_the_collection_key_policy(self) -> None:
         from mloda.core.abstract_plugins.components.data_access_collection import DataAccessCollection
@@ -2166,7 +2167,9 @@ class TestCredentialGrantHelper:
         grant = executor._credential_grant(_grant_step(("declared",)))
 
         assert grant is not None
-        assert grant.open().credential("declared")["lock"] is lock
+        snapshot = grant.open().snapshot()
+        assert snapshot is not None
+        assert snapshot["declared"]["lock"] is lock
 
     def test_each_dispatch_gets_a_fresh_grant(self) -> None:
         executor, *_ = _grant_executor(_grant_step(("declared",)), _grant_collection())

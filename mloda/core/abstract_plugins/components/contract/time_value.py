@@ -440,14 +440,6 @@ def _read_time_text(text: object, fmt: str | None) -> datetime | date | TimeValu
         return TimeValueError(f"Cannot read {text!r} with the date format {fmt!r}.")
 
 
-def parse_time_text(text: str, fmt: str | None = None) -> datetime | date:
-    """Parse ISO text (fmt None) or text in a date-only strptime format; raises TimeValueError otherwise."""
-    result = _read_time_text(text, fmt)
-    if isinstance(result, TimeValueError):
-        raise result
-    return result
-
-
 def try_parse_time_text(text: str, fmt: str) -> datetime | date | None:
     """The value of text in a date-only strptime format, None when it does not match."""
     result = _read_time_text(text, fmt)

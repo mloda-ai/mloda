@@ -21,13 +21,12 @@ from mloda.core.prepare.graph.properties import NodeProperties
 from mloda.core.prepare.resolve_compute_frameworks import ResolveComputeFrameworks
 from mloda.core.prepare.resolve_links import LinkTrekker
 from mloda.core.prepare.resolved_join import (
-    DeclinedOrientation,
     JoinSide,
     JoinSignature,
     ResolvedJoin,
     ResolvedJoinPlan,
 )
-from mloda.core.prepare.join_decision import DeclinedJoin, JoinDecision
+from mloda.core.prepare.join_decision import JoinDecision
 from mloda.core.prepare.resolved_join_builder import joinstep_signatures
 from mloda.provider import DataCreatorFeatureGroup
 from mloda.provider import ComputeFramework
@@ -69,7 +68,6 @@ _PROBE = Path(__file__).with_name("resolved_join_probe.py")
 # Each side reduces from a framework set, so a second cold interpreter is the cross-process signal.
 _PROBE_PROCESSES = 2
 _PROBE_EXPECTED = {
-    "declined_count": "0",
     "depends_on_count": "0",
     "destination_framework": "PandasDataFrame",
     "destination_is_declared_left": "True",
@@ -315,7 +313,7 @@ def _inverted_pair() -> Built:
     return _finish(planned, link, sides)
 
 
-def _flipped_decline_parts() -> tuple[Planned, Link]:
+def _flipped_decline_parts() -> Planned:
     """The queue key finds no children and decide_link_joins flips it to the key that declines."""
     planned = _planned()
     link = Link.left(
@@ -334,7 +332,7 @@ def _flipped_decline_parts() -> tuple[Planned, Link]:
     planned.queue.append((link, PandasDataFrame, PyArrowTable))
     _add_child(planned, child, left, right)
     trek(planned.link_trekker, link, (PyArrowTable, PandasDataFrame), child.uuid)
-    return planned, link
+    return planned
 
 
 def _right_join() -> Built:
@@ -1159,26 +1157,23 @@ def test_consumers_name_the_children_the_orientation_serves() -> None:
     assert record.consumers == {built.sides.child_uuid}
 
 
-def test_a_declined_orientation_builds_no_record_and_one_declined_entry() -> None:
+def test_a_declined_orientation_plans_no_record_beside_the_kept_one() -> None:
     built = _pair_with_declined_orientation()
-    resolved = built.plan.resolved_join_plan
-
     record = _one_record(built.plan, built.link)
 
     assert record.destination_framework is PyArrowTable
     assert record.consumers == {built.sides.child_uuid}
-    assert resolved.declined == (DeclinedOrientation(built.link.uuid, PandasDataFrame, PyArrowTable),)
 
 
-def test_a_decline_reached_through_the_inversion_branch_records_the_orientation_it_attempted() -> None:
-    """The queue key finds no children, decide_link_joins flips it, and the declined entry must name the flipped key."""
-    planned, link = _flipped_decline_parts()
+def test_a_decline_reached_through_the_inversion_branch_plans_no_record_beside_the_kept_one() -> None:
+    """The queue key finds no children, decide_link_joins flips it to the key that declines."""
+    planned = _flipped_decline_parts()
 
     planned.plan.create_execution_plan(planned.queue, planned.graph, planned.link_trekker)
 
     resolved = planned.plan.resolved_join_plan
     assert len(resolved.records) == 1, "the kept orientation must plan a record for the decline to say anything"
-    assert resolved.declined == (DeclinedOrientation(link.uuid, PyArrowTable, PandasDataFrame),)
+    assert resolved.records[0].destination_framework is PyArrowTable
 
 
 class Pending(NamedTuple):
@@ -1200,8 +1195,8 @@ def _pending(planned: Planned, link: Link, declared: DeclaredFrameworks | None =
     return Pending(plan, link, planned.graph, planned.link_trekker, pre_execution_plan)
 
 
-def _plan_state(plan: ExecutionPlan) -> tuple[list[ResolvedJoin], dict[JoinStep, set[UUID]], list[Any]]:
-    return list(plan.planned_records), dict(plan.joinstep_collection.collection), list(plan.declined_orientations)
+def _plan_state(plan: ExecutionPlan) -> tuple[list[ResolvedJoin], dict[JoinStep, set[UUID]]]:
+    return list(plan.planned_records), dict(plan.joinstep_collection.collection)
 
 
 def _decision_view(decision: JoinDecision) -> tuple[Any, ...]:
@@ -1263,7 +1258,6 @@ def test_deciding_a_key_reports_what_planning_builds_and_writes_nothing(
     assert list(decided) == [key]
     assert len(decided[key]) == 1
     decision = decided[key][0]
-    assert isinstance(decision, JoinDecision)
     assert decision.destination_framework is record.destination_framework
     assert decision.source_framework is record.source_framework
     assert decision.destination_side is record.destination_side
@@ -1285,29 +1279,15 @@ def test_deciding_a_key_reports_what_planning_builds_and_writes_nothing(
     assert decision.buckets[1] == own_record.source_uuids
 
 
-def test_deciding_a_declined_orientation_returns_a_declined_join_and_records_nothing() -> None:
+def test_deciding_a_declined_orientation_decides_to_nothing_and_records_nothing() -> None:
     planned, link, _ = _declined_orientation_parts()
     pending = _pending(planned, link)
     key = (link, PandasDataFrame, PyArrowTable)
 
     decided = pending.plan.decide_link_joins([key], pending.link_trekker, pending.graph, pending.pre_execution_plan)
 
-    assert decided[key] == [DeclinedJoin(key)]
-    assert pending.plan.declined_orientations == []
+    assert decided[key] == []
     assert pending.plan.planned_records == []
-
-
-def test_deciding_a_flipped_key_declines_with_the_orientation_it_attempted() -> None:
-    planned, link = _flipped_decline_parts()
-    pending = _pending(planned, link)
-    queued_key = (link, PandasDataFrame, PyArrowTable)
-
-    decided = pending.plan.decide_link_joins(
-        [queued_key], pending.link_trekker, pending.graph, pending.pre_execution_plan
-    )
-
-    assert decided[queued_key] == [DeclinedJoin((link, PyArrowTable, PandasDataFrame))]
-    assert pending.plan.declined_orientations == []
 
 
 def _polymorphic_sides_on_two_frameworks(
@@ -1421,7 +1401,6 @@ def test_deciding_both_keys_of_a_link_together_equals_deciding_each_alone() -> N
         alone = decide([key])[key]
         assert [_decision_view(d) for d in together[key]] == [_decision_view(d) for d in alone]
         assert len(alone) == 1
-        assert alone[0].order == 0
         assert alone[0].runs_after == frozenset()
     assert together[keys[1]][0].runs_after
 
@@ -1437,21 +1416,14 @@ def test_a_link_with_two_trekker_keys_still_plans_one_record_per_key() -> None:
     records = _records(fresh.plan, fresh_link)
 
     decisions = [decision for key in keys for decision in decided[key]]
-    assert all(isinstance(decision, JoinDecision) for decision in decisions)
-    pairs = [
-        (decision.destination_framework, decision.source_framework)
-        for decision in decisions
-        if isinstance(decision, JoinDecision)
-    ]
+    pairs = [(decision.destination_framework, decision.source_framework) for decision in decisions]
     assert len(records) == 2
     assert [(r.destination_framework, r.source_framework) for r in records] == pairs
 
-    joins = [decision for decision in decisions if isinstance(decision, JoinDecision)]
     step_uuids = {step.uuid for step in pending.pre_execution_plan if isinstance(step, FeatureGroupStep)}
-    assert [decision.order for decision in joins] == [0, 1]
-    assert joins[0].runs_after == frozenset()
-    assert joins[1].runs_after == frozenset({joins[0].token})
-    for decision in joins:
+    assert decisions[0].runs_after == frozenset()
+    assert decisions[1].runs_after == frozenset({decisions[0].token})
+    for decision in decisions:
         assert isinstance(decision.destination_owner, frozenset)
         assert decision.destination_owner
         assert decision.destination_owner <= step_uuids

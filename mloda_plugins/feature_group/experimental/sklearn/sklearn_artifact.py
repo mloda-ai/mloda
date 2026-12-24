@@ -2,8 +2,6 @@
 Artifact for storing fitted scikit-learn transformers and estimators.
 """
 
-import json
-import base64
 import logging
 import os
 import stat
@@ -47,89 +45,6 @@ class SklearnArtifact(BaseArtifact):
         "Filesystem directory for persisting fitted sklearn artifacts; owned by SklearnArtifact, exposed by each sklearn feature group. Defaults to a private per-user cache dir ($XDG_CACHE_HOME or ~/.cache); set it where HOME is not writable. An explicit dir must be trusted and not shared, since every sklearn_artifact_*.joblib in it is loaded.",
         default=None,
     )
-
-    @classmethod
-    def _serialize_artifact(cls, artifact: dict[str, Any]) -> str:
-        """
-        Serialize the artifact to a JSON string.
-
-        Args:
-            artifact: The artifact to serialize
-
-        Returns:
-            A JSON string representation of the artifact
-        """
-        try:
-            import joblib
-        except ImportError:
-            raise ImportError("joblib is required for SklearnArtifact. Install with: pip install joblib")
-
-        # Create a copy of the artifact
-        serializable_artifact = {}
-
-        # Serialize each component of the artifact
-        for key, value in artifact.items():
-            if key == "fitted_transformer":
-                # Use joblib to serialize the fitted transformer
-                import io
-
-                buffer = io.BytesIO()
-                joblib.dump(value, buffer)
-                serializable_artifact[key] = base64.b64encode(buffer.getvalue()).decode("utf-8")
-            elif key == "feature_names":
-                # Convert list to JSON
-                serializable_artifact[key] = json.dumps(value)
-            elif key == "training_timestamp":
-                # Convert timestamp to string
-                serializable_artifact[key] = str(value)
-            else:
-                # Keep other values as is
-                serializable_artifact[key] = value
-
-        # Convert the entire artifact to a JSON string
-        return json.dumps(serializable_artifact)
-
-    @classmethod
-    def _deserialize_artifact(cls, serialized_artifact: str) -> dict[str, Any]:
-        """
-        Deserialize the artifact from a JSON string.
-
-        Args:
-            serialized_artifact: The JSON string to deserialize
-
-        Returns:
-            The deserialized artifact
-        """
-        try:
-            import joblib
-        except ImportError:
-            raise ImportError("joblib is required for SklearnArtifact. Install with: pip install joblib")
-
-        # Parse the JSON string
-        serializable_artifact = json.loads(serialized_artifact)
-
-        # Create a new artifact
-        artifact = {}
-
-        # Deserialize each component of the artifact
-        for key, value in serializable_artifact.items():
-            if key == "fitted_transformer":
-                # Use joblib to deserialize the fitted transformer
-                import io
-
-                buffer = io.BytesIO(base64.b64decode(value))
-                artifact[key] = joblib.load(buffer)
-            elif key == "feature_names":
-                # Parse JSON list
-                artifact[key] = json.loads(value)
-            elif key == "training_timestamp":
-                # Keep timestamp as string for now
-                artifact[key] = value
-            else:
-                # Keep other values as is
-                artifact[key] = value
-
-        return artifact
 
     @classmethod
     def custom_saver(cls, features: FeatureSet, artifact: Any) -> Any | None:

@@ -188,7 +188,6 @@ def test_the_fixture_reads_the_shared_source_twice_and_writes_back_to_neither_jo
     built = _build_orphaned_source_plan()
     resolved = built.plan.resolved_join_plan
 
-    assert not resolved.declined
     assert len(resolved.records) == 2
 
     all_destination_uuids: set[UUID] = set()
@@ -227,7 +226,6 @@ def test_the_unrelated_writeback_fixture_writes_into_the_shared_parent_for_a_dif
     built = _build_orphaned_source_plan_with_unrelated_writeback()
     resolved = built.plan.resolved_join_plan
 
-    assert not resolved.declined
     assert len(resolved.records) == 3
 
     all_destination_uuids: set[UUID] = set()
@@ -557,7 +555,7 @@ def _shared_record_plan(make_links: Any) -> tuple[ResolvedJoinPlan, Graph]:
         merged[key] = (
             replace(merged[key], consumers=merged[key].consumers | record.consumers) if key in merged else record
         )
-    return ResolvedJoinPlan(records=tuple(merged.values()), declined=plan.resolved_join_plan.declined), graph
+    return ResolvedJoinPlan(records=tuple(merged.values())), graph
 
 
 def _consumer_uuids(graph: Graph) -> dict[str, Any]:
@@ -600,7 +598,6 @@ def test_raise_on_consumer_missing_a_star_join_pairs_the_consumer_with_one_that_
             replace(plan.records[0], consumers=frozenset({shared_second, third.uuid})),
             replace(plan.records[1], consumers=frozenset({shared_first, third.uuid})),
         ),
-        declined=plan.declined,
     )
 
     with pytest.raises(ValueError) as excinfo:

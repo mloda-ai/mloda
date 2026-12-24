@@ -10,13 +10,6 @@ from typing import Any
 from zoneinfo import ZoneInfo, available_timezones
 
 
-class SemanticDimension(Enum):
-    """Semantic dimensions a column may need to satisfy for comparison."""
-
-    ORDERED = "ordered"
-    TEMPORAL = "temporal"
-
-
 _PER_SECOND = {"s": 1, "ms": 1_000, "us": 1_000_000, "ns": 1_000_000_000}
 
 
@@ -220,34 +213,19 @@ def zone_name(tz: tzinfo | str, where: str = "") -> str:
     return name
 
 
-@dataclass(frozen=True)
-class ComparisonContract:
-    """Contract that columns must satisfy to be compared or joined."""
+def require_compatible(left: ColumnSemantics, right: ColumnSemantics, left_column: str, right_column: str) -> None:
+    """Raise TimeValueError when two temporal columns cannot be compared."""
+    if not (left.is_temporal and right.is_temporal):
+        return
 
-    required: frozenset[SemanticDimension]
-
-    def validate(self, semantics: ColumnSemantics, column: str, side: str = "") -> None:
-        label = f"{side} " if side else ""
-
-        if SemanticDimension.ORDERED in self.required and not semantics.is_ordered:
-            raise ValueError(f"Column '{column}' {label}must be ordered.")
-        if SemanticDimension.TEMPORAL in self.required and not semantics.is_temporal:
-            raise TimeValueError(f"Column '{column}' {label}must be temporal.")
-
-    def require_compatible(
-        self, left: ColumnSemantics, right: ColumnSemantics, left_column: str, right_column: str
-    ) -> None:
-        if not (left.is_temporal and right.is_temporal):
-            return
-
-        if left.is_tz_aware != right.is_tz_aware:
-            raise TimeValueError(
-                f"Columns '{left_column}' and '{right_column}' have incompatible timezone awareness; "
-                "make both naive or both aware."
-            )
-        point_kinds = {left.kind, right.kind}
-        if ColumnKind.DATE in point_kinds and point_kinds & {ColumnKind.INSTANT, ColumnKind.WALL_TIME}:
-            raise TimeValueError(
-                f"Columns '{left_column}' and '{right_column}' compare a date with a timestamp; "
-                "cast one to the other's kind."
-            )
+    if left.is_tz_aware != right.is_tz_aware:
+        raise TimeValueError(
+            f"Columns '{left_column}' and '{right_column}' have incompatible timezone awareness; "
+            "make both naive or both aware."
+        )
+    point_kinds = {left.kind, right.kind}
+    if ColumnKind.DATE in point_kinds and point_kinds & {ColumnKind.INSTANT, ColumnKind.WALL_TIME}:
+        raise TimeValueError(
+            f"Columns '{left_column}' and '{right_column}' compare a date with a timestamp; "
+            "cast one to the other's kind."
+        )

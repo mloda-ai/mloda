@@ -10,10 +10,10 @@ from mloda.core.abstract_plugins.components.contract.comparison_contract import 
     ColumnClassifier,
     ColumnKind,
     ColumnSemantics,
-    ComparisonContract,
     TimeValueError,
     _REMOVED_HOOKS,
     classify,
+    require_compatible,
 )
 from mloda.core.abstract_plugins.components.index.index import Index
 from mloda.core.abstract_plugins.components.link import AsOfJoinConfig, JoinType, Link
@@ -294,9 +294,7 @@ class BaseMergeEngine(ABC):
                     f"As-of time columns '{cols['left']}' ({left_sem.kind.value}) and '{cols['right']}' "
                     f"({right_sem.kind.value}) differ in kind; cast them to the same kind before joining."
                 )
-            ComparisonContract(required=frozenset()).require_compatible(
-                left_sem, right_sem, cols["left"], cols["right"]
-            )
+            require_compatible(left_sem, right_sem, cols["left"], cols["right"])
         self._validate_asof_tolerance(known, asof_config, cols["left"], cols["right"])
         tolerance = asof_config.tolerance
         if (
@@ -377,7 +375,6 @@ class BaseMergeEngine(ABC):
         right_cols = list(right_index.index)
         if len(left_cols) != len(right_cols):
             return
-        contract = ComparisonContract(required=frozenset())
         left_names = self.get_column_names(left_data)
         right_names = self.get_column_names(right_data)
         for left_col, right_col in zip(left_cols, right_cols):
@@ -391,7 +388,7 @@ class BaseMergeEngine(ABC):
             right_sem = self._classify(right_data, right_col)
             if right_sem is None:
                 continue
-            contract.require_compatible(left_sem, right_sem, left_col, right_col)
+            require_compatible(left_sem, right_sem, left_col, right_col)
 
     _PUBLIC_MERGE_METHODS: ClassVar[dict[JoinType, str]] = {
         JoinType.INNER: "merge_inner",

@@ -1,18 +1,6 @@
-"""Red-phase integration tests for reference-time contract validation (epic #518, Phase 5).
+"""Reference-time column validation in the time-window and forecasting feature groups.
 
-Behavior that Phase 5 must preserve while unifying the per-framework datetime
-checks onto the shared ComparisonContract:
-
-- A NON-temporal reference-time column still raises a clear ValueError that
-  names the column. The assertions match on the column NAME only (not the exact
-  wording), so they hold both for the current per-framework messages
-  ("... must be a datetime/timestamp column ...") and for the future contract
-  message ("Column '...' must be ordered/temporal."), avoiding any contradiction
-  with the Green refactor.
-- A tz-AWARE datetime reference column is ACCEPTED (does not raise). These are
-  GUARDS: they pass today (pandas ``is_datetime64_any_dtype`` and pyarrow
-  ``is_timestamp`` both accept tz-aware) and must keep passing after the refactor
-  (the contract has no tz policy: both naive and aware pass validate).
+A column that is not a point in time raises a ValueError naming it; a timezone-aware one is accepted.
 """
 
 from __future__ import annotations
@@ -30,7 +18,6 @@ from mloda_plugins.feature_group.experimental.time_window.pandas import PandasTi
 from mloda_plugins.feature_group.experimental.time_window.pyarrow import PyArrowTimeWindow
 from mloda_plugins.feature_group.experimental.forecasting.base import ForecastingFeatureGroup
 from mloda_plugins.feature_group.experimental.forecasting.pandas import PandasForecasting
-from mloda_plugins.compute_framework.base_implementations.pandas import pandas_type_semantics
 
 
 class TestPandasTimeWindowReferenceTimeContract:
@@ -133,16 +120,3 @@ class TestPandasForecastingReferenceTimeContract:
         result = PandasForecasting.calculate(ForecastingFeatureGroup, df, feature_set, None)
 
         assert "sales__linear_forecast_7day" in result.columns
-
-    def test_tz_aware_reference_time_accepted_guard(self) -> None:
-        """GUARD: the datetime check accepts a tz-aware reference-time column."""
-        dates = pd.date_range("2025-01-01", periods=5, freq="D", tz="UTC")
-        df = pd.DataFrame(
-            {
-                "time_filter": dates,
-                "sales": [1.0, 2.0, 3.0, 4.0, 5.0],
-            }
-        )
-        ForecastingFeatureGroup._validate_reference_time_column(
-            pandas_type_semantics.column_semantics(df, "time_filter"), "time_filter"
-        )

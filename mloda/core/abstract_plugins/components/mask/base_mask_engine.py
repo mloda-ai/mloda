@@ -4,8 +4,8 @@ from typing import Any, ClassVar
 from mloda.core.abstract_plugins.components.contract.comparison_contract import (
     ColumnClassifier,
     ColumnKind,
-    ComparisonContract,
     TimeValueError,
+    require_compatible,
 )
 from mloda.core.abstract_plugins.components.contract.time_value import (
     TimeKind,
@@ -114,9 +114,8 @@ class BaseMaskEngine(ABC):
             )
         if not col_sem.is_point_in_time:
             return
-        contract = ComparisonContract(required=frozenset())
         for bound in selected:
-            contract.require_compatible(col_sem, bound_semantics(bound, col_sem.kind), column, "mask bound")
+            require_compatible(col_sem, bound_semantics(bound, col_sem.kind), column, "mask bound")
 
     @classmethod
     def _bound_column_kind(cls, data: Any, column: str) -> ColumnKind | None:

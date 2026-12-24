@@ -1,8 +1,4 @@
-"""Tests for the cross-engine comparison contract (epic #518, Phase 0).
-
-These tests pin down the semantics of the comparison contract used to check
-that columns from different compute engines can be safely compared or joined.
-"""
+"""Tests for the cross-engine comparison contract on column semantics."""
 
 import dataclasses
 from collections.abc import Callable
@@ -15,11 +11,10 @@ import pytest
 from mloda.core.abstract_plugins.components.contract.comparison_contract import (
     ColumnKind,
     ColumnSemantics,
-    ComparisonContract,
-    SemanticDimension,
     TimeKind,
     TimeUnit,
     TimeValueError,
+    require_compatible,
 )
 from tests.helpers.time_zones import keyless_ny
 
@@ -28,16 +23,8 @@ def test_time_value_error_is_a_value_error() -> None:
     assert issubclass(TimeValueError, ValueError)
 
 
-class TestEnums:
-    """SemanticDimension must exist with the exact member values from the contract."""
-
-    def test_semantic_dimension_values(self) -> None:
-        assert SemanticDimension.ORDERED.value == "ordered"
-        assert SemanticDimension.TEMPORAL.value == "temporal"
-
-
 class TestDataclassDefaults:
-    """ColumnSemantics and ComparisonContract are frozen dataclasses."""
+    """ColumnSemantics is a frozen dataclass."""
 
     def test_column_semantics_defaults(self) -> None:
         semantics = ColumnSemantics(ColumnKind.NUMBER)
@@ -51,80 +38,18 @@ class TestDataclassDefaults:
         with pytest.raises((AttributeError, TypeError)):
             semantics.kind = ColumnKind.TEXT  # type: ignore[misc]
 
-    def test_contract_field_sets_are_exactly_the_live_ones(self) -> None:
-        assert {f.name for f in dataclasses.fields(ComparisonContract)} == {"required"}
+    def test_column_semantics_fields_are_exactly_the_live_ones(self) -> None:
         assert {f.name for f in dataclasses.fields(ColumnSemantics)} == {"kind", "unit", "zone", "is_integer"}
-        assert {m.name for m in SemanticDimension} == {"ORDERED", "TEMPORAL"}
-
-    def test_comparison_contract_is_frozen(self) -> None:
-        contract = ComparisonContract(required=frozenset())
-        with pytest.raises((AttributeError, TypeError)):
-            contract.required = frozenset({SemanticDimension.ORDERED})  # type: ignore[misc]
-
-
-class TestValidateDimensions:
-    """validate() enforces the required semantic dimensions."""
-
-    def test_ordered_required_but_missing_raises(self) -> None:
-        contract = ComparisonContract(required=frozenset({SemanticDimension.ORDERED}))
-        semantics = ColumnSemantics(ColumnKind.TEXT)
-        with pytest.raises(ValueError) as exc_info:
-            contract.validate(semantics, "event_id")
-        message = str(exc_info.value)
-        assert "event_id" in message
-        assert "ordered" in message
-
-    def test_temporal_required_but_missing_raises(self) -> None:
-        contract = ComparisonContract(required=frozenset({SemanticDimension.TEMPORAL}))
-        semantics = ColumnSemantics(ColumnKind.NUMBER)
-        with pytest.raises(TimeValueError) as exc_info:
-            contract.validate(semantics, "ts")
-        message = str(exc_info.value)
-        assert "ts" in message
-        assert "temporal" in message
-
-    def test_all_dimensions_satisfied_returns_none(self) -> None:
-        contract = ComparisonContract(required=frozenset({SemanticDimension.ORDERED, SemanticDimension.TEMPORAL}))
-        semantics = ColumnSemantics(ColumnKind.WALL_TIME, unit=TimeUnit.MICROSECOND)
-        contract.validate(semantics, "ts")  # must not raise
-
-    def test_empty_required_returns_none(self) -> None:
-        contract = ComparisonContract(required=frozenset())
-        semantics = ColumnSemantics(ColumnKind.TEXT)
-        contract.validate(semantics, "anything")  # must not raise
-
-
-class TestValidateSide:
-    """The optional side label appears in messages only when provided."""
-
-    def test_side_present_in_message_when_provided(self) -> None:
-        contract = ComparisonContract(required=frozenset({SemanticDimension.ORDERED}))
-        semantics = ColumnSemantics(ColumnKind.TEXT)
-        with pytest.raises(ValueError) as exc_info:
-            contract.validate(semantics, "event_id", side="left")
-        assert "left" in str(exc_info.value)
-
-    def test_side_omitted_cleanly_when_empty(self) -> None:
-        contract = ComparisonContract(required=frozenset({SemanticDimension.ORDERED}))
-        semantics = ColumnSemantics(ColumnKind.TEXT)
-        with pytest.raises(ValueError) as exc_info:
-            contract.validate(semantics, "event_id", side="")
-        message = str(exc_info.value)
-        assert "event_id" in message
-        # An empty side must not leak placeholder artifacts into the message.
-        assert "()" not in message
-        assert "[]" not in message
 
 
 class TestRequireCompatibleTimezone:
     """require_compatible() uses a strict naive-vs-aware timezone model."""
 
     def test_aware_vs_naive_mix_raises(self) -> None:
-        contract = ComparisonContract(required=frozenset({SemanticDimension.TEMPORAL}))
         left = ColumnSemantics(ColumnKind.INSTANT)
         right = ColumnSemantics(ColumnKind.WALL_TIME)
         with pytest.raises(TimeValueError) as exc_info:
-            contract.require_compatible(left, right, "left_ts", "right_ts")
+            require_compatible(left, right, "left_ts", "right_ts")
         message = str(exc_info.value)
         assert "both naive or both aware" in message
         assert "left_ts" in message
@@ -132,28 +57,24 @@ class TestRequireCompatibleTimezone:
         assert "timezone" in message.lower() or "tz" in message.lower()
 
     def test_naive_vs_aware_mix_raises(self) -> None:
-        contract = ComparisonContract(required=frozenset({SemanticDimension.TEMPORAL}))
         left = ColumnSemantics(ColumnKind.WALL_TIME)
         right = ColumnSemantics(ColumnKind.INSTANT)
         with pytest.raises(TimeValueError):
-            contract.require_compatible(left, right, "left_ts", "right_ts")
+            require_compatible(left, right, "left_ts", "right_ts")
 
     def test_both_aware_returns_none(self) -> None:
-        contract = ComparisonContract(required=frozenset({SemanticDimension.TEMPORAL}))
         left = ColumnSemantics(ColumnKind.INSTANT)
         right = ColumnSemantics(ColumnKind.INSTANT)
-        contract.require_compatible(left, right, "left_ts", "right_ts")  # must not raise
+        require_compatible(left, right, "left_ts", "right_ts")
 
     def test_both_naive_returns_none(self) -> None:
-        contract = ComparisonContract(required=frozenset({SemanticDimension.TEMPORAL}))
         left = ColumnSemantics(ColumnKind.WALL_TIME)
         right = ColumnSemantics(ColumnKind.WALL_TIME)
-        contract.require_compatible(left, right, "left_ts", "right_ts")  # must not raise
+        require_compatible(left, right, "left_ts", "right_ts")
 
     def test_date_vs_instant_raises(self) -> None:
-        contract = ComparisonContract(required=frozenset({SemanticDimension.TEMPORAL}))
         with pytest.raises(TimeValueError, match="both naive or both aware"):
-            contract.require_compatible(ColumnSemantics(ColumnKind.DATE), ColumnSemantics(ColumnKind.INSTANT), "a", "b")
+            require_compatible(ColumnSemantics(ColumnKind.DATE), ColumnSemantics(ColumnKind.INSTANT), "a", "b")
 
     @pytest.mark.parametrize(
         "left, right",
@@ -161,9 +82,8 @@ class TestRequireCompatibleTimezone:
         ids=["date_vs_wall_time", "wall_time_vs_date"],
     )
     def test_date_vs_wall_time_raises(self, left: ColumnKind, right: ColumnKind) -> None:
-        contract = ComparisonContract(required=frozenset({SemanticDimension.TEMPORAL}))
         with pytest.raises(TimeValueError, match="date") as exc_info:
-            contract.require_compatible(ColumnSemantics(left), ColumnSemantics(right), "left_d", "right_t")
+            require_compatible(ColumnSemantics(left), ColumnSemantics(right), "left_d", "right_t")
         message = str(exc_info.value)
         assert "left_d" in message
         assert "right_t" in message
@@ -171,18 +91,16 @@ class TestRequireCompatibleTimezone:
 
     @pytest.mark.parametrize("other", [ColumnKind.DATE, ColumnKind.TIME_OF_DAY, ColumnKind.DURATION])
     def test_date_vs_non_timestamp_passes(self, other: ColumnKind) -> None:
-        contract = ComparisonContract(required=frozenset({SemanticDimension.TEMPORAL}))
-        contract.require_compatible(ColumnSemantics(ColumnKind.DATE), ColumnSemantics(other), "a", "b")
+        require_compatible(ColumnSemantics(ColumnKind.DATE), ColumnSemantics(other), "a", "b")
 
 
 class TestRequireCompatibleNonTemporal:
     """require_compatible() imposes no timezone checks on non-temporal columns."""
 
     def test_ordered_keys_return_none(self) -> None:
-        contract = ComparisonContract(required=frozenset({SemanticDimension.ORDERED}))
         left = ColumnSemantics(ColumnKind.NUMBER)
         right = ColumnSemantics(ColumnKind.NUMBER)
-        contract.require_compatible(left, right, "left_id", "right_id")  # must not raise
+        require_compatible(left, right, "left_id", "right_id")
 
 
 def _instant(**kwargs: Any) -> ColumnSemantics:
@@ -282,29 +200,19 @@ class TestColumnSemanticsValidation:
 class TestColumnSemanticsZone:
     """ColumnSemantics.zone carries the zone of an INSTANT; None means unknown."""
 
-    def test_zone_defaults_to_none(self) -> None:
-        assert _instant().zone is None
-
     def test_zone_given_is_aware(self) -> None:
         assert _instant(zone="America/New_York").is_tz_aware is True
 
     def test_instant_with_unknown_zone_is_aware(self) -> None:
-        semantics = _instant(zone=None)
+        semantics = _instant()
         assert semantics.is_tz_aware is True
         assert semantics.zone is None
 
     def test_different_zones_stay_compatible(self) -> None:
-        contract = ComparisonContract(required=frozenset({SemanticDimension.TEMPORAL}))
-        contract.require_compatible(_instant(zone="UTC"), _instant(zone="Asia/Kolkata"), "a", "b")
+        require_compatible(_instant(zone="UTC"), _instant(zone="Asia/Kolkata"), "a", "b")
 
     def test_known_and_unknown_zone_stay_compatible(self) -> None:
-        contract = ComparisonContract(required=frozenset({SemanticDimension.TEMPORAL}))
-        contract.require_compatible(_instant(zone="UTC"), _instant(), "a", "b")
-
-    def test_zoned_vs_naive_still_rejected(self) -> None:
-        contract = ComparisonContract(required=frozenset({SemanticDimension.TEMPORAL}))
-        with pytest.raises(ValueError):
-            contract.require_compatible(_instant(zone="UTC"), ColumnSemantics(ColumnKind.WALL_TIME), "a", "b")
+        require_compatible(_instant(zone="UTC"), _instant(), "a", "b")
 
     @pytest.mark.parametrize(
         "given, expected",

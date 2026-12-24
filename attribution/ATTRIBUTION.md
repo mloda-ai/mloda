@@ -116,6 +116,6 @@
 | typing-inspection         | 0.4.2           | MIT                                                |
 | typing_extensions         | 4.15.0          | PSF-2.0                                            |
 | urllib3                   | 2.8.0           | MIT                                                |
-| uvicorn                   | 0.47.0          | BSD-3-Clause                                       |
+| uvicorn                   | 0.58.0          | BSD-3-Clause                                       |
 | webencodings              | 0.5.1           | BSD License                                        |
 | zstandard                 | 0.25.0          | BSD-3-Clause                                       |

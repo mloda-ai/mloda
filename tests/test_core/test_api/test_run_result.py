@@ -868,6 +868,31 @@ def _run_domain_pins(domains: list[str]) -> Any:
 _SCOPE_PLUGINS = PluginCollector.enabled_feature_groups({ConfigScopeSourceA, ConfigScopeSourceB})
 
 
+class RunResultParentScopeSource(DataCreatorFeatureGroup):
+    """Parent of RunResultChildScopeSource, in the same domain."""
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"run_result_family_value"}
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        return {"run_result_family_value": [1]}
+
+
+class RunResultChildScopeSource(RunResultParentScopeSource):
+    """Matches only the context mode "s"; its class name sorts before the parent's."""
+
+    @classmethod
+    def match_feature_group_criteria(cls, feature_name: Any, options: Any, data_access_collection: Any = None) -> bool:
+        return options.get("mode") == "s" and super().match_feature_group_criteria(
+            feature_name, options, data_access_collection
+        )
+
+
+_FAMILY_PLUGINS = PluginCollector.enabled_feature_groups({RunResultParentScopeSource, RunResultChildScopeSource})
+
+
 def _split_digest(value: Any) -> str:
     """Keyed digest of a raw split context value."""
     return plan_info.split_digest(value)
@@ -1540,6 +1565,31 @@ class TestRunResultFrameFor:
             results.frame_for(Feature("twin_pin", feature_group=DomainPSource))
         narrowed = Feature("twin_pin", domain="Sales", feature_group=DomainPSource)
         assert results.frame_for(narrowed) is by_group[DomainSSource]
+
+    @pytest.mark.parametrize("as_name", [False, True], ids=["class", "class_name"])
+    def test_a_parent_scope_in_one_domain_selects_the_parent_over_its_subclass(self, as_name: bool) -> None:
+        def ask(group: type[DataCreatorFeatureGroup], mode: str) -> Feature:
+            scope: str | type[DataCreatorFeatureGroup] = group.get_class_name() if as_name else group
+            return Feature("run_result_family_value", Options(context={"mode": mode}), feature_group=scope)
+
+        asks = [ask(RunResultParentScopeSource, "p"), ask(RunResultChildScopeSource, "s")]
+        results = _run_sync([*asks], _FAMILY_PLUGINS)
+        by_group = {step.feature_group: frame for step, frame in results.frames()}
+        assert len(by_group) == 2
+
+        for index, group in enumerate([RunResultParentScopeSource, RunResultChildScopeSource]):
+            assert results.frame_for(asks[index]) is by_group[group]
+            assert results[index] is by_group[group]
+
+    def test_a_parent_scope_keeps_a_subclass_that_was_preferred_over_the_parent(self) -> None:
+        parent = _split_step({}, RunResultParentScopeSource)
+        child = dataclasses.replace(
+            _split_step({}, RunResultChildScopeSource), specialized_from=(RunResultParentScopeSource,)
+        )
+
+        matched = steps_for_feature(Feature("x", feature_group=RunResultParentScopeSource), [parent, child], {})
+
+        assert [s.step_uuid for s in matched] == [parent.step_uuid, child.step_uuid]
 
     @pytest.mark.parametrize(
         ("groups", "as_name"),

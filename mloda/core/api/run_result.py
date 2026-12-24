@@ -166,6 +166,11 @@ def _domain_of(step: PlanStep) -> Domain | None:
     return domain if isinstance(domain, Domain) else None
 
 
+def _is_exactly(group: type | None, scope: str | type) -> bool:
+    """Whether the group is the scope itself, not a subclass of it."""
+    return group is not None and (group.__name__ == scope if isinstance(scope, str) else group is scope)
+
+
 def _asked_context(feature: "Feature", step: PlanStep) -> Mapping[str, Any]:
     """The request's context as engine intake fills it for the step's group (declared defaults, name-bound values)."""
     group = step.feature_group
@@ -231,6 +236,12 @@ def steps_for_feature(feature: "Feature", steps: list[PlanStep], connection_hand
             ]
 
         matched = agreeing(False) or agreeing(True) or matched
+    if scope is not None and len(matched) > 1:
+        exact = [step for step in matched if _is_exactly(step.feature_group, scope)]
+        # A subclass that replaced the scope may have answered the request for it, so that stays ambiguous.
+        replaced = any(_is_exactly(parent, scope) for step in matched for parent in step.specialized_from)
+        if exact and not replaced and len({_domain_of(step) for step in matched}) == 1:
+            matched = exact
     fewest = min((len(_group_of(step)) for step in matched), default=0)
     return [step for step in matched if len(_group_of(step)) == fewest]
 

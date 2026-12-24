@@ -123,7 +123,6 @@ class PandasForecasting(Implementation[ForecastingFeatureGroup]):
         # Generate future timestamps for forecasting
         future_timestamps = cls._generate_future_timestamps(last_timestamp, horizon, time_unit, rule)
 
-        # Determine appropriate lag features based on time unit and data size
         lag_features = cls._determine_lag_features(time_unit, len(df))
 
         source_feature_name = source_column
@@ -493,7 +492,6 @@ class PandasForecasting(Implementation[ForecastingFeatureGroup]):
         # Generate future timestamps for forecasting
         future_timestamps = cls._generate_future_timestamps(last_timestamp, horizon, time_unit, rule)
 
-        # Determine appropriate lag features based on time unit and data size
         lag_features = cls._determine_lag_features(time_unit, len(df))
 
         source_feature_name = source_column

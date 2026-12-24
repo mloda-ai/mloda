@@ -71,8 +71,6 @@ def _forecast_once(df: pd.DataFrame, unit: str = "day", confidence: bool = False
 
 
 class _ColumnModel:
-    """Predicts the value of one input column."""
-
     def __init__(self, column: int) -> None:
         self.column = column
 

@@ -44,14 +44,25 @@ def _fraction(text: Any) -> Any:
     return pc.cast(pc.fill_null(micros, 0), pa.duration("us"))
 
 
+def _offset(text: Any) -> Any:
+    """The UTC offset of each cell as a duration; Z and null become zero."""
+    parts = pc.extract_regex(text, r"(?P<sign>[+-])(?P<h>[0-9]{2}):(?P<m>[0-9]{2})$")
+    hours, minutes = (pc.cast(pc.struct_field(parts, name), pa.int64()) for name in ("h", "m"))
+    seconds = pc.add(pc.multiply(hours, 3600), pc.multiply(minutes, 60))
+    signed = pc.if_else(pc.equal(pc.struct_field(parts, "sign"), "-"), pc.negate(seconds), seconds)
+    return pc.cast(pc.fill_null(signed, 0), pa.duration("s"))
+
+
 def _read(text: Any, aware: bool) -> Any:
     base = pc.replace_substring(pc.replace_substring_regex(text, r"\.[0-9]+", ""), " ", "T", max_replacements=1)
     if aware:
-        base = pc.replace_substring_regex(base, r"([+-][0-9]{2}):([0-9]{2})$", r"\1\2")
-    zone = "%z" if aware else ""
+        base = pc.replace_substring_regex(base, ISO_OFFSET_PATTERN, "")
     parsed = pc.coalesce(
-        *(pc.strptime(base, f"%Y-%m-%dT%H:%M{seconds}{zone}", "us", error_is_null=True) for seconds in (":%S", ""))
+        *(pc.strptime(base, f"%Y-%m-%dT%H:%M{seconds}", "us", error_is_null=True) for seconds in (":%S", ""))
     )
+    if aware:
+        # strptime's %z depends on the operating system: macOS rejects Z, Windows every offset.
+        parsed = pc.cast(pc.subtract(parsed, _offset(text)), pa.timestamp("us", "UTC"))
     return pc.add(parsed, _fraction(text))
 
 

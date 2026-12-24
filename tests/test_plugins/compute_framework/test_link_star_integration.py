@@ -456,18 +456,24 @@ class HubRightConsumer(FeatureGroup):
 
 
 def _hub_right_run(
-    link_factory: Any, spoke_c: type[FeatureGroup], mode: ParallelizationMode, flight_server: Any = None
+    link_factory: Any,
+    spoke_c: type[FeatureGroup],
+    mode: ParallelizationMode,
+    flight_server: Any = None,
+    *,
+    spoke_a: type[FeatureGroup] = HubRightA,
+    hub: type[FeatureGroup] = HubRightB,
 ) -> list[int]:
     links = {
-        link_factory(JoinSpec(HubRightA, HUB_RIGHT_INDEX), JoinSpec(HubRightB, HUB_RIGHT_INDEX)),
-        link_factory(JoinSpec(spoke_c, HUB_RIGHT_INDEX), JoinSpec(HubRightB, HUB_RIGHT_INDEX)),
+        link_factory(JoinSpec(spoke_a, HUB_RIGHT_INDEX), JoinSpec(hub, HUB_RIGHT_INDEX)),
+        link_factory(JoinSpec(spoke_c, HUB_RIGHT_INDEX), JoinSpec(hub, HUB_RIGHT_INDEX)),
     }
     results = mloda.run_all(
         [Feature(name=HubRightConsumer.get_class_name())],
         links=links,
         compute_frameworks=[PyArrowTable, PandasDataFrame],
         parallelization_modes={mode},
-        plugin_collector=PluginCollector.enabled_feature_groups({HubRightA, HubRightB, spoke_c, HubRightConsumer}),
+        plugin_collector=PluginCollector.enabled_feature_groups({spoke_a, hub, spoke_c, HubRightConsumer}),
         flight_server=flight_server,
     )
     column = HubRightConsumer.get_class_name()
@@ -486,18 +492,9 @@ HubRightNoteC = _hub_right_group("HubRightNoteC", "hr_c", _HR_C_ROWS, PyArrowTab
 
 
 def test_joining_sources_that_share_an_undeclared_column_returns_the_read_columns() -> None:
-    a, b, c = (JoinSpec(g, HUB_RIGHT_INDEX) for g in (HubRightNoteA, HubRightNoteB, HubRightNoteC))
-    results = mloda.run_all(
-        [Feature(name=HubRightConsumer.get_class_name())],
-        links={Link.inner(a, b), Link.inner(c, b)},
-        compute_frameworks=[PyArrowTable],
-        parallelization_modes={ParallelizationMode.SYNC},
-        plugin_collector=PluginCollector.enabled_feature_groups(
-            {HubRightNoteA, HubRightNoteB, HubRightNoteC, HubRightConsumer}
-        ),
-    )
-    column = HubRightConsumer.get_class_name()
-    assert [sorted(r[column].to_pylist()) for r in results] == [_HUB_RIGHT_INNER_EXPECTED]
+    rows = _hub_right_run(Link.inner, HubRightNoteC, ParallelizationMode.SYNC, spoke_a=HubRightNoteA, hub=HubRightNoteB)
+
+    assert rows == _HUB_RIGHT_INNER_EXPECTED
 
 
 class TestHubOnTheRightOfBothLinks:

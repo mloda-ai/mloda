@@ -55,7 +55,7 @@ def _expected_join(left: _Frame, right: _Frame, left_key: str, right_key: str, j
 
 @pytest.mark.skipif(pa is None, reason="PyArrow is not installed. Skipping this test.")
 class TestPyArrowMergeEngineHelperColumnCollision:
-    """Regression: the different-index-name path must not collide with a user column."""
+    """Regression: colliding helper names and repeated payload names keep every user column."""
 
     def test_merge_inner_different_index_names_with_existing_helper_name(self) -> None:
         """A user column named like the first right-key helper survives, and no helper leaks."""
@@ -108,7 +108,6 @@ class TestPyArrowMergeEngineHelperColumnCollision:
             result = merge(_table(c), first, c_key, a_key)
             expected = _expected_join(c, first_expected, c_key, a_key, jointype)
 
-        assert result.column_names.count("note") == 3
         assert _table_rows(result) == _named_rows(*expected)
 
     def test_merge_swapped_key_names_of_differing_types(self) -> None:

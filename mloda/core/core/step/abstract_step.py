@@ -1,6 +1,6 @@
 from abc import ABC, abstractmethod
 from typing import Any, final
-from uuid import UUID, uuid4
+from uuid import UUID
 
 from mloda.core.abstract_plugins.compute_framework import ComputeFramework
 from mloda.core.core.cfw_manager import CfwManager
@@ -11,10 +11,8 @@ from mloda.core.abstract_plugins.components.plan_freeze import ReadOnlySet, attr
 class Step(ABC):
     connection_handle: str | None = None
     connection_explicit: bool = False
-
-    def __init__(self, required_uuids: set[UUID]) -> None:
-        self.required_uuids = required_uuids
-        self.uuid = uuid4()
+    required_uuids: set[UUID]
+    uuid: UUID
 
     def __setattr__(self, name: str, value: Any) -> None:
         if self.__dict__.get("_frozen"):
@@ -46,7 +44,6 @@ class Step(ABC):
         data: Any | None = None,
     ) -> Any | None:
         """Define what executing this step involves."""
-        pass
 
     @abstractmethod
     def get_uuids(self) -> set[UUID]:
@@ -57,8 +54,9 @@ class Step(ABC):
         """Tokens that must finish before this step runs."""
         return set(self.required_uuids)
 
+    @abstractmethod
     def get_parallelization_mode(self) -> set[ParallelizationMode]:
-        return {ParallelizationMode.SYNC, ParallelizationMode.THREADING, ParallelizationMode.MULTIPROCESSING}
+        """Return the parallelization modes this step supports."""
 
     @final
     def get_result_uuid(self) -> UUID:

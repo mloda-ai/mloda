@@ -151,9 +151,6 @@ class TransformFrameworkStep(Step):
 
         return from_cfw.get_data()
 
-    def set_data(self, cfw: ComputeFramework, data: Any) -> None:
-        cfw.set_data(data)
-
     def transform(self, cfw: ComputeFramework, data: Any) -> Any:
         _from_fw = self.from_framework.expected_data_framework()
         _to_fw = self.to_framework.expected_data_framework()

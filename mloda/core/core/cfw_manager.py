@@ -19,11 +19,6 @@ from mloda.core.abstract_plugins.run_context import RunContext
 from mloda.core.runtime.mp_context import mp_start_context
 from mloda.core.runtime.parent_death_watchdog import start_parent_death_watchdog
 
-import logging
-
-
-logger = logging.getLogger(__name__)
-
 
 def leave_parent_working_directory() -> None:
     """Windows child processes only: moves this process out of the parent's working directory.

@@ -23,12 +23,6 @@ class PythonDictMergeEngine(BaseMergeEngine):
 
     column_classifier = python_dict_type_semantics.column_semantics
 
-    def check_import(self) -> None:
-        """
-        No external dependencies required for PythonDict framework.
-        """
-        pass
-
     # -- columnar helpers ----------------------------------------------------
 
     @classmethod

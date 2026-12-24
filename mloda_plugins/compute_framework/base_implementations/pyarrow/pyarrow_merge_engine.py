@@ -206,13 +206,6 @@ class PyArrowMergeEngine(BaseMergeEngine):
             raise ValueError("Schemas of the tables do not match for append operation.")
         return pa.concat_tables([left_data, right_data])
 
-    def _merge_union(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
-        """
-        https://github.com/apache/arrow/issues/30950 Currently, not existing in base pyarrow.
-        If needed, one could add it.
-        """
-        raise ValueError(f"JoinType union is not yet implemented in {self.__class__.__name__}")
-
     def _merge_asof(
         self,
         left_data: Any,

@@ -1,4 +1,3 @@
-import logging
 from collections.abc import Mapping, Sequence
 from typing import Any
 from mloda_plugins.compute_framework.base_implementations.spark import spark_type_semantics
@@ -41,8 +40,6 @@ try:
     import pyarrow as pa
 except ImportError:
     pa = None  # type: ignore[assignment, unused-ignore]
-
-logger = logging.getLogger(__name__)
 
 _SPARK_MISSING_COLUMN_CONDITION = "UNRESOLVED_COLUMN"
 _SPARK_ATTRIBUTE_CONDITION = "ATTRIBUTE_NOT_SUPPORTED"

@@ -5,7 +5,9 @@ Covers the base class (all three modes), Sqlite/DuckDB (SYNC only), Spark/Iceber
 feature-group, transform and join steps.
 """
 
+from typing import Any
 from unittest.mock import MagicMock
+from uuid import UUID
 
 import pytest
 
@@ -15,6 +17,8 @@ from mloda.core.abstract_plugins.components.feature_set import FeatureSet
 from mloda.core.abstract_plugins.components.parallelization_modes import ParallelizationMode
 from mloda.core.abstract_plugins.compute_framework import ComputeFramework
 from mloda.core.api.prepare.setup_compute_framework import SetupComputeFramework
+from mloda.core.core.cfw_manager import CfwManager
+from mloda.core.core.step.abstract_step import Step
 from mloda.core.core.step.feature_group_step import FeatureGroupStep
 from mloda.core.core.step.join_step import JoinStep
 from mloda.core.core.step.transform_frame_work_step import TransformFrameworkStep
@@ -211,6 +215,31 @@ class TestSetupComputeFrameworkParallelizationModeFiltering:
             parallelization_modes={ParallelizationMode.SYNC},
         )
         assert IcebergFramework in setup.compute_frameworks
+
+
+class _StepWithoutParallelizationMode(Step):
+    """Implements every abstract method except get_parallelization_mode."""
+
+    def execute(
+        self,
+        cfw_register: CfwManager,
+        cfw: ComputeFramework,
+        from_cfw: ComputeFramework | UUID | None = None,
+        data: Any | None = None,
+    ) -> Any | None:
+        return None
+
+    def get_uuids(self) -> set[UUID]:
+        return set()
+
+
+class TestStepRequiresGetParallelizationMode:
+    """Every Step subclass must declare its own parallelization modes."""
+
+    def test_step_without_get_parallelization_mode_cannot_be_instantiated(self) -> None:
+        step_class: Any = _StepWithoutParallelizationMode
+        with pytest.raises(TypeError, match="get_parallelization_mode"):
+            step_class()
 
 
 class TestTransformFrameworkStepGetParallelizationMode:

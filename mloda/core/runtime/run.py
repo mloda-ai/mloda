@@ -12,7 +12,6 @@ import logging
 from mloda.core.abstract_plugins.function_extender import Extender, ExtenderHook, build_hook_extenders
 from mloda.core.abstract_plugins.components.data_access_collection import DataAccessCollection
 from mloda.core.abstract_plugins.components.run_outcome import RunOutcome
-from mloda.core.abstract_plugins.components.feature_name import FeatureName
 from mloda.core.abstract_plugins.components.framework_transformer.cfw_transformer import ComputeFrameworkTransformer
 from mloda.core.abstract_plugins.compute_framework import ComputeFramework
 from mloda.core.abstract_plugins.run_context import RunContext
@@ -638,14 +637,6 @@ class ExecutionOrchestrator:
         Adds the result data to the result data collection.
         """
         self.data_lifecycle_manager.add_to_result_data_collection(cfw, features, step_uuid, self.location)
-
-    def get_result_data(
-        self, cfw: ComputeFramework, selected_feature_names: Sequence[FeatureName], location: str | None = None
-    ) -> Any:
-        """
-        Gets result data from the compute framework.
-        """
-        return self.data_lifecycle_manager.get_result_data(cfw, selected_feature_names, location)
 
     def currently_running_step(self, step_uuids: set[UUID], currently_running_steps: set[UUID]) -> bool:
         """True if any uuid of the step is running, the same rule _can_run_step refuses on."""

@@ -32,10 +32,9 @@ _NONE_PLACEHOLDER = "none"
 class _Frame:
     """One pending node or list being serialized; a manual stack frame."""
 
-    __slots__ = ("is_list", "type_name", "field_names", "items", "results", "idx", "parent", "slot")
+    __slots__ = ("is_list", "type_name", "field_names", "items", "results", "idx", "slot")
 
-    def __init__(self, value: Any, parent: "_Frame | None", slot: int) -> None:
-        self.parent = parent
+    def __init__(self, value: Any, slot: int) -> None:
         self.slot = slot
         self.idx = 0
         if isinstance(value, list):
@@ -90,7 +89,7 @@ def canonical_dump(node: Any) -> str:
 
     Iterative (explicit stack): a flat expression thousands of terms deep does not raise ``RecursionError``.
     """
-    root = _Frame(node, parent=None, slot=0)
+    root = _Frame(node, slot=0)
     stack: list[_Frame] = [root]
     result = ""
     while stack:
@@ -101,7 +100,7 @@ def canonical_dump(node: Any) -> str:
                 frame.results[frame.idx] = _NONE_PLACEHOLDER
                 frame.idx += 1
             elif isinstance(value, (ast.AST, list)):
-                stack.append(_Frame(value, parent=frame, slot=frame.idx))
+                stack.append(_Frame(value, slot=frame.idx))
             else:
                 frame.results[frame.idx] = _scalar_dump(value)
                 frame.idx += 1

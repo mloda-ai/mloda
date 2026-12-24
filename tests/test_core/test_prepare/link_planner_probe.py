@@ -49,7 +49,7 @@ def collect() -> dict[str, str]:
     trekker.data_ordered[key] = trekked
 
     planned_queue: list[Any] = [key, (LinkPlannerProbeChild, {child})]
-    ResolveComputeFrameworks(Graph()).links(planned_queue, trekker)
+    ResolveComputeFrameworks().links(planned_queue, trekker)
 
     orientations = [orientation for orientation in trekker.data if orientation[0] is link]
     planned = orientations[0] if len(orientations) == 1 else (link, ComputeFramework, ComputeFramework)

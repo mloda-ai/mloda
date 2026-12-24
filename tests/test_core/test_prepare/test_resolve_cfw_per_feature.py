@@ -81,7 +81,7 @@ def _resolve_two_feature_scenario() -> tuple[Feature, Feature, LinkTrekker, Any]
     link_trekker, trekker = _make_trekker({feature_both.uuid, feature_right.uuid})
     planned_queue: list[Any] = [(CfwPerFeatureLeftFG, {feature_both, feature_right})]
 
-    ResolveComputeFrameworks(Graph()).links(planned_queue, link_trekker)
+    ResolveComputeFrameworks().links(planned_queue, link_trekker)
     return feature_both, feature_right, link_trekker, trekker
 
 
@@ -115,7 +115,7 @@ def test_group_agrees_on_left_when_all_support_left() -> None:
     link_trekker, trekker = _make_trekker({feature_both.uuid, feature_left.uuid})
     planned_queue: list[Any] = [(CfwPerFeatureLeftFG, {feature_both, feature_left})]
 
-    ResolveComputeFrameworks(Graph()).links(planned_queue, link_trekker)
+    ResolveComputeFrameworks().links(planned_queue, link_trekker)
 
     assert feature_both.compute_frameworks == {PandasDataFrame, PyArrowTable}
     assert feature_both.get_compute_framework() is PandasDataFrame
@@ -136,7 +136,7 @@ def test_untrekked_feature_is_left_alone() -> None:
     link_trekker, _ = _make_trekker({feature_trekked.uuid})
     planned_queue: list[Any] = [(CfwPerFeatureLeftFG, {feature_trekked, feature_free})]
 
-    ResolveComputeFrameworks(Graph()).links(planned_queue, link_trekker)
+    ResolveComputeFrameworks().links(planned_queue, link_trekker)
 
     assert feature_trekked.compute_frameworks == {PandasDataFrame}
     assert feature_free.compute_frameworks == {PandasDataFrame, PyArrowTable}
@@ -155,7 +155,7 @@ def test_incompatible_members_raise_at_planning_time() -> None:
     planned_queue: list[Any] = [(CfwPerFeatureLeftFG, {feature_left_only, feature_right_only})]
 
     with pytest.raises(ValueError):
-        ResolveComputeFrameworks(Graph()).links(planned_queue, link_trekker)
+        ResolveComputeFrameworks().links(planned_queue, link_trekker)
 
 
 def test_dropped_link_joining_in_one_unsupported_framework_is_infeasible_for_the_chooser() -> None:
@@ -220,7 +220,7 @@ def test_dropped_link_is_kept_when_a_child_ends_on_its_framework() -> None:
     )
     planned_queue: list[Any] = [(CfwPerFeatureLeftFG, {feature_one}), (CfwPerFeatureRightFG, {feature_two})]
 
-    ResolveComputeFrameworks(Graph()).links(planned_queue, link_trekker)
+    ResolveComputeFrameworks().links(planned_queue, link_trekker)
 
     assert feature_one.get_compute_framework() is PandasDataFrame
     assert feature_two.get_compute_framework() is PyArrowTable
@@ -247,7 +247,7 @@ def test_dropped_append_or_union_link_with_equal_frameworks_is_kept(
     )
     planned_queue: list[Any] = [(CfwPerFeatureLeftFG, {feature_one, feature_two})]
 
-    ResolveComputeFrameworks(Graph()).links(planned_queue, link_trekker)
+    ResolveComputeFrameworks().links(planned_queue, link_trekker)
 
     assert feature_one.compute_frameworks == {PandasDataFrame}
     assert feature_two.compute_frameworks == {PandasDataFrame}
@@ -269,7 +269,7 @@ def test_dropped_link_joining_across_distinct_frameworks_is_skipped_silently() -
     )
     planned_queue: list[Any] = [(CfwPerFeatureLeftFG, {feature_one, feature_two})]
 
-    ResolveComputeFrameworks(Graph()).links(planned_queue, link_trekker)
+    ResolveComputeFrameworks().links(planned_queue, link_trekker)
 
     assert feature_one.compute_frameworks == {PandasDataFrame}
     assert feature_two.compute_frameworks == {PandasDataFrame}
@@ -291,7 +291,7 @@ def test_members_on_both_sides_of_a_link_raise_the_both_sides_error() -> None:
     planned_queue: list[Any] = [(CfwPerFeatureLeftFG, {left_only, right_only})]
 
     with pytest.raises(ValueError, match=r"run on both sides of link"):
-        ResolveComputeFrameworks(Graph()).links(planned_queue, link_trekker)
+        ResolveComputeFrameworks().links(planned_queue, link_trekker)
 
 
 class _DisagreeingResolve(ResolveComputeFrameworks):
@@ -307,4 +307,4 @@ def test_a_member_off_its_links_resolved_framework_raises() -> None:
     planned_queue: list[Any] = [(CfwPerFeatureLeftFG, {member})]
 
     with pytest.raises(ValueError, match=r"off_resolved_member runs on PandasDataFrame, but its link .* PyArrowTable"):
-        _DisagreeingResolve(Graph()).links(planned_queue, link_trekker)
+        _DisagreeingResolve().links(planned_queue, link_trekker)

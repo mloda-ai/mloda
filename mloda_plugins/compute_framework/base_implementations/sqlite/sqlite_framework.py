@@ -1,4 +1,3 @@
-import logging
 import re
 import sqlite3
 import sys
@@ -23,8 +22,6 @@ from mloda_plugins.compute_framework.base_implementations.sqlite.sqlite_instant 
 from mloda_plugins.compute_framework.base_implementations.sqlite.sqlite_mask_engine import SqliteMaskEngine
 from mloda_plugins.compute_framework.base_implementations.sqlite.sqlite_merge_engine import SqliteMergeEngine
 from mloda_plugins.compute_framework.base_implementations.sqlite.sqlite_relation import SqliteRelation
-
-logger = logging.getLogger(__name__)
 
 _SQLITE_MISSING_COLUMN_PREFIX = "no such column"
 _REGEXP_MARKER = "_mloda_regexp"

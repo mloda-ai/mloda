@@ -6,7 +6,6 @@ from uuid import UUID
 from mloda.core.abstract_plugins.components.feature import Feature
 from mloda.core.abstract_plugins.components.link import JoinSpec, Link
 from mloda.core.abstract_plugins.feature_group import FeatureGroup
-from mloda.core.prepare.graph.graph import Graph
 from mloda.core.prepare.resolve_compute_frameworks import ResolveComputeFrameworks
 from mloda.core.prepare.resolve_links import LinkTrekker
 from mloda_plugins.compute_framework.base_implementations.pandas.dataframe import PandasDataFrame
@@ -60,7 +59,7 @@ def _two_link_scenario() -> tuple[Feature, list[Any], LinkTrekker]:
 def test_two_opposite_links_plan_on_the_childs_framework() -> None:
     feature, planned_queue, link_trekker = _two_link_scenario()
 
-    ResolveComputeFrameworks(Graph()).links(planned_queue, link_trekker)
+    ResolveComputeFrameworks().links(planned_queue, link_trekker)
 
     assert feature.get_compute_framework() is PandasDataFrame
     assert feature.compute_frameworks == {PandasDataFrame, PyArrowTable}
@@ -70,7 +69,7 @@ def test_the_second_link_is_flipped_onto_the_childs_side() -> None:
     """Each link ends oriented so the child's framework is its left side."""
     feature, planned_queue, link_trekker = _two_link_scenario()
 
-    ResolveComputeFrameworks(Graph()).links(planned_queue, link_trekker)
+    ResolveComputeFrameworks().links(planned_queue, link_trekker)
 
     pairs = sorted(
         (key[0].left_feature_group.get_class_name(), key[1].get_class_name(), key[2].get_class_name())
@@ -96,7 +95,7 @@ def test_a_self_join_keeps_both_orientations_on_the_chosen_framework() -> None:
     _trek(link_trekker, (link, PyArrowTable, PandasDataFrame), feature.uuid)
 
     planned_queue: list[Any] = [(MultiLinkChildFG, {feature})]
-    ResolveComputeFrameworks(Graph()).links(planned_queue, link_trekker)
+    ResolveComputeFrameworks().links(planned_queue, link_trekker)
 
     assert feature.compute_frameworks == {PandasDataFrame, PyArrowTable}
 
@@ -112,7 +111,7 @@ def test_a_single_link_keeps_the_chosen_framework() -> None:
     _trek(link_trekker, (link, PandasDataFrame, PyArrowTable), feature.uuid)
 
     planned_queue: list[Any] = [(MultiLinkChildFG, {feature})]
-    ResolveComputeFrameworks(Graph()).links(planned_queue, link_trekker)
+    ResolveComputeFrameworks().links(planned_queue, link_trekker)
 
     assert feature.compute_frameworks == {PandasDataFrame, PyArrowTable}
     assert feature.get_compute_framework() is PandasDataFrame
@@ -132,6 +131,6 @@ def test_two_links_agreeing_on_one_framework_do_not_raise() -> None:
     _trek(link_trekker, (link_b, PandasDataFrame, PyArrowTable), feature.uuid)
 
     planned_queue: list[Any] = [(MultiLinkChildFG, {feature})]
-    ResolveComputeFrameworks(Graph()).links(planned_queue, link_trekker)
+    ResolveComputeFrameworks().links(planned_queue, link_trekker)
 
     assert feature.get_compute_framework() is PandasDataFrame

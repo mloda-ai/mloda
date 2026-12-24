@@ -44,7 +44,7 @@ class ResolveGraph:
         self.filter_ties = filter_ties or []
         self.positions: Mapping[type[ComputeFramework], int] = positions or {}
         self.nodes_per_feature_group: dict[type[FeatureGroup], set[Feature]] = {}
-        self.resolver_compute_framework = ResolveComputeFrameworks(self.graph)
+        self.resolver_compute_framework = ResolveComputeFrameworks()
         self.resolver_links = ResolveLinks(self.graph, links)
 
     def create_initial_queue(self) -> None:

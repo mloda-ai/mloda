@@ -346,7 +346,7 @@ def _stack_scenario(link_factory: Callable[[JoinSpec, JoinSpec], Link], *, same_
         (link, PyArrowTable, PandasDataFrame),
         (LinkPlanStackConsumer, {child}),
     ]
-    ResolveComputeFrameworks(Graph()).links(planned_queue, planned.link_trekker)
+    ResolveComputeFrameworks().links(planned_queue, planned.link_trekker)
     return planned
 
 

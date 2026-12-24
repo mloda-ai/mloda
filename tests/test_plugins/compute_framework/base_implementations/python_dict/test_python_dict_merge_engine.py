@@ -25,11 +25,6 @@ class TestPythonDictMergeEngine:
         """Create sample columnar right dataset."""
         return {"idx": [1, 2], "col2": ["x", "z"]}
 
-    def test_check_import(self) -> None:
-        """Test that check_import passes without errors."""
-        engine = PythonDictMergeEngine()
-        engine.check_import()  # Should not raise any exception
-
     def test_merge_inner(self, left_data: Any, right_data: Any, index_obj: Any) -> None:
         """Test inner join."""
         engine = PythonDictMergeEngine()

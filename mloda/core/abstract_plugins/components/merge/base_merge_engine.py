@@ -82,7 +82,6 @@ class BaseMergeEngine(ABC):
         if pd is None:
             raise ImportError("Pandas is not installed. To be able to use this framework, please install pandas.")
         """
-        pass
 
     def _merge_inner(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
         """Engine hook, called by merge_inner() after its checks."""

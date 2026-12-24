@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import logging
 from collections.abc import Callable, Collection, Iterator, Mapping
 from typing import Any, TYPE_CHECKING, cast
 from copy import deepcopy
@@ -19,8 +18,6 @@ from mloda.core.abstract_plugins.components.plan_freeze import (
 
 if TYPE_CHECKING:
     from mloda.core.abstract_plugins.components.feature import Feature
-
-logger = logging.getLogger(__name__)
 
 NON_FORWARDED_KEYS: frozenset[str] = frozenset({DefaultOptionKeys.in_features.value})
 

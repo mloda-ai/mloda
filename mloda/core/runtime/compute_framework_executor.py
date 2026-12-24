@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import multiprocessing  # noqa: F401
 import threading
-import logging
 from collections.abc import Mapping
 from dataclasses import replace
 from typing import Any, Callable
@@ -46,8 +45,6 @@ from mloda.core.runtime.worker_manager import WorkerManager
 from mloda.core.abstract_plugins.hook_context import in_input_data_load_gate_scope
 from mloda.core.runtime.worker.thread_worker import thread_worker
 from mloda.core.runtime.worker.multiprocessing_worker import worker
-
-logger = logging.getLogger(__name__)
 
 
 class ComputeFrameworkExecutor:

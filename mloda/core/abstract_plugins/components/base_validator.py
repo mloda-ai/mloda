@@ -49,7 +49,6 @@ class BaseValidator(ABC):
         Args:
             data: The data to validate.
         """
-        pass
 
     def handle_log_level(self, _error: str, _exception: Exception) -> None:
         if self.log_level == "error":

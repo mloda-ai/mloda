@@ -118,8 +118,6 @@ class FeatureGroupStep(Step):
         if after_calculate is not None and not saved:
             after_calculate()
 
-        # return_data_type_rule
-
         if location:
             if self.need_to_upload:
                 if not isinstance(cfw.data, str):

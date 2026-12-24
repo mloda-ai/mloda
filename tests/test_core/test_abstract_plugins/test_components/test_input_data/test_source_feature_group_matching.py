@@ -2444,10 +2444,13 @@ def _load_seen(
     groups: set[type[FeatureGroup]] | None = None,
     links: set[Link] | None = None,
     results: list[Any] | None = None,
+    key_columns: dict[str, list[Any]] | None = None,
 ) -> list[tuple[str, frozenset[str]]]:
     group.seen = []
+    options = {group.get_class_name(): key_columns} if key_columns else None
     features = [
-        Feature(r, index=index, keep_index=keep_index, feature_group=group if pointed else None) for r in requests
+        Feature(r, options, index=index, keep_index=keep_index, feature_group=group if pointed else None)
+        for r in requests
     ]
     result = mloda.run_all(
         features,
@@ -2572,6 +2575,8 @@ class _JoinedFG(FeatureGroup):
     """Adds the part column named by READ to the other group's value; claims `toyfmt_joined_<READ>`."""
 
     READ: ClassVar[str] = "o"
+    LEFT_OPTIONS: ClassVar[dict[str, Any]] = {}
+    LEFT_SCOPE: ClassVar[type[FeatureGroup] | None] = None
 
     @classmethod
     def match_feature_group_criteria(
@@ -2584,7 +2589,11 @@ class _JoinedFG(FeatureGroup):
 
     def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
         return {
-            Feature(f"{_CONN}~{self.READ}", {HANDLE_OPTION: "h1"}),
+            Feature(
+                f"{_CONN}~{self.READ}",
+                {HANDLE_OPTION: "h1", **self.LEFT_OPTIONS},
+                feature_group=self.LEFT_SCOPE,
+            ),
             Feature("toyfmt_other_val", {HANDLE_OPTION: "h2"}),
         }
 
@@ -2602,8 +2611,37 @@ class _JoinedSFG(_JoinedFG):
     READ = "s"
 
 
+_LINK_LEFT_COLUMNS: dict[str, list[Any]] = {f"{_CONN}~s": [1, 2, 3], f"{_CONN}~o": [10, 20, 30], _CONN: [0, 0, 0]}
+
+
+class _ScopedInputJoinedFG(_JoinedFG):
+    """Points its left join input by feature_group=."""
+
+    LEFT_SCOPE = _HiddenPartsCheckedFG
+
+
+class _KeyedInputJoinedFG(_JoinedFG):
+    """Points its left join input by the class-name option key."""
+
+    LEFT_OPTIONS = {"_HiddenPartsCheckedFG": _LINK_LEFT_COLUMNS}
+
+
+_LINK_CASES = [
+    pytest.param(read, left, discriminated, id=f"{left_id}-{read_id}")
+    for read, read_id in ((_JoinedFG, "other_part"), (_JoinedSFG, "key_part_itself"))
+    for left, discriminated, left_id in (
+        (_AnyPartsDeclaredFG, False, "any"),
+        (_DeclinesWholePartNamesFG, False, "declines_whole"),
+        (_HiddenPartsCheckedFG, True, "checked_hidden_parts"),
+    )
+] + [
+    pytest.param(_ScopedInputJoinedFG, _HiddenPartsCheckedFG, True, id="checked_hidden_parts-scoped_input"),
+    pytest.param(_KeyedInputJoinedFG, _HiddenPartsCheckedFG, True, id="checked_hidden_parts-keyed_input"),
+]
+
+
 _LINK_DAC = toy_dac(
-    h1={f"{_CONN}~s": [1, 2, 3], f"{_CONN}~o": [10, 20, 30], _CONN: [0, 0, 0]},
+    h1=_LINK_LEFT_COLUMNS,
     h2={"toyfmt_other_key": [3, 1, 2], "toyfmt_other_val": [300, 100, 200]},
 )
 
@@ -2631,22 +2669,36 @@ class TestDeclaredPartsAsKeyColumns:
         assert {f"{_CONN}~o", f"{_CONN}~s"} <= set(results[0].column_names)
 
     @pytest.mark.parametrize(
-        ("request_name", "pointed", "expected_parts"),
+        ("request_name", "pointed", "key_columns", "expected_parts"),
         [
-            (f"{_CONN}~o", False, {"o", "s"}),
-            (_CONN, True, {"s"}),
-            (_CONN, False, {"s"}),
+            (f"{_CONN}~o", False, None, {"o", "s"}),
+            (f"{_CONN}~o", True, None, {"o", "s"}),
+            (f"{_CONN}~o", False, _PART_COLUMNS, {"o", "s"}),
+            (_CONN, True, None, {"s"}),
+            (_CONN, False, _PART_COLUMNS, {"s"}),
+            (_CONN, False, None, {"s"}),
         ],
-        ids=["part_searched", "base_pointed", "base_searched"],
+        ids=["part_searched", "part_scoped", "part_keyed", "base_scoped", "base_keyed", "base_searched"],
     )
     def test_a_kept_part_key_merges_into_the_base_of_a_checked_group_hiding_part_names(
-        self, request_name: str, pointed: bool, expected_parts: set[str]
+        self,
+        request_name: str,
+        pointed: bool,
+        key_columns: dict[str, list[Any]] | None,
+        expected_parts: set[str],
     ) -> None:
-        # A pointed checked group does not resolve a `<base>~<part>` request itself, so it is requested as the base.
         results: list[Any] = []
         key = Index((f"{_CONN}~s",))
 
-        seen = _load_seen(_HiddenPartsCheckedFG, [request_name], pointed, index=key, keep_index=True, results=results)
+        seen = _load_seen(
+            _HiddenPartsCheckedFG,
+            [request_name],
+            pointed,
+            index=key,
+            keep_index=True,
+            results=results,
+            key_columns=key_columns,
+        )
 
         assert seen == [(_CONN, frozenset(expected_parts))]
         assert f"{_CONN}~s" in results[0].column_names
@@ -2690,12 +2742,7 @@ class TestDeclaredPartsAsKeyColumns:
         assert len(seen) == len(expected)
         assert set(seen) == expected
 
-    @pytest.mark.parametrize(
-        ("left", "discriminated"),
-        [(_AnyPartsDeclaredFG, False), (_DeclinesWholePartNamesFG, False), (_HiddenPartsCheckedFG, True)],
-        ids=["any", "declines_whole", "checked_hidden_parts"],
-    )
-    @pytest.mark.parametrize("read", [_JoinedFG, _JoinedSFG], ids=["other_part", "key_part_itself"])
+    @pytest.mark.parametrize(("read", "left", "discriminated"), _LINK_CASES)
     def test_a_link_keyed_on_a_part_joins_on_that_part_column(
         self, read: type[_JoinedFG], left: _Recording, discriminated: bool
     ) -> None:
@@ -2738,6 +2785,77 @@ class TestDeclaredPartsAsKeyColumns:
                 groups={_HiddenPartsCheckedFG, _OtherKeyedFG, _JoinedSFG},
                 links={link},
             )
+
+
+class _UnlistedAnyPartsCheckedFG(_AnyPartsCheckedFG):
+    """Checked any-parts group that cannot list its columns."""
+
+    @classmethod
+    def columns(cls, match: SourceMatch) -> Collection[str] | None:
+        return None
+
+
+class _OnlySPartHiddenCheckedFG(_HidesTildeMixin, _RecordingMixin, ToySourceFG):
+    """Checked group declaring only part `s`, whose columns() omits `~` names."""
+
+    OUTPUT_PARTS = ("s",)
+
+
+class TestPointedButMissingAPartAborts:
+    """A pointed checked group missing a `<base>~<part>` request still aborts."""
+
+    @pytest.mark.parametrize(
+        ("group", "part", "columns", "code", "head"),
+        [
+            (
+                _HiddenPartsCheckedFG,
+                "o",
+                {"toyfmt_other": [1]},
+                CoreDeclineCode.COLUMN_NOT_FOUND,
+                f"column '{_CONN}' is in none of the sources of _HiddenPartsCheckedFG",
+            ),
+            (
+                _UnlistedAnyPartsCheckedFG,
+                "o",
+                {"toyfmt_other": [1]},
+                CoreDeclineCode.COLUMNS_UNKNOWN,
+                f"_UnlistedAnyPartsCheckedFG could not list the columns of any of its sources for column '{_CONN}'",
+            ),
+            (
+                _OnlySPartHiddenCheckedFG,
+                "zzz",
+                _PART_COLUMNS,
+                CoreDeclineCode.COLUMN_NOT_FOUND,
+                f"column '{_CONN}~zzz' is in none of the sources",
+            ),
+            (
+                ToySourceFG,
+                "b",
+                {_CONN: [1]},
+                CoreDeclineCode.COLUMN_NOT_FOUND,
+                f"column '{_CONN}~b' is in none of the sources of ToySourceFG",
+            ),
+        ],
+        ids=["base_not_listed", "columns_unknown", "undeclared_part", "no_output_parts"],
+    )
+    def test_a_missing_part_name_aborts_naming_what_is_missing(
+        self,
+        group: type[SourceFeatureGroup],
+        part: str,
+        columns: dict[str, list[Any]],
+        code: CoreDeclineCode,
+        head: str,
+    ) -> None:
+        """A declared part names the missing base, any other part the full name."""
+        feature = Feature(f"{_CONN}~{part}", Options({group.get_class_name(): columns}))
+
+        with pytest.raises(FeatureResolutionError) as exc_info:
+            evaluate_or_raise(feature, _plugins(group), None, None)
+
+        elimination = exc_info.value.result.eliminations[group]
+        assert elimination.stage == "input_data"
+        assert elimination.code is code
+        assert head in str(exc_info.value)
 
 
 class _JoinedBaseFG(_JoinedFG):

@@ -15,6 +15,8 @@ import pyarrow as pa
 import pytest
 
 from mloda.core.abstract_plugins.components.data_access_collection import DataAccessCollection
+from mloda.core.abstract_plugins.components.input_data.claim_route import feature_group_scope
+from mloda.core.abstract_plugins.components.match_hook import call_match_hook
 from mloda.core.abstract_plugins.components.match_rejection import (
     INPUT_DATA_STAGE,
     CoreDeclineCode,
@@ -140,6 +142,10 @@ class ImdMatchCheckedPartsSource(_ImdSourceBase):
 
     OUTPUT_PARTS = (ANY_OUTPUT_PART,)
     served = frozenset({_COL_A})
+
+
+class ImdMatchCheckedPartsSubSource(ImdMatchCheckedPartsSource):
+    pass
 
 
 class ImdMatchGateSubSource(ImdMatchGateSource):
@@ -1221,21 +1227,43 @@ class TestSourceGroupHook:
         assert len(contexts) == 1
         assert contexts[0].feature_names == (_COL_A,)
 
-    def test_has_source_gate_refusing_the_full_part_name_still_lets_the_base_answer(self) -> None:
-        source = ImdMatchCheckedPartsSource
-        options = Options({})
+    @pytest.mark.parametrize(
+        ("source", "scope", "keyed", "contained", "expected"),
+        [
+            (ImdMatchCheckedPartsSource, None, False, False, True),
+            (ImdMatchCheckedPartsSource, None, True, False, False),
+            (ImdMatchCheckedPartsSource, ImdMatchCheckedPartsSource, False, False, False),
+            (ImdMatchCheckedPartsSubSource, ImdMatchCheckedPartsSource, False, False, True),
+            (ImdMatchCheckedPartsSource, None, True, True, True),
+        ],
+        ids=["searched", "class_name_key", "own_scope", "family_scope", "class_name_key_contained"],
+    )
+    def test_has_source_agrees_with_resolution_when_the_gate_refuses_the_full_part_name(
+        self, source: type[SourceFeatureGroup], scope: type | None, keyed: bool, contained: bool, expected: bool
+    ) -> None:
+        name = f"{_COL_A}~s"
+        options = Options({source.get_class_name(): {_COL_A: [1]}} if keyed else {})
         gate = _ImdPartRefusingExtender(source)
 
-        with reader_probe_scope(ReaderProbeScope(gate, None, None, None, None)):
-            assert source.has_source(options, _global_access(), f"{_COL_A}~s") is True
+        with (
+            reader_probe_scope(ReaderProbeScope(gate, None, None, None, None)),
+            feature_group_scope(scope, contain_aborts=contained),
+        ):
+            assert source.has_source(options, _global_access(), name) is expected
+            assert gate.names == ([(name,), (_COL_A,)] if expected else [(name,)])
+            if expected:
+                assert call_match_hook(source, name, options, _global_access(), resolve_parts=True).matched is True
+            else:
+                with pytest.raises(ValueError, match=_REFUSED):
+                    call_match_hook(source, name, options, _global_access(), resolve_parts=True)
 
-        assert gate.names == [(f"{_COL_A}~s",), (_COL_A,)]
-
-    def test_a_kept_part_key_is_gated_by_its_full_name_then_its_base(self) -> None:
+    @pytest.mark.parametrize("pointed", [False, True], ids=["searched", "class_name_key"])
+    def test_a_kept_part_key_is_gated_by_its_full_name_then_its_base(self, pointed: bool) -> None:
         source = ImdMatchCheckedPartsSource
         key = f"{_COL_A}~s"
+        options = Options({source.get_class_name(): {_COL_A: [1]}} if pointed else {})
         recorder = _ImdRecordingExtender()
-        feature = Feature(_COL_A, index=Index((key,)), keep_index=True)
+        feature = Feature(_COL_A, options, index=Index((key,)), keep_index=True)
 
         _prepare(feature, PluginCollector.enabled_feature_groups({source}), _global_access(), recorder)
 

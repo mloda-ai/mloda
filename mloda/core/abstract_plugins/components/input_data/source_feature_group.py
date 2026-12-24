@@ -588,25 +588,34 @@ class SourceFeatureGroup(FeatureGroup):
     ) -> bool:
         """Whether a claim route that matching would select finds a source, without claiming or recording rejections.
         Reads `<base>~<part>` as resolution does: the base on a declared route, else the full name, then the base;
-        a `~N` the group's parts do not declare is False; a refused probe counts as no source."""
+        a `~N` the group's parts do not declare is False; a refused probe counts as no source, and a refused full
+        name on an explicitly pointed group is False without asking the base, unless aborts are contained."""
         if inspect.isabstract(cls):
             return False
         name = str(feature_name)
+        contained = aborts_are_contained()
         with collect_match_rejections(), feature_group_scope(current_feature_group_scope(), contain_aborts=True):
             present = [route for route in cls.CLAIM_ROUTES if all(key in options for key in route.required_options)]
             split = cls.split_output_part(name)
             if split is None:
-                return cls._probe_source(name, options, data_access_collection, present)
+                return bool(cls._probe_source(name, options, data_access_collection, present))
             fork = options._fork()
             declared = cls.output_parts(split[0], fork)
             accepted = declared is not None and (ANY_OUTPUT_PART in declared or split[1] in declared)
             if declared is not None and not accepted and not cls.matches_whole_name(name):
                 return False
             if accepted and cls._reads_declared_part(name, split, fork):
-                return cls._probe_source(split[0], options, data_access_collection, present)
-            return cls._probe_source(name, options, data_access_collection, present) or (
-                accepted and cls._probe_source(split[0], options, data_access_collection, present)
-            )
+                return bool(cls._probe_source(split[0], options, data_access_collection, present))
+            full = cls._probe_source(name, options, data_access_collection, present)
+            # Resolution aborts on a refused full name of an explicitly pointed group, unless aborts are contained.
+            if (
+                full is None
+                and not contained
+                and cls.is_pointed(name, options, data_access_collection)
+                and not cls._pointed_by_family_scope_only(name, options, data_access_collection)
+            ):
+                return False
+            return full or (accepted and bool(cls._probe_source(split[0], options, data_access_collection, present)))
 
     @classmethod
     def _probe_source(
@@ -615,7 +624,8 @@ class SourceFeatureGroup(FeatureGroup):
         options: Options,
         data_access_collection: DataAccessCollection | None,
         present: list[ClaimRoute],
-    ) -> bool:
+    ) -> bool | None:
+        """Whether a route finds a source for `name`; None when the gate refused."""
         pointed = cls.is_pointed(name, options, data_access_collection)
         if not pointed and cls.foreign_pointer(options) is not None:
             return False
@@ -636,7 +646,7 @@ class SourceFeatureGroup(FeatureGroup):
             cls.get_column_base_feature(name),
             options,
         )
-        return outcome.refused is None and bool(outcome.result)
+        return None if outcome.refused is not None else bool(outcome.result)
 
     @classmethod
     def _declines_for_part_reading(cls, name: str, options: Options) -> bool:
@@ -651,6 +661,11 @@ class SourceFeatureGroup(FeatureGroup):
             return False
         if not any(route.names is NamePolicy.DECLARED for route in cls.CLAIM_ROUTES):
             return False
+        return cls._declares_part(split, options)
+
+    @classmethod
+    def _declares_part(cls, split: tuple[str, str], options: Options) -> bool:
+        """Whether the group declares the part of a (base, part) split."""
         declared_parts = cls.output_parts(split[0], options._fork())
         return declared_parts is not None and (ANY_OUTPUT_PART in declared_parts or split[1] in declared_parts)
 
@@ -839,7 +854,9 @@ class SourceFeatureGroup(FeatureGroup):
                 and cls.get_class_name() not in known_owners
             ):
                 reason += "; skipped folder entries that link outside their folder"
-            if explicitly_pointed:
+            split = part_being_resolved()
+            # A declared part is retried as its base, and that call aborts when the base is missing too.
+            if explicitly_pointed and not (split is not None and cls._declares_part(split, options)):
                 return cls._abort(
                     ValueError(f"{reason}; request a column a source has or point at another source."),
                     code=code,

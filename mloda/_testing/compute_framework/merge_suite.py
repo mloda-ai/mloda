@@ -896,8 +896,9 @@ class MergeEngineSuite(ComputeFrameworkSuite, suite_base=True):
 
     aspect = "merge"
     case_ids = _EQUI_CASE_IDS
-    pins_shared_columns: ClassVar[bool] = False
-    """True compares the contested columns too, whose value is otherwise engine-defined."""
+    pins_shared_keys: ClassVar[bool] = False
+    """True compares a shared name used as a key: inner and left keep the left value, a left non-key column is always
+    kept, and a key on both sides takes the right value in a right join and in an outer join's right-only rows."""
     temporal_case_limits = {
         "join_differing_key_names": frozenset({TemporalLimit.NON_UTC_ZONES, TemporalLimit.TIMESTAMP_UNITS}),
         "join_dst_repeated_hour": frozenset({TemporalLimit.NON_UTC_ZONES}),
@@ -1168,6 +1169,16 @@ class MergeEngineSuite(ComputeFrameworkSuite, suite_base=True):
         assert _norm(rows[0]["ts"]) == datetime(2500, 1, 1), f"the left key was lost or wrapped: {rows}"
         assert _norm(rows[0].get("rv")) is None, f"the ns wrap-around matched the year 2500 key: {rows}"
 
+    @staticmethod
+    def _assert_column_names(names: list[str], compared: set[str], ignored: set[str], label: str) -> None:
+        """Each compared name exactly once; every other name is an ignored one, prefixed or suffixed, and none is lost."""
+        assert sorted(name for name in names if name in compared) == sorted(compared), f"{label} columns: {names}"
+        others = [name for name in names if name not in compared]
+        for name in others:
+            assert any(name.startswith(i) or name.endswith(i) for i in ignored), f"{label} extra column: {names}"
+        for i in ignored:
+            assert any(name.startswith(i) or name.endswith(i) for name in others), f"{label} lost '{i}': {names}"
+
     @pytest.mark.parametrize("scenario_key", list(MERGE_CONFORMANCE_SCENARIOS))
     @pytest.mark.parametrize("join_name", JOIN_TYPE_NAMES)
     def test_merge_conformance(
@@ -1179,30 +1190,31 @@ class MergeEngineSuite(ComputeFrameworkSuite, suite_base=True):
         right = self.frame(adapter, f"{scenario_key}_right", scenario["right"])
         link = make_merge_link(JoinType[join_name], Index(scenario["left_index"]), Index(scenario["right_index"]))
 
-        def run_declared_join() -> tuple[list[str], Rows]:
-            result = merge_engine.merge(left, right, link)
-            return adapter.column_names(result), self.rows(adapter, result)
-
-        if len(scenario["left_index"]) > 1 and self.is_unsupported("join_multi_key_plain"):
-            with self.declared_error("join_multi_key_plain"):
-                run_declared_join()
-            return
-        names, actual = run_declared_join()
-
-        expected = scenario["expected"][join_name]
         left_names, right_names = set(scenario["left"].types), set(scenario["right"].types)
         same_name_keys = {lk for lk, rk in zip(scenario["left_index"], scenario["right_index"]) if lk == rk}
         contested = (left_names & right_names) - same_name_keys
-        compared = left_names | right_names
-        if contested and not self.pins_shared_columns:
-            compared -= contested
-            names = [name for name in names if name in compared]
-            actual = [{name: value for name, value in row.items() if name in compared} for row in actual]
-            expected = [{name: value for name, value in row.items() if name in compared} for row in expected]
-        assert sorted(names) == sorted(compared), f"Merge conformance columns [{scenario_key} / {join_name}]: {names}"
-        assert _multiset(actual) == _multiset(expected), (
-            f"Merge conformance mismatch [{scenario_key} / {join_name}]:\n  expected={expected}\n  actual={actual}"
-        )
+        columns = left_names | right_names
+        compared = columns if self.pins_shared_keys else columns - contested
+
+        def read(result: Any) -> Rows:
+            names = adapter.column_names(result)
+            if len(names) == len(set(names)):
+                return [{n: v for n, v in row.items() if n in compared} for row in self.rows(adapter, result)]
+            # Per column only for a repeated name: a lazy engine may reorder rows between reads.
+            values = [self.column_values(adapter, result, name) for name in compared]
+            return [dict(zip(compared, row)) for row in zip(*values, strict=True)]
+
+        if len(scenario["left_index"]) > 1 and self.is_unsupported("join_multi_key_plain"):
+            with self.declared_error("join_multi_key_plain"):
+                read(merge_engine.merge(left, right, link))
+            return
+        result = merge_engine.merge(left, right, link)
+
+        label = f"Merge conformance [{scenario_key} / {join_name}]"
+        self._assert_column_names(adapter.column_names(result), compared, columns - compared, label)
+        actual = read(result)
+        expected = [{n: v for n, v in row.items() if n in compared} for row in scenario["expected"][join_name]]
+        assert _multiset(actual) == _multiset(expected), f"{label}:\n  expected={expected}\n  actual={actual}"
 
     @pytest.mark.parametrize("empty_side", ["left", "right", "both"])
     @pytest.mark.parametrize("scenario_key", ["same_key", "diff_key", "multi_diff_key"])

@@ -251,7 +251,7 @@ class TestPyArrowMergeEngineMultiIndex(MergeEngineSuite):
     """Test PyArrowMergeEngine using the shared merge suite."""
 
     adapter_class = PyArrowAdapter
-    pins_shared_columns = True
+    pins_shared_keys = True
     switched_off = {
         "test_merge_append": Cause.BACKEND,
         "test_merge_union": Cause.NOT_IMPLEMENTED,

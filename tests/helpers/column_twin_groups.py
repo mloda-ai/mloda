@@ -87,6 +87,13 @@ def append_column(data: Any, name: str, values: list[Any]) -> Any:
     return data
 
 
+def put_column(data: Any, name: str, values: list[Any]) -> Any:
+    """append_column that overwrites on PyArrow too, as a chain writing over its input does."""
+    if isinstance(data, pa.Table) and name in data.column_names:
+        return data.set_column(data.column_names.index(name), name, pa.array(values))
+    return append_column(data, name, values)
+
+
 class TwinSource(DataCreatorFeatureGroup):
     """Root source of 'twin_src' and 'twin_other'; counts its calls in CALLS."""
 
@@ -1243,3 +1250,241 @@ class TwinKeylessReplaceJoin(TwinKeyedReplaceJoin):
     @classmethod
     def feature_names_supported(cls) -> set[str]:
         return {"twin_rnj"}
+
+
+class _ScoreBase(FeatureGroup):
+    """In DOMAIN, appends NAME as FACTOR times the first of INPUTS, given as (name, domain) pairs."""
+
+    NAME = ""
+    DOMAIN = "reader"
+    FACTOR = 1
+    INPUTS: tuple[tuple[str, str], ...] = (("twin_src", "default_domain"),)
+
+    @classmethod
+    def get_domain(cls) -> Domain:
+        return Domain(cls.DOMAIN)
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {cls.NAME} if cls.NAME else set()
+
+    def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
+        return {Feature(name, domain=domain) for name, domain in self.INPUTS}
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        source = read_column(data, cls.INPUTS[0][0])
+        return append_column(data, cls.NAME, [v * cls.FACTOR for v in source])
+
+
+class _ScoreOverwrite(_ScoreBase):
+    """For a group whose input frame already holds the column it writes."""
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        source = read_column(data, cls.INPUTS[0][0])
+        return put_column(data, cls.NAME, [v * cls.FACTOR for v in source])
+
+
+class ScoreSales(_ScoreBase):
+    NAME, DOMAIN, FACTOR = "score", "Sales", 10
+
+
+class ScoreRisk(_ScoreBase):
+    NAME, DOMAIN, FACTOR = "score", "Risk", 7
+
+
+class ScoreChain(_ScoreOverwrite):
+    NAME, DOMAIN, FACTOR = "score", "Chain", 3
+    INPUTS = (("score", "Sales"),)
+
+
+class ScoreRaw(DataCreatorFeatureGroup):
+    """Root 'score' in the raw domain, with a second column 'region' that nothing overwrites."""
+
+    @classmethod
+    def get_domain(cls) -> Domain:
+        return Domain("raw")
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"score", "region"}
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        return {"score": list(SOURCE_VALUES), "region": [v * 100 for v in SOURCE_VALUES]}
+
+
+class ScoreClean(_ScoreOverwrite):
+    NAME, DOMAIN, FACTOR = "score", "Clean", 5
+    INPUTS = (("score", "raw"),)
+
+
+class ScoreJoinedSales(_ScoreBase):
+    """'score' over the joined frame of TwinLeft and TwinRight."""
+
+    NAME, DOMAIN = "score", "JoinedSales"
+    INPUTS = (("twin_lsrc", "default_domain"), ("twin_rother", "default_domain"))
+
+
+class ScoreJoinedRisk(_ScoreBase):
+    NAME, DOMAIN, FACTOR = "score", "JoinedRisk", 2
+    INPUTS = (("twin_lsrc", "default_domain"), ("twin_rother", "default_domain"))
+
+
+class ReadSales(_ScoreBase):
+    NAME = "read_sales"
+    INPUTS = (("score", "Sales"),)
+
+
+class ReadRaw(_ScoreBase):
+    NAME = "read_raw"
+    INPUTS = (("score", "raw"),)
+
+
+class ReadChain(_ScoreBase):
+    NAME = "read_chain"
+    INPUTS = (("score", "Chain"),)
+
+
+class ReadSalesAndRisk(_ScoreBase):
+    NAME = "read_both"
+    INPUTS = (("score", "Sales"), ("score", "Risk"))
+
+
+class ReadSalesAndChain(_ScoreBase):
+    NAME = "read_inner_and_outer"
+    INPUTS = (("score", "Sales"), ("score", "Chain"))
+
+
+class ScoreViaReader(_ScoreOverwrite):
+    """'score' from 'read_sales' and the Sales 'score': a reader of the inner column feeds the outer writer."""
+
+    NAME, DOMAIN, FACTOR = "score", "ViaReader", 2
+    INPUTS = (("read_sales", "reader"), ("score", "Sales"))
+
+
+class ScoreThird(_ScoreOverwrite):
+    """'score' over the Chain 'score', the third writer of the chain."""
+
+    NAME, DOMAIN, FACTOR = "score", "Third", 2
+    INPUTS = (("score", "Chain"),)
+
+
+class ScoreOther(_ScoreBase):
+    NAME = "other"
+
+
+class ReadSalesAndOther(_ScoreBase):
+    NAME = "read_sales_and_other"
+    INPUTS = (("score", "Sales"), ("other", "reader"))
+
+
+class ScoreLeftSales(_ScoreBase):
+    NAME, DOMAIN = "score", "LeftSales"
+    INPUTS = (("twin_lsrc", "default_domain"),)
+
+
+class ScoreLeftRisk(ScoreLeftSales):
+    DOMAIN = "LeftRisk"
+
+
+class ReadLeftSalesJoined(_ScoreBase):
+    """Reads the LeftSales 'score' and 'twin_rother'; needs a Link between the sources."""
+
+    NAME = "read_joined"
+    INPUTS = (("score", "LeftSales"), ("twin_rother", "default_domain"))
+
+
+class ScoreClean2(ScoreClean):
+    DOMAIN, FACTOR = "Clean2", 7
+
+
+class ScoreReport(_ScoreBase):
+    """'report' is the Clean 'score' plus the root's 'region'."""
+
+    NAME = "report"
+    INPUTS = (("score", "Clean"), ("region", "raw"))
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        columns = [read_column(data, name) for name, _ in cls.INPUTS]
+        return append_column(data, cls.NAME, [a + b for a, b in zip(*columns)])
+
+
+class ScoreRec(_ScoreBase):
+    """Chained with itself: level 'n' of 'rec' adds one to level n-1, level 0 to 'twin_src'."""
+
+    NAME = "rec"
+
+    def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
+        level = options.get("n")
+        if level == 0:
+            return {Feature("twin_src", domain="default_domain", forward_group=False)}
+        return {Feature("rec", Options(group={"n": level - 1}), domain="reader", forward_group=False)}
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        level = next(iter(features.features)).options.get("n")
+        source = read_column(data, "twin_src" if level == 0 else "rec")
+        return append_column(data, "rec", [v + 1 for v in source])
+
+
+class ReadRec(_ScoreBase):
+    """Reads level 1 of 'rec'."""
+
+    NAME = "read_rec"
+    INPUTS = (("rec", "reader"),)
+
+    def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
+        return {Feature("rec", Options(group={"n": 1}), domain="reader", forward_group=False)}
+
+
+class ScorePairA(_TwinBase):
+    """In its domain, appends 'score' as f"{domain}{mode}{value}" of SOURCE."""
+
+    DOMAIN = "PairA"
+
+    @classmethod
+    def get_domain(cls) -> Domain:
+        return Domain(cls.DOMAIN)
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"score"}
+
+    def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
+        return {Feature(self.SOURCE, domain="default_domain", forward_group=False)}
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        mode = next(iter(features.features)).options.get("mode")
+        return append_column(data, "score", [f"{cls.DOMAIN}{mode}{v}" for v in read_column(data, cls.SOURCE)])
+
+
+class ScorePairB(ScorePairA):
+    """Over another root source than ScorePairA, so the two never share a frame."""
+
+    SOURCE, DOMAIN = "twin_asrc", "PairB"
+
+
+class ScoreWithExtra(_ScoreBase):
+    """Writes 'score' and, in the same step, 'extra'."""
+
+    DOMAIN = "Extra"
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"score", "extra"}
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        source = read_column(data, "twin_src")
+        for name in sorted(str(f.name) for f in features.features):
+            data = append_column(data, name, [v * (2 if name == "score" else 100) for v in source])
+        return data
+
+
+class ReadExtra(_ScoreBase):
+    NAME = "read_extra"
+    INPUTS = (("extra", "Extra"),)

@@ -4,14 +4,17 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from datetime import timedelta
+from functools import partial
 from typing import Any
 
 import pytest
 
+from mloda.core.core.step.feature_group_step import FeatureGroupStep
 from mloda.core.prepare.column_collision import _listing
 from mloda.provider import ComputeFramework, FeatureGroup, FeatureSet
 from mloda.core.filter.global_filter import GlobalFilter
 from mloda.user import ColumnCollisionError, DataType, Feature, Index, JoinSpec, Link, Options, PluginCollector, mloda
+from mloda.user.python_dict import PythonDictFramework
 from mloda_plugins.compute_framework.base_implementations.pandas.dataframe import PandasDataFrame
 from mloda_plugins.compute_framework.base_implementations.pyarrow.table import PyArrowTable
 from tests.helpers import column_twin_groups as groups
@@ -19,9 +22,39 @@ from tests.helpers.column_twin_groups import (
     DomainPConsumer,
     DomainPSource,
     DomainSSource,
+    FilterJoinConsumer,
+    FilterLeftA,
+    ReadChain,
+    ReadExtra,
+    ReadLeftSalesJoined,
+    ReadRaw,
+    ReadRec,
+    ReadSales,
+    ReadSalesAndChain,
+    ReadSalesAndOther,
+    ReadSalesAndRisk,
     SalesOnlyConsumer,
     SalesOnlySource,
     SalesSource,
+    ScoreChain,
+    ScoreClean,
+    ScoreClean2,
+    ScoreJoinedRisk,
+    ScoreJoinedSales,
+    ScoreLeftRisk,
+    ScoreLeftSales,
+    ScoreOther,
+    ScorePairA,
+    ScorePairB,
+    ScoreRaw,
+    ScoreRec,
+    ScoreReport,
+    ScoreRisk,
+    ScoreSales,
+    ScoreThird,
+    ScoreViaReader,
+    ScoreWithExtra,
+    TwinAnyParts,
     TwinAppend,
     TwinArrowSource,
     TwinConsumer,
@@ -40,7 +73,6 @@ from tests.helpers.column_twin_groups import (
     TwinLeftAppend,
     TwinMixConsumer,
     TwinNoSeedHop,
-    TwinAnyParts,
     TwinReadA,
     TwinReadB,
     TwinReplace,
@@ -95,6 +127,8 @@ _ALL = {
     DomainPSource,
     DomainSSource,
     DomainPConsumer,
+    ScorePairA,
+    ScorePairB,
 }
 
 
@@ -330,21 +364,29 @@ def test_two_explicit_data_types_are_refused_with_the_one_type_message(
     assert groups.CALLS == []
 
 
-@pytest.mark.parametrize(
-    "requests",
-    [
-        [("twin_p~n", DataType.INT64), ("twin_p~s", DataType.INT64), ("twin_p~s", DataType.DOUBLE)],
-        [("twin_p", DataType.INT64), ("twin_p~s", DataType.DOUBLE)],
+def _typed(name: str, data_type: DataType, mode: str = "a") -> Feature:
+    return Feature(name, Options(group={"mode": mode}), data_type=data_type)
+
+
+_TYPE_CLASHES: dict[str, Callable[[], list[Feature]]] = {
+    "two_parts": lambda: [
+        _typed("twin_p~n", DataType.INT64),
+        _typed("twin_p~s", DataType.INT64),
+        _typed("twin_p~s", DataType.DOUBLE),
     ],
-    ids=["two_parts", "whole_and_part"],
-)
+    "whole_and_part": lambda: [_typed("twin_p", DataType.INT64), _typed("twin_p~s", DataType.DOUBLE)],
+    "pair_beside_another_group": lambda: [
+        _typed("twin_k", DataType.INT64),
+        _typed("twin_k", DataType.DOUBLE, "b"),
+        Feature("twin_k", Options(group={"kind": "h"})),
+    ],
+}
+
+
+@pytest.mark.parametrize("case", list(_TYPE_CLASHES))
 @pytest.mark.parametrize("entry", ["prepare", "explain"])
-def test_two_explicit_data_types_of_one_output_part_are_refused_with_the_one_type_message(
-    entry: str, requests: list[tuple[str, DataType]]
-) -> None:
-    opts = Options(group={"mode": "a"})
-    features = [Feature(name, opts, data_type=data_type) for name, data_type in requests]
-    request = _request(features, [PyArrowTable])
+def test_two_explicit_data_types_of_one_column_are_refused_with_the_one_type_message(entry: str, case: str) -> None:
+    request = _request(_TYPE_CLASHES[case](), [PyArrowTable])
     call = mloda.prepare if entry == "prepare" else mloda.explain
 
     with pytest.raises(ColumnCollisionError, match="request one type") as raised:
@@ -368,6 +410,20 @@ def test_a_data_type_collision_compares_only_the_features_writing_the_colliding_
 
     assert len(steps) == 2
     assert all(step.own_frame for step in steps)
+
+
+def test_context_differences_of_a_part_not_writing_the_colliding_column_are_not_reported() -> None:
+    def part(name: str, mode: str, note: int) -> Feature:
+        return Feature(name, Options(group={"mode": mode}, context={"note": note}))
+
+    features = [part("twin_p~n", "a", 1), part("twin_p~s", "a", 2), part("twin_p~s", "b", 2)]
+    request = _request(features, [NoSeedPyArrowTable])
+
+    with pytest.raises(ColumnCollisionError) as raised:
+        mloda.prepare(**request)
+
+    assert raised.value.option_keys == ("mode",)
+    assert groups.CALLS == []
 
 
 def test_diagnose_propagates_the_error() -> None:
@@ -491,18 +547,45 @@ def test_a_typed_and_an_untyped_request_of_one_name_still_plans() -> None:
     assert session.engine is not None
 
 
-def test_a_collision_spanning_two_groups_still_forks_the_pair_of_one_group() -> None:
-    other = Feature("twin_k", Options(group={"kind": "h"}))
-    features = [twin("twin_k", "a"), twin("twin_k", "b"), other]
+def _pair(mode: str, domain: str) -> Feature:
+    return Feature("score", Options(group={"mode": mode}), domain=domain)
 
+
+# case -> (features, base group of the writers, column, expected column values of each frame by group)
+_SPANNING: dict[str, Callable[[], tuple[list[Feature], type[FeatureGroup], str, dict[str, list[list[str]]]]]] = {
+    "one_frame": lambda: (
+        [twin("twin_k", "a"), twin("twin_k", "b"), Feature("twin_k", Options(group={"kind": "h"}))],
+        TwinKeyedG,
+        "twin_k",
+        {"TwinKeyedG": [groups.expected("a"), groups.expected("b")], "TwinKeyedH": [groups.expected("None")]},
+    ),
+    "unrelated_clusters": lambda: (
+        [_pair(mode, domain) for domain in ("PairA", "PairB") for mode in ("a", "b")],
+        ScorePairA,
+        "score",
+        {
+            name: [[f"{domain}{value}" for value in groups.expected(mode)] for mode in ("a", "b")]
+            for name, domain in (("ScorePairA", "PairA"), ("ScorePairB", "PairB"))
+        },
+    ),
+}
+
+
+@pytest.mark.parametrize("case", list(_SPANNING))
+def test_a_collision_spanning_two_groups_forks_every_step(case: str) -> None:
+    features, base, column, expected_values = _SPANNING[case]()
     arguments = _request(features, [PyArrowTable])
     arguments.pop("features")
 
-    steps = twin_steps(features, TwinKeyedG, **arguments)
+    steps = twin_steps(features, base, **arguments)
+    results = mloda.run_all(features, **arguments)
 
-    pair = [s for s in steps if not issubclass(s.feature_group, TwinKeyedH)]
-    assert len(pair) == 2
-    assert all(step.own_frame for step in pair)
+    values: dict[str, list[list[Any]]] = {}
+    for step, frame in results.frames():
+        values.setdefault(str(step.feature_group_name), []).append(read_column(frame, column))
+    assert {name: sorted(columns) for name, columns in values.items()} == expected_values
+    assert len(steps) == len(features)
+    assert all(step.own_frame for step in steps)
 
 
 def _filter() -> GlobalFilter:
@@ -680,3 +763,318 @@ def test_a_join_over_a_twin_consumer_whose_link_misses_the_twin_group_names_that
 
     assert raised.value.reason == "options"
     assert groups.CALLS == []
+
+
+_SCORE_GROUPS: set[type[FeatureGroup]] = {
+    TwinSource,
+    TwinLeft,
+    TwinRight,
+    ScoreSales,
+    ScoreRisk,
+    ScoreChain,
+    ScoreRaw,
+    ScoreClean,
+    ScoreJoinedSales,
+    ScoreJoinedRisk,
+    ReadSales,
+    ReadRaw,
+    ReadChain,
+    ReadSalesAndRisk,
+    ReadSalesAndChain,
+    ScoreViaReader,
+    ScoreThird,
+    ScoreOther,
+    ReadSalesAndOther,
+    ScoreLeftSales,
+    ScoreLeftRisk,
+    ReadLeftSalesJoined,
+    TwinJoinedInput,
+    ScoreClean2,
+    ScoreReport,
+    ScoreRec,
+    ReadRec,
+    ScoreWithExtra,
+    ReadExtra,
+}
+_SALES = [10, 20, 30]
+_RISK = [7, 14, 21]
+_CHAIN = [30, 60, 90]
+_RAW = [1, 2, 3]
+_CLEAN = [5, 10, 15]
+_VIA_READER = [20, 40, 60]
+_THIRD = [60, 120, 180]
+# key -> ((name, domain), group whose frame holds the column, its values)
+_SCORES: dict[str, tuple[tuple[str, str | None], str, list[int]]] = {
+    "sales": (("score", "Sales"), "ScoreSales", _SALES),
+    "risk": (("score", "Risk"), "ScoreRisk", _RISK),
+    "chain": (("score", "Chain"), "ScoreChain", _CHAIN),
+    "raw": (("score", "raw"), "ScoreRaw", _RAW),
+    "clean": (("score", "Clean"), "ScoreClean", _CLEAN),
+    "read_sales": (("read_sales", None), "ReadSales", _SALES),
+    "read_raw": (("read_raw", None), "ReadRaw", _RAW),
+    "read_chain": (("read_chain", None), "ReadChain", _CHAIN),
+    "via_reader": (("score", "ViaReader"), "ScoreViaReader", _VIA_READER),
+    "third": (("score", "Third"), "ScoreThird", _THIRD),
+    "clean2": (("score", "Clean2"), "ScoreClean2", [7, 14, 21]),
+    "report": (("report", None), "ScoreReport", [105, 210, 315]),
+    "read_rec": (("read_rec", None), "ReadRec", [3, 4, 5]),
+    "with_extra": (("score", "Extra"), "ScoreWithExtra", [2, 4, 6]),
+    "read_extra": (("read_extra", None), "ReadExtra", [100, 200, 300]),
+    # What a min filter on 'score' leaves.
+    "sales_over_15": (("score", "Sales"), "ScoreSales", [20, 30]),
+    "risk_over_15": (("score", "Risk"), "ScoreRisk", [21]),
+    "joined_sales_over_3": (("score", "JoinedSales"), "ScoreJoinedSales", [3, 3, 3]),
+    "joined_risk_over_3": (("score", "JoinedRisk"), "ScoreJoinedRisk", [4, 4, 4, 6, 6, 6]),
+}
+
+
+def _score_features(keys: list[str], frameworks: dict[str, type[ComputeFramework]] | None = None) -> list[Feature]:
+    features = []
+    for key in keys:
+        name, domain = _SCORES[key][0]
+        framework = (frameworks or {}).get(key)
+        pinned = None if framework is None else framework.get_class_name()
+        features.append(Feature(name, domain=domain, compute_framework=pinned))
+    return features
+
+
+def _run_scores(keys: list[str], features: list[Feature], arguments: dict[str, Any]) -> None:
+    """Run and compare each requested column in the frame of the group that computes it."""
+    results = mloda.run_all(features, **arguments)
+    frames = {str(step.feature_group_name): frame for step, frame in results.frames()}
+
+    assert len(results) == len(keys)
+    for key in keys:
+        (name, _), group, values = _SCORES[key]
+        column = read_column(frames[group], name)
+        # A join does not promise a row order.
+        assert (sorted(column) if arguments["links"] else column) == values, key
+
+
+def _min_score(value: int) -> GlobalFilter:
+    global_filter = GlobalFilter()
+    global_filter.add_filter("score", "min", {"value": value})
+    return global_filter
+
+
+def _score_arguments(frameworks: list[type[ComputeFramework]]) -> dict[str, Any]:
+    arguments = _request([], frameworks, groups=_SCORE_GROUPS)
+    arguments.pop("features")
+    return arguments
+
+
+_SIBLING_CASES = [
+    pytest.param(keys, first, second, id=f"{case}-{first.__name__}-{second.__name__}")
+    for case, keys, first, second in [
+        *(
+            (case, keys, framework, framework)
+            for case, keys in [("siblings", ["sales", "risk"]), ("one_read", ["read_sales", "risk"])]
+            for framework in (PyArrowTable, PandasDataFrame, PythonDictFramework)
+        ),
+        ("siblings", ["sales", "risk"], PyArrowTable, PandasDataFrame),
+        ("siblings", ["sales", "risk"], PandasDataFrame, PyArrowTable),
+    ]
+]
+
+
+@pytest.mark.parametrize("reverse", [False, True], ids=["request_order", "reversed"])
+@pytest.mark.parametrize(("keys", "first", "second"), _SIBLING_CASES)
+def test_same_named_columns_of_two_domains_each_keep_their_own_values(
+    keys: list[str], first: type[ComputeFramework], second: type[ComputeFramework], reverse: bool
+) -> None:
+    frameworks = {keys[0]: first, keys[1]: second}
+    features = _score_features(keys[::-1] if reverse else keys, frameworks)
+    arguments = _score_arguments(list({first, second}))
+
+    _run_scores(keys, features, arguments)
+    assert groups.CALLS == ["twin_src"]
+
+    if first is second:
+        steps = [
+            *twin_steps(features, ScoreSales, **arguments),
+            *twin_steps(features, ScoreRisk, **arguments),
+        ]
+        assert len(steps) == 2
+        assert all(step.own_frame for step in steps)
+
+
+# case -> (features, framework, links, group names in the error, message fragment)
+_REFUSED_SCORES: dict[
+    str, Callable[[], tuple[list[Feature], type[ComputeFramework], Callable[[], set[Link]] | None, str, str]]
+] = {
+    "one_step_reads_both_siblings": lambda: (
+        [Feature("read_both")],
+        PyArrowTable,
+        None,
+        "ScoreRisk, ScoreSales",
+        "one step reads one frame",
+    ),
+    "framework_without_seed": lambda: (
+        [Feature("score", domain="Sales"), Feature("score", domain="Risk")],
+        NoSeedPyArrowTable,
+        None,
+        "ScoreRisk, ScoreSales",
+        r"ComputeFramework.seed_frame",
+    ),
+    "siblings_on_one_join_frame": lambda: (
+        [Feature("score", domain="JoinedSales"), Feature("score", domain="JoinedRisk")],
+        PyArrowTable,
+        _inner_link,
+        "ScoreJoinedRisk, ScoreJoinedSales",
+        "cannot fork",
+    ),
+    "one_step_reads_both_filtered_siblings": lambda: (
+        [Feature("read_both")],
+        PandasDataFrame,
+        None,
+        "ScoreRisk, ScoreSales",
+        "one step reads one frame",
+    ),
+    "one_step_reads_inner_and_outer_of_a_chain": lambda: (
+        [Feature("read_inner_and_outer")],
+        PandasDataFrame,
+        None,
+        "ScoreChain, ScoreSales",
+        "one step reads one frame",
+    ),
+    "reader_of_a_sibling_and_an_outside_column": lambda: (
+        [Feature("read_sales_and_other"), Feature("score", domain="Risk")],
+        PyArrowTable,
+        None,
+        "ScoreRisk, ScoreSales",
+        "reads a column from outside the frame of the writing steps",
+    ),
+    "join_over_a_consumer_of_one_sibling": lambda: (
+        # 'twin_jx' reads the root join frame, which the writers' own join frame cannot serve.
+        [Feature("read_joined"), Feature("score", domain="LeftRisk"), Feature("twin_jx")],
+        PyArrowTable,
+        _inner_link,
+        "ScoreLeftRisk, ScoreLeftSales",
+        "cannot fork",
+    ),
+}
+
+
+_REFUSED_FILTERS = {"one_step_reads_both_filtered_siblings": 15}
+
+
+@pytest.mark.parametrize("entry", ["prepare", "explain"])
+@pytest.mark.parametrize("case", list(_REFUSED_SCORES))
+def test_columns_of_two_groups_that_cannot_be_separated_are_refused_before_any_read(case: str, entry: str) -> None:
+    features, framework, links, names, fragment = _REFUSED_SCORES[case]()
+    request = _request(features, [framework], links, _SCORE_GROUPS)
+    if case in _REFUSED_FILTERS:
+        request["global_filter"] = _min_score(_REFUSED_FILTERS[case])
+    call = mloda.prepare if entry == "prepare" else mloda.explain
+
+    with pytest.raises(ColumnCollisionError, match=fragment) as raised:
+        call(**request)
+
+    error = raised.value
+    assert error.reason == "feature_groups"
+    assert error.feature == "score"
+    assert error.feature_group == names
+    message = str(error)
+    assert "'score'" in message
+    for name in names.split(", "):
+        assert name in message
+    assert "twins" not in message
+    assert "Link" not in message
+    assert groups.CALLS == []
+
+
+# case -> (requested keys, framework, request extras)
+_OWN_VALUES: dict[str, Callable[[], tuple[list[str], type[ComputeFramework], dict[str, Any]]]] = {
+    "with_chain_consumer": lambda: (["chain", "read_sales", "read_chain"], PandasDataFrame, {}),
+    "root_inner": lambda: (["clean", "read_raw"], PandasDataFrame, {}),
+    "siblings_and_chain": lambda: (["sales", "risk", "chain"], PandasDataFrame, {}),
+    "one_group_chain": lambda: (["read_rec"], PandasDataFrame, {}),
+    # The reader sits on the frame of the one writer it reads, through a column that does not collide.
+    "reader_of_a_writers_other_column": lambda: (["sales", "with_extra", "read_extra"], PyArrowTable, {}),
+    **{
+        f"{'-'.join(keys)}-{framework.__name__}": partial(lambda k, f: (k, f, {}), keys, framework)
+        for keys in (["read_raw", "report"], ["report", "read_raw"], ["report", "clean2"])
+        for framework in (PandasDataFrame, PyArrowTable)
+    },
+    **{
+        f"filtered_on_one_join_frame-{framework.__name__}": partial(
+            lambda f: (
+                ["joined_sales_over_3", "joined_risk_over_3"],
+                f,
+                {"links": _inner_link(), "global_filter": _min_score(3)},
+            ),
+            framework,
+        )
+        for framework in (PandasDataFrame, PyArrowTable)
+    },
+    "filtered_siblings_without_seed": lambda: (
+        ["sales_over_15", "risk_over_15"],
+        NoSeedPandasDataFrame,
+        {"global_filter": _min_score(15)},
+    ),
+}
+
+
+@pytest.mark.parametrize("case", list(_OWN_VALUES))
+def test_columns_of_several_writers_keep_their_own_values(case: str) -> None:
+    keys, framework, extras = _OWN_VALUES[case]()
+    features = _score_features(keys)
+    arguments = {**_score_arguments([framework]), **extras}
+
+    roots = twin_steps(features, ScoreRaw, **arguments)
+    assert [step.own_frame for step in roots] == [False] * bool({"clean", "read_raw", "report"} & set(keys))
+    _run_scores(keys, features, arguments)
+
+
+@pytest.mark.parametrize("framework", [NoSeedPandasDataFrame, PythonDictFramework])
+@pytest.mark.parametrize(
+    "keys",
+    [
+        ["chain"],
+        ["sales", "chain"],
+        ["raw", "clean"],
+        ["sales", "chain", "read_chain"],
+        ["read_sales", "via_reader"],
+        ["sales", "chain", "third"],
+    ],
+    ids=[
+        "chain_only",
+        "chain_and_base",
+        "root_and_cleaning",
+        "chain_base_and_consumer",
+        "reader_of_the_base_feeds_the_outer",
+        "three_writers",
+    ],
+)
+def test_a_safely_ordered_chain_is_not_forked(keys: list[str], framework: type[ComputeFramework]) -> None:
+    features = _score_features(keys)
+    arguments = _score_arguments([framework])
+    session = mloda.prepare(features, **arguments)
+    assert session.engine is not None
+
+    assert not any(s.own_frame for s in session.engine.execution_planner if isinstance(s, FeatureGroupStep))
+    _run_scores(keys, features, arguments)
+
+
+@pytest.mark.parametrize("framework", [NoSeedPyArrowTable, NoSeedPandasDataFrame])
+def test_an_injected_link_key_in_the_steps_of_two_groups_is_no_collision(framework: type[ComputeFramework]) -> None:
+    def links() -> set[Link]:
+        return _left_append_link() | {Link.inner(JoinSpec(FilterLeftA, _INDEX), JoinSpec(TwinRight, _INDEX))}
+
+    features = [Feature("twin_j"), Feature("fj")]
+    enabled: set[type[FeatureGroup]] = {
+        TwinLeft,
+        TwinRight,
+        TwinLeftAppend,
+        TwinJoinConsumer,
+        FilterLeftA,
+        FilterJoinConsumer,
+    }
+    arguments = _request(features, [framework], links, enabled)
+    arguments.pop("features")
+
+    keyed = [s for group in (TwinLeftAppend, FilterLeftA) for s in twin_steps(features, group, **arguments)]
+    assert len(keyed) == 2
+    assert all("idx" in {str(f.name) for f in s.features.features} for s in keyed)
+    assert not any(s.own_frame for s in keyed)
+    assert len(mloda.run_all(features, **arguments)) == 2

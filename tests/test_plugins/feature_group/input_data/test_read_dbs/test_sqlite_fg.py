@@ -644,6 +644,43 @@ class TestSqliteFilteredInference:
         assert pa.types.is_null(table.schema.field("a").type)
 
 
+class TestSqliteSameNamedTypes:
+    @pytest.mark.parametrize("filtered", [False, True], ids=["no_filter", "pushed_filter"])
+    @pytest.mark.parametrize("reverse", [False, True], ids=["set_order", "reversed"])
+    @pytest.mark.parametrize(
+        ("copies", "expected"),
+        [
+            ((Feature.int32_of, Feature.not_typed), pa.int32()),
+            ((Feature.int32_of, Feature.double_of), pa.int64()),
+        ],
+        ids=["typed_and_untyped", "two_types"],
+    )
+    def test_same_named_features_of_one_step_load_one_column_type(
+        self,
+        people_db: str,
+        monkeypatch: pytest.MonkeyPatch,
+        copies: tuple[Any, Any],
+        expected: pa.DataType,
+        reverse: bool,
+        filtered: bool,
+    ) -> None:
+        same_named = [copy("id") for copy in copies]
+        columns = [Feature.not_typed("age"), *(same_named[::-1] if reverse else same_named)]
+        # Matches no row, so the type cannot come from the fetched values.
+        filters = [_flt("age", T.EQUAL, {"value": 99})] if filtered else []
+        features = _filtered_features(columns, filters)
+        # A list fixes the order the features are iterated in.
+        monkeypatch.setattr(features, "features", columns)
+        connection = SqliteFG.connect({KEY: people_db})
+        try:
+            table = SqliteFG.produce_rows(connection, "test_table", features)
+        finally:
+            connection.close()
+
+        assert table.schema.field("id").type == expected
+        assert table.column("id").to_pylist() == ([] if filtered else [1, 2, 3])
+
+
 class TestSqliteRecheckedFilters:
     FILTER = _flt("i", T.EQUAL, {"value": 3})
 

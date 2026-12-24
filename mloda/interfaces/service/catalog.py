@@ -159,9 +159,11 @@ def _options(fg: type[FeatureGroup], allowed: Collection[str]) -> tuple[list[dic
         entry: dict[str, Any] = {
             "name": str(key),
             "explanation": sanitize_text(spec.explanation),
-            "required": is_no_default(spec.default),
+            "required": is_no_default(spec.default) and spec.required_when is None,
             "caller_settable": str(key) in allowed and str(key) not in refused,
         }
+        if spec.required_when is not None:
+            entry["conditionally_required"] = True
         if not is_no_default(spec.default) and not isinstance(spec, CredentialHandleSpec):
             entry["default"] = _json_value(spec.default)
         if spec.allowed_values is not None:

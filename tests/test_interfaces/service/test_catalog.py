@@ -9,12 +9,14 @@ from typing import Any, ClassVar
 import pytest
 
 from mloda.core.abstract_plugins.components.utils import escalate_match_abort
+from mloda.core.abstract_plugins.components.credential_handle import credential_handle_spec
 from mloda.core.abstract_plugins.components.data_access_collection import DataAccessCollection
 from mloda.core.abstract_plugins.components.feature_name import FeatureName
 from mloda.core.abstract_plugins.components.options import RESERVED_READER_OPTION_KEY
 from mloda.core.abstract_plugins.components.options import Options
 from mloda.core.abstract_plugins.compute_framework import ComputeFramework
 from mloda.core.abstract_plugins.feature_group import FeatureGroup
+from mloda.interfaces.service import catalog as catalog_module
 from mloda.interfaces.service.catalog import (
     MAX_DESCRIPTION_LENGTH,
     MAX_SEARCH_LIMIT,
@@ -536,6 +538,31 @@ class TestDescribe:
         assert note["explanation"] == ""
         assert note["required"] is False
         assert note["default"] == "none"
+
+    def test_option_with_required_when_is_conditionally_required(self) -> None:
+        def needs_it(options: Any) -> bool:
+            raise AssertionError("the catalog must not evaluate required_when")
+
+        handle = credential_handle_spec("Login.")
+        # credential_handle_spec has no required_when argument yet.
+        object.__setattr__(handle, "required_when", needs_it)
+
+        class ConditionalOptions(FeatureGroup):
+            PROPERTY_MAPPING = {
+                "co_plain": property_spec("Plain.", required_when=needs_it),
+                "co_none": property_spec("With default.", required_when=needs_it, default=None),
+                "co_handle": handle,
+                "co_always": property_spec("Always."),
+            }
+
+        options, _ = catalog_module._options(ConditionalOptions, ())
+
+        by_name = {entry["name"]: entry for entry in options}
+        for name in ("co_plain", "co_none", "co_handle"):
+            assert by_name[name]["required"] is False
+            assert by_name[name]["conditionally_required"] is True
+        assert by_name["co_always"]["required"] is True
+        assert "conditionally_required" not in by_name["co_always"]
 
     def test_options_are_not_caller_settable_by_default(self, catalog: Catalog) -> None:
         options = catalog.describe("mcp3_alpha_total")["options"]

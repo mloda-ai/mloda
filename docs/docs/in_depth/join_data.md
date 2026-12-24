@@ -377,7 +377,7 @@ If one feature group produces a Link side and also reads that Link's merged fram
 What an inner, left, right or outer join does today (not a contract, do not rely on it):
 
 -   `pandas` keeps both, renamed with `_x`/`_y`, so the read raises `MissingInputFeatureError`.
--   `pyarrow` and `spark` keep both under one name, so a read by name fails. `pyarrow` drops a differently named right key whose name is also a left non-key column, and keeps the left column.
+-   `pyarrow` and `spark` keep both under one name, so a read by name fails. In `pyarrow`, a later join carries both along; reading or joining on the name still fails. `pyarrow` drops a differently named right key whose name is also a left non-key column, and keeps the left column.
 -   `polars` (eager and lazy) keeps the left column. In `polars` and `pyarrow`, a name that is a key on both sides in different pairs, such as `(a, b) = (b, a)`, comes back once: a right join takes the right value, and an outer join fills right-only rows from the right.
 -   `duckdb` and `sqlite` keep the left column, but the right one in a right join. In an outer join, rows without a left match take the right value; `duckdb` also fills other nulls in the left column from the right one.
 -   `python_dict` keeps the right column. In a left join, rows without a match keep the left value, so one column mixes both sides.

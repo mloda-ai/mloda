@@ -410,13 +410,14 @@ _HR_B_ROWS = {"x": 10, "y": 20, "z": 30, "v": 50, "u": 60}
 
 
 def _hub_right_group(
-    name: str, column: str, rows: dict[str, int], framework: type[ComputeFramework]
+    name: str, column: str, rows: dict[str, int], framework: type[ComputeFramework], note: str | None = None
 ) -> type[FeatureGroup]:
     def feature_names_supported(cls: Any) -> set[str]:
         return {column}
 
     def calculate_feature(cls: Any, data: Any, features: FeatureSet) -> Any:
-        return {"idx": list(rows), column: list(rows.values())}
+        extra = {} if note is None else {"note": [f"{note}_{idx}" for idx in rows]}
+        return {"idx": list(rows), column: list(rows.values()), **extra}
 
     def compute_framework_rule(cls: Any) -> set[type[ComputeFramework]]:
         return {framework}
@@ -477,6 +478,26 @@ _HUB_RIGHT_INNER_EXPECTED = [29, 41]
 _HUB_RIGHT_OUTER_EXPECTED = [10, 11, 13, 29, 41, 50, 60]
 # The failure is a race, so a single THREADING run can pass by luck.
 _THREADING_REPEATS = 4
+
+
+HubRightNoteA = _hub_right_group("HubRightNoteA", "hr_a", _HR_A_ROWS, PyArrowTable, note="a")
+HubRightNoteB = _hub_right_group("HubRightNoteB", "hr_b", _HR_B_ROWS, PyArrowTable, note="b")
+HubRightNoteC = _hub_right_group("HubRightNoteC", "hr_c", _HR_C_ROWS, PyArrowTable, note="c")
+
+
+def test_joining_sources_that_share_an_undeclared_column_returns_the_read_columns() -> None:
+    a, b, c = (JoinSpec(g, HUB_RIGHT_INDEX) for g in (HubRightNoteA, HubRightNoteB, HubRightNoteC))
+    results = mloda.run_all(
+        [Feature(name=HubRightConsumer.get_class_name())],
+        links={Link.inner(a, b), Link.inner(c, b)},
+        compute_frameworks=[PyArrowTable],
+        parallelization_modes={ParallelizationMode.SYNC},
+        plugin_collector=PluginCollector.enabled_feature_groups(
+            {HubRightNoteA, HubRightNoteB, HubRightNoteC, HubRightConsumer}
+        ),
+    )
+    column = HubRightConsumer.get_class_name()
+    assert [sorted(r[column].to_pylist()) for r in results] == [_HUB_RIGHT_INNER_EXPECTED]
 
 
 class TestHubOnTheRightOfBothLinks:

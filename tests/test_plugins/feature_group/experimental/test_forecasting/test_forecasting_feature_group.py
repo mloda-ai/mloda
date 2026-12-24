@@ -12,6 +12,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 from unittest.mock import Mock
 import pytest
+import sklearn
 from sklearn.preprocessing import StandardScaler
 
 from mloda._testing.time_rule import SHIFT_CASES, ShiftCase, assert_time_rule
@@ -449,6 +450,15 @@ class TestForecastingFeatureGroup:
 
         assert len(result) == 37
         assert artifact is not None
+
+    @pytest.mark.parametrize("confidence", [False, True])
+    def test_pandas_transform_output_does_not_change_the_forecast(self, confidence: bool) -> None:
+        expected, _ = _forecast_once(self.df, confidence=confidence)
+
+        with sklearn.config_context(transform_output="pandas"):
+            result, _ = _forecast_once(self.df, confidence=confidence)
+
+        np.testing.assert_allclose(result, expected)
 
     @pytest.mark.parametrize(
         ("zone", "local", "expected_hour"),

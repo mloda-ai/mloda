@@ -390,7 +390,7 @@ class PandasForecasting(Implementation[ForecastingFeatureGroup]):
             if scaler is not None:
                 # The scaler was fitted with column names
                 row = scaler.transform(pd.DataFrame(row, columns=feature_names))
-            model_inputs[step] = row[0]
+            model_inputs[step] = np.asarray(row)[0]
             values.append(float(model.predict(row)[0]))
 
         return np.array(values[history_size:]), model_inputs

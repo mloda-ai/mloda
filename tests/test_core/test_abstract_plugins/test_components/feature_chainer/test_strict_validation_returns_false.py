@@ -44,19 +44,6 @@ class SubGroupA(BaseMode):
     }
 
 
-class SubGroupB(BaseMode):
-    """Subclass that only accepts mode_b."""
-
-    PROPERTY_MAPPING = {
-        "mode": PropertySpec(
-            "Mode of operation",
-            allowed_values={"mode_b": "Mode B"},
-            context=False,
-            strict_validation=True,
-        )
-    }
-
-
 class SubGroupWithElementValidator(BaseMode):
     """Subclass with a custom element validator."""
 

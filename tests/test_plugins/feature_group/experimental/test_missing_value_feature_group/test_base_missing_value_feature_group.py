@@ -490,7 +490,6 @@ _NAN_LIKE_KEYS = [
     pytest.param(pd.NaT, _DAYS, id="pd_nat"),
     pytest.param(_NAT64, _DAYS64, id="np_datetime64_nat"),
 ]
-_ARRAY_CELLS: _Cells = [np.array([1.0, 2.0]), None, np.array([3.0, 4.0]), None]
 
 _MIXED_TIE = [2.0, 1, 2.0, 1, None]
 _MIXED_MULTI_INT = [1, 3]

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import timedelta
 from functools import partial
 from typing import Any
 
@@ -134,18 +133,6 @@ _ALL = {
 
 def _inner_link() -> set[Link]:
     return {Link.inner(JoinSpec(TwinLeft, _INDEX), JoinSpec(TwinRight, _INDEX))}
-
-
-def _asof_link() -> set[Link]:
-    return {
-        Link.asof(
-            JoinSpec(TwinLeft, _INDEX),
-            JoinSpec(TwinRight, _INDEX),
-            left_time_column="t",
-            right_time_column="t",
-            tolerance=timedelta(hours=2),
-        )
-    }
 
 
 def _right_link() -> set[Link]:

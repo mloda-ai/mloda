@@ -54,11 +54,6 @@ _BERLIN = (
 )
 _PLUS2 = (pa.timestamp("us", tz="+02:00"), [_utc(6, 1, 8), _utc(6, 1, 9), None])
 _NAIVE = (pa.timestamp("us"), [datetime.datetime(2025, 6, 1, 8), datetime.datetime(2025, 6, 1, 9), None])
-_DATES = (
-    pa.date32(),
-    [datetime.date(2025, 5, 31), datetime.date(2025, 6, 1), datetime.date(2025, 6, 2), datetime.date(2025, 6, 3)],
-)
-_NAIVE_9 = datetime.datetime(2025, 6, 1, 9)
 
 
 def _temporal(connection: sqlite3.Connection, kind: tuple[pa.DataType, list[Any]]) -> SqliteRelation:

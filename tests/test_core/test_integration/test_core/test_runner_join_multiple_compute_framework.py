@@ -1,3 +1,4 @@
+from collections import Counter
 from typing import Any
 import pytest
 from mloda.provider import DataCreatorFeatureGroup
@@ -140,8 +141,8 @@ class MultiIndexJoinTest1(DataCreatorFeatureGroup):
     def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
         return {
             cls.get_class_name(): [100, 200, 300],
-            "id": [1, 2, 3],
-            "timestamp": ["2024-01-01", "2024-01-02", "2024-01-03"],
+            "id": [1, 1, 2],
+            "timestamp": ["2024-01-01", "2024-01-02", "2024-01-01"],
         }
 
     @classmethod
@@ -155,9 +156,9 @@ class MultiIndexJoinTest2(DataCreatorFeatureGroup):
     @classmethod
     def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
         return {
-            cls.get_class_name(): [101, 201, 301],
-            "id": [1, 2, 3],
-            "timestamp": ["2024-01-01", "2024-01-02", "2024-01-03"],
+            cls.get_class_name(): [401, 301, 201],
+            "id": [2, 2, 1],
+            "timestamp": ["2024-01-02", "2024-01-01", "2024-01-02"],
         }
 
     @classmethod
@@ -171,9 +172,9 @@ class MultiIndexJoinTest3(DataCreatorFeatureGroup):
     @classmethod
     def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
         return {
-            cls.get_class_name(): [102, 202, 302],
-            "id": [1, 2, 3],
-            "timestamp": ["2024-01-01", "2024-01-02", "2024-01-03"],
+            cls.get_class_name(): [402, 302, 202],
+            "id": [2, 2, 1],
+            "timestamp": ["2024-01-02", "2024-01-01", "2024-01-02"],
         }
 
     @classmethod
@@ -187,9 +188,9 @@ class MultiIndexJoinTest4(DataCreatorFeatureGroup):
     @classmethod
     def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
         return {
-            cls.get_class_name(): [103, 203, 303],
-            "id": [1, 2, 3],
-            "timestamp": ["2024-01-01", "2024-01-02", "2024-01-03"],
+            cls.get_class_name(): [403, 303, 203],
+            "id": [2, 2, 1],
+            "timestamp": ["2024-01-02", "2024-01-01", "2024-01-02"],
         }
 
     @classmethod
@@ -198,7 +199,7 @@ class MultiIndexJoinTest4(DataCreatorFeatureGroup):
 
 
 class JoinMultiIndexTest(FeatureGroup):
-    """Consumer feature group that uses all 4 multi-index feature groups."""
+    """Returns the joined multi-index rows as lists."""
 
     def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
         return {
@@ -210,12 +211,8 @@ class JoinMultiIndexTest(FeatureGroup):
 
     @classmethod
     def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
-        # Validate all columns are present
-        data.column("MultiIndexJoinTest1")
-        data.column("MultiIndexJoinTest2")
-        data.column("MultiIndexJoinTest3")
-        data.column("MultiIndexJoinTest4")
-        return {cls.get_class_name(): [999, 888, 777]}
+        columns = [data.column(f"MultiIndexJoinTest{n}").to_pylist() for n in range(1, 5)]
+        return {cls.get_class_name(): [list(row) for row in zip(*columns)]}
 
     @classmethod
     def compute_framework_rule(cls) -> set[type[ComputeFramework]]:
@@ -410,6 +407,40 @@ class TestEngineMultipleJoinCfw:
 
         links = {Link("inner", right_2, left), Link("inner", right_4, right_3), Link("inner", right_2, right_4)}
         self.base_join_runner(modes, flight_server, links, f_name="4")
+
+    @pytest.mark.parametrize("join_type", ["inner", "left", "outer"])
+    @pytest.mark.parametrize("left", [MultiIndexJoinTest1, MultiIndexJoinTest3])
+    def test_runner_join_multi_index_rows(
+        self,
+        modes: set[ParallelizationMode],
+        flight_server: Any,
+        left: type[FeatureGroup],
+        join_type: str,
+    ) -> None:
+        groups = [MultiIndexJoinTest1, MultiIndexJoinTest2, MultiIndexJoinTest3, MultiIndexJoinTest4]
+        spokes = [group for group in groups if group is not left]
+        links = Link.star(left, *spokes, index_column=("id", "timestamp"), jointype=join_type)
+
+        runner = MlodaTestRunner.run_engine(
+            self.get_features(["JoinMultiIndexTest"]),
+            compute_frameworks=COMPUTE_FRAMEWORKS,
+            parallelization_modes=modes,
+            flight_server=flight_server,
+            links=links,
+        )
+        res = [value for _, value in runner.get_result_items()]
+        rows = res[0].to_pydict()["JoinMultiIndexTest"]
+
+        matched: list[tuple[int | None, ...]] = [(200, 201, 202, 203), (300, 301, 302, 303)]
+        pandas_only: tuple[int | None, ...] = (100, None, None, None)
+        others_only: tuple[int | None, ...] = (None, 401, 402, 403)
+        left_only = pandas_only if left is MultiIndexJoinTest1 else others_only
+        expected = {
+            "inner": matched,
+            "left": [*matched, left_only],
+            "outer": [*matched, pandas_only, others_only],
+        }[join_type]
+        assert Counter(map(tuple, rows)) == Counter(expected)
 
     def test_raise_exception_if_duplicated_links_given(
         self, modes: set[ParallelizationMode], flight_server: Any

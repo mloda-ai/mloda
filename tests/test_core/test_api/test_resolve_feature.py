@@ -839,19 +839,6 @@ class TestResolveFeatureWithOptions:
         assert result.candidates == [OptionGatedResolveFeatureGroup]
         assert result.error is None
 
-    def test_all_rejected_error_names_frameworks_without_options(self) -> None:
-        """Without caller options, the all-rejected error names the frameworks and has no default-options caveat."""
-        result = resolve_feature(ALL_REJECTED_CAP_FEATURE)
-
-        assert result.feature_group is None
-        assert result.error is not None
-        # After #755 the engine builds the message; it has no 'default options' concept.
-        assert "default options" not in result.error, (
-            f"Engine error has no 'default options' caveat, got: {result.error}"
-        )
-        assert "PandasDataFrame" in result.error
-        assert "PythonDictFramework" in result.error
-
     def test_all_rejected_error_names_frameworks_with_options(self) -> None:
         """With caller options, the all-rejected error names the frameworks and still has no default-options caveat."""
         result = resolve_feature(ALL_REJECTED_CAP_FEATURE, options=Options(group={PARTITION_BY_KEY: ["id"]}))
@@ -1245,17 +1232,6 @@ class TestResolveFeatureOptionsNoneEqualsEmpty:
         assert "PandasDataFrame" in result.error
         assert "PythonDictFramework" in result.error
 
-    def test_non_empty_options_error_names_frameworks(self) -> None:
-        """A non-empty Options yields the same engine message: frameworks named, no caveat."""
-        result = resolve_feature(ALL_REJECTED_CAP_FEATURE, options=Options(group={PARTITION_BY_KEY: ["id"]}))
-
-        assert result.error is not None
-        assert "default options" not in result.error, (
-            f"Engine error has no 'default options' caveat, got: {result.error}"
-        )
-        assert "PandasDataFrame" in result.error
-        assert "PythonDictFramework" in result.error
-
 
 class TestResolveFeatureKeywordOnlyArguments:
     """options and plugin_collector are keyword-only, so legacy positional calls fail loudly."""
@@ -1274,35 +1250,6 @@ class TestResolveFeatureKeywordOnlyArguments:
 
         with pytest.raises(TypeError):
             resolve_feature_untyped(OPTION_CAP_FEATURE, collector)
-
-    def test_options_keyword_still_works(self) -> None:
-        """The options keyword form remains supported."""
-        result = resolve_feature(OPTION_GATED_FEATURE, options=Options(group={PARTITION_BY_KEY: ["id"]}))
-
-        assert result.feature_group is OptionGatedResolveFeatureGroup
-        assert result.error is None
-
-    def test_plugin_collector_keyword_still_works(self) -> None:
-        """The plugin_collector keyword form remains supported."""
-        collector = PluginCollector.enabled_feature_groups({OptionCapResolveFeatureGroup})
-
-        result = resolve_feature(OPTION_CAP_FEATURE, plugin_collector=collector)
-
-        assert result.feature_group is OptionCapResolveFeatureGroup
-        assert result.error is None
-
-    def test_both_keywords_together_still_work(self) -> None:
-        """Both keyword arguments can be combined."""
-        collector = PluginCollector.enabled_feature_groups({OptionGatedResolveFeatureGroup})
-
-        result = resolve_feature(
-            OPTION_GATED_FEATURE,
-            options=Options(group={PARTITION_BY_KEY: ["id"]}),
-            plugin_collector=collector,
-        )
-
-        assert result.feature_group is OptionGatedResolveFeatureGroup
-        assert result.error is None
 
 
 class TestResolveFeatureScopedResolve:

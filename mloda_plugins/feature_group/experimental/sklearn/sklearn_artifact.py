@@ -2,6 +2,7 @@
 Artifact for storing fitted scikit-learn transformers and estimators.
 """
 
+import hashlib
 import json
 import base64
 import logging
@@ -10,6 +11,7 @@ import stat
 import uuid
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote, unquote
 
 from mloda.core.abstract_plugins.components.utils import contained_raise_reason
 from mloda.provider import BaseArtifact
@@ -17,6 +19,23 @@ from mloda.provider import FeatureSet
 from mloda.provider import property_spec
 
 logger = logging.getLogger(__name__)
+
+_FILE_PREFIX = "sklearn_artifact_"
+_FILE_SUFFIX = ".joblib"
+# The temp file is ".{name}.{32 hex}.tmp", and it has to fit in a 255 byte file name.
+_MAX_KEY_PART = 255 - len(".") - len(_FILE_PREFIX) - len(_FILE_SUFFIX) - len(".") - 32 - len(".tmp")
+# quote() writes "%" only before two hex digits, so a key part starting with "%h" is always a hashed one.
+_HASHED_MARK = "%h"
+_HASHED_KEY = "artifact_key"
+_HASHED_DATA = "artifact"
+
+
+def _key_part(artifact_key: str) -> str:
+    """File name part of a key: percent-encoded so that every key is a safe and distinct name, hashed when too long."""
+    encoded = quote(artifact_key, safe="")
+    if len(encoded) <= _MAX_KEY_PART:
+        return encoded
+    return _HASHED_MARK + hashlib.sha256(artifact_key.encode("utf-8")).hexdigest()
 
 
 def default_storage_dir() -> Path:
@@ -157,6 +176,9 @@ class SklearnArtifact(BaseArtifact):
 
         try:
             for key, artifact_data in artifact.items():
+                # A hashed file name cannot be read back as the key, so the file holds the key.
+                if final_paths[key].name.startswith(_FILE_PREFIX + _HASHED_MARK):
+                    artifact_data = {_HASHED_KEY: key, _HASHED_DATA: artifact_data}
                 joblib.dump(artifact_data, temp_paths[key])
             # Each file is replaced atomically; the set of keys is not.
             for key, temp_path in temp_paths.items():
@@ -204,7 +226,7 @@ class SklearnArtifact(BaseArtifact):
         Returns:
             Path object for the artifact file
         """
-        return cls._storage_dir(features, create=True) / f"sklearn_artifact_{artifact_key}.joblib"
+        return cls._storage_dir(features, create=True) / f"{_FILE_PREFIX}{_key_part(artifact_key)}{_FILE_SUFFIX}"
 
     @classmethod
     def custom_loader(cls, features: FeatureSet) -> Any | None:
@@ -227,19 +249,24 @@ class SklearnArtifact(BaseArtifact):
             return None
 
         # Find all sklearn artifact files
-        pattern = "sklearn_artifact_*.joblib"
+        pattern = f"{_FILE_PREFIX}*{_FILE_SUFFIX}"
         loaded_artifacts = {}
 
         for file_path in storage_dir.glob(pattern):
             try:
                 # Extract artifact key from filename
                 filename = file_path.stem  # Remove .joblib extension
-                # Format: sklearn_artifact_{artifact_key}
-                if filename.startswith("sklearn_artifact_"):
-                    artifact_key = filename[len("sklearn_artifact_") :]
-
-                    # Load the artifact
+                # Format: sklearn_artifact_{key part}, see _key_part
+                if filename.startswith(_FILE_PREFIX):
+                    key_part = filename[len(_FILE_PREFIX) :]
                     artifact_data = joblib.load(file_path)
+                    if key_part.startswith(_HASHED_MARK):
+                        artifact_key = artifact_data[_HASHED_KEY]
+                        if _key_part(artifact_key) != key_part:
+                            raise ValueError(f"the key {artifact_key!r} in the file does not match its name")
+                        artifact_data = artifact_data[_HASHED_DATA]
+                    else:
+                        artifact_key = unquote(key_part)
                     loaded_artifacts[artifact_key] = artifact_data
 
             except Exception as e:

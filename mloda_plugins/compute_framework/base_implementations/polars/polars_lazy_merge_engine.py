@@ -24,7 +24,3 @@ class PolarsLazyMergeEngine(PolarsMergeEngine):
         """For LazyFrames, we can't easily check if empty without collecting.
         Report non-empty, so no key dtypes are aligned."""
         return False
-
-    def column_exists_in_result(self, result: Any, column_name: str) -> bool:
-        """Check if column exists in LazyFrame result using collect_schema()."""
-        return column_name in result.collect_schema().names()

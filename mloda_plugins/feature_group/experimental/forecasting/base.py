@@ -118,6 +118,9 @@ class ForecastingFeatureGroup(TimeReferenceMixin, FeatureChainParserMixin, Opera
     - By default, the feature group will use DefaultOptionKeys.reference_time (default: "reference_time")
     - You can specify a custom time column by setting the reference_time option in the feature group options
     - The `time_rule` group option (a mapping of `TimeRule` knobs) sets how horizon steps are computed
+    - Rows of the history must be one `time_unit` apart: lags count rows, not time, so a gap or a
+      duplicate row shifts every lag. A history whose spacing does not match `time_unit` raises a
+      ValueError instead of silently producing a wrong forecast.
     """
 
     CONTRACT_VERSION = 2

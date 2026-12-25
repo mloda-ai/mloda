@@ -179,8 +179,16 @@ Credentials a group reads at run time with `read_credential` stay here too (see 
 - With `max_rows` set, a request is refused as `limit_exceeded` when a configured source has more rows or cannot be
   counted (a CSV is counted exactly only when read on `PythonDictFramework`), when it reads data that a FeatureGroup
   loads itself (never countable), and, after `run`, when a result table has more rows.
-- The preview holds only columns whose classification is in `preview_allows`. A derived feature takes the strictest
-  classification of its inputs unless you classify it yourself. Unclassified columns are withheld.
+- The preview holds only columns whose classification is in `preview_allows`. A name in `[mcp.classification]` keeps
+  that classification, whichever FeatureGroup makes it. Any other derived feature takes the strictest classification of
+  its inputs. Any other name that a plan makes more than once (by two FeatureGroups, or by one with different inputs)
+  takes the strictest classification of all its makers, so a column can be withheld because of a group it does not come
+  from. A classification outside `preview_allows` counts as stricter than any inside it. Unclassified columns are
+  withheld.
+- A column is `untraced`, and withheld whatever `default_classification` says, when its FeatureGroup has inputs but the
+  plan does not record what the column is made from. This is a derived column or join key that a filter or a join added
+  to the plan, or a column the FeatureGroup loads itself next to columns it derives. Classify such a column to show it.
+  To filter on a derived column, request it first.
 - `keep_index: true` in a request requires `index`. Index columns are classified like any column.
 - A filter on a column the preview withholds is refused as `policy_denied`: row counts would reveal its values.
 - Descriptions and previewed values come from plugins and data: the server marks them untrusted.
@@ -188,9 +196,9 @@ Credentials a group reads at run time with `read_credential` stay here too (see 
   local OS user; when it cannot be determined, `mloda` exits with an error and `create_app` raises `ConfigError`.
   Unexpected failures log a traceback without exception messages.
 
-`default_classification` replaces `unclassified` for every leaf column without its own entry, including columns a
-FeatureGroup loads itself; derived features still take the strictest input. A permissive label such as `public` exposes
-all of them in the preview, so prefer listing columns in `[mcp.classification]`.
+`default_classification` replaces `unclassified` (never `untraced`) for every leaf column without its own entry,
+including columns a FeatureGroup loads itself; derived features still take the strictest input. A permissive label such
+as `public` exposes all of them in the preview, so prefer listing columns in `[mcp.classification]`.
 
 ## Local HTTP
 
@@ -230,15 +238,16 @@ mloda run income segment -o model=small -c timeout:=30
 The explain result (JSON output and `mloda_explain_request`) has a `lineage` map from each requested feature and kept
 index column to the sorted `alias.column` entries it comes from (`set.column` for inline data, `@database.column` for
 a database source, a fixed label without handle or connection detail), following derived features back to their
-inputs. No source alias or inline set may start with `@` or contain `.`, so an entry's origin is everything before its
-first `.` and the rest is the column, which may itself contain dots:
+inputs. A name that a plan makes more than once lists the entries of all its makers. No source alias or inline set may
+start with `@` or contain `.`, so an entry's origin is everything before its first `.` and the rest is the column,
+which may itself contain dots:
 
 ```json
 {"lineage": {"customer_id": ["sales.customer_id"], "income_band": ["sales.income"], "scored": []}}
 ```
 
 Columns from any other source group, or loaded by a FeatureGroup itself, map to an empty list, as does a feature
-derived only from them.
+derived only from them. The list of an `untraced` column, or of a feature derived from one, can miss entries.
 
 `mloda run FEATURE ... -o KEY=VALUE -c KEY=VALUE` builds the request from feature names: `-o` sets group options and
 `-c` context options on every feature, and both repeat. A value is `KEY=VALUE` (string), `KEY:=JSON` (parsed JSON) or

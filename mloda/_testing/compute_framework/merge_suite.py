@@ -869,7 +869,7 @@ _ASOF_ZONE_CASES: list[_AsofZoneCase] = [
         None,
     ),
 ]
-_ASOF_CASE_IDS = frozenset(c[0] for c in _ASOF_ZONE_CASES)
+_ASOF_CASE_IDS = frozenset(c[0] for c in _ASOF_ZONE_CASES) | {"asof_untyped_timestamp"}
 
 
 def _multiset(rows: Rows) -> collections.Counter[frozenset[tuple[str, Any]]]:
@@ -1710,7 +1710,15 @@ class AsofMergeEngineSuite(ComputeFrameworkSuite, suite_base=True):
             return adapter.from_typed(data[name], {column: pa.null() for column in columns})
 
         cfg = AsOfJoinConfig(left_time_column="t", right_time_column=right_time, tolerance=tolerance)
-        result = self._asof(merge_engine, build("left"), build("right"), Index(("k",)), Index((right_key,)), cfg)
+
+        def run_declared_join() -> Any:
+            return self._asof(merge_engine, build("left"), build("right"), Index(("k",)), Index((right_key,)), cfg)
+
+        if timed and untyped in ("all", "time") and self.is_unsupported("asof_untyped_timestamp"):
+            with self.declared_error("asof_untyped_timestamp", "t"):
+                run_declared_join()
+            return
+        result = run_declared_join()
 
         columns = {*data["left"].types, *data["right"].types}
         assert sorted(adapter.column_names(result)) == sorted(columns)

@@ -117,8 +117,8 @@ class PyArrowTable(ComputeFramework):
         return data.select([f for f in _selected_feature_names])
 
     @classmethod
-    def extract_column_names(cls, data: Any) -> set[str]:
-        return set(data.schema.names)
+    def _column_list(cls, data: Any) -> Sequence[str]:
+        return list(data.schema.names)
 
     def _extract_column_dtype(self, data: Any, column_name: str) -> str | None:
         arrow_type = arrow_schema_field_type(data.schema, column_name)

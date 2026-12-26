@@ -11,6 +11,7 @@ from mloda.core.abstract_plugins.components.feature import Feature
 from mloda.core.abstract_plugins.components.hashable_dict import _deep_equal
 from mloda.core.abstract_plugins.components.link import JoinType
 from mloda.core.abstract_plugins.components.property_spec import declared_split_keys
+from mloda.core.abstract_plugins.components.read_only_dict import _frozen_dict
 from mloda.core.abstract_plugins.compute_framework import ComputeFramework
 from mloda.core.core.step.feature_group_step import FeatureGroupStep
 from mloda.core.core.step.join_step import JoinStep
@@ -359,10 +360,37 @@ def _fork_writers(shape: str, forks: Sequence[FeatureGroupStep]) -> str | None:
     return None
 
 
+def _quoted_groups(steps: set[FeatureGroupStep]) -> str:
+    return _listing(sorted({f"'{s.feature_group.get_class_name()}'" for s in steps}))
+
+
+def _stamp_upstream_writers(steps: Sequence[FeatureGroupStep], graph: Graph, fmap: FrameMap) -> None:
+    """Tell each derived step where its input got its names from, for the run-time held column refusal."""
+    ancestors = graph.parent_to_children_mapping
+    step_of = {u: s for s in steps for u in s.get_uuids()}
+    names = {s: {str(f.name) for f in s.features.features} for s in steps}
+    above = {s: {step_of[p] for u in s.get_uuids() for p in ancestors.get(u, ()) if p in step_of} - {s} for s in steps}
+    edges = edge_parents(graph)
+    for step in steps:
+        if fmap.is_root(step):
+            continue
+        parents = {step_of[p] for u in step.get_uuids() for p in edges.get(u, ()) if p in step_of} - {step}
+        clauses: dict[str, str] = {}
+        for name in names[step]:
+            writers = {s for s in above[step] if name in names[s]}
+            writers -= set().union(*(above[w] for w in writers))
+            if writers:
+                clauses[name] = f"written by {_quoted_groups(writers)}"
+            elif parents:
+                clauses[name] = f"its input comes from {_quoted_groups(parents)}"
+        step.upstream_writers = _frozen_dict(clauses)
+
+
 def resolve_column_collisions(steps: Sequence[Any], graph: Graph) -> None:
     """Refuse artifact and data type collisions, fork forkable writers onto own frames, refuse the other ones."""
     fmap = build_frame_map(steps, graph)
     fg_steps = [s for s in steps if isinstance(s, FeatureGroupStep)]
+    _stamp_upstream_writers(fg_steps, graph, fmap)
     _raise_on_artifact_twins(fg_steps, graph, fmap)
     _raise_on_twins_in_one_step(fg_steps, graph, fmap)
     for collision in fmap.collisions():

@@ -148,8 +148,8 @@ class SparkFramework(ComputeFramework):
         return data.select(*list(_selected_feature_names))
 
     @classmethod
-    def extract_column_names(cls, data: Any) -> set[str]:
-        return set(data.columns)
+    def _column_list(cls, data: Any) -> Sequence[str]:
+        return list(data.columns)
 
     def _extract_column_dtype(self, data: Any, column_name: str) -> str | None:
         if column_name in data.columns:

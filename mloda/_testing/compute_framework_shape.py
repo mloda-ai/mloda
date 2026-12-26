@@ -19,6 +19,7 @@ __all__ = [
     "assert_compute_framework_shape",
     "check_compute_framework_shape",
     "serves_asof_merge",
+    "serves_column_list",
     "serves_connection",
     "serves_seed",
 ]
@@ -160,6 +161,11 @@ def serves_connection(cls: type[ComputeFramework]) -> bool:
 def serves_seed(cls: type[ComputeFramework]) -> bool:
     """True when the framework overrides ComputeFramework.seed_frame."""
     return cls.seed_frame.__func__ is not ComputeFramework.seed_frame.__func__  # type: ignore[attr-defined]
+
+
+def serves_column_list(cls: type[ComputeFramework]) -> bool:
+    """True when the framework overrides ComputeFramework._column_list."""
+    return cls._column_list.__func__ is not ComputeFramework._column_list.__func__  # type: ignore[attr-defined]
 
 
 def check_compute_framework_shape(cls: type[ComputeFramework]) -> CheckResult:

@@ -4,11 +4,13 @@ import functools
 import pickle  # nosec B403
 import time
 from abc import ABC
+from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from contextvars import ContextVar
 from typing import Any, ClassVar, NamedTuple, NoReturn, final, get_origin
 from uuid import UUID, uuid4
+from mloda.core.abstract_plugins.column_collision_error import ColumnCollisionError
 from mloda.core.abstract_plugins.components.contract.comparison_contract import (
     ColumnClassifier,
     ColumnSemantics,
@@ -594,6 +596,23 @@ class ComputeFramework(ABC):
         return isinstance(neutral, type) and isinstance(expected, type) and issubclass(neutral, expected)
 
     @classmethod
+    def _column_list(cls, data: Any) -> Sequence[str] | None:
+        """Names of native `data` in order, repeats included; None means no repeat check."""
+        return None
+
+    @classmethod
+    def _is_native_frame(cls, data: Any) -> bool:
+        expected = cls.expected_data_framework()
+        return isinstance(expected, type) and isinstance(data, expected)
+
+    @classmethod
+    def _held_check_names(cls, data: Any) -> list[str]:
+        # None first: a root step must not ask for the expected data framework here
+        if data is None or not cls._is_native_frame(data):
+            return []
+        return [name for name in cls._column_list(data) or () if isinstance(name, str)]
+
+    @classmethod
     def connection_of(cls, data: Any) -> Any | None:
         """The connection carried by native `data`, or None."""
         return None
@@ -647,6 +666,7 @@ class ComputeFramework(ABC):
         data: Any | None = None,
         after_calculate: Callable[[], None] | None = None,
         templates: _HookContextTemplates | None = None,
+        held_by: Mapping[str, str] | None = None,
     ) -> Any | None:
         from mloda.core.abstract_plugins.components.feature_set import FeatureSet
 
@@ -665,6 +685,8 @@ class ComputeFramework(ABC):
         features = self.set_filter_engine(features)
         features = self.set_mask_engine(features)
         self._adopt_connection(self.data)
+        # listed before calculate, which may change the input frame in place
+        input_columns = self._held_check_names(self.data)
         # spans to set_column_names: a lazy frame may first resolve its schema in filter validation or there
         saving = [False]
         try:
@@ -691,6 +713,8 @@ class ComputeFramework(ABC):
                 # already the native type: transform is skipped, so enforce the framework's
                 # native-representation contract here before it is stored / filtered.
                 self.validate_native_data(data)
+
+            self._raise_on_held_column(feature_group, names, input_columns, data, held_by)
 
             # filter runs on the normalized native representation, not the raw FG output
             was_pinned = data is self._pinned_frame
@@ -731,6 +755,36 @@ class ComputeFramework(ABC):
         # upload finished dataset to flight server
         self.data = self.upload_finished_data(location)
         return self.data
+
+    def _raise_on_held_column(
+        self,
+        feature_group: Any,
+        names: Iterable[str],
+        input_columns: Sequence[str],
+        data: Any,
+        held_by: Mapping[str, str] | None,
+    ) -> None:
+        """Refuse a result holding one of the step's columns more often than its input frame did."""
+        if not input_columns:
+            return
+        held = Counter(input_columns)
+        for column, count in Counter(self._held_check_names(data)).items():
+            if not 0 < held[column] < count:
+                continue
+            for name in sorted(str(n) for n in names):
+                if column != name and not column.startswith(f"{name}~"):
+                    continue
+                group = feature_group.get_class_name()
+                source = (held_by or {}).get(name)
+                raise ColumnCollisionError(
+                    f"Feature group '{group}' added the column '{column}' to its input frame, which already holds it"
+                    f"{f' ({source})' if source else ''}. Replace the column in the returned frame, or return a dict "
+                    "of the group's own columns (this drops the frame's other columns).",
+                    feature=name,
+                    feature_group=group,
+                    compute_framework=self.get_class_name(),
+                    reason="held_column",
+                )
 
     def _adopt_connection(self, data: Any) -> None:
         carried = self.connection_of(data)
@@ -907,7 +961,12 @@ class ComputeFramework(ABC):
     @classmethod
     def extract_column_names(cls, data: Any) -> set[str]:
         """Column names of framework-native data, callable without an instance."""
-        raise NotImplementedError(f"{cls.__name__} must implement the extract_column_names classmethod")
+        names = cls._column_list(data)
+        if names is None:
+            raise NotImplementedError(
+                f"{cls.__name__} must implement the extract_column_names classmethod (or _column_list)"
+            )
+        return set(names)
 
     @classmethod
     def is_missing_column_error(cls, error: Exception) -> bool:

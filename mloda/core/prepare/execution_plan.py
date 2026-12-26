@@ -4441,9 +4441,10 @@ Available join types:
                 hash_collector[key].add(feature)
 
         # Second pass: assign None-typed features to existing groups with an equal base key.
-        # Each group representative's base key is computed once; the first match in insertion order wins.
+        # Each group representative's base key is computed once.
+        # Of several typed matches, the lowest data type name wins.
         base_key_to_group: dict[tuple[Any, ...], tuple[Any, ...]] = {}
-        for existing_key, group in hash_collector.items():
+        for existing_key, group in sorted(hash_collector.items(), key=lambda item: item[0][-1].name):
             representative_base_key = next(iter(group)).grouping_key(split_keys, include_data_type=False)
             base_key_to_group.setdefault(representative_base_key, existing_key)
 

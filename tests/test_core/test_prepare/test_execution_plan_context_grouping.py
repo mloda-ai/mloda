@@ -15,7 +15,7 @@ participate.
 
 import itertools
 from collections.abc import Callable
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 import pytest
@@ -256,48 +256,33 @@ def test_equal_distinct_arrays_share_one_group(holder: str, arrays: str) -> None
     assert _names_per_group(groups) == [["first", "second"]]
 
 
-def test_none_typed_joins_first_of_two_data_type_only_groups() -> None:
-    """Characterization pin for the O(1) reverse-map optimization (issue #622).
+def _float_beside_int32() -> tuple[Feature, Feature, Feature]:
+    lowest, other, untyped = (
+        Feature("tenant_scoped_source", options=_options_with_inherited_tenant("acme"), data_type=data_type)
+        for data_type in (DataType.FLOAT, DataType.INT32, None)
+    )
+    return lowest, other, untyped
 
-    Two typed features sharing everything (name, options, compute framework, inherited
-    context) but differing ONLY in data_type form two distinct groups (data_type is part
-    of the grouping key). A None-typed feature with the same base properties shares the
-    SAME data_type-free key as both typed groups, so the current code joins the FIRST
-    matching group in insertion order and breaks. The optimization must preserve this
-    first-match semantics: exactly 2 groups survive, one with 2 members, the other with 1.
-    """
-    typed_int = Feature(
-        "tenant_scoped_source",
-        options=_options_with_inherited_tenant("acme"),
-        data_type=DataType.INT32,
-    )
-    typed_float = Feature(
-        "tenant_scoped_source",
-        options=_options_with_inherited_tenant("acme"),
-        data_type=DataType.FLOAT,
-    )
-    none_typed = Feature(
-        "tenant_scoped_source",
-        options=_options_with_inherited_tenant("acme"),
-    )
 
-    groups = _group({typed_int, typed_float, none_typed})
+def _whole_beside_two_typed_parts() -> tuple[Feature, Feature, Feature]:
+    return _part("x", "n", DataType.INT64), _part("x", "s", DataType.STRING), _chosen(Feature("x"))
 
-    assert len(groups) == 2, (
-        "Two typed features differing only in data_type must stay in distinct groups, and the "
-        f"None-typed feature must join one existing group rather than form its own. Got {len(groups)}: {groups}"
-    )
 
-    sizes = sorted(len(group) for group in groups.values())
-    assert sizes == [1, 2], (
-        "The None-typed feature must join exactly one of the two typed groups (first-match "
-        f"semantics), yielding group sizes [1, 2]. Got {sizes}: {groups}"
-    )
+@pytest.mark.parametrize(
+    "build", [_float_beside_int32, _whole_beside_two_typed_parts], ids=["same-name", "typed-parts"]
+)
+def test_an_untyped_feature_joins_the_lowest_data_type_name_in_every_order(
+    build: Callable[[], tuple[Feature, Feature, Feature]],
+) -> None:
+    lowest, other, untyped = build()
 
-    joined_group = next(group for group in groups.values() if none_typed in group)
-    assert len(joined_group) == 2 and (typed_int in joined_group) ^ (typed_float in joined_group), (
-        "The None-typed feature must join exactly one typed group, keeping the two typed features in separate groups."
-    )
+    for order in itertools.permutations((lowest, other, untyped)):
+        # A tuple, because inserting into a real set in another order barely changes its iteration order.
+        groups = list(_group(cast(set[Feature], order)).values())
+
+        assert len(groups) == 2
+        assert {lowest, untyped} in groups, f"order {[f.data_type for f in order]} gave {groups}"
+        assert {other} in groups
 
 
 def test_two_none_typed_features_without_typed_group_share_one_group() -> None:

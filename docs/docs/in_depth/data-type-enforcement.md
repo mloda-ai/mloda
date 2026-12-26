@@ -193,7 +193,7 @@ A custom ComputeFramework should map tz-aware timestamp columns to `TIMESTAMP_MI
 
 Features with different explicit data types are separated into different execution groups at plan time. This allows type-specific processing paths.
 
-Untyped features (`data_type=None`) are "lenient" and can be grouped with any typed features, preserving compatibility with index columns and legacy code.
+Untyped features (`data_type=None`) are "lenient" and can be grouped with any typed features, preserving compatibility with index columns and legacy code; if several typed groups match, they join the one whose type name sorts first.
 
 ```python
 # These will be in DIFFERENT execution groups

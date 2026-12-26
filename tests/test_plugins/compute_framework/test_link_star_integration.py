@@ -410,14 +410,19 @@ _HR_B_ROWS = {"x": 10, "y": 20, "z": 30, "v": 50, "u": 60}
 
 
 def _hub_right_group(
-    name: str, column: str, rows: dict[str, int], framework: type[ComputeFramework], note: str | None = None
+    name: str,
+    column: str,
+    rows: dict[str, int],
+    framework: type[ComputeFramework],
+    note: str | None = None,
+    key: str = "idx",
 ) -> type[FeatureGroup]:
     def feature_names_supported(cls: Any) -> set[str]:
         return {column}
 
     def calculate_feature(cls: Any, data: Any, features: FeatureSet) -> Any:
         extra = {} if note is None else {"note": [f"{note}_{idx}" for idx in rows]}
-        return {"idx": list(rows), column: list(rows.values()), **extra}
+        return {key: list(rows), column: list(rows.values()), **extra}
 
     def compute_framework_rule(cls: Any) -> set[type[ComputeFramework]]:
         return {framework}
@@ -762,6 +767,145 @@ class PartialAndFullStarSums(FeatureGroup):
         return {PyArrowTable}
 
 
+def _sum_group(
+    name: str, columns: tuple[str, ...], factor: int = 1, framework: type[ComputeFramework] = PyArrowTable
+) -> type[FeatureGroup]:
+    """A group named `name` holding the row sum of `columns` times `factor`."""
+
+    def input_features(self: Any, options: Options, feature_name: FeatureName) -> set[Feature] | None:
+        return {Feature(column) for column in columns}
+
+    def calculate_feature(cls: Any, data: Any, features: FeatureSet) -> Any:
+        if isinstance(data, pa.Table):
+            total = data[columns[0]]
+            for column in columns[1:]:
+                total = pc.add(total, data[column])
+            return data.append_column(name, pc.multiply(total, factor))
+        data[name] = data[list(columns)].sum(axis=1) * factor
+        return data
+
+    def compute_framework_rule(cls: Any) -> set[type[ComputeFramework]]:
+        return {framework}
+
+    namespace = {
+        "__module__": __name__,
+        "input_features": input_features,
+        "calculate_feature": classmethod(calculate_feature),
+        "compute_framework_rule": classmethod(compute_framework_rule),
+    }
+    return type(name, (FeatureGroup,), namespace)
+
+
+HubRightA2 = _sum_group("HubRightA2", ("hr_a",), 100)
+HubRightA3 = _sum_group("HubRightA3", ("HubRightA2",), 2)
+HubRightCArrow2 = _sum_group("HubRightCArrow2", ("hr_c",), 100)
+HubRightCPandas2 = _sum_group("HubRightCPandas2", ("hr_c",), 100, PandasDataFrame)
+
+_FULL = ("hr_a", "hr_c", "hr_b")
+FullReadsA2 = _sum_group("FullReadsA2", (*_FULL, "HubRightA2"))
+FullReadsA3 = _sum_group("FullReadsA3", (*_FULL, "HubRightA3"))
+FullReadsB2 = _sum_group("FullReadsB2", (*_FULL, "HubRightB2"))
+FullReadsCArrow2 = _sum_group("FullReadsCArrow2", (*_FULL, "HubRightCArrow2"))
+FullReadsCPandas2 = _sum_group("FullReadsCPandas2", (*_FULL, "HubRightCPandas2"))
+PairReadsA2 = _sum_group("PairReadsA2", ("hr_a", "hr_b", "HubRightA2"))
+PairReadsB2 = _sum_group("PairReadsB2", ("hr_a", "hr_b", "HubRightB2"))
+
+# spoke c, derived groups, x reader, its rows, y reader, its rows
+_ARROW_B_CASE = pytest.param(
+    HubRightCArrow,
+    {HubRightB2},
+    HubRightPairConsumer,
+    _X_EXPECTED,
+    FullReadsB2,
+    [2029, 3041],
+    id="arrow-full_reads_b",
+)
+_ARROW_PAIR_B_CASE = pytest.param(
+    HubRightCArrow,
+    {HubRightB2},
+    PairReadsB2,
+    [1011, 2022, 3033],
+    FullReadsB2,
+    [2029, 3041],
+    id="arrow-both_read_b",
+)
+# The y reader has a single join, so its copy crosses frameworks.
+_PANDAS_SINGLE_JOIN_CASE = pytest.param(
+    HubRightCPandas,
+    {HubRightB2},
+    HubRightPairConsumer,
+    _X_EXPECTED,
+    HubRightCDerivedConsumer,
+    [2007, 3008],
+    id="pandas-single_join_reads_b",
+)
+_DERIVED_CASES = [
+    pytest.param(
+        HubRightCArrow,
+        {HubRightA2},
+        HubRightPairConsumer,
+        _X_EXPECTED,
+        FullReadsA2,
+        [229, 341],
+        id="arrow-full_reads_a",
+    ),
+    _ARROW_B_CASE,
+    pytest.param(
+        HubRightCArrow,
+        {HubRightCArrow2},
+        HubRightPairConsumer,
+        _X_EXPECTED,
+        FullReadsCArrow2,
+        [729, 841],
+        id="arrow-full_reads_c",
+    ),
+    pytest.param(
+        HubRightCPandas,
+        {HubRightB2},
+        HubRightPairConsumer,
+        _X_EXPECTED,
+        FullReadsB2,
+        [2029, 3041],
+        id="pandas-full_reads_b",
+    ),
+    pytest.param(
+        HubRightCPandas,
+        {HubRightCPandas2},
+        HubRightPairConsumer,
+        _X_EXPECTED,
+        FullReadsCPandas2,
+        [729, 841],
+        id="pandas-full_reads_c",
+    ),
+    pytest.param(
+        HubRightCArrow,
+        {HubRightA2},
+        PairReadsA2,
+        [111, 222, 333],
+        FullReadsA2,
+        [229, 341],
+        id="arrow-both_read_a",
+    ),
+    _ARROW_PAIR_B_CASE,
+    _PANDAS_SINGLE_JOIN_CASE,
+]
+
+ChainR0 = _hub_right_group("ChainR0", "v0", _HR_A_ROWS, PyArrowTable, key="k0")
+ChainR1 = _hub_right_group("ChainR1", "v1", _HR_B_ROWS, PyArrowTable, key="k1")
+ChainR2 = _hub_right_group("ChainR2", "v2", _HR_C_ROWS, PyArrowTable, key="k2")
+ChainM0 = _sum_group("ChainM0", ("v0",), 100)
+ChainS0 = _sum_group("ChainS0", ("v0", "v1"))
+ChainS1 = _sum_group("ChainS1", ("ChainM0", "v0", "v1", "v2"))
+ChainFull = _sum_group("ChainFull", ("v0", "v1", "v2"))
+ChainX0 = _sum_group("ChainX0", ("v0",), 100, PandasDataFrame)
+ChainReadsX0 = _sum_group("ChainReadsX0", ("v0", "ChainX0"))
+
+HubRightB3 = _sum_group("HubRightB3", ("HubRightB2",), 2)
+HubRightAPandas2 = _sum_group("HubRightAPandas2", ("hr_a",), 100, PandasDataFrame)
+PairReadsAPandas2 = _sum_group("PairReadsAPandas2", ("hr_b", "HubRightAPandas2"))
+FullReadsB3 = _sum_group("FullReadsB3", ("HubRightB3", "hr_c", "hr_a"))
+
+
 class TestAConsumerReadingPartOfAStar:
     @pytest.mark.parametrize("hub_right", [True, False], ids=_ORIENTATION_IDS)
     def test_one_step_serving_a_partial_and_a_full_star_feature_is_rejected(self, hub_right: bool) -> None:
@@ -903,6 +1047,130 @@ class TestAConsumerReadingPartOfAStar:
 
             assert got[HubRightPairConsumer.get_class_name()] == [11, 22, 33]
             assert got[HubRightConsumer.get_class_name()] == [11, 29, 41]
+
+    @pytest.mark.parametrize("mode", [ParallelizationMode.SYNC, ParallelizationMode.THREADING])
+    @pytest.mark.parametrize("hub_right", [True, False], ids=_ORIENTATION_IDS)
+    @pytest.mark.parametrize("spoke_c, extra, x_reader, x_rows, y_reader, y_rows", _DERIVED_CASES)
+    def test_readers_of_derived_inputs_get_their_own_rows(
+        self,
+        spoke_c: type[FeatureGroup],
+        extra: set[type[FeatureGroup]],
+        x_reader: type[FeatureGroup],
+        x_rows: list[int],
+        y_reader: type[FeatureGroup],
+        y_rows: list[int],
+        hub_right: bool,
+        mode: ParallelizationMode,
+    ) -> None:
+        repeats = _THREADING_REPEATS if mode == ParallelizationMode.THREADING else 1
+        for _ in range(repeats):
+            got = _two_consumers_run(
+                _star_links(spoke_c, hub_right), spoke_c, y_reader, mode, extra=extra, x_consumer=x_reader
+            )
+
+            assert got[x_reader.get_class_name()] == x_rows
+            assert got[y_reader.get_class_name()] == y_rows
+
+    @pytest.mark.timeout(60)
+    @pytest.mark.parametrize(
+        "spoke_c, extra, x_reader, x_rows, y_reader, y_rows",
+        [_ARROW_B_CASE, _ARROW_PAIR_B_CASE, _PANDAS_SINGLE_JOIN_CASE],
+    )
+    def test_readers_of_derived_inputs_get_their_own_rows_with_multiprocessing(
+        self,
+        spoke_c: type[FeatureGroup],
+        extra: set[type[FeatureGroup]],
+        x_reader: type[FeatureGroup],
+        x_rows: list[int],
+        y_reader: type[FeatureGroup],
+        y_rows: list[int],
+        flight_server: Any,
+    ) -> None:
+        got = _two_consumers_run(
+            _star_links(spoke_c, True),
+            spoke_c,
+            y_reader,
+            ParallelizationMode.MULTIPROCESSING,
+            flight_server,
+            extra=extra,
+            x_consumer=x_reader,
+        )
+
+        assert got[x_reader.get_class_name()] == x_rows
+        assert got[y_reader.get_class_name()] == y_rows
+
+    def test_readers_of_a_link_chain_with_differently_named_keys_get_their_own_rows(self) -> None:
+        r0, r1, r2 = (JoinSpec(g, Index((k,))) for g, k in ((ChainR0, "k0"), (ChainR1, "k1"), (ChainR2, "k2")))
+
+        got = _two_consumers_run(
+            {Link.inner(r0, r1), Link.inner(r1, r2)},
+            ChainR2,
+            ChainS1,
+            ParallelizationMode.SYNC,
+            extra={ChainR0, ChainR1, ChainM0},
+            x_consumer=ChainS0,
+        )
+
+        assert got[ChainS0.get_class_name()] == [11, 22, 33]
+        assert got[ChainS1.get_class_name()] == [229, 341]
+
+    def test_two_full_readers_of_different_derived_inputs_and_a_partial_reader_get_their_own_rows(self) -> None:
+        consumers: list[type[FeatureGroup]] = [HubRightPairConsumer, FullReadsA3, FullReadsB2]
+        groups: set[type[FeatureGroup]] = {
+            HubRightA,
+            HubRightB,
+            HubRightCArrow,
+            HubRightA2,
+            HubRightA3,
+            HubRightB2,
+            *consumers,
+        }
+
+        results = mloda.run_all(
+            [Feature(name=consumer.get_class_name()) for consumer in consumers],
+            links=_star_links(HubRightCArrow, True),
+            compute_frameworks=[PyArrowTable, PandasDataFrame],
+            parallelization_modes={ParallelizationMode.SYNC},
+            plugin_collector=PluginCollector.enabled_feature_groups(groups),
+        )
+
+        assert _rows(results, HubRightPairConsumer.get_class_name()) == _X_EXPECTED
+        assert _rows(results, FullReadsA3.get_class_name()) == [429, 641]
+        assert _rows(results, FullReadsB2.get_class_name()) == [2029, 3041]
+
+    def test_a_join_free_reader_of_a_pandas_input_next_to_chain_readers_gets_every_row(self) -> None:
+        r0, r1, r2 = (JoinSpec(g, Index((k,))) for g, k in ((ChainR0, "k0"), (ChainR1, "k1"), (ChainR2, "k2")))
+        consumers: list[type[FeatureGroup]] = [ChainFull, ChainS0, ChainReadsX0]
+        groups: set[type[FeatureGroup]] = {ChainR0, ChainR1, ChainR2, ChainX0, *consumers}
+
+        results = mloda.run_all(
+            [Feature(name=consumer.get_class_name()) for consumer in consumers],
+            links={Link.inner(r0, r1), Link.inner(r1, r2)},
+            compute_frameworks=[PyArrowTable, PandasDataFrame],
+            parallelization_modes={ParallelizationMode.SYNC},
+            plugin_collector=PluginCollector.enabled_feature_groups(groups),
+        )
+
+        assert _rows(results, ChainFull.get_class_name()) == [29, 41]
+        assert _rows(results, ChainS0.get_class_name()) == [11, 22, 33]
+        assert _rows(results, ChainReadsX0.get_class_name()) == [101, 202, 303, 404]
+
+    def test_a_reader_with_an_input_outside_the_copied_frame_gets_its_own_rows(self) -> None:
+        readers = [(PairReadsAPandas2, [110, 220, 330]), (FullReadsB3, [4009, 6011])]
+        # The failure depends on step order, so a single run can pass by luck.
+        for _ in range(_THREADING_REPEATS):
+            for (x_reader, x_rows), (y_reader, y_rows) in (readers, readers[::-1]):
+                got = _two_consumers_run(
+                    _star_links(HubRightCPandas, True),
+                    HubRightCPandas,
+                    y_reader,
+                    ParallelizationMode.SYNC,
+                    extra={HubRightB2, HubRightB3, HubRightAPandas2},
+                    x_consumer=x_reader,
+                )
+
+                assert got[x_reader.get_class_name()] == x_rows
+                assert got[y_reader.get_class_name()] == y_rows
 
 
 class OnlyB(FeatureGroup):

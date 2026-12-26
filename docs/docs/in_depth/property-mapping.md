@@ -343,12 +343,16 @@ how features **group**: intake materialization deliberately canonicalizes defaul
 so a feature that passes a declared default explicitly and one that omits it become equal and merge
 into a single feature (with a warning naming the duplicated request; twins differing only in a name-bound value merge the same way) instead of computing twice. Twins on nested compute framework sets, or narrowed onto a pinned filter, merge after resolution and warn too; the merged feature then keeps the inputs of both requests.
 
+`return_data_type_rule` also reads effective options. It runs at planning, before intake, and the feature's own
+options stay pre-default.
+
 Which stage sees which view of the options:
 
 | Stage | Options view |
 | --- | --- |
 | Parse, bind, resolution match, resolve (subtype resolution applies defaults internally) | declared (pre-default) |
 | `input_features()` and child option inheritance | declared (pre-default) |
+| `return_data_type_rule` (before intake) | effective (post-default, name-bound values filled) |
 | Splitting, planning, filter matching, `validate_input_features`, compute (`calculate_feature` and its extenders) | effective (post-default, name-bound values filled) |
 
 The splitting row assumes intake has run, which is every engine-driven request (`run_calculate_feature` then skips its compute-boundary call for a prepared FeatureSet). Direct `FeatureSet` use that bypasses the engine materializes inside `run_calculate_feature`, after `validate_input_features`, and collapsing twins raise instead of merging.

@@ -57,6 +57,9 @@ Reconciliation with the user's declared type, at planning:
 - rule returns `None` → the user's declared type (if any) stands;
 - rule returns a concrete type and the user declared none → the rule's type is used.
 
+The rule reads declared defaults and name-bound values in `feature.options`. A per-run `run(parameters=...)`
+value does not reach it, since types are fixed at planning.
+
 A feature that ends up with `data_type=None` is then skipped by the compute-time validator (below);
 a concrete declared type flows through to runtime checking against the actual column dtype.
 

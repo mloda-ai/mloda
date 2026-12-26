@@ -22,6 +22,11 @@ from typing import Any
 from mloda.core.abstract_plugins.components.data_access_collection import DataAccessCollection
 from mloda.core.abstract_plugins.components.default_options_key import DefaultOptionKeys
 from mloda.core.abstract_plugins.components.divergence import MAX_DOCS_LENGTH, divergence_dicts
+from mloda.core.abstract_plugins.components.feature_chainer.feature_chain_parser import (
+    CHAIN_SEPARATOR,
+    COLUMN_SEPARATOR,
+    INPUT_SEPARATOR,
+)
 from mloda.core.abstract_plugins.components.utils import is_nominal_subclass, safe_field
 from mloda.core.abstract_plugins.feature_group import FeatureGroup
 from mloda.core.abstract_plugins.column_collision_error import ColumnCollisionError
@@ -69,6 +74,7 @@ from mloda.user import (
 PLAN_TOKEN_PREFIX = "mpl1"  # nosec B105
 MAX_PLAN_ID_LENGTH = 16384
 UNCLASSIFIED = "unclassified"
+UNTRACED = "untraced"
 STRICTNESS = ("public", "internal", "confidential", "personal", UNCLASSIFIED)
 ROWS_RETURNED_NOTE = "Rows returned depend on filters and joins; they are known only after execution."
 _SEGMENT = re.compile(r"[A-Za-z0-9_-]+")
@@ -171,10 +177,6 @@ def _is_plugin_root(step: PlanStep, alias: str | None) -> bool:
     return step.step_kind == "compute" and alias is None and not has_inputs
 
 
-def _inputs(step: PlanStep, name: str) -> tuple[str, ...]:
-    return step.input_feature_edges.get(name, step.input_feature_names)
-
-
 def _divergences(step: PlanStep) -> list[dict[str, Any]]:
     records = divergence_dicts(step.divergences)
     for record in records:
@@ -223,12 +225,29 @@ def _plan_invalid(message: str) -> dict[str, Any]:
     return error_result("plan_invalid", message)
 
 
-def _producers(steps: Sequence[PlanStep], aliases: Sequence[str | None]) -> dict[str, tuple[PlanStep, str | None]]:
-    producers: dict[str, tuple[PlanStep, str | None]] = {}
+Producers = Mapping[str, Sequence[tuple[PlanStep, str | None]]]
+
+
+def _producers(steps: Sequence[PlanStep], aliases: Sequence[str | None]) -> Producers:
+    """Every maker of each name, in plan order: a step names its inputs, not their makers, so all makers count."""
+    producers: dict[str, list[tuple[PlanStep, str | None]]] = {}
     for step, alias in zip(steps, aliases):
         for name in step.feature_names:
-            producers.setdefault(name, (step, alias))
+            producers.setdefault(name, []).append((step, alias))
     return producers
+
+
+def _chain_start(name: str, makers: Sequence[tuple[PlanStep, str | None]]) -> int:
+    """The length of the input that every maker of ``name`` provably chains on, else 0."""
+    ends = (CHAIN_SEPARATOR, INPUT_SEPARATOR)
+    chained = (
+        max(
+            (len(i) for i in step.input_feature_edges.get(name, ()) if name.startswith(tuple(i + e for e in ends))),
+            default=0,
+        )
+        for step, _ in makers
+    )
+    return min(chained, default=0)
 
 
 @dataclass(frozen=True)
@@ -239,7 +258,7 @@ class PlannedRequest:
     names: tuple[str, ...]
     steps: tuple[PlanStep, ...]
     aliases: tuple[str | None, ...]
-    producers: Mapping[str, tuple[PlanStep, str | None]]
+    producers: Producers
     estimate: dict[str, Any]
     digest: str
     collection: DataAccessCollection = field(compare=False, repr=False)
@@ -419,9 +438,9 @@ class Planner:
             return mloda.run_all(planned.parsed.features, output_framework="PythonDictFramework", **kwargs)
 
     def classifications(self, names: Sequence[str], steps: Sequence[PlanStep]) -> dict[str, str]:
-        """Each name's classification: explicit in the settings, else the strictest of its inputs'."""
+        """Each name's classification: explicit in the settings, else the strictest of all its makers and its base."""
         producers = _producers(steps, [_alias_of(step, self._settings.sources) for step in steps])
-        return {name: self._classification(name, producers, frozenset()) for name in names}
+        return {name: self._classification(name, producers) for name in names}
 
     def verify_plan_id(self, plan_id: Any) -> dict[str, Any]:
         """The request and plan digest of an unexpired plan id this planner issued, else a plan_invalid error."""
@@ -718,9 +737,7 @@ class Planner:
             return None
         return error_result("validation_failed", "A filter matches no planned feature.", details)
 
-    def _withheld_filters(
-        self, filters: Sequence[Mapping[str, Any]], producers: Mapping[str, tuple[PlanStep, str | None]]
-    ) -> dict[str, Any] | None:
+    def _withheld_filters(self, filters: Sequence[Mapping[str, Any]], producers: Producers) -> dict[str, Any] | None:
         details = [
             {
                 "path": f"/filters/{index}",
@@ -728,7 +745,7 @@ class Planner:
                 "message": f"The filter on '{sanitize_text(item['feature'])}' uses a column the preview withholds.",
             }
             for index, item in enumerate(filters)
-            if self._classification(item["feature"], producers, frozenset()) not in self._settings.preview_allows
+            if self._classification(item["feature"], producers) not in self._settings.preview_allows
         ]
         if not details:
             return None
@@ -749,43 +766,75 @@ class Planner:
             "expires_at": datetime.fromtimestamp(expires, tz=UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "normalized_request": planned.parsed.normalized,
             "steps": [_step_record(index, step, alias) for index, (step, alias) in enumerate(steps, 1)],
-            "lineage": {name: sorted(self._lineage(name, planned.producers, frozenset())) for name in names},
+            "lineage": {name: sorted(self._lineage(name, planned.producers, set())) for name in names},
             "estimate": planned.estimate,
             "egress": self._egress(names, planned.producers),
             "policy": {"verdict": "allowed"},
         }
 
-    def _lineage(
-        self, name: str, producers: Mapping[str, tuple[PlanStep, str | None]], seen: frozenset[str]
-    ) -> set[str]:
-        if name in seen or name not in producers:
+    def _part_base(self, name: str, producers: Producers) -> str | None:
+        """The longest planned or classified base that ``name`` is an output part of."""
+        # A caller can choose a name that equals a returned part, so only the recorded inputs prove a chain.
+        start = _chain_start(name, producers.get(name, ()))
+        end = name.rfind(COLUMN_SEPARATOR)
+        while end >= start:
+            base = name[:end]
+            if base in producers or base in self._settings.classification:
+                return base
+            end = name.rfind(COLUMN_SEPARATOR, 0, end)
+        return None
+
+    def _lineage(self, name: str, producers: Producers, seen: set[str]) -> set[str]:
+        """The known origins of all makers of ``name`` and its base; the shared ``seen`` expands each name once."""
+        if name in seen:
             return set()
-        step, alias = producers[name]
-        origin = alias or _database_alias(step)
-        if origin is not None:
-            return {f"{origin}.{name}"}
-        found: set[str] = set()
-        for source in _inputs(step, name):
-            found |= self._lineage(source, producers, seen | {name})
+        seen.add(name)
+        base = self._part_base(name, producers)
+        found = set() if base is None else self._lineage(base, producers, seen)
+        for step, alias in producers.get(name, ()):
+            origin = alias or _database_alias(step)
+            if origin is not None:
+                found.add(f"{origin}.{name}")
+                continue
+            for source in step.input_feature_edges.get(name, ()):
+                found |= self._lineage(source, producers, seen)
         return found
 
-    def _classification(
-        self, name: str, producers: Mapping[str, tuple[PlanStep, str | None]], seen: frozenset[str]
-    ) -> str:
+    def _labels(self, name: str, producers: Producers, seen: set[str]) -> set[str]:
+        """The labels of all makers of ``name`` and its base; the walk shares ``seen``, as in ``_lineage``."""
+        if name in seen:
+            return set()
+        seen.add(name)
         explicit = self._settings.classification.get(name)
         if explicit is not None:
-            return explicit
-        inputs = _inputs(producers[name][0], name) if name in producers and name not in seen else ()
-        if not inputs:
-            return self._settings.default_classification or UNCLASSIFIED
-        labels = [self._classification(source, producers, seen | {name}) for source in inputs]
-        return max(labels, key=_strictness)
+            return {explicit}
+        unlabelled = self._settings.default_classification or UNCLASSIFIED
+        base = self._part_base(name, producers)
+        if base is None and name not in producers:
+            return {unlabelled}
+        # The base counts next to the name's own makers: a step names its inputs, not their makers.
+        found = set() if base is None else self._labels(base, producers, seen)
+        for step, _ in producers.get(name, ()):
+            inputs = step.input_feature_edges.get(name, ())
+            # A step with inputs records none for a name that a filter or a join added, or that the group loads itself.
+            # What it is made from is unknown, so neither the labels of its neighbours nor the default label is safe.
+            if not inputs:
+                found.add(UNTRACED if step.input_feature_names else unlabelled)
+            for source in inputs:
+                found |= self._labels(source, producers, seen)
+        return found
 
-    def _egress(self, names: Sequence[str], producers: Mapping[str, tuple[PlanStep, str | None]]) -> dict[str, Any]:
+    def _classification(self, name: str, producers: Producers) -> str:
+        """The strictest label of ``name``: withheld ones come first, so an allowed label never hides one."""
+        allows = self._settings.preview_allows
+        labels = self._labels(name, producers, set())
+        return max(labels, key=lambda label: (label not in allows, _strictness(label), label), default=UNCLASSIFIED)
+
+    def _egress(self, names: Sequence[str], producers: Producers) -> dict[str, Any]:
         preview: list[str] = []
         withheld: list[dict[str, str]] = []
         for name in names:
-            label = self._classification(name, producers, frozenset())
+            label = self._classification(name, producers)
             if label in self._settings.preview_allows:
                 preview.append(name)
             else:

@@ -705,6 +705,8 @@ class FeatureGroup(ABC, metaclass=_FeatureGroupMeta):
         If this feature group always returns a specific data type, this method should
         return that data type. Otherwise, it should return None, indicating that the
         data type is not fixed and may vary depending on the input or computation.
+        feature.options holds declared defaults and name-bound values, not per-run parameters.
+        Treat feature as read-only: writes may not be kept.
         """
         return None
 

@@ -13,6 +13,7 @@ from typing import Any, Callable
 
 import pytest
 
+from mloda.core.abstract_plugins.components.data_types import DataType
 from mloda.core.abstract_plugins.components.feature import Feature
 from mloda.core.abstract_plugins.components.feature_set import FeatureSet
 from mloda.core.abstract_plugins.components.options import Options
@@ -837,3 +838,108 @@ def test_a_group_only_name_bound_key_is_not_refused_on_the_index_twin() -> None:
         links={link},
         plugin_collector=PluginCollector.enabled_feature_groups({host, src, left}),
     )
+
+
+IDC_TYPE_KEY = "idc_type_ctx_default"  # context default steering return_data_type_rule
+IDC_TYPE_DEFAULT = 2
+IDC_TYPE_BOUND_CHILD = "idc_type_bound_child"
+
+
+def _int_if(value: Any, expected: Any) -> DataType:
+    """INT64, matching the int payload, only when the rule reads the expected value; else STRING."""
+    return DataType.INT64 if value == expected else DataType.STRING
+
+
+def _make_typed_by_default_root_fg(
+    feature_name: str, seen: list[Any], computed: list[list[DataType | None]]
+) -> type[FeatureGroup]:
+    class IdcTypedByDefaultRootFeatureGroup(DataCreatorFeatureGroup):
+        PROPERTY_MAPPING = {
+            IDC_TYPE_KEY: PropertySpec("Steers the data type.", context=True, default=IDC_TYPE_DEFAULT),
+        }
+
+        @classmethod
+        def feature_names_supported(cls) -> set[str]:
+            return {feature_name}
+
+        @classmethod
+        def return_data_type_rule(cls, feature: Feature) -> DataType | None:
+            seen.append(feature.options.get(IDC_TYPE_KEY))
+            return _int_if(feature.options.get(IDC_TYPE_KEY), IDC_TYPE_DEFAULT)
+
+        @classmethod
+        def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+            computed.append([feature.data_type for feature in features.features])
+            return {feature_name: [1]}
+
+    return IdcTypedByDefaultRootFeatureGroup
+
+
+def _run_typed_by_default(
+    feature_name: str, requests: list[Feature]
+) -> tuple[list[Any], list[Any], list[list[DataType | None]]]:
+    """Return the result frames, the values the rule read and the feature types of each computation."""
+    seen: list[Any] = []
+    computed: list[list[DataType | None]] = []
+    fg = _make_typed_by_default_root_fg(feature_name, seen, computed)
+    results = mloda.run_all(
+        requests,
+        compute_frameworks=[PythonDictFramework],
+        plugin_collector=PluginCollector.enabled_feature_groups({fg}),
+    )
+    return list(results), seen, computed
+
+
+def _run_typed_by_name() -> tuple[list[Any], list[Any], str]:
+    """Run a pattern group whose rule reads the name-bound value; its declared default differs."""
+    seen: list[Any] = []
+
+    class IdcTypedByNameFeatureGroup(
+        make_name_bound_fg(  # type: ignore[misc]
+            "IdcTypeBase",
+            __name__,
+            "idctype",
+            (IDC_BOUND_A,),
+            defaults={IDC_BOUND_A: "a"},
+            input_column=IDC_TYPE_BOUND_CHILD,
+        )
+    ):
+        @classmethod
+        def return_data_type_rule(cls, feature: Feature) -> DataType | None:
+            seen.append(feature.options.get(IDC_BOUND_A))
+            return _int_if(feature.options.get(IDC_BOUND_A), "q")
+
+    child = make_root_fg("IdcType", __name__, IDC_TYPE_BOUND_CHILD, [1])
+    name = f"{IDC_TYPE_BOUND_CHILD}__idctype_q"
+    results = mloda.run_all(
+        [Feature(name)],
+        compute_frameworks=[PythonDictFramework],
+        plugin_collector=PluginCollector.enabled_feature_groups({IdcTypedByNameFeatureGroup, child}),
+    )
+    return list(results), seen, name
+
+
+@pytest.mark.parametrize("case", ["declared_default", "typed_request", "name_bound"])
+def test_return_data_type_rule_reads_effective_options(case: str) -> None:
+    """The rule reads an omitted declared default and a name-bound value, so the run passes."""
+    expected: Any = IDC_TYPE_DEFAULT
+    if case == "name_bound":
+        frames, seen, name = _run_typed_by_name()
+        expected = "q"
+    else:
+        name = f"idc_type_{case}_feature"
+        request = Feature.int64_of(name) if case == "typed_request" else Feature(name)
+        frames, seen, _ = _run_typed_by_default(name, [request])
+    assert len(frames) == 1
+    assert _single_row(frames[0], name) == 1
+    assert set(seen) == {expected}, seen
+
+
+@pytest.mark.parametrize("explicit_first", [True, False], ids=["explicit_then_absent", "absent_then_explicit"])
+def test_default_equivalent_twins_get_one_data_type_and_merge(explicit_first: bool) -> None:
+    name = f"idc_type_twin_{'ea' if explicit_first else 'ae'}"
+    requests = [Feature(name, Options(context={IDC_TYPE_KEY: IDC_TYPE_DEFAULT})), Feature(name)]
+    frames, seen, computed = _run_typed_by_default(name, requests if explicit_first else requests[::-1])
+    assert len(frames) == 1, f"twins must merge into one frame, got: {frames!r}"
+    assert computed == [[DataType.INT64]], computed
+    assert set(seen) == {IDC_TYPE_DEFAULT}, seen

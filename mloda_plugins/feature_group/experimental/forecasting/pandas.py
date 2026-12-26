@@ -9,7 +9,14 @@ from typing import Any, cast, overload
 from datetime import date, datetime
 
 
-from mloda.provider import DEFAULT_TIME_RULE, ComputeFramework, FeatureSet, Implementation, TimeRule
+from mloda.provider import (
+    DEFAULT_TIME_RULE,
+    ComputeFramework,
+    FeatureSet,
+    Implementation,
+    TimeRule,
+    TimeValueError,
+)
 from mloda.user.pandas import PandasDataFrame
 from mloda_plugins.feature_group.experimental.forecasting.base import ForecastingFeatureGroup
 from mloda_plugins.feature_group.experimental.pandas_time_column import datetime_series, to_datetime_series
@@ -37,6 +44,11 @@ except ImportError:
 class PandasForecasting(Implementation[ForecastingFeatureGroup]):
     feature_group = ForecastingFeatureGroup
     compute_framework = PandasDataFrame
+
+    # Wide enough for 28 to 35 day months and 23 or 25 hour days
+    SPACING_TOLERANCE = 0.25
+    SIMULATED_PATHS = 100
+    SIMULATION_SEED = 42
 
     @classmethod
     def calculate(
@@ -112,11 +124,7 @@ class PandasForecasting(Implementation[ForecastingFeatureGroup]):
         if len(df) == 0:
             return pd.Series([], dtype=float), None
 
-        if df[time_filter_feature].isna().any():
-            raise_null_reference_time(time_filter_feature)
-
-        # Sort data by time
-        df = df.sort_values(by=time_filter_feature).copy()
+        df = cls._sorted_history(df, time_filter_feature, time_unit)
 
         last_timestamp = cls._last_reference_value(df[time_filter_feature])
 
@@ -160,6 +168,28 @@ class PandasForecasting(Implementation[ForecastingFeatureGroup]):
         )
 
         return result, artifact
+
+    @classmethod
+    def _sorted_history(cls, data: pd.DataFrame, time_column: str, time_unit: str) -> pd.DataFrame:
+        """Time sorted copy of the history; raises unless every row is one time unit after the previous one."""
+        if data[time_column].isna().any():
+            raise_null_reference_time(time_column)
+
+        df = data.sort_values(by=time_column).copy()
+
+        # Microseconds, as a nanosecond difference overflows beyond 292 years
+        gaps = to_datetime_series(df[time_column]).dt.as_unit("us").diff().iloc[1:].dt.total_seconds().to_numpy()
+        unit_ns = cast(int, TimeRule(calendar_units="fixed_length").fixed_ns(1, time_unit, None))
+        unit_seconds = unit_ns / 1e9
+        bad = np.flatnonzero(np.abs(gaps - unit_seconds) > cls.SPACING_TOLERANCE * unit_seconds)
+        if len(bad):
+            first, second = df[time_column].iloc[bad[0]], df[time_column].iloc[bad[0] + 1]
+            raise TimeValueError(
+                f"Reference time column '{time_column}' has {len(bad)} gap(s) that are not one {time_unit} long, "
+                f"the first between {first} and {second}. Use the time unit the rows are spaced by, fill or resample "
+                "missing rows, drop duplicates, and use a zone-aware column for local times."
+            )
+        return df
 
     @classmethod
     def _last_reference_value(cls, column: pd.Series) -> datetime | date:
@@ -367,33 +397,41 @@ class PandasForecasting(Implementation[ForecastingFeatureGroup]):
         future_timestamps: list[Any],
         in_features: str,
         time_filter_feature: str,
+        noise: np.ndarray[Any, Any] | None = None,
     ) -> tuple[np.ndarray[Any, Any], np.ndarray[Any, Any]]:
-        """Forecast step by step from time sorted history; returns the forecasts and the (scaled) model inputs."""
+        """Forecasts and (steps, features) scaled model inputs per step, the inputs of the first path only.
+
+        (steps, paths) noise adds a path axis to the forecasts and is fed to later lags.
+        """
         model, scaler = artifact["model"], artifact["scaler"]
         feature_names = artifact["feature_names"]
         lag_columns = {lag: feature_names.index(f"{in_features}_lag_{lag}") for lag in artifact["lag_features"]}
 
         time_features = cls._create_future_features(future_timestamps, time_filter_feature)
-        matrix = np.empty((len(future_timestamps), len(feature_names)))
+        steps, paths = len(future_timestamps), 1 if noise is None else noise.shape[1]
+        matrix = np.empty((steps, len(feature_names)))
         for column, name in enumerate(feature_names):
             if column not in lag_columns.values():
                 matrix[:, column] = time_features[name].to_numpy(dtype=float)
 
-        values = df[in_features].to_numpy(dtype=float, na_value=np.nan).tolist()
-        history_size = len(values)
+        values: list[Any] = df[in_features].to_numpy(dtype=float, na_value=np.nan).tolist()
+        forecasts = np.empty((steps, paths))
         model_inputs = np.empty_like(matrix)
-        for step in range(len(future_timestamps)):
+        for step in range(steps):
+            rows = np.repeat(matrix[step : step + 1], paths, axis=0)
             for lag, column in lag_columns.items():
                 # A lag reaching before the first row reads the oldest value
-                matrix[step, column] = values[-min(lag, len(values))]
-            row = matrix[step : step + 1]
+                rows[:, column] = values[-min(lag, len(values))]
             if scaler is not None:
                 # The scaler was fitted with column names
-                row = scaler.transform(pd.DataFrame(row, columns=feature_names))
-            model_inputs[step] = np.asarray(row)[0]
-            values.append(float(model.predict(row)[0]))
+                rows = scaler.transform(pd.DataFrame(rows, columns=feature_names))
+            model_inputs[step] = np.asarray(rows)[0]
+            forecasts[step] = model.predict(rows)
+            values.append(forecasts[step] if noise is None else forecasts[step] + noise[step])
 
-        return np.array(values[history_size:]), model_inputs
+        if noise is None:
+            return forecasts[:, 0], model_inputs
+        return forecasts, model_inputs
 
     @classmethod
     def _train_model(cls, X: pd.DataFrame, y: pd.Series, algorithm: str) -> tuple[Any, StandardScaler | None]:
@@ -450,11 +488,8 @@ class PandasForecasting(Implementation[ForecastingFeatureGroup]):
         """
         Perform forecasting with confidence intervals.
 
-        This method extends _perform_forecasting to also compute confidence intervals
-        for the forecasts. The confidence intervals are computed based on:
-        - For tree-based models (RandomForest, GBR): Use prediction variance from ensemble
-        - For linear models: Use prediction intervals based on residual standard error
-        - For other models: Use a simple approach based on training error
+        The nominal 95% bounds start from the one-step error of the algorithm and widen with the
+        errors of earlier steps, simulated through the lags.
 
         Args:
             data: The pandas DataFrame
@@ -481,11 +516,7 @@ class PandasForecasting(Implementation[ForecastingFeatureGroup]):
         if len(df) == 0:
             return pd.Series([], dtype=float), pd.Series([], dtype=float), pd.Series([], dtype=float), None
 
-        if df[time_filter_feature].isna().any():
-            raise_null_reference_time(time_filter_feature)
-
-        # Sort data by time
-        df = df.sort_values(by=time_filter_feature).copy()
+        df = cls._sorted_history(df, time_filter_feature, time_unit)
 
         last_timestamp = cls._last_reference_value(df[time_filter_feature])
 
@@ -520,10 +551,6 @@ class PandasForecasting(Implementation[ForecastingFeatureGroup]):
                 "std_error": std_error,  # Store for confidence interval calculation
             }
         else:
-            # Load the model from the artifact
-            model = model_artifact["model"]
-            std_error = model_artifact.get("std_error", 0.0)  # Use stored error or default to 0
-
             # Update the artifact with the new last timestamp
             artifact = model_artifact.copy()
             artifact["last_trained_timestamp"] = last_timestamp
@@ -532,24 +559,14 @@ class PandasForecasting(Implementation[ForecastingFeatureGroup]):
             artifact, df, future_timestamps, source_feature_name, time_filter_feature
         )
 
-        # Compute confidence intervals based on algorithm
-        if algorithm in ["randomforest", "gbr"]:
-            # For ensemble methods, use prediction variance
-            lower_bound_values, upper_bound_values = cls._compute_ensemble_confidence_intervals(
-                model, model_inputs, forecasts, algorithm
-            )
-        elif algorithm in ["linear", "ridge", "lasso"]:
-            # For linear models, use prediction intervals based on standard error
-            # Use 95% confidence interval (approximately 1.96 * std_error)
-            margin = 1.96 * std_error
-            lower_bound_values = forecasts - margin
-            upper_bound_values = forecasts + margin
-        else:
-            # For other models (SVR, KNN), use a simple approach based on training error
-            # Use 95% confidence interval (approximately 1.96 * std_error)
-            margin = 1.96 * std_error
-            lower_bound_values = forecasts - margin
-            upper_bound_values = forecasts + margin
+        one_step = cls._one_step_errors(
+            artifact["model"], model_inputs, forecasts, algorithm, artifact.get("std_error", 0.0)
+        )
+        margin = 1.96 * cls._widened_errors(
+            artifact, df, future_timestamps, source_feature_name, time_filter_feature, forecasts, one_step
+        )
+        lower_bound_values = forecasts - margin
+        upper_bound_values = forecasts + margin
 
         # Historical actuals (original row order) then the horizon values, positionally aligned.
         historical = cast(pd.DataFrame, data)[source_feature_name].to_numpy()
@@ -560,44 +577,37 @@ class PandasForecasting(Implementation[ForecastingFeatureGroup]):
         return result, lower_bound, upper_bound, artifact
 
     @classmethod
-    def _compute_ensemble_confidence_intervals(
+    def _one_step_errors(
         cls,
         model: Any,
-        X: np.ndarray[Any, Any],
-        predictions: np.ndarray[Any, Any],
+        model_inputs: np.ndarray[Any, Any],
+        forecasts: np.ndarray[Any, Any],
         algorithm: str,
-    ) -> tuple[np.ndarray[Any, Any], np.ndarray[Any, Any]]:
-        """
-        Compute confidence intervals for ensemble models (RandomForest, GBR).
-
-        For RandomForest, we use the predictions from individual trees to estimate variance.
-        For GBR, we use a simpler approach based on the training data variance.
-
-        Args:
-            model: The trained ensemble model
-            X: The feature matrix for which to compute predictions
-            predictions: The point predictions
-            algorithm: The algorithm name
-
-        Returns:
-            A tuple of (lower_bounds, upper_bounds)
-        """
+        std_error: float,
+    ) -> np.ndarray[Any, Any]:
+        """Standard error of each step on its own: tree spread, a 10% margin for GBR, else the training error."""
         if algorithm == "randomforest":
-            # Get predictions from all trees in the forest
-            all_predictions = np.array([tree.predict(X) for tree in model.estimators_])
+            return np.asarray(np.std([tree.predict(model_inputs) for tree in model.estimators_], axis=0))
+        if algorithm == "gbr":
+            return np.asarray(0.1 * np.abs(forecasts) / 1.96)
+        return np.full(len(forecasts), std_error, dtype=float)
 
-            # Compute standard deviation across tree predictions
-            std_predictions = np.std(all_predictions, axis=0)
-
-            # Use 95% confidence interval (approximately 1.96 * std)
-            margin = 1.96 * std_predictions
-            lower_bounds = predictions - margin
-            upper_bounds = predictions + margin
-        else:  # GBR
-            # For GBR, we don't have individual tree predictions readily available
-            # Use a simple approach: assume 10% margin around predictions
-            margin = 0.1 * np.abs(predictions)
-            lower_bounds = predictions - margin
-            upper_bounds = predictions + margin
-
-        return lower_bounds, upper_bounds
+    @classmethod
+    def _widened_errors(
+        cls,
+        artifact: dict[str, Any],
+        df: pd.DataFrame,
+        future_timestamps: list[Any],
+        in_features: str,
+        time_filter_feature: str,
+        forecasts: np.ndarray[Any, Any],
+        one_step: np.ndarray[Any, Any],
+    ) -> np.ndarray[Any, Any]:
+        """One-step errors plus the drift of simulated noisy paths, never narrower than an earlier step."""
+        # Drawn as (steps, paths), so a longer horizon keeps the draws of the earlier steps
+        draws = np.random.default_rng(cls.SIMULATION_SEED).standard_normal((len(forecasts), cls.SIMULATED_PATHS))
+        paths, _ = cls._forecast_steps(
+            artifact, df, future_timestamps, in_features, time_filter_feature, noise=draws * one_step[:, None]
+        )
+        drift = np.mean((paths - forecasts[:, None]) ** 2, axis=1)
+        return np.asarray(np.maximum.accumulate(np.sqrt(one_step**2 + drift)))

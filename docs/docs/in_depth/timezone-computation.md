@@ -232,7 +232,7 @@ a [limit](divergence-records.md#temporal-limits) that case probes.
 | Group | Application |
 |-------|-------------|
 | `TimeWindowFeatureGroup` | A row at time `t` aggregates the rows in `(t - span, t]`. Membership is decided on instants (rule 1); `t - span` follows rule 3, so a `1_day` window starts at the same wall time one day earlier and a `1_month` window on the same day of the previous month. The reference column may be an instant, wall time or date in years 0001 to 9999. |
-| `ForecastingFeatureGroup` | Horizon steps follow rule 3, and the time features of each step are read on the wall clock of the reference column's zone (rule 2). The reference column may be an instant, wall time or date in years 0001 to 9999; a date column needs a day-or-longer unit. |
+| `ForecastingFeatureGroup` | Horizon steps follow rule 3, and the time features of each step are read on the wall clock of the reference column's zone (rule 2). The reference column may be an instant, wall time or date in years 0001 to 9999; a date column needs a day-or-longer unit. Consecutive rows must be one unit apart in elapsed time (within 25%), so naive local hourly rows across a DST change are rejected; use a zone-aware column. |
 
 Both groups take the `time_rule` option (see [Choosing another rule for a feature](#choosing-another-rule-for-a-feature)).
 A reference column in a named zone refuses (`TimeValueError`) rows within two days of 0001-01-01 or 9999-12-31;

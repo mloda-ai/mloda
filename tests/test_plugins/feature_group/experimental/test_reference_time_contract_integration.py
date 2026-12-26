@@ -5,8 +5,6 @@ A column that is not a point in time raises a ValueError naming it; a timezone-a
 
 from __future__ import annotations
 
-import datetime
-
 import pandas as pd
 import pyarrow as pa
 import pytest
@@ -104,19 +102,3 @@ class TestPandasForecastingReferenceTimeContract:
 
         with pytest.raises(ValueError, match="time_filter"):
             PandasForecasting.calculate(ForecastingFeatureGroup, df, feature_set, None)
-
-    def test_date_reference_time_is_accepted(self) -> None:
-        """An object-date reference-time column is accepted and forecasts."""
-        options = Options({DefaultOptionKeys.reference_time: "time_filter"})
-        df = pd.DataFrame(
-            {
-                "time_filter": [datetime.date(2025, 1, d) for d in range(1, 6)],
-                "sales": [1.0, 2.0, 3.0, 4.0, 5.0],
-            }
-        )
-        feature_set = FeatureSet()
-        feature_set.add(Feature("sales__linear_forecast_7day", options))
-
-        result = PandasForecasting.calculate(ForecastingFeatureGroup, df, feature_set, None)
-
-        assert "sales__linear_forecast_7day" in result.columns

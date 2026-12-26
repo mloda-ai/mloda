@@ -5,7 +5,7 @@ Two hosts: one for the eager PolarsMergeEngine (pl.DataFrame), one for the
 lazy PolarsLazyMergeEngine (pl.LazyFrame).
 """
 
-from datetime import UTC, datetime, time
+from datetime import UTC, datetime, time, timedelta
 from typing import Any
 
 import pytest
@@ -59,12 +59,8 @@ def _both_tz_aware() -> tuple[Any, Any]:
     return left, right
 
 
-class _PolarsAsofTzChecks:
-    """Cross-side timezone as-of guard tests shared by the eager and lazy polars hosts.
-
-    Two ordered Datetime columns whose timezone-awareness differs must be rejected by
-    require_compatible with a ValueError mentioning timezone.
-    """
+class _PolarsAsofChecks:
+    """As-of timezone guard, time-of-day and Null-typed column tests shared by the eager and lazy polars hosts."""
 
     @staticmethod
     def _as_framework(adapter: FrameworkAdapter, left: Any, right: Any) -> tuple[Any, Any]:
@@ -94,14 +90,43 @@ class _PolarsAsofTzChecks:
         assert rows[1] == 7.0
         assert rows[2] == 7.0
 
+    def test_asof_null_typed_key_and_time_columns_stay_null_typed(
+        self, adapter: FrameworkAdapter, merge_engine: Any
+    ) -> None:
+        empty = pl.Series([], dtype=pl.Null)
+        left = pl.DataFrame({"k": empty, "t": empty, "lv": pl.Series([], dtype=pl.Int64)})
+        right = pl.DataFrame({"k": empty, "t": empty, "rv": pl.Series([], dtype=pl.Int64)})
+        left, right = self._as_framework(adapter, left, right)
+        for tolerance in (None, timedelta(days=1)):
+            cfg = AsOfJoinConfig(left_time_column="t", right_time_column="t", tolerance=tolerance)
+            result = merge_engine.merge(left, right, make_merge_link(JoinType.ASOF, Index(("k",)), Index(("k",)), cfg))
 
-class TestPolarsAsofMergeEngine(_PolarsAsofTzChecks, AsofMergeEngineSuite):
+            assert adapter.rows(result) == []
+            assert adapter.column_type(result, "k") == pl.Null
+            assert adapter.column_type(result, "t") == pl.Null
+
+    def test_asof_left_payload_named_like_null_typed_right_time_keeps_its_type(
+        self, adapter: FrameworkAdapter, merge_engine: Any
+    ) -> None:
+        empty = pl.Series([], dtype=pl.Null)
+        left = pl.DataFrame({"k": empty, "t": empty, "rt": pl.Series([], dtype=pl.Int64)})
+        right = pl.DataFrame({"k": empty, "rt": empty, "rv": pl.Series([], dtype=pl.Int64)})
+        left, right = self._as_framework(adapter, left, right)
+        cfg = AsOfJoinConfig(left_time_column="t", right_time_column="rt")
+        result = merge_engine.merge(left, right, make_merge_link(JoinType.ASOF, Index(("k",)), Index(("k",)), cfg))
+
+        assert adapter.rows(result) == []
+        assert adapter.column_type(result, "t") == pl.Null
+        assert adapter.column_type(result, "rt") == pl.Int64
+
+
+class TestPolarsAsofMergeEngine(_PolarsAsofChecks, AsofMergeEngineSuite):
     """Unit tests for the eager PolarsMergeEngine.merge_asof."""
 
     adapter_class = PolarsAdapter
 
 
-class TestPolarsLazyAsofMergeEngine(_PolarsAsofTzChecks, AsofMergeEngineSuite):
+class TestPolarsLazyAsofMergeEngine(_PolarsAsofChecks, AsofMergeEngineSuite):
     """Unit tests for the lazy PolarsLazyMergeEngine.merge_asof."""
 
     adapter_class = PolarsLazyAdapter

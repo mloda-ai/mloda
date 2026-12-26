@@ -1669,6 +1669,55 @@ class AsofMergeEngineSuite(ComputeFrameworkSuite, suite_base=True):
         if right_empty:
             assert [_norm(row.get("rv")) for row in rows] == [None] * len(left_days)
 
+    @pytest.mark.parametrize("side", ["left", "right", "both", "both_left_untyped"])
+    @pytest.mark.parametrize(
+        ("scenario_key", "untyped"),
+        [
+            ("number", "all"),
+            ("number_tolerance", "all"),
+            ("timestamp_tolerance", "all"),
+            ("timestamp_tolerance", "key"),
+            ("timestamp_tolerance", "time"),
+        ],
+    )
+    def test_untyped_empty_side(
+        self, adapter: FrameworkAdapter, merge_engine: Any, scenario_key: str, untyped: str, side: str
+    ) -> None:
+        """An empty side with untyped columns joins: left rows are kept with nulls in every right-only column."""
+        text_key = scenario_key == "number"
+        timed = scenario_key == "timestamp_tolerance"
+        right_key, right_time = ("rk", "rt") if timed else ("k", "t")
+        key_type, keys = (_S, ["a", "b"]) if text_key else (_I, [1, 2])
+        time_type: DataType = DataType.TIMESTAMP_MICROS if timed else _I
+        times: list[Any] = [datetime(2025, 6, 1), datetime(2025, 6, 2)] if timed else [10, 20]
+        tolerance: Any = {"number": None, "number_tolerance": 5, "timestamp_tolerance": timedelta(days=1)}[scenario_key]
+        data = {
+            "left": TypedTestData({"k": (key_type, keys), "t": (time_type, times), "lv": (_I, [1, 2])}),
+            "right": TypedTestData(
+                {right_key: (key_type, keys[:1]), right_time: (time_type, times[:1]), "rv": (_I, [7])}
+            ),
+        }
+        empty = ("left", "right") if side.startswith("both") else (side,)
+        untyped_sides = ("left",) if side == "both_left_untyped" else empty
+        data = {name: _without_rows(table) if name in empty else table for name, table in data.items()}
+
+        def build(name: str) -> Any:
+            if name not in untyped_sides:
+                return self.frame(adapter, f"untyped_{scenario_key}_{untyped}_{side}_{name}", data[name])
+            pa = require("pyarrow", "building null-typed test columns")
+            key, time = ("k", "t") if name == "left" else (right_key, right_time)
+            columns = {"all": list(data[name].types), "key": [key], "time": [time]}[untyped]
+            return adapter.from_typed(data[name], {column: pa.null() for column in columns})
+
+        cfg = AsOfJoinConfig(left_time_column="t", right_time_column=right_time, tolerance=tolerance)
+        result = self._asof(merge_engine, build("left"), build("right"), Index(("k",)), Index((right_key,)), cfg)
+
+        columns = {*data["left"].types, *data["right"].types}
+        assert sorted(adapter.column_names(result)) == sorted(columns)
+        expected = [{**dict.fromkeys(columns), **row} for row in _data_rows(data["left"])]
+        actual = self.rows(adapter, result)
+        assert _multiset(actual) == _multiset(expected), f"expected={expected}\n  actual={actual}"
+
     @staticmethod
     def _kind_values(kind: str) -> tuple[DataType, list[Any]]:
         if kind == "date":

@@ -217,19 +217,22 @@ class TestPyArrowAsofMergeEngine(AsofMergeEngineSuite):
         assert rows[1]["rd"] == Decimal("1.25")
         assert rows[1]["rc"] == "c"
 
-    def test_colliding_right_value_column_dropped(self) -> None:
+    @pytest.mark.parametrize("right_rows", [1, 0], ids=["matched", "empty_right"])
+    def test_colliding_right_value_column_dropped(self, right_rows: int) -> None:
         """A right VALUE column colliding with a left column is dropped; the left column survives."""
-        left = pa.Table.from_pydict({"k": [1], "t": [10], "lv": [100], "shared": ["L"]})
-        right = pa.Table.from_pydict({"k": [1], "t": [5], "rv": ["X"], "shared": ["R"]})
+        left = pa.Table.from_pydict({"k": [1, 1], "t": [20, 10], "lv": [200, 100], "shared": ["L2", "L1"]})
+        right = pa.Table.from_pydict({"k": [1], "t": [5], "rv": ["X"], "shared": ["R"]}).slice(0, right_rows)
 
         engine = PyArrowMergeEngine()
         cfg = AsOfJoinConfig(left_time_column="t", right_time_column="t", direction="backward")
         result = engine.merge(left, right, make_merge_link(JoinType.ASOF, Index(("k",)), Index(("k",)), cfg))
-        rows = result.to_pylist()
-        assert len(rows) == 1
+
+        matched = "X" if right_rows else None
         assert result.column_names.count("shared") == 1
-        assert rows[0]["shared"] == "L"
-        assert rows[0]["rv"] == "X"
+        assert result.to_pylist() == [
+            {"k": 1, "t": 10, "lv": 100, "shared": "L1", "rv": matched},
+            {"k": 1, "t": 20, "lv": 200, "shared": "L2", "rv": matched},
+        ]
 
     @pytest.mark.parametrize("coerce", [False, True], ids=["ordered_time", "coerced_text_time"])
     @pytest.mark.parametrize("repeated_side", ["left", "right"])
@@ -313,3 +316,31 @@ class TestPyArrowAsofMergeEngine(AsofMergeEngineSuite):
         assert rows[0]["lk"] == "a"
         assert rows[0]["rk"] == "a"
         assert rows[0]["rv"] == "X"
+
+    def test_null_typed_key_and_time_columns_stay_null_typed(self) -> None:
+        empty = pa.array([], type=pa.null())
+        left = pa.table({"k": empty, "t": empty, "lv": pa.array([], type=pa.int64())})
+        right = pa.table({"k": empty, "t": empty, "rv": pa.array([], type=pa.int64())})
+        cfg = AsOfJoinConfig(left_time_column="t", right_time_column="t")
+
+        result = PyArrowMergeEngine().merge(
+            left, right, make_merge_link(JoinType.ASOF, Index(("k",)), Index(("k",)), cfg)
+        )
+
+        assert result.num_rows == 0
+        assert result.schema.field("k").type == pa.null()
+        assert result.schema.field("t").type == pa.null()
+
+    def test_zero_row_right_keeps_view_payload_and_column_order(self) -> None:
+        """An empty right side keeps a string_view left payload and the column order of a matched join."""
+        left = pa.table({"k": [1, 1], "t": [10, 20], "lv": pa.array(["a", "b"], pa.string_view())})
+        right = pa.table({"k": [1], "rt": [5], "rv": [7]})
+        cfg = AsOfJoinConfig(left_time_column="t", right_time_column="rt")
+        link = make_merge_link(JoinType.ASOF, Index(("k",)), Index(("k",)), cfg)
+
+        matched = PyArrowMergeEngine().merge(left, right, link)
+        result = PyArrowMergeEngine().merge(left, right.slice(0, 0), link)
+
+        assert result.schema.field("lv").type == pa.string_view()
+        assert result.column("lv").to_pylist() == ["a", "b"]
+        assert result.column_names == matched.column_names

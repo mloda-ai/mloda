@@ -307,11 +307,6 @@ def build_hook_extenders(function_extender: Iterable[Extender]) -> dict[Extender
     return built
 
 
-def get_function_extender(function_extender: Iterable[Extender], hook: ExtenderHook) -> Extender | None:
-    """Select the Extender(s) wrapping hook: None, the sole match, or a sorted CompositeExtender."""
-    return build_hook_extenders(function_extender).get(hook)
-
-
 class CompositeExtender(Extender):
     """Chains multiple Extenders together, running them in priority order.
 

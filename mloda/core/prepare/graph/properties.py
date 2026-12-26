@@ -7,13 +7,3 @@ class NodeProperties:
         self.feature = feature
         self.feature_group_class = feature_group_class
         self.name = feature.name
-
-
-class EdgeProperties:
-    def __init__(
-        self,
-        parent_feature_group_class: type[FeatureGroup],
-        child_feature_group_class: type[FeatureGroup],
-    ) -> None:
-        self.parent_feature_group_class = parent_feature_group_class
-        self.child_feature_group_class = child_feature_group_class

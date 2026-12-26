@@ -13,27 +13,11 @@ from mloda.core.abstract_plugins.components.credential_scrub import redact_escap
 
 
 class CredentialLookup:
-    """The opened credentials of one step; refuses every read once closed."""
+    """The opened credentials of one step; empty once closed."""
 
     def __init__(self, values: Mapping[str, Any], policy: CredentialKeyPolicy | None = None) -> None:
         self._data: dict[str, Any] | None = dict(values)
         self.policy = policy
-
-    @property
-    def closed(self) -> bool:
-        return self._data is None
-
-    def credential(self, handle: str) -> Any:
-        data = self._data
-        if data is None:
-            raise RuntimeError(f"Credential '{handle}' is no longer available: the step has ended.")
-        if handle not in data:
-            raise KeyError(f"Credential '{handle}' was not declared by this step.")
-        return data[handle]
-
-    def declared(self) -> tuple[str, ...]:
-        data = self._data
-        return () if data is None else tuple(sorted(data))
 
     def snapshot(self) -> Mapping[str, Any] | None:
         """The values, or None once closed; the dict is never mutated, callers must not expose it."""

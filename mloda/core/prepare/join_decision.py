@@ -20,13 +20,6 @@ class AppendOrUnionSides(NamedTuple):
 
 
 @dataclass(frozen=True)
-class DeclinedJoin:
-    """A key orientation no consumer accepts."""
-
-    attempted_key: LinkFrameworkTrekker
-
-
-@dataclass(frozen=True)
 class JoinDecision:
     """Every side and framework choice for one part; building only reads it."""
 
@@ -46,6 +39,5 @@ class JoinDecision:
     append_sides: AppendOrUnionSides | None
     fanned_out: bool
     token: UUID
-    order: int = 0  # index among the accepted decisions of one link
     destination_owner: frozenset[UUID] = frozenset()  # owning steps of the destination uuids
     runs_after: frozenset[UUID] = frozenset()  # tokens of earlier joins of this link that must finish first

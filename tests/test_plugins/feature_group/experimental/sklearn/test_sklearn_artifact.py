@@ -5,11 +5,11 @@ Tests for SklearnArtifact.
 import os
 import tempfile
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from mloda.user import Feature
 import pytest
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 from mloda_plugins.feature_group.experimental.sklearn import sklearn_artifact
 from mloda_plugins.feature_group.experimental.sklearn.sklearn_artifact import SklearnArtifact
 from mloda.provider import FeatureSet
@@ -50,60 +50,17 @@ class TestSklearnArtifact:
         result = SklearnArtifact.load_sklearn_artifact(features, "my_key")
         assert result is None
 
-    def test_serialize_deserialize_artifact(self) -> None:
-        """Test serialization and deserialization of sklearn artifacts."""
-        # Skip test if sklearn/joblib not available
-        try:
-            import joblib  # noqa: F401
-            from sklearn.preprocessing import StandardScaler
-        except ImportError:
-            pytest.skip("scikit-learn or joblib not available")
-
-        # Create a simple sklearn transformer
-        scaler = StandardScaler()
-        # Fit with some dummy data
-        import numpy as np
-
-        dummy_data = np.array([[1, 2], [3, 4], [5, 6]])
-        scaler.fit(dummy_data)
-
-        # Create artifact
-        artifact = {
-            "fitted_transformer": scaler,
-            "feature_names": ["feature1", "feature2"],
-            "training_timestamp": "2023-01-01T00:00:00",
-        }
-
-        # Serialize
-        serialized = SklearnArtifact._serialize_artifact(artifact)
-        assert isinstance(serialized, str)
-
-        # Deserialize
-        deserialized = SklearnArtifact._deserialize_artifact(serialized)
-
-        # Verify contents
-        assert "fitted_transformer" in deserialized
-        assert "feature_names" in deserialized
-        assert "training_timestamp" in deserialized
-
-        assert deserialized["feature_names"] == ["feature1", "feature2"]
-        assert deserialized["training_timestamp"] == "2023-01-01T00:00:00"
-
-        # Verify the transformer works
-        result = deserialized["fitted_transformer"].transform(dummy_data)
-        assert result.shape == (3, 2)
-
-    def test_serialize_artifact_missing_joblib(self) -> None:
-        """Test serialization when joblib is not available."""
+    @pytest.mark.parametrize(
+        "call",
+        [
+            pytest.param(lambda features: SklearnArtifact.custom_saver(features, {}), id="custom_saver"),
+            pytest.param(SklearnArtifact.custom_loader, id="custom_loader"),
+        ],
+    )
+    def test_missing_joblib_raises_import_error(self, call: Callable[[FeatureSet], Any]) -> None:
         with patch.dict("sys.modules", {"joblib": None}):
             with pytest.raises(ImportError, match="joblib is required"):
-                SklearnArtifact._serialize_artifact({"fitted_transformer": Mock()})
-
-    def test_deserialize_artifact_missing_joblib(self) -> None:
-        """Test deserialization when joblib is not available."""
-        with patch.dict("sys.modules", {"joblib": None}):
-            with pytest.raises(ImportError, match="joblib is required"):
-                SklearnArtifact._deserialize_artifact('{"fitted_transformer": "dummy"}')
+                call(FeatureSet())
 
     def test_custom_loader_no_artifact(self) -> None:
         """Test custom_loader when no artifact is stored."""

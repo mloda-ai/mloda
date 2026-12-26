@@ -18,7 +18,7 @@ in sets and therefore yields nondeterministic traversal order.
 from uuid import UUID
 
 from mloda.core.prepare.graph.graph import Graph
-from mloda.core.prepare.graph.properties import EdgeProperties, NodeProperties
+from mloda.core.prepare.graph.properties import NodeProperties
 from mloda.provider import FeatureGroup
 from mloda.user import Feature
 
@@ -35,7 +35,7 @@ def build_graph(node_ids: list[int], edges: list[tuple[int, int]]) -> Graph:
         f.uuid = _u(i)
         g.add_node(_u(i), NodeProperties(f, FeatureGroup))
     for p, c in edges:
-        g.add_edge(_u(p), _u(c), EdgeProperties(FeatureGroup, FeatureGroup))
+        g.add_edge(_u(p), _u(c))
     return g
 
 

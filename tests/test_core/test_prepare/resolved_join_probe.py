@@ -86,7 +86,6 @@ def collect() -> dict[str, str]:
     signature = resolved.records[0].signature(resolved.link_of_token())
 
     return {
-        "declined_count": str(len(resolved.declined)),
         "depends_on_count": str(len(signature.depends_on_links)),
         "destination_framework": signature.destination_framework,
         "destination_is_declared_left": str(signature.destination_uuids == (str(left.uuid),)),

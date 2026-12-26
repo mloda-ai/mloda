@@ -1,6 +1,6 @@
 from uuid import UUID
 from mloda.core.prepare.graph.graph import Graph
-from mloda.core.prepare.graph.properties import EdgeProperties, NodeProperties
+from mloda.core.prepare.graph.properties import NodeProperties
 from mloda.core.abstract_plugins.feature_group import FeatureGroup
 from mloda.core.abstract_plugins.components.feature import Feature
 
@@ -25,7 +25,7 @@ class BuildGraph:
 
             for parent in parents:
                 self.graph.add_node(parent, self.property_mapping[parent])
-                self.graph.add_edge(parent, child, self._create_edge_properties(parent, child))
+                self.graph.add_edge(parent, child)
 
     def _create_property_mapping(
         self, feature_group_collection: dict[type[FeatureGroup], set[Feature]]
@@ -38,12 +38,3 @@ class BuildGraph:
             for feature in feature_set:
                 flattened_mapping[feature.uuid] = NodeProperties(feature, feature_group_class)
         return flattened_mapping
-
-    def _create_edge_properties(self, parent: UUID, child: UUID) -> EdgeProperties:
-        """
-        Creates EdgeProperties based on the feature group classes of the parent and child nodes.
-        """
-        parent_feature_group_class = self.property_mapping[parent].feature_group_class
-        child_feature_group_class = self.property_mapping[child].feature_group_class
-
-        return EdgeProperties(parent_feature_group_class, child_feature_group_class)

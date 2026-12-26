@@ -35,7 +35,7 @@ from mloda.provider import OperationFeatureGroup, SubtypeDeclaration, property_s
 from mloda.core.prepare import choose_compute_frameworks
 from mloda.core.prepare.choose_compute_frameworks import ChooseComputeFrameworks
 from mloda.core.prepare.graph.graph import Graph
-from mloda.core.prepare.graph.properties import EdgeProperties, NodeProperties
+from mloda.core.prepare.graph.properties import NodeProperties
 from mloda_plugins.compute_framework.base_implementations.pandas.dataframe import PandasDataFrame
 from mloda_plugins.compute_framework.base_implementations.pyarrow.table import PyArrowTable
 from mloda_plugins.compute_framework.base_implementations.python_dict.python_dict_framework import PythonDictFramework
@@ -234,7 +234,6 @@ class _Net:
     def __init__(self) -> None:
         self.graph = Graph()
         self.nodes: dict[type[FeatureGroup], set[Feature]] = {}
-        self.fg_of: dict[UUID, type[FeatureGroup]] = {}
         self.features: list[Feature] = []
         self.occurrences: list[tuple[Link, UUID, UUID, UUID]] = []
         self.ties: list[tuple[UUID, UUID]] = []
@@ -256,13 +255,11 @@ class _Net:
         feature.compute_frameworks = None if allowed is None else set(allowed)
         self.graph.add_node(feature.uuid, NodeProperties(feature, fg))
         self.nodes.setdefault(fg, set()).add(feature)
-        self.fg_of[feature.uuid] = fg
         self.features.append(feature)
         return feature
 
     def edge(self, parent: Feature, child: Feature) -> None:
-        props = EdgeProperties(self.fg_of[parent.uuid], self.fg_of[child.uuid])
-        self.graph.add_edge(parent.uuid, child.uuid, props)
+        self.graph.add_edge(parent.uuid, child.uuid)
 
     def join(self, link: Link, left: Feature, right: Feature, child: Feature) -> None:
         self.edge(left, child)

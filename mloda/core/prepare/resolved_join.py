@@ -35,15 +35,6 @@ class ResolvedJoinSide:
     declared_frameworks: frozenset[type[ComputeFramework]]
 
 
-@dataclass(frozen=True)
-class DeclinedOrientation:
-    """An orientation of a link that planned no join step."""
-
-    link_uuid: UUID
-    left_framework: type[ComputeFramework]
-    right_framework: type[ComputeFramework]
-
-
 class JoinSignature(NamedTuple):
     """The join a record or a join step names, comparable across both."""
 
@@ -102,10 +93,9 @@ class ResolvedJoin:
 
 @dataclass(frozen=True)
 class ResolvedJoinPlan:
-    """Every record of a run, together with the orientations that planned nothing."""
+    """Every record of a run."""
 
     records: tuple[ResolvedJoin, ...]
-    declined: tuple[DeclinedOrientation, ...]
 
     def link_of_token(self) -> dict[UUID, UUID]:
         return {record.token: record.link_uuid for record in self.records}

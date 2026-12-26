@@ -32,39 +32,19 @@ class TestStaticGrant:
     def test_open_is_one_shot_and_empties_the_grant(self) -> None:
         grant = StaticGrant({"h": _credential()})
 
-        lookup = grant.open()
-
-        assert lookup.credential("h") == _credential()
-        second = grant.open()
-        with pytest.raises(KeyError, match="h"):
-            second.credential("h")
+        assert grant.open().snapshot() == {"h": _credential()}
+        assert grant.open().snapshot() == {}
 
 
 class TestCredentialLookup:
-    def test_declared_is_the_sorted_handles(self) -> None:
-        assert CredentialLookup({"b": {}, "a": {}}).declared() == ("a", "b")
-
-    def test_ungranted_handle_raises_naming_the_handle_and_never_a_value(self) -> None:
+    def test_a_closed_lookup_is_empty(self) -> None:
         lookup = CredentialLookup({"granted": _credential()})
-
-        with pytest.raises(KeyError) as info:
-            lookup.credential("missing_handle")
-
-        assert "missing_handle" in str(info.value)
-        assert _HMAC not in str(info.value)
-
-    def test_get_after_close_refuses_naming_the_handle_without_a_value(self) -> None:
-        lookup = CredentialLookup({"granted": _credential()})
-        assert not lookup.closed
+        assert lookup.snapshot() is not None
 
         lookup.close()
 
-        assert lookup.closed
-        with pytest.raises(Exception, match="granted") as info:
-            lookup.credential("granted")
-        assert _HMAC not in str(info.value)
+        assert lookup.snapshot() is None
         assert lookup._values() == []
-        assert lookup.declared() == ()
 
     def test_close_and_leaving_the_scope_do_not_mutate_the_nested_values(self) -> None:
         value = _credential()
@@ -92,18 +72,10 @@ class TestGrantScope:
         with grant_scope(StaticGrant({"h": _credential()})):
             captured = contextvars.copy_context()
 
-        with pytest.raises(RuntimeError, match="no longer available") as info:
-            captured.run(_read_granted, "h")
-        assert _HMAC not in str(info.value)
         held = captured.run(_GRANT_HOLDER.get)
         assert held is not None
+        assert held.snapshot() is None
         assert held._values() == []
-        assert held.declared() == ()
-
-    def test_ungranted_handle_inside_the_scope_names_the_handle(self) -> None:
-        with grant_scope(StaticGrant({"h": _credential()})):
-            with pytest.raises(KeyError, match="other"):
-                _read_granted("other")
 
     def test_secret_leaves_are_registered_inside_and_gone_after(self) -> None:
         before = current_registered_secrets()

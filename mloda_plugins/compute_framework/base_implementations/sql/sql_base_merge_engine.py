@@ -99,11 +99,6 @@ class SqlBaseMergeEngine(BaseMergeEngine):
             return list(data.columns)
         raise ValueError("Data does not have column names.")
 
-    def column_exists_in_result(self, result: Any, column_name: str) -> bool:
-        if hasattr(result, "columns"):
-            return column_name in result.columns
-        return False
-
     def join_logic(
         self,
         join_type: JoinType,

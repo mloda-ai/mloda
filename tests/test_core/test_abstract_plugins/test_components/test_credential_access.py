@@ -7,7 +7,7 @@ import copy
 import json
 import pickle  # nosec B403
 import threading
-from collections.abc import MutableMapping
+from collections.abc import Mapping, MutableMapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -83,31 +83,17 @@ _WINDOW_TEXT = "can only be read inside calculate_feature or an artifact saver"
 
 
 class _ClosingAfterReturn(CredentialLookup):
-    """A lookup that closes right after the named method returns, as a concurrent close would."""
+    """A lookup that closes right after snapshot() returns, as a concurrent close would."""
 
-    def __init__(self, values: dict[str, Any], method: str) -> None:
-        super().__init__(values)
-        self._method = method
-
-    def __getattribute__(self, name: str) -> Any:
-        attr = super().__getattribute__(name)
-        if name != super().__getattribute__("_method") or not callable(attr):
-            return attr
-
-        def wrapper(*args: Any, **kwargs: Any) -> Any:
-            result = attr(*args, **kwargs)
-            self.close()
-            return result
-
-        return wrapper
+    def snapshot(self) -> Mapping[str, Any] | None:
+        result = super().snapshot()
+        self.close()
+        return result
 
 
 class _ClosingGrant:
-    def __init__(self, method: str) -> None:
-        self._method = method
-
     def open(self) -> CredentialLookup:
-        return _ClosingAfterReturn({"h": _credential()}, self._method)
+        return _ClosingAfterReturn({"h": _credential()})
 
 
 def _credential() -> dict[str, Any]:
@@ -353,17 +339,12 @@ class TestReadCredential:
         with pytest.raises(CredentialReadRefused, match=_WINDOW_TEXT):
             captured.run(read_in_a_new_window)
 
-    @pytest.mark.parametrize("method", ["declared", "snapshot"])
-    def test_a_lookup_closing_right_after_a_read_step_yields_a_credential_or_a_refusal(self, method: str) -> None:
-        with grant_scope(_ClosingGrant(method)):
+    def test_a_lookup_closing_right_after_snapshot_still_yields_the_credential(self) -> None:
+        with grant_scope(_ClosingGrant()):
             with readable_credentials():
-                try:
-                    outcome: Any = read_credential("h")
-                except CredentialReadRefused as refused:
-                    outcome = refused
+                outcome = read_credential("h")
 
-        assert isinstance(outcome, ResolvedCredential | CredentialReadRefused)
-        assert _HMAC not in str(outcome)
+        assert dict(outcome) == _credential()
 
     def test_a_restore_readable_wrapper_called_after_its_window_exited_is_refused(self) -> None:
         with grant_scope(StaticGrant({"h": _credential()})):

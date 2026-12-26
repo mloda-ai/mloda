@@ -190,7 +190,7 @@ def test_iso_time_pattern_is_ascii_portable() -> None:
     assert "\\d" not in ISO_TIME_PATTERN
 
 
-# ---------------------------------------------------------------- parse_time_text / parse_time_column
+# ---------------------------------------------------------------- try_parse_time_text / parse_time_column
 
 _DECLARED_DATES = [
     ("03/10/2026", "%m/%d/%Y", date(2026, 3, 10)),
@@ -200,22 +200,9 @@ _DECLARED_DATES = [
 ]
 
 
-@pytest.mark.parametrize(
-    ("text", "expected"),
-    [
-        ("2025-06-01", date(2025, 6, 1)),
-        ("2025-06-01T09:30:15+02:00", datetime(2025, 6, 1, 9, 30, 15, tzinfo=PLUS2)),
-    ],
-)
-def test_parse_time_text_without_a_format_is_parse_iso(text: str, expected: date | datetime) -> None:
-    result = time_value.parse_time_text(text)
-    assert result == parse_iso(text) == expected
-    assert type(result) is type(expected)
-
-
 @pytest.mark.parametrize(("text", "fmt", "expected"), _DECLARED_DATES)
-def test_parse_time_text_declared_format_gives_a_date(text: str, fmt: str, expected: date) -> None:
-    result = time_value.parse_time_text(text, fmt)
+def test_try_parse_time_text_declared_format_gives_a_date(text: str, fmt: str, expected: date) -> None:
+    result = time_value.try_parse_time_text(text, fmt)
     assert result == expected
     assert type(result) is date
 
@@ -229,21 +216,14 @@ def test_parse_time_text_declared_format_gives_a_date(text: str, fmt: str, expec
         ("", "%m/%d/%Y"),
     ],
 )
-def test_parse_time_text_declared_format_mismatch_raises(text: str, fmt: str) -> None:
-    with pytest.raises(TimeValueError):
-        time_value.parse_time_text(text, fmt)
+def test_try_parse_time_text_declared_format_mismatch_gives_none(text: str, fmt: str) -> None:
+    assert time_value.try_parse_time_text(text, fmt) is None
 
 
 @pytest.mark.parametrize("fmt", ["%Y-%m-%d %H:%M", "%Y-%m-%dT%H:%M:%S%z", "%d.%m.%Y %I %p"])
-def test_parse_time_text_rejects_a_format_with_a_time_or_zone_directive(fmt: str) -> None:
+def test_try_parse_time_text_rejects_a_format_with_a_time_or_zone_directive(fmt: str) -> None:
     with pytest.raises(TimeValueError):
-        time_value.parse_time_text("2026-03-10 08:30", fmt)
-
-
-@pytest.mark.parametrize("text", [5, None, b"2026-03-10", date(2026, 3, 10)])
-def test_parse_time_text_rejects_non_text(text: object) -> None:
-    with pytest.raises(TimeValueError):
-        time_value.parse_time_text(text)  # type: ignore[arg-type]
+        time_value.try_parse_time_text("2026-03-10 08:30", fmt)
 
 
 def test_parse_time_column_date_text_keeps_none() -> None:

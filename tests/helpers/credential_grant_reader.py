@@ -9,4 +9,6 @@ def _read_granted(handle: str) -> Any:
     lookup = _GRANT_HOLDER.get()
     if lookup is None:
         raise RuntimeError(f"Credential '{handle}' is not available outside a step.")
-    return lookup.credential(handle)
+    values = lookup.snapshot()
+    assert values is not None
+    return values[handle]

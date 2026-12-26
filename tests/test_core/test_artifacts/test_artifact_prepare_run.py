@@ -8,14 +8,15 @@ single prepare() session.
 import hashlib
 import threading
 from concurrent.futures import ThreadPoolExecutor
-from typing import Any
+from typing import Any, ClassVar
 
+import pyarrow as pa
 import pytest
 
 from mloda.core.abstract_plugins.components.parallelization_modes import ParallelizationMode
-from mloda.provider import BaseArtifact, FeatureSet, DataCreatorFeatureGroup, property_spec
+from mloda.provider import BaseArtifact, FeatureGroup, FeatureSet, DataCreatorFeatureGroup, property_spec
 from mloda.core.abstract_plugins.function_extender import Extender, ExtenderHook
-from mloda.user import Feature, Options, mloda, PluginCollector
+from mloda.user import Feature, FeatureName, Index, JoinSpec, Link, Options, mloda, PluginCollector
 from mloda_plugins.compute_framework.base_implementations.pyarrow.table import PyArrowTable
 
 
@@ -652,3 +653,128 @@ class TestArtifactNamesOnTheRunSurfaceAndRecord:
 
         session.run()
         assert recorder.runs[-1].run_inputs.artifacts == ()
+
+
+class SplitArtifactSourceA(DataCreatorFeatureGroup):
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"split_art_a"}
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        return {"split_art_a": [1, 2, 3]}
+
+
+class SplitArtifactSourceB(DataCreatorFeatureGroup):
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"split_art_b"}
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        return {"split_art_b": [10, 20, 30]}
+
+
+class SplitArtifactOther(DataCreatorFeatureGroup):
+    """Only the other side of the link that names the key."""
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"split_art_other_key"}
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        return {"split_art_other_key": [0, 1, 2]}
+
+
+_SPLIT_ARTIFACT_INPUTS = {"split_art_p1": "split_art_a", "split_art_p2": "split_art_b"}
+
+
+class SplitArtifactFeature(FeatureGroup):
+    """Each call trains on its own source; the link key sorts before the member names."""
+
+    calls: ClassVar[list[tuple[tuple[str, ...], str | None, str | None]]] = []
+
+    @staticmethod
+    def artifact() -> type[BaseArtifact] | None:
+        return BaseArtifact
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"split_art_key", *_SPLIT_ARTIFACT_INPUTS}
+
+    @classmethod
+    def index_columns(cls) -> list[Index] | None:
+        return [Index(("split_art_key",))]
+
+    def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
+        source = _SPLIT_ARTIFACT_INPUTS.get(str(feature_name))
+        return None if source is None else {Feature(source)}
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        names = tuple(sorted(str(name) for name in features.get_all_names()))
+        cls.calls.append((names, features.artifact_to_save, features.artifact_to_load))
+        model = "model of " + ("split_art_a" if "split_art_a" in data.column_names else "split_art_b")
+        if features.artifact_to_save:
+            features.save_artifact = model
+        if features.artifact_to_load:
+            loaded = cls.load_artifact(features)
+            if loaded != model:
+                raise ValueError(f"Expected '{model}', got '{loaded}'")
+        for name in names:
+            source = _SPLIT_ARTIFACT_INPUTS.get(name)
+            values = pa.array(range(data.num_rows)) if source is None else data[source]
+            data = data.append_column(name, values)
+        return data
+
+
+def _split_artifact_arguments() -> dict[str, Any]:
+    link = Link.inner(
+        JoinSpec(SplitArtifactFeature, "split_art_key"), JoinSpec(SplitArtifactOther, "split_art_other_key")
+    )
+    return {
+        "compute_frameworks": [PyArrowTable],
+        "links": {link},
+        "plugin_collector": PluginCollector.enabled_feature_groups(
+            {SplitArtifactSourceA, SplitArtifactSourceB, SplitArtifactOther, SplitArtifactFeature}
+        ),
+    }
+
+
+@pytest.mark.parametrize("supplied_by", ["run_artifacts", "options"])
+def test_two_calls_sharing_a_link_key_save_and_load_their_own_artifacts(
+    supplied_by: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(SplitArtifactFeature, "calls", [])
+    arguments = _split_artifact_arguments()
+    session = mloda.prepare(list(_SPLIT_ARTIFACT_INPUTS), **arguments)
+
+    saved = session.run().artifacts
+
+    assert saved == {"split_art_p1": "model of split_art_a", "split_art_p2": "model of split_art_b"}
+    SplitArtifactFeature.calls.clear()
+
+    if supplied_by == "run_artifacts":
+        session.run(artifacts=saved)
+    else:
+        features: list[Feature | str] = [Feature(name, Options(group=dict(saved))) for name in _SPLIT_ARTIFACT_INPUTS]
+        mloda.run_all(features, **arguments)
+
+    assert sorted(SplitArtifactFeature.calls, key=lambda call: call[0]) == [
+        (("split_art_key", "split_art_p1"), None, "split_art_p1"),
+        (("split_art_key", "split_art_p2"), None, "split_art_p2"),
+    ]
+
+
+def test_one_call_of_a_split_group_loads_its_own_artifact_alone(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(SplitArtifactFeature, "calls", [])
+    arguments = _split_artifact_arguments()
+    saved = mloda.prepare(list(_SPLIT_ARTIFACT_INPUTS), **arguments).run().artifacts
+    SplitArtifactFeature.calls.clear()
+
+    # The call itself raises on the model of another source.
+    mloda.run_all([Feature("split_art_p2", Options(group=dict(saved)))], **arguments)
+
+    [(_, to_save, to_load)] = SplitArtifactFeature.calls
+    assert (to_save, to_load) == (None, "split_art_p2")

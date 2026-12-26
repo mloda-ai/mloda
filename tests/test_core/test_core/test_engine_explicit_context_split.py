@@ -23,6 +23,8 @@ from mloda.user import (
     ColumnCollisionError,
     Feature,
     FeatureName,
+    JoinSpec,
+    Link,
     Options,
     ParallelizationMode,
     PluginCollector,
@@ -1372,6 +1374,15 @@ def _gap_requests(key_form: str, request_form: str, monkeypatch: pytest.MonkeyPa
     return names
 
 
+def _assert_refused_context_copies(error: ColumnCollisionError) -> None:
+    assert error.reason == "context"
+    assert "level" in error.option_keys
+    message = str(error)
+    assert "is reached twice with differing values for context key" in message
+    assert "into one frame" in message
+    assert "group options" in message
+
+
 @pytest.mark.parametrize("request_form", ["direct", "consumer"])
 def test_plain_context_copies_reading_different_inputs_in_one_frame_are_refused(
     request_form: str, monkeypatch: pytest.MonkeyPatch
@@ -1381,14 +1392,9 @@ def test_plain_context_copies_reading_different_inputs_in_one_frame_are_refused(
     with pytest.raises(ColumnCollisionError) as excinfo:
         _run(requests, {GapSourceRoot, GapMid, GapConsumer}, [PythonDictFramework])
 
-    assert excinfo.value.reason == "context"
-    assert "level" in excinfo.value.option_keys
+    _assert_refused_context_copies(excinfo.value)
     assert tuple(excinfo.value.inputs) == GAP_SOURCES
     assert len(excinfo.value.resolving_paths) == 2
-    message = str(excinfo.value)
-    assert "is reached twice with differing values for context key" in message
-    assert "into one frame" in message
-    assert "group options" in message
 
 
 @pytest.mark.parametrize(
@@ -1416,6 +1422,59 @@ def test_split_context_copies_reading_different_inputs_in_one_frame_fork_with_ri
         assert _columns(results) == {GAP_MID: [[11], [12]]}
     else:
         assert _columns(results) == {"gap_consumer_a": [[11]], "gap_consumer_b": [[12]]}
+
+
+class GapJoinedSource(DataCreatorFeatureGroup):
+    """A second source, joined to GapSourceRoot for the input gap_joined."""
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"gap_id_b", "gap_other"}
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        return {"gap_id_b": [1], "gap_other": [20]}
+
+
+class GapKeyedSource(DataCreatorFeatureGroup):
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"gap_id_a", "gap_keyed"}
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        return {"gap_id_a": [1], "gap_keyed": [10]}
+
+
+class GapWideMid(GapMid):
+    """GapMid reading every column named in the comma separated src."""
+
+    def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature]:
+        return {Feature(name) for name in options.get("src").split(",")}
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        options = next(iter(features.features)).options
+        first = options.get("src").split(",")[0]
+        return {GAP_MID: [value + int(options.get("level")) for value in _values(data, first)]}
+
+
+def test_plain_context_copies_reading_different_sources_into_one_frame_are_refused() -> None:
+    requests: list[Feature | str] = [
+        Feature(GAP_MID, Options(context={"level": level, "src": src}))
+        for level, src in ((1, "gap_keyed"), (2, "gap_keyed,gap_other"))
+    ]
+    link = Link.inner(JoinSpec(GapKeyedSource, "gap_id_a"), JoinSpec(GapJoinedSource, "gap_id_b"))
+
+    with pytest.raises(ColumnCollisionError) as excinfo:
+        mloda.run_all(
+            requests,
+            links={link},
+            compute_frameworks=[PythonDictFramework],
+            plugin_collector=PluginCollector.enabled_feature_groups({GapKeyedSource, GapJoinedSource, GapWideMid}),
+        )
+
+    _assert_refused_context_copies(excinfo.value)
 
 
 RM_BOTH = "rm_both"

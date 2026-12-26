@@ -1732,6 +1732,7 @@ def test_narrower_fold_keeps_every_parent_alive_and_types_consistent(shape: str)
     engine.feature_group_collection = {PinnedUnpinnedSharedRootFG: set(copies)}
     engine.global_filter = None
     engine.filter_ties = [(copies[tied_owner].uuid, other)]
+    engine.key_ties = []
     engine.feature_link_parents = defaultdict(set)
     for copy_ in copies:
         engine.feature_link_parents[copy_.uuid] = set()

@@ -1,6 +1,6 @@
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from copy import copy, deepcopy
-from dataclasses import replace
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Generator, NamedTuple, cast
 from uuid import UUID, uuid4
 
@@ -40,7 +40,6 @@ from mloda.core.prepare.frame_map import (
     edge_parents,
     own_frame_blind as _shared_own_frame_blind,
     build_frame_map,
-    parents_on_one_hop,
     root_frames_of,
     same_framework_lineage,
     seeds_frame,
@@ -48,6 +47,7 @@ from mloda.core.prepare.frame_map import (
 )
 from mloda.core.prepare.graph.graph import Graph
 from mloda.core.prepare.graph.properties import NodeProperties
+from mloda.core.prepare.reader_frames import ReaderFrames
 from mloda.core.prepare.stable_text import stable_text
 from mloda.core.prepare.resolve_links import LinkFrameworkTrekker, LinkTrekker, trekker_content_key
 from mloda.core.prepare.resolved_join import (
@@ -82,7 +82,7 @@ from mloda.core.abstract_plugins.components.feature_set import (
 )
 from mloda.core.abstract_plugins.components.hashable_dict import _deep_equal, _deep_hashable
 from mloda.core.abstract_plugins.components.link import JoinType, Link
-from collections import defaultdict
+from collections import Counter, defaultdict
 import logging
 
 if TYPE_CHECKING:
@@ -154,6 +154,49 @@ class _SameFrameworkParent(NamedTuple):
     from_feature_group: type[FeatureGroup]
 
 
+@dataclass
+class _SourceCall:
+    """One calculate call of a feature group while its members are packed."""
+
+    position: int
+    sources: frozenset[Any]
+    members: list[Feature] = field(default_factory=list)
+    # Input name to the steps producing it; one name must mean one column in a call.
+    inputs: dict[str, set[Any]] = field(default_factory=dict)
+    outputs: dict[str, set[UUID]] = field(default_factory=lambda: defaultdict(set))
+    # Inputs that are features of the call's own group, by name.
+    own_inputs: dict[str, set[UUID]] = field(default_factory=lambda: defaultdict(set))
+
+    def takes(self, feature: Feature, inputs: dict[str, set[Any]], own_inputs: dict[str, set[UUID]]) -> bool:
+        """Whether no input name changes its column and no member outputs another version of a read feature."""
+        return (
+            all(self.inputs.get(name, steps) == steps for name, steps in inputs.items())
+            and not any(self.outputs.get(name, set()) - read for name, read in own_inputs.items())
+            and not self.own_inputs.get(str(feature.name), set()) - {feature.uuid}
+        )
+
+
+def _member_order(feature: Feature) -> tuple[str, str, str, str]:
+    return str(feature.name), str(feature.data_type), stable_text(feature.options), str(feature.uuid)
+
+
+def _tied_by_host(ties: Collection[tuple[UUID, UUID]]) -> dict[UUID, set[UUID]]:
+    """Host uuid to the other uuids tied to it."""
+    tied: dict[UUID, set[UUID]] = defaultdict(set)
+    for host, other in ties:
+        if host != other:
+            tied[host].add(other)
+    return dict(tied)
+
+
+def _join_cycle_error(feature_group_name: str) -> str:
+    return (
+        f"Feature group '{feature_group_name}' forms a join dependency cycle: it produces a join side "
+        "and also waits for that join's merged frame. "
+        "Split the side feature and the join reader into separate feature groups."
+    )
+
+
 class ExecutionPlan:
     def __init__(
         self,
@@ -163,6 +206,8 @@ class ExecutionPlan:
         implementations: Collection[type[Implementation[Any]]] | None = None,
         data_access_collection: Any = None,
         input_feature_columns: dict[UUID, tuple[str, ...]] | None = None,
+        filter_ties: Collection[tuple[UUID, UUID]] = (),
+        key_ties: Collection[tuple[UUID, UUID]] = (),
     ) -> None:
         self.implementations = () if implementations is None else implementations
         # Read only while building; cleared afterwards so the plan never holds a connection.
@@ -174,6 +219,15 @@ class ExecutionPlan:
         self.resolved_input_feature_names = resolved_input_feature_names
         self.specialized_from = specialized_from
         self.input_feature_columns = input_feature_columns
+        # Host uuid to the filter columns and the link keys that have to share its calls.
+        self._filter_columns = _tied_by_host(filter_ties)
+        self._link_keys = _tied_by_host(key_ties)
+        # Copies of filter columns and keys, by the uuid they copy.
+        self._copy_origin: dict[UUID, UUID] = {}
+        # Keys and filter columns placed into the calls of a split group.
+        self._handed_out: set[UUID] = set()
+        # Members of a split option group, by one uuid standing for that group.
+        self._split_group_of: dict[UUID, UUID] = {}
 
         # Helper variable
         self.feature_set_collections: list[set[UUID]] = []
@@ -238,6 +292,9 @@ class ExecutionPlan:
         self.declared_frameworks = declared_frameworks if declared_frameworks is not None else {}
         self._option_split_buckets = {}
         self._option_split_keys = {}
+        self._copy_origin = {}
+        self._handed_out = set()
+        self._split_group_of = {}
         self._edge_parents = edge_parents(graph)
 
         child_links = self.invert_link_trekker(link_trekker)
@@ -270,11 +327,10 @@ class ExecutionPlan:
             raise_on_consumer_missing_a_star_join(self.resolved_join_plan, graph)
             raise_on_orphaned_join_source(self.resolved_join_plan)
 
-        self.execution_plan: Sequence[TransformFrameworkStep | JoinStep | FeatureGroupStep] = self.add_tfs(
-            fw_execution_plan, graph
-        )
+        final_plan = self.add_tfs(fw_execution_plan, graph)
+        self.execution_plan: Sequence[TransformFrameworkStep | JoinStep | FeatureGroupStep] = final_plan
         self._anchor_join_consumers_on_destination(self.execution_plan)
-        self._hand_on_parent_hops(self.execution_plan, graph)
+        ReaderFrames(final_plan, graph).place()
         stamp_planned_frames(fw_execution_plan, self.execution_plan, graph)
         self.raise_on_step_cycle(self.execution_plan)
 
@@ -284,6 +340,9 @@ class ExecutionPlan:
         # neither must the engine's resolved_input_feature_names map that run_feature_group read.
         self.declared_frameworks = {}
         self._edge_parents = {}
+        self._copy_origin = {}
+        self._handed_out = set()
+        self._split_group_of = {}
         self.data_access_collection = None
         self.resolved_input_feature_names = None
         self.input_feature_columns = None
@@ -454,48 +513,6 @@ class ExecutionPlan:
             if len(anchors) == 1:
                 step.features.any_uuid = next(iter(anchors))
 
-    @staticmethod
-    def _hand_on_parent_hops(
-        plan: Sequence[TransformFrameworkStep | JoinStep | FeatureGroupStep], graph: Graph
-    ) -> None:
-        """A hop-less step reading no join side whose same-framework parents sit on one back-hop sits on that hop."""
-        hops = {s.uuid: s for s in plan if isinstance(s, TransformFrameworkStep)}
-        joins = [s for s in plan if isinstance(s, JoinStep)]
-        steps = [s for s in plan if isinstance(s, FeatureGroupStep)]
-        owner = {u: s for s in steps for u in s.get_uuids()}
-        parents_of = edge_parents(graph)
-        memo: dict[UUID, UUID | None] = {}
-
-        def hop_of(step: FeatureGroupStep) -> UUID | None:
-            if step.uuid in memo:
-                return memo[step.uuid]
-            memo[step.uuid] = None
-            if step.reads_join_result or step.own_frame:
-                return None
-            own = [
-                u
-                for u in step.tfs_ids
-                if u in hops
-                and hops[u].to_framework is step.compute_framework
-                and not hops[u].link_id
-                and not hops[u].private_copy
-            ]
-            if own or any(u in hops for u in step.tfs_ids):
-                memo[step.uuid] = own[0] if len(own) == 1 else None
-                return memo[step.uuid]
-            inputs = {p for u in step.get_uuids() for p in parents_of.get(u, ())}
-            found = {h for h in parents_on_one_hop(step, inputs, owner, joins, hop_of).values() if h is not None}
-            if len(found) != 1:
-                return None
-            hop = next(iter(found))
-            step.tfs_ids = {hop}
-            step.features.any_uuid = hop
-            memo[step.uuid] = hop
-            return hop
-
-        for step in steps:
-            hop_of(step)
-
     def add_feature_group_step(
         self,
         queue: "PlannedQueue",
@@ -503,34 +520,66 @@ class ExecutionPlan:
         child_links: dict[UUID, set[LinkFrameworkTrekker]],
         nodes: dict[UUID, NodeProperties] | None = None,
     ) -> list[LinkFrameworkTrekker | FeatureGroupStep]:
-        pre_execution_plan: list[LinkFrameworkTrekker | FeatureGroupStep] = []
         root_parent_children_mapping = self.get_parent_children_mapping(parent_to_children_mapping)
+        groups: dict[int, tuple[type[FeatureGroup], set[Feature]]] = {}
 
-        for element in queue:
+        for position, element in enumerate(queue):
             if isinstance(element[0], Link):
-                pre_execution_plan.append(element)
                 continue
 
             elif is_nominal_subclass(element[0], FeatureGroup):
                 if not isinstance(element[1], set):
                     raise ValueError(f"Element {element} is not a valid element.")
-
-                links_pre_calulated = self.retrieve_links_which_must_be_calculated_before(element[1], child_links)
-                feature_group_steps = self.run_feature_group(
-                    element,
-                    parent_to_children_mapping,
-                    links_pre_calulated,
-                    nodes,
-                    root_parent_children_mapping=root_parent_children_mapping,
-                    child_links=child_links,
-                )
-                for fg_step in feature_group_steps.values():
-                    pre_execution_plan.append(fg_step)
+                groups[position] = element
 
             else:
                 raise ValueError(f"Element {element} is not a valid element.")
 
+        # A split reads the steps of its sources, so producers are planned first.
+        planned: dict[int, list[FeatureGroupStep]] = {}
+        for position in self._producers_first(groups):
+            planned[position] = list(
+                self.run_feature_group(
+                    groups[position],
+                    parent_to_children_mapping,
+                    child_links,
+                    nodes,
+                    root_parent_children_mapping=root_parent_children_mapping,
+                ).values()
+            )
+
+        pre_execution_plan: list[LinkFrameworkTrekker | FeatureGroupStep] = []
+        for position, element in enumerate(queue):
+            if isinstance(element[0], Link):
+                pre_execution_plan.append(element)
+            else:
+                pre_execution_plan.extend(planned[position])
         return pre_execution_plan
+
+    def _producers_first(self, groups: Mapping[int, tuple[type[FeatureGroup], set[Feature]]]) -> list[int]:
+        """Queue positions, each after the positions it reads; queue order otherwise and within a cycle."""
+        position_of = {f.uuid: position for position, (_, features) in groups.items() for f in features}
+        order: list[int] = []
+        seen: set[int] = set()
+        for start in groups:
+            stack: list[tuple[int, bool]] = [(start, False)]
+            while stack:
+                position, expanded = stack.pop()
+                if expanded:
+                    order.append(position)
+                    continue
+                if position in seen:
+                    continue
+                seen.add(position)
+                stack.append((position, True))
+                producers = {
+                    position_of[parent]
+                    for f in groups[position][1]
+                    for parent in self._edge_parents.get(f.uuid, ())
+                    if parent in position_of
+                }
+                stack.extend((producer, False) for producer in sorted(producers - seen, reverse=True))
+        return order
 
     def _stamp_option_split_hints(
         self,
@@ -710,8 +759,35 @@ class ExecutionPlan:
         fw_execution_plan = self.handle_append_or_union_joinstep(fw_execution_plan)
 
         self.expand_link_tokens(fw_execution_plan, link_trekker, graph)
+        self._raise_on_split_side_and_reader(fw_execution_plan, link_trekker)
 
         return fw_execution_plan
+
+    def _raise_on_split_side_and_reader(
+        self, plan: list[JoinStep | FeatureGroupStep], link_trekker: LinkTrekker
+    ) -> None:
+        """Refuse calls split from one option group of which one is a join side and another waits for that link."""
+        if not self._split_group_of:
+            return
+        readers: dict[UUID, set[UUID]] = defaultdict(set)
+        for link_fw, children in link_trekker.data.items():
+            readers[link_fw[0].uuid] |= children
+        owner = {u: s for s in plan if isinstance(s, FeatureGroupStep) for u in s.get_uuids()}
+        for record in self.planned_records:
+            sides = {
+                self._split_group_of[u]
+                for u in record.destination_uuids | record.source_uuids
+                if u in self._split_group_of
+            }
+            if not sides:
+                continue
+            refused = {
+                format_feature_group_class(owner[u].feature_group)
+                for u in readers[record.link_uuid]
+                if u in owner and self._split_group_of.get(u) in sides
+            }
+            if refused:
+                raise ValueError(_join_cycle_error(min(refused)))
 
     def expand_link_tokens(
         self, fw_execution_plan: list[JoinStep | FeatureGroupStep], link_trekker: LinkTrekker, graph: Graph
@@ -860,13 +936,12 @@ class ExecutionPlan:
         return lineage
 
     def _variant_conflict(
-        self, feature_a: Feature, feature_b: Feature, split_keys: frozenset[Any] | None = None
+        self, feature_a: Feature, feature_b: Feature
     ) -> tuple[Feature, Feature, frozenset[Any]] | None:
         """Two same-name features differing in data type or scoped option values, else None."""
         if feature_a.name != feature_b.name:
             return None
-        if split_keys is None:
-            split_keys = feature_a.options.split_context_keys | feature_b.options.split_context_keys
+        split_keys = feature_a.options.split_context_keys | feature_b.options.split_context_keys
         option_keys = self._differing_option_keys([feature_a, feature_b], split_keys)
         if feature_a.data_type != feature_b.data_type or option_keys:
             return feature_a, feature_b, option_keys
@@ -877,198 +952,250 @@ class ExecutionPlan:
         """Transitive reduction of uuid's ancestors; assumes a transitively closed mapping."""
         return _direct_ancestors(uuid, ancestors_of)
 
-    def _split_by_variant_conflicts(
+    def _split_by_sources(
         self,
         features: set[Feature],
         parent_to_children_mapping: dict[UUID, set[UUID]],
         nodes: dict[UUID, NodeProperties],
-        raise_if_blocked: bool = True,
     ) -> list[set[Feature]]:
-        """Bucket members so no two read one name from differing variants of one source class, unless both reads go through
-        other groups and one member's producer steps cover the bucket: each member reads exactly those, or a single one
-        of them from inputs on its own compute framework."""
-        producer_index = self._feature_set_index()
+        """Bucket features so that one call holds only features reading the same sources."""
+        by_uuid = {f.uuid: f for f in features}
+        members = {uuid: f for uuid, f in by_uuid.items() if self._edge_parents.get(uuid)}
+        if len(members) < 2:
+            return [features]
 
-        def producer_of(uuid: UUID) -> int:
-            return producer_index[uuid][-1]
+        # Members without inputs run together, so they are one source, except a column that exists in two versions.
+        rootless = {uuid: str(f.name) for uuid, f in by_uuid.items() if uuid not in members}
+        versions = Counter(rootless.values())
+        call_of = {uuid: -1 for uuid, name in rootless.items() if versions[name] == 1}
+        calls = self._pack_calls(members, call_of, parent_to_children_mapping, nodes)
+        self._raise_on_ambiguous_file_column(calls, nodes)
+        self._hand_out_tied(calls, call_of, by_uuid, members, parent_to_children_mapping, nodes)
+        if len(calls) > 1:
+            group_uuid = calls[0].members[0].uuid
+            for call in calls:
+                self._split_group_of.update((f.uuid, group_uuid) for f in call.members)
+        return [set(call.members) for call in calls]
 
-        member_uuids = {f.uuid: f for f in features}
+    def _pack_calls(
+        self,
+        members: dict[UUID, Feature],
+        call_of: dict[UUID, int],
+        parent_to_children_mapping: dict[UUID, set[UUID]],
+        nodes: dict[UUID, NodeProperties],
+    ) -> list[_SourceCall]:
+        """Pack the members with inputs greedily, siblings' ancestors first; notes each member's call in call_of."""
+        edges = self._edge_parents
+        calls: list[_SourceCall] = []
+        calls_of: dict[frozenset[Any], list[_SourceCall]] = defaultdict(list)
 
-        direct_parents_memo: dict[UUID, list[UUID]] = {}
+        def sources(uuid: UUID) -> frozenset[Any]:
+            return self._row_sources(edges[uuid], nodes, call_of)
 
-        def direct_parents(feature: Feature) -> list[UUID]:
-            memoized = direct_parents_memo.get(feature.uuid)
-            if memoized is None:
-                direct = ExecutionPlan.direct_ancestors(feature.uuid, parent_to_children_mapping)
-                # A twin-split root or replaces_rows scope's split keys cover plain copies too, whichever copy declared them.
-                split_roots = {
-                    uuid
-                    for uuid in parent_to_children_mapping.get(feature.uuid, ())
-                    if nodes[uuid].feature.options.twin_split_keys
-                    or (
-                        (not parent_to_children_mapping.get(uuid) or nodes[uuid].feature_group_class.replaces_rows())
-                        and self._option_split_keys.get(nodes[uuid].feature_group_class)
-                    )
-                }
-                memoized = sorted(uuid for uuid in direct | split_roots if uuid in producer_index)
-                direct_parents_memo[feature.uuid] = memoized
-            return memoized
+        def place(feature: Feature, needed: frozenset[Any], foreign: list[UUID], may_open: bool) -> None:
+            inputs = self._input_steps([feature.uuid, *foreign], members, nodes)
+            own_inputs: dict[str, set[UUID]] = defaultdict(set)
+            for parent in edges[feature.uuid]:
+                if nodes[parent].feature_group_class is nodes[feature.uuid].feature_group_class:
+                    own_inputs[str(nodes[parent].feature.name)].add(parent)
+            call = next((c for c in calls_of[needed] if c.takes(feature, inputs, own_inputs)), None)
+            if call is None:
+                if not may_open:
+                    raise ValueError(self._unfiltered_call_error(feature, foreign, nodes))
+                call = _SourceCall(len(calls), needed)
+                calls.append(call)
+                calls_of[needed].append(call)
+            call.members.append(feature)
+            call.inputs.update(inputs)
+            call.outputs[str(feature.name)].add(feature.uuid)
+            for name, read in own_inputs.items():
+                call.own_inputs[name] |= read
+            call_of[feature.uuid] = call.position
 
-        def same_group_ancestors(feature: Feature) -> list[Feature]:
-            ancestors = parent_to_children_mapping.get(feature.uuid, set())
-            return [member_uuids[u] for u in sorted(ancestors) if u in member_uuids]
+        def order(feature: Feature) -> tuple[int, tuple[str, str, str, str]]:
+            return len(parent_to_children_mapping.get(feature.uuid, set()) & members.keys()), _member_order(feature)
 
-        def effective_parents(feature: Feature) -> list[UUID]:
-            found = set(direct_parents(feature))
-            for ancestor in same_group_ancestors(feature):
-                found.update(direct_parents(ancestor))
-            return sorted(found)
-
-        def inputs_of(feature: Feature) -> set[UUID]:
-            found: set[UUID] = set()
-            for member in (feature, *same_group_ancestors(feature)):
-                # The edges keep a raw read that the transitive reduction drops.
-                found |= ExecutionPlan.direct_ancestors(member.uuid, parent_to_children_mapping)
-                found |= self._edge_parents.get(member.uuid, set())
-            return {uuid for uuid in found if uuid in producer_index}
-
-        inputs = {f.uuid: inputs_of(f) for f in features}
-        producers = {uuid: frozenset(producer_of(p) for p in parents) for uuid, parents in inputs.items()}
-        joined_sets = set(producers.values())
-
-        def on_own_framework(feature: Feature) -> bool:
-            framework = feature.get_compute_framework()
-            return all(nodes[u].feature.get_compute_framework() == framework for u in inputs[feature.uuid])
-
-        keys = {f.uuid: (producers[f.uuid], on_own_framework(f)) for f in features}
-
-        def share_a_frame(members: list[Feature]) -> bool:
-            distinct = {keys[f.uuid] for f in members}
-            return any(
-                all(p == joined or (own and len(p) == 1 and p <= joined) for p, own in distinct)
-                for joined in joined_sets
-            )
-
-        read_names: set[str] = set()
-
-        def conflicts(first: Feature, second: Feature) -> list[tuple[UUID, UUID]]:
-            pairs = []
-            for a in parents_of[first.uuid]:
-                for b in parents_of[second.uuid]:
-                    if (
-                        producer_of(a) == producer_of(b)
-                        or nodes[a].feature_group_class is not nodes[b].feature_group_class
-                    ):
-                        continue
-                    split_keys = self._option_split_keys.get(nodes[a].feature_group_class)
-                    if self._variant_conflict(nodes[a].feature, nodes[b].feature, split_keys) is not None:
-                        pairs.append((a, b))
-            return pairs
-
-        def fits(feature: Feature, bucket: list[Feature]) -> bool:
-            pairs: list[tuple[UUID, UUID]] = []
-            direct = False
-            for other in bucket:
-                for a, b in conflicts(feature, other):
-                    pairs.append((a, b))
-                    direct = direct or a in inputs[feature.uuid] or b in inputs[other.uuid]
-            if not pairs or (not direct and share_a_frame([*bucket, feature])):
-                return True
-            read_names.update(str(nodes[a].feature.name) for a, _ in pairs)
-            return False
-
-        parents_of = {f.uuid: effective_parents(f) for f in features}
-        buckets: list[list[Feature]] = []
-        bucket_of: dict[UUID, int] = {}
-        ordered = sorted(features, key=lambda f: (str(f.name), str(f.data_type), stable_text(f.options), str(f.uuid)))
-        for feature in ordered:
-            for index, bucket in enumerate(buckets):
-                if fits(feature, bucket):
-                    bucket.append(feature)
-                    bucket_of[feature.uuid] = index
-                    break
+        # A feature filtered by a column it cannot make joins a call that the others have opened.
+        later: list[tuple[Feature, frozenset[Any], list[UUID]]] = []
+        for feature in sorted(members.values(), key=order):
+            own = sources(feature.uuid)
+            foreign = self._foreign_filter_columns(feature, members, nodes)
+            needed = own.union(*(sources(column) for column in foreign))
+            if needed == own:
+                place(feature, needed, foreign, True)
             else:
-                bucket_of[feature.uuid] = len(buckets)
-                buckets.append([feature])
-        if len(buckets) > 1 and raise_if_blocked:
-            blocked = sorted(
-                str(f.name)
-                for f in features
-                if not parent_to_children_mapping.get(f.uuid)
-                or any(bucket_of[a.uuid] != bucket_of[f.uuid] for a in same_group_ancestors(f))
-            )
-            if blocked:
-                group = format_feature_group_class(nodes[ordered[0].uuid].feature_group_class)
-                raise ValueError(
-                    f"'{group}' reads input {sorted(read_names)} in differing variants (data type or options), "
-                    f"so its step cannot be split: members {blocked} serve every feature. "
-                    "Align the options of the differing requests or request the features in separate runs."
-                )
-        return [set(bucket) for bucket in buckets]
+                later.append((feature, needed, foreign))
+        for feature, needed, foreign in later:
+            place(feature, needed, foreign, False)
+        return calls
 
-    def _split_by_sources(
-        self, features: set[Feature], ancestors_of: dict[UUID, set[UUID]], nodes: dict[UUID, NodeProperties]
-    ) -> list[set[Feature]]:
-        """Bucket members so that one member of each bucket reads every source its bucket needs."""
-        # Keep the group whole for same-named variants or a member without parents (an injected link key).
-        if len({f.name for f in features}) < len(features) or not all(ancestors_of.get(f.uuid) for f in features):
-            return [features]
-        producer_index = self._feature_set_index()
-        member_uuids = {f.uuid for f in features}
-        inputs_of_step: dict[int, set[UUID]] = {}
+    def _row_sources(
+        self, uuids: Iterable[UUID], nodes: dict[UUID, NodeProperties], call_of: Mapping[UUID, int] | None = None
+    ) -> frozenset[Any]:
+        """The steps whose rows the features take: the first root or row-replacing step on each way up."""
+        index = self._feature_set_index()
+        found: set[Any] = set()
+        seen: set[UUID] = set()
+        todo = list(uuids)
+        while todo:
+            uuid = todo.pop()
+            if uuid in seen:
+                continue
+            seen.add(uuid)
+            parents = self._edge_parents.get(uuid)
+            if parents and not nodes[uuid].feature_group_class.replaces_rows():
+                todo.extend(parents)
+            elif call_of is not None and uuid in call_of:
+                found.add(("call", call_of[uuid]))
+            else:
+                found.add(index[uuid][-1] if uuid in index else uuid)
+        return frozenset(found)
 
-        def inputs_behind(step: int) -> set[UUID]:
-            """What the step's members read; a row-replacing step hides it, since its frame is its own."""
-            if step not in inputs_of_step:
-                held = self.feature_set_collections[step]
-                replaces = nodes[next(iter(held))].feature_group_class.replaces_rows()
-                read = set() if replaces else set().union(*(self._edge_parents.get(u, set()) for u in held))
-                # One input per producer step is enough.
-                inputs_of_step[step] = set(
-                    {producer_index[u][-1] if u in producer_index else u: u for u in read}.values()
-                )
-            return inputs_of_step[step]
+    def _foreign_filter_columns(
+        self, feature: Feature, members: Mapping[UUID, Feature], nodes: dict[UUID, NodeProperties]
+    ) -> list[UUID]:
+        """The feature's filter columns that read an input name the feature does not read."""
 
-        def sources_of(uuid: UUID) -> frozenset[int]:
-            """The steps whose frames the feature reads: roots and row-replacing steps."""
-            found: set[int] = set()
-            seen: set[int] = set()
-            todo = set(self._edge_parents.get(uuid, set()))
+        def input_names(uuid: UUID) -> set[str]:
+            return {str(nodes[parent].feature.name) for parent in self._edge_parents[uuid]}
+
+        read = input_names(feature.uuid)
+        return sorted(
+            uuid
+            for uuid in self._filter_columns.get(feature.uuid, ())
+            if uuid in members and not input_names(uuid) <= read
+        )
+
+    def _input_steps(
+        self, readers: list[UUID], members: Mapping[UUID, Feature], nodes: dict[UUID, NodeProperties]
+    ) -> dict[str, set[Any]]:
+        """Input name to producing steps, including the inputs of non-replacing siblings the readers read."""
+        index = self._feature_set_index()
+        found: dict[str, set[Any]] = defaultdict(set)
+        seen: set[UUID] = set()
+        todo = list(readers)
+        while todo:
+            reader = todo.pop()
+            if reader in seen:
+                continue
+            seen.add(reader)
+            for parent in self._edge_parents[reader]:
+                if parent in members and not nodes[parent].feature_group_class.replaces_rows():
+                    todo.append(parent)
+                if reader in readers or parent not in members:
+                    step = index[parent][-1] if parent in index and parent not in members else parent
+                    found[str(nodes[parent].feature.name)].add(step)
+        return found
+
+    def _hand_out_tied(
+        self,
+        calls: list[_SourceCall],
+        call_of: Mapping[UUID, int],
+        by_uuid: Mapping[UUID, Feature],
+        members: Mapping[UUID, Feature],
+        parent_to_children_mapping: dict[UUID, set[UUID]],
+        nodes: dict[UUID, NodeProperties],
+    ) -> None:
+        """Give every call the filter columns and keys of its features and place the features without inputs."""
+        tied = {u for host in by_uuid for u in (*self._filter_columns.get(host, ()), *self._link_keys.get(host, ()))}
+        loose = {uuid: f for uuid, f in by_uuid.items() if uuid not in members}
+        # A call in which every member reads a sibling gets its keys from that sibling.
+        siblings_only = [
+            all(parent_to_children_mapping.get(f.uuid, set()) & members.keys() for f in call.members) for call in calls
+        ]
+        for uuid in [uuid for uuid in loose if uuid not in tied]:
+            calls[0].members.append(loose.pop(uuid))
+
+        for call, reads_siblings in zip(calls, siblings_only):
+            held = {f.name for f in call.members}
+            for host in sorted(call.members, key=_member_order):
+                wanted = set(self._filter_columns.get(host.uuid, ()))
+                if not reads_siblings:
+                    wanted.update(
+                        key
+                        for key in self._link_keys.get(host.uuid, ())
+                        if key not in members
+                        or self._row_sources(self._edge_parents[key], nodes, call_of) <= call.sources
+                    )
+                for feature in sorted((by_uuid[u] for u in wanted if u in by_uuid), key=_member_order):
+                    if feature.name in held:
+                        continue
+                    held.add(feature.name)
+                    if loose.pop(feature.uuid, None) is None:
+                        feature = self._copy_member(feature, nodes)
+                    call.members.append(feature)
+                    if len(calls) > 1:
+                        self._handed_out.add(feature.uuid)
+        calls[0].members.extend(loose.values())
+
+    def _copy_member(self, feature: Feature, nodes: dict[UUID, NodeProperties]) -> Feature:
+        """An unrequested copy of a filter column or key for one more call."""
+        made = copy(feature)
+        made.uuid = uuid4()
+        made.initial_requested_data = False
+        nodes[made.uuid] = NodeProperties(made, nodes[feature.uuid].feature_group_class)
+        self._copy_origin[made.uuid] = feature.uuid
+        return made
+
+    @staticmethod
+    def _unfiltered_call_error(feature: Feature, columns: list[UUID], nodes: dict[UUID, NodeProperties]) -> str:
+        group = format_feature_group_class(nodes[feature.uuid].feature_group_class)
+        names = ", ".join(sorted(f"'{nodes[uuid].feature.name}'" for uuid in columns))
+        return (
+            f"'{group}' cannot apply the global filter to feature '{feature.name}': filter column {names} reads "
+            "sources that no call of the feature has. Request the features in separate runs, "
+            "or filter a root column instead."
+        )
+
+    def _raise_on_ambiguous_file_column(self, calls: list[_SourceCall], nodes: dict[UUID, NodeProperties]) -> None:
+        """Refuse a file column read directly by one call while another joins that file with one of its class."""
+        group = nodes[calls[0].members[0].uuid].feature_group_class
+        if len(calls) < 2 or group.replaces_rows():
+            return
+
+        edges, index = self._edge_parents, self._feature_set_index()
+
+        def column(uuid: UUID) -> tuple[type[FeatureGroup], str]:
+            return nodes[uuid].feature_group_class, str(nodes[uuid].feature.name)
+
+        def ancestors(uuids: set[UUID]) -> set[UUID]:
+            found: set[UUID] = set()
+            todo = list(uuids)
             while todo:
-                read = todo.pop()
-                if read not in producer_index:
-                    # Not planned yet (append and union links): look through it.
-                    todo |= self._edge_parents.get(read, set())
-                    continue
-                step = producer_index[read][-1]
-                if step in seen:
-                    continue
-                seen.add(step)
-                if behind := inputs_behind(step):
-                    todo |= behind
-                else:
-                    found.add(step)
-            return frozenset(found)
+                new = edges.get(todo.pop(), set()) - found
+                found |= new
+                todo.extend(new)
+            return found
 
-        # Members reading each other stay together.
-        units: list[tuple[set[UUID], frozenset[int]]] = []
-        for feature in sorted(features, key=lambda f: str(f.name)):
-            members = {feature.uuid} | (ancestors_of[feature.uuid] & member_uuids)
-            sources = sources_of(feature.uuid)
-            for unit in [u for u in units if u[0] & members]:
-                units.remove(unit)
-                members |= unit[0]
-                sources |= unit[1]
-            units.append((members, sources))
+        inputs = [{p for f in call.members for p in edges[f.uuid]} for call in calls]
+        raw = [{p for p in read if not edges.get(p) and p in index} for read in inputs]
+        below = [ancestors(read) for read in inputs]
+        everywhere = set().union(*raw)
+        steps_of_column: dict[tuple[type[FeatureGroup], str], set[int]] = defaultdict(set)
+        for uuid in everywhere:
+            steps_of_column[column(uuid)].add(index[uuid][-1])
 
-        distinct = list(dict.fromkeys(sources for _, sources in units))
-        widest = [sources for sources in distinct if not any(sources < other for other in distinct)]
-        if len(widest) == 1:
-            return [features]
-        buckets: dict[frozenset[int], set[UUID]] = {sources: set() for sources in widest}
-        for members, sources in units:
-            buckets[next(w for w in widest if sources <= w)] |= members
-        return [{f for f in features if f.uuid in uuids} for uuids in buckets.values()]
+        for i, call in enumerate(calls):
+            steps_of_class: dict[type[FeatureGroup], set[int]] = defaultdict(set)
+            for uuid in everywhere | below[i]:
+                if uuid in index and index[uuid][-1] in call.sources:
+                    steps_of_class[nodes[uuid].feature_group_class].add(index[uuid][-1])
+            for j, read in enumerate(raw):
+                if i == j:
+                    continue
+                for uuid in sorted(read, key=lambda u: str(nodes[u].feature.name)):
+                    source, name = column(uuid)
+                    if index[uuid][-1] not in call.sources or len(steps_of_class[source]) < 2:
+                        continue
+                    twins = steps_of_column[(source, name)] & call.sources
+                    if len(twins) > 1 or (uuid in below[i] and uuid in below[j]):
+                        raise ValueError(
+                            f"'{format_feature_group_class(group)}' reads column '{name}' of "
+                            f"'{format_feature_group_class(source)}' directly in one call, while another call joins "
+                            "that file with another one of the same class, so the column is ambiguous there. "
+                            "Resolution: read each file through its own feature group, "
+                            "or request the features in separate runs."
+                        )
 
     @staticmethod
     def _conflicting_variants_error(
@@ -1506,11 +1633,7 @@ Available join types:
                 and depends_on(join.uuid, step.uuid)
             }
             if conflicting_groups:
-                raise ValueError(
-                    f"Feature group '{min(conflicting_groups)}' forms a join dependency cycle: it produces a join side "
-                    "and also waits for that join's merged frame. "
-                    "Split the side feature and the join reader into separate feature groups."
-                )
+                raise ValueError(_join_cycle_error(min(conflicting_groups)))
             raise ValueError(
                 internal_invariant_error(
                     "the steps of the plan form a cycle.",
@@ -1811,18 +1934,19 @@ Available join types:
         join_frames = build_frame_map(execution_plan, graph)
         own_join_owner = {j.uuid: owner for j in planned_joins if (owner := join_frames.own_join_frame(j)) is not None}
 
-        twin_count: dict[tuple[UUID, frozenset[UUID], frozenset[UUID]], int] = defaultdict(int)
-        for j in planned_joins:
-            twin_count[
-                (j.link.uuid, frozenset(j.destination_framework_uuids), frozenset(j.source_framework_uuids))
-            ] += 1
+        def join_kind(j: JoinStep) -> tuple[UUID, frozenset[UUID], frozenset[UUID]]:
+            """The link and the steps on both sides; consumers may read different columns of one side."""
+            destination, source = (
+                frozenset(owning_step_of.get(u, u) for u in side)
+                for side in (j.destination_framework_uuids, j.source_framework_uuids)
+            )
+            return j.link.uuid, destination, source
+
+        twin_count = Counter(join_kind(j) for j in planned_joins)
 
         def own_consumers(j: JoinStep) -> frozenset[UUID] | None:
             """The consumers a join may redirect: its split part, or its record's when a twin join shares its sides."""
-            twins = twin_count[
-                (j.link.uuid, frozenset(j.destination_framework_uuids), frozenset(j.source_framework_uuids))
-            ]
-            if j.split_consumers is not None or twins < 2:
+            if j.split_consumers is not None or twin_count[join_kind(j)] < 2:
                 return j.split_consumers
             return consumers_by_token[j.uuid]
 
@@ -1892,7 +2016,8 @@ Available join types:
                 continue
             own = step.get_uuids()
             hopped_only = own.isdisjoint(base_excluded) and not own.isdisjoint(hopped_excluded)
-            if not own.isdisjoint(excluded_readers) and not hopped_only:
+            # A call split from others runs before joins on its frame, even as a join side or a consumer's input.
+            if not own.isdisjoint(excluded_readers) and not hopped_only and own.isdisjoint(self._split_group_of):
                 continue
             if any(not graph.parent_to_children_mapping.get(u, set()).isdisjoint(record_consumers) for u in own):
                 continue
@@ -1913,6 +2038,8 @@ Available join types:
                 if hopped_only:
                     hopped_joins.append(js)
                     continue
+                if self._step_waits_for(step.uuid, js.uuid, steps_by_uuid, producer_of):
+                    continue
                 js.required_uuids |= own
                 if read_frames & source_frames[js.uuid]:
                     need_to_upload_collector |= own
@@ -1923,6 +2050,25 @@ Available join types:
                     key=lambda j: self._hopped_requested_error(graph, step, reader, j, consumers_by_token),
                 )
                 raise ValueError(self._hopped_requested_error(graph, step, reader, first, consumers_by_token))
+
+        # A step reading a side on its own frame runs before a join of others that uses that frame.
+        for js in planned_joins:
+            if js.link.jointype in (JoinType.APPEND, JoinType.UNION):
+                continue
+            sides = js.destination_framework_uuids | js.source_framework_uuids
+            own_sides = {owning_step_of[u] for u in sides if u in owning_step_of} & own_frame_steps
+            if not own_sides:
+                continue
+            for side_reader in execution_plan:
+                if not isinstance(side_reader, FeatureGroupStep) or side_reader.uuid in own_sides:
+                    continue
+                own = side_reader.get_uuids()
+                read = {owning_step_of.get(p, p) for u in own for p in memo.edge_parents(graph).get(u, ())}
+                if not read & own_sides or own & consumers_by_token[js.uuid]:
+                    continue
+                if not self._step_waits_for(side_reader.uuid, js.uuid, steps_by_uuid, producer_of):
+                    js.required_uuids |= own
+                    need_to_upload_collector |= own
 
         group_touched: dict[int, set[UUID]] = defaultdict(set)
         chain_errors: dict[int, tuple[Step, frozenset[UUID], frozenset[UUID]]] = {}
@@ -2069,7 +2215,12 @@ Available join types:
                     need_to_upload_collector.update(ep.source_framework_uuids)
 
                     # We are updating the required uuids after the tfs is added as this makes sure, that the TFS can run in parallel before the join.
-                    ep.required_uuids.update(self.joinstep_collection.get_required_join_uuids(ep))
+                    ep.required_uuids.update(
+                        token
+                        for token in sorted(self.joinstep_collection.get_required_join_uuids(ep))
+                        if not self._split_group_of
+                        or not self._step_waits_for(producer_of.get(token, token), ep.uuid, steps_by_uuid, producer_of)
+                    )
                     # Earlier joins of the same link, unless a wait through another link's join already implies them.
                     # Decided against the edges before this loop, so the result does not depend on token order.
                     ep.required_uuids.update(
@@ -3755,6 +3906,9 @@ Available join types:
         # get feature which could be left
         parents = graph.parent_to_children_mapping[children_uuid]
         feature_set_collection_per_uuid = self.find_feature_uuids(parents)
+        feature_set_collection_per_uuid = self._calls_sharing_a_source(
+            feature_set_collection_per_uuid, link_fw[0], graph
+        )
 
         if len(feature_set_collection_per_uuid) == 0:
             raise ValueError(
@@ -3863,11 +4017,51 @@ Available join types:
                 f"Right joins are not supported for equal or polymorphic feature groups. link: {link_fw[0]}"
             )
 
+        consumer = graph.nodes[children_uuid]
+        inputs = sorted({str(graph.nodes[u].feature.name) for u in self._edge_parents.get(children_uuid) or parents})
         raise ValueError(
             "There are more than one solution for the join. "
             "If you encounter this, check your links and feature group configuration, "
-            "or contact the mloda developers."
+            "or contact the mloda developers.\n"
+            f"Consumer: feature '{consumer.feature.name}' of "
+            f"'{format_feature_group_class(consumer.feature_group_class)}'\n"
+            f"Link: {link_fw[0]}\n"
+            f"Inputs: {inputs}"
         )
+
+    def _accepted_by_naming_sides(self, link: Link, graph: Graph, uuid: UUID) -> bool:
+        """Whether the discriminators of the link sides that name the feature's group accept it."""
+        group = graph.nodes[uuid].feature_group_class
+        return all(
+            self._matches_discriminator(wanted, graph, uuid)
+            for side, wanted in (
+                (link.left_feature_group, link.left_discriminator),
+                (link.right_feature_group, link.right_discriminator),
+            )
+            if wanted is not None and is_nominal_subclass(group, side)
+        )
+
+    def _calls_sharing_a_source(self, found: dict[UUID, set[UUID]], link: Link, graph: Graph) -> dict[UUID, set[UUID]]:
+        """Make calls of one group on one framework that share a source one join side."""
+        if link.left_discriminator is not None or link.right_discriminator is not None:
+            # A group named by both sides keeps its calls apart: the discriminators choose among them.
+            both = (link.left_feature_group, link.right_feature_group)
+            if any(all(is_nominal_subclass(graph.nodes[u].feature_group_class, g) for g in both) for u in found):
+                return found
+        sides: dict[Any, list[tuple[UUID, set[UUID], frozenset[Any]]]] = defaultdict(list)
+        for uuid, held in found.items():
+            node = graph.nodes[uuid]
+            rows = self._row_sources([u for u in held if self._edge_parents.get(u)], graph.nodes)
+            same_kind = sides[(node.feature_group_class, node.feature.get_compute_framework())]
+            touching = [side for side in same_kind if side[2] & rows]
+            for side in touching:
+                same_kind.remove(side)
+                held = held | side[1]
+                rows = rows | side[2]
+                if not self._accepted_by_naming_sides(link, graph, uuid):
+                    uuid = side[0]
+            same_kind.append((uuid, held, rows))
+        return {uuid: held for same_kind in sides.values() for uuid, held, _ in same_kind}
 
     def case_link_equal_feature_groups(
         self,
@@ -4109,10 +4303,9 @@ Available join types:
         self,
         feature_group_features: tuple[type[FeatureGroup], set[Feature]],
         parent_to_children_mapping: dict[UUID, set[UUID]],
-        pre_required_uuids: set[UUID],
+        child_links: dict[UUID, set[LinkFrameworkTrekker]],
         nodes: dict[UUID, NodeProperties] | None = None,
         root_parent_children_mapping: dict[UUID, set[UUID]] | None = None,
-        child_links: dict[UUID, set[LinkFrameworkTrekker]] | None = None,
     ) -> dict[Any, FeatureGroupStep]:
         feature_group, features = feature_group_features[0], feature_group_features[1]
         group_uuids = {f.uuid for f in features} if feature_group.replaces_rows() else None
@@ -4137,20 +4330,11 @@ Available join types:
                 for uuids in namesakes
             )
 
-        def can_merge(members: set[Feature]) -> bool:
-            assert nodes is not None
-            return readers_agree(members) and (
-                len(
-                    self._split_by_variant_conflicts(members, parent_to_children_mapping, nodes, raise_if_blocked=False)
-                )
-                == 1
-            )
-
         features_grouped_by_framework_and_options = self._merge_same_framework_groups(
             feature_group,
             features_grouped_by_framework_and_options,
             self.global_filter,
-            None if nodes is None else can_merge,
+            None if nodes is None else readers_agree,
         )
         is_root = not any(parent_to_children_mapping.get(feature.uuid) for feature in features)
         split_keys = declared_split_keys(feature_group) | frozenset(
@@ -4170,29 +4354,27 @@ Available join types:
         if root_parent_children_mapping is None:
             root_parent_children_mapping = self.get_parent_children_mapping(parent_to_children_mapping)
 
-        split_groups: list[tuple[Any, int, set[Feature], set[UUID]]] = []
+        split_groups: list[tuple[Any, int, set[Feature]]] = []
         for f_hash, features in features_grouped_by_framework_and_options.items():
             if nodes is None:
-                split_groups.append((f_hash, 0, features, pre_required_uuids))
+                split_groups.append((f_hash, 0, features))
                 continue
-            buckets = self._split_by_variant_conflicts(features, parent_to_children_mapping, nodes)
-            links = [pre_required_uuids] * len(buckets)
-            if len(buckets) == 1:
-                buckets = self._split_by_sources(features, parent_to_children_mapping, nodes)
-                if len(buckets) > 1:
-                    # A bucket waiting for another bucket's joins could close a cycle.
-                    links = [self.retrieve_links_which_must_be_calculated_before(b, child_links or {}) for b in buckets]
-            split_groups.extend(
-                (f_hash, index, members, required) for index, (members, required) in enumerate(zip(buckets, links))
-            )
+            for bucket_idx, members in enumerate(self._split_by_sources(features, parent_to_children_mapping, nodes)):
+                split_groups.append((f_hash, bucket_idx, members))
 
-        for f_hash, bucket_idx, features, required_links in split_groups:
+        for f_hash, bucket_idx, features in split_groups:
             sub_groups = self._split_features_by_dependency_levels(features, parent_to_children_mapping, group_uuids)
             for level_idx, sub_features in enumerate(sub_groups):
                 pre_calculated = self.retrieve_nodes_which_must_be_calculated_before(
                     sub_features, parent_to_children_mapping
                 )
-                pre_calculated.update(copy(required_links))
+                pre_calculated.update(self.retrieve_links_which_must_be_calculated_before(sub_features, child_links))
+                # A copy waits for the inputs of the feature it copies.
+                origin_of = {f.uuid: self._copy_origin.get(f.uuid, f.uuid) for f in sub_features}
+                for uuid, origin in origin_of.items():
+                    if uuid != origin:
+                        inputs = parent_to_children_mapping.get(origin, set())
+                        pre_calculated.update(inputs - origin_of.keys() - set(origin_of.values()))
 
                 chosen = {f.get_compute_framework() for f in sub_features}
                 if len(chosen) != 1:
@@ -4207,6 +4389,7 @@ Available join types:
 
                 feature_set = FeatureSet()
                 feature_set.grouping_split_keys = split_keys
+                feature_set.handed_out_ids = frozenset(origin_of.keys() & self._handed_out)
                 for feature in sub_features:
                     feature_set.add(feature)
 
@@ -4218,7 +4401,7 @@ Available join types:
                     union: set[str] = set()
                     edge_pairs: list[tuple[str, frozenset[str]]] = []
                     for feature in sub_features:
-                        resolved_names = self.resolved_input_feature_names.get(feature.uuid) or frozenset()
+                        resolved_names = self.resolved_input_feature_names.get(origin_of[feature.uuid]) or frozenset()
                         union.update(resolved_names)
                         edge_pairs.append((str(feature.name), resolved_names))
                     feature_set.declared_input_feature_names = frozenset(union) or None
@@ -4227,12 +4410,12 @@ Available join types:
 
                 if self.input_feature_columns is not None:
                     feature_set.declared_input_columns = merge_input_feature_edges(
-                        (str(f.name), self.input_feature_columns.get(f.uuid, ())) for f in sub_features
+                        (str(f.name), self.input_feature_columns.get(origin_of[f.uuid], ())) for f in sub_features
                     )
 
                 if self.specialized_from is not None:
                     feature_set.specialized_from = tuple(
-                        sorted({name for f in sub_features for name in self.specialized_from.get(f.uuid, ())})
+                        sorted({name for u in origin_of.values() for name in self.specialized_from.get(u, ())})
                     )
 
                 self.add_artifact_to_feature_set(feature_group, feature_set)
@@ -4472,8 +4655,8 @@ Available join types:
         When building steps, run_feature_group then merges groups on one chosen framework that differ only in
         data type or allowed frameworks (_merge_same_framework_groups), except artifact groups, overlapping
         written columns (a name, or a shared part of it), same-named features differing in context, filtered or read
-        by differing same-named features (in that merge only), differing filters, or a variant conflict.
-        choose_compute_frameworks uses the groups as returned.
+        by differing same-named features (in that merge only), or differing filters. It then splits each group by the
+        sources its features read (_split_by_sources). choose_compute_frameworks uses the groups as returned.
 
         Features with data_type=None are "lenient" - they join existing groups
         with matching base properties (options + compute_frameworks).

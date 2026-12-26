@@ -123,6 +123,8 @@ class FeatureSet:
         self.link_index_columns: frozenset[str] = frozenset()
         # Split context keys the planner grouped this step's feature group by.
         self.grouping_split_keys: frozenset[str] = frozenset()
+        # Keys and filter columns the planner placed into this set; they never name an artifact.
+        self.handed_out_ids: frozenset[UUID] = frozenset()
         self._load_marker: InputDataLoadMarker | None = current_input_data_load_marker.get()
         self._calculate_seconds: float | None = None
 
@@ -177,14 +179,19 @@ class FeatureSet:
         FeatureSetValidator.validate_options_initialized(self.options, "add_artifact_name")
         assert self.options is not None  # Type narrowing for mypy
 
-        for feature_name in self.get_all_names():
+        names = self._artifact_names()
+        for feature_name in names:
             if feature_name in self.options.keys():
                 self.artifact_to_load = feature_name
                 self.artifact_value = self.options[feature_name]
                 return
 
         self.reject_part_keyed_artifacts(self.options.keys())
-        self.artifact_to_save = self.get_name_of_one_feature()
+        self.artifact_to_save = names[0] if names else self.get_name_of_one_feature()
+
+    def _artifact_names(self) -> tuple[FeatureName, ...]:
+        """The sorted names that may key an artifact."""
+        return tuple(sorted({f.name for f in self.features if f.uuid not in self.handed_out_ids}))
 
     def reject_part_keyed_artifacts(self, keys: Iterable[str]) -> None:
         """Raise when an artifact is keyed by a requested part column instead of the base feature name."""
@@ -201,7 +208,7 @@ class FeatureSet:
 
     def runtime_artifact_binding(self, artifacts: Mapping[str, Any]) -> ArtifactBinding | None:
         """Bind the first feature name present in run(artifacts=...); writes nothing, raises on an Options.group clash."""
-        for feature_name in self.get_all_names():
+        for feature_name in self._artifact_names():
             if feature_name in artifacts:
                 # Dedupe by identity: Options equality is group-content-based, so distinct instances must not collapse.
                 distinct_options = {id(feature.options): feature.options for feature in self.features}.values()

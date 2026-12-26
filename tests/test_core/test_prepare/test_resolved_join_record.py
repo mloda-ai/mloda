@@ -1586,27 +1586,15 @@ _SPLIT_EDGES = {
 }
 
 
-# The direct join also reaches the carried join through a step below the carried consumer.
-_SPLIT_CHAINED_EDGES = {
-    **_SPLIT_EDGES[True],
-    f"step:{_split('after')}": _waits(_split("carried")),
-    _SPLIT_HOP_LEFT: _waits(_split("after"), _split("left")),
-    _SPLIT_DIRECT: _waits(_split("after"), *_SPLIT_DIRECT_WAITS, _SPLIT_CARRIED),
-    f"step:{_split('direct')}": _waits(_split("after"), _split("left"), _split("right"), _SPLIT_DIRECT),
-}
-
-
 @pytest.mark.parametrize(
-    ("carried_first", "after_carried"),
-    [(False, False), (True, False), (True, True)],
-    ids=["direct_first", "carried_first", "carried_first_direct_reads_below_carried"],
+    "carried_first",
+    [False, True],
+    ids=["direct_first", "carried_first"],
 )
-def test_the_two_same_framework_joins_of_a_carrier_split_keep_their_planned_edges(
-    carried_first: bool, after_carried: bool
-) -> None:
+def test_the_two_same_framework_joins_of_a_carrier_split_keep_their_planned_edges(carried_first: bool) -> None:
     """Two joins of one link into one frame stay ordered by a direct edge, as in the planner before ordering moved."""
-    expected = _SPLIT_CHAINED_EDGES if after_carried else _SPLIT_EDGES[carried_first]
-    planned = _carrier_split_planned(carried_first, after_carried)
+    expected = _SPLIT_EDGES[carried_first]
+    planned = _carrier_split_planned(carried_first)
     planned.plan.create_execution_plan(
         planned.queue, planned.graph, planned.link_trekker, _declared_by_own_framework(planned)
     )
@@ -1618,6 +1606,16 @@ def test_the_two_same_framework_joins_of_a_carrier_split_keep_their_planned_edge
     assert edges == expected
     assert first in edges[second]
     assert _reachable(edges) == _reachable(expected)
+
+
+def test_a_carrier_split_whose_direct_consumer_reads_below_the_carried_one_is_refused() -> None:
+    """The direct consumer reads a column that is written on the carried join's copy only."""
+    planned = _carrier_split_planned(carried_first=True, after_carried=True)
+
+    with pytest.raises(ValueError, match=r"declare the same inputs on both features"):
+        planned.plan.create_execution_plan(
+            planned.queue, planned.graph, planned.link_trekker, _declared_by_own_framework(planned)
+        )
 
 
 @pytest.mark.parametrize(

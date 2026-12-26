@@ -5,9 +5,12 @@ carries no engine bookkeeping.
 
 from uuid import uuid4
 
+import pytest
+
 from mloda.core.abstract_plugins.components.feature_set import merge_input_feature_edges
 from mloda.core.prepare.execution_plan import ExecutionPlan
 from mloda.core.prepare.graph.graph import Graph
+from mloda.core.prepare.graph.properties import NodeProperties
 from mloda.core.prepare.resolve_links import LinkTrekker
 from mloda.provider import FeatureGroup
 from mloda.user import Feature, Options
@@ -38,7 +41,7 @@ class TestExecutionPlanEngineResolutionMap:
         fg_steps = plan.run_feature_group(
             (_ResolutionMapFeatureGroup, {resolved, root, injected}),
             parent_to_children_mapping={},
-            pre_required_uuids=set(),
+            child_links={},
         )
 
         assert len(fg_steps) == 1, f"Expected all features batched into a single step, got: {fg_steps}"
@@ -72,7 +75,7 @@ class TestExecutionPlanEngineResolutionMap:
         fg_steps = plan.run_feature_group(
             (_ResolutionMapFeatureGroup, {first, second, root, injected}),
             parent_to_children_mapping={},
-            pre_required_uuids=set(),
+            child_links={},
         )
 
         feature_set = next(iter(fg_steps.values())).features
@@ -118,7 +121,7 @@ class TestExecutionPlanEngineResolutionMap:
         fg_steps = plan.run_feature_group(
             (_ResolutionMapFeatureGroup, {twin_one, twin_two}),
             parent_to_children_mapping={},
-            pre_required_uuids=set(),
+            child_links={},
         )
 
         step_edges = [step.features.declared_input_feature_edges for step in fg_steps.values()]
@@ -135,7 +138,7 @@ class TestExecutionPlanEngineResolutionMap:
         fg_steps = plan.run_feature_group(
             (_ResolutionMapFeatureGroup, {root, injected}),
             parent_to_children_mapping={},
-            pre_required_uuids=set(),
+            child_links={},
         )
 
         feature_set = next(iter(fg_steps.values())).features
@@ -151,7 +154,7 @@ class TestExecutionPlanEngineResolutionMap:
         fg_steps = plan.run_feature_group(
             (_ResolutionMapFeatureGroup, {first, second}),
             parent_to_children_mapping={},
-            pre_required_uuids=set(),
+            child_links={},
         )
 
         assert len(fg_steps) == 1, f"Expected both features batched into a single step, got: {fg_steps}"
@@ -182,7 +185,7 @@ class TestExecutionPlanEngineResolutionMap:
         fg_steps = plan.run_feature_group(
             (_ResolutionMapFeatureGroup, {first, second, other, injected}),
             parent_to_children_mapping={},
-            pre_required_uuids=set(),
+            child_links={},
         )
 
         feature_set = next(iter(fg_steps.values())).features
@@ -199,7 +202,7 @@ class TestExecutionPlanEngineResolutionMap:
         fg_steps = plan.run_feature_group(
             (_ResolutionMapFeatureGroup, {root}),
             parent_to_children_mapping={},
-            pre_required_uuids=set(),
+            child_links={},
         )
 
         assert next(iter(fg_steps.values())).features.declared_input_columns is None
@@ -226,6 +229,63 @@ class TestExecutionPlanEngineResolutionMap:
         )
 
 
+@pytest.mark.parametrize("tie", ["filter_ties", "key_ties"])
+def test_a_copy_of_a_tied_feature_is_stamped_and_ordered_like_its_origin(tie: str) -> None:
+    framework_name = PythonDictFramework.get_class_name()
+
+    def feature(name: str) -> Feature:
+        return Feature(name, compute_framework=framework_name)
+
+    val_a, val_b, flag, own_flag = feature("val_a"), feature("val_b"), feature("flag"), feature("flag")
+    host_a, host_b, tied = feature("host_a"), feature("host_b"), feature("tied")
+    # tied reads the flag step through another feature than the hosts do, so only the origin's inputs name it.
+    inputs = {host_a.uuid: {val_a.uuid, flag.uuid}, host_b.uuid: {val_b.uuid, flag.uuid}, tied.uuid: {own_flag.uuid}}
+    ties = [(host_a.uuid, tied.uuid), (host_b.uuid, tied.uuid)]
+    plan = ExecutionPlan(
+        resolved_input_feature_names={tied.uuid: frozenset({"flag"})},
+        input_feature_columns={tied.uuid: ("flag",)},
+        specialized_from={tied.uuid: ("pkg.mod.A",)},
+        filter_ties=ties if tie == "filter_ties" else (),
+        key_ties=ties if tie == "key_ties" else (),
+    )
+    plan.feature_set_collections = [{flag.uuid, own_flag.uuid}, {val_a.uuid}, {val_b.uuid}]
+    plan._edge_parents = inputs
+    nodes = {
+        f.uuid: NodeProperties(f, _ResolutionMapFeatureGroup)
+        for f in (val_a, val_b, flag, own_flag, host_a, host_b, tied)
+    }
+
+    fg_steps = plan.run_feature_group(
+        (_ResolutionMapFeatureGroup, {host_a, host_b, tied}),
+        parent_to_children_mapping=inputs,
+        child_links={},
+        nodes=nodes,
+    )
+
+    holding = [s for s in fg_steps.values() if "tied" in {str(n) for n in s.features.get_all_names()}]
+    assert len(holding) == 3, "the tied feature has its own call and a copy in the call of each host"
+    for step in holding:
+        assert own_flag.uuid in step.required_uuids
+        assert (step.features.declared_input_feature_edges or {})["tied"] == ("flag",)
+        assert (step.features.declared_input_columns or {})["tied"] == ("flag",)
+        assert step.features.specialized_from == ("pkg.mod.A",)
+
+
+def test_a_column_without_inputs_in_two_versions_keeps_its_own_source() -> None:
+    old, new = Feature.int32_of("versioned"), Feature.int64_of("versioned")
+    single = Feature("single")
+    reads_old, reads_new, reads_single = Feature("reads_old"), Feature("reads_new"), Feature("reads_single")
+    plan = ExecutionPlan()
+    plan._edge_parents = {reads_old.uuid: {old.uuid}, reads_new.uuid: {new.uuid}, reads_single.uuid: {single.uuid}}
+    features = {old, new, single, reads_old, reads_new, reads_single}
+    nodes = {f.uuid: NodeProperties(f, _ResolutionMapFeatureGroup) for f in features}
+
+    calls = plan._split_by_sources(features, plan._edge_parents, nodes)
+
+    readers = [{str(f.name) for f in call if f.uuid in plan._edge_parents} for call in calls]
+    assert sorted(sorted(call) for call in readers) == [["reads_new"], ["reads_old"], ["reads_single"]]
+
+
 class TestExecutionPlanSpecializedFromStamping:
     """The engine's preformatted specialized_from map is stamped per step by feature uuid, then dropped."""
 
@@ -244,7 +304,7 @@ class TestExecutionPlanSpecializedFromStamping:
         fg_steps = plan.run_feature_group(
             (_ResolutionMapFeatureGroup, {first, second, plain}),
             parent_to_children_mapping={},
-            pre_required_uuids=set(),
+            child_links={},
         )
 
         feature_set = next(iter(fg_steps.values())).features
@@ -258,7 +318,7 @@ class TestExecutionPlanSpecializedFromStamping:
             fg_steps = plan.run_feature_group(
                 (_ResolutionMapFeatureGroup, {feature}),
                 parent_to_children_mapping={},
-                pre_required_uuids=set(),
+                child_links={},
             )
             assert next(iter(fg_steps.values())).features.specialized_from == ()
 

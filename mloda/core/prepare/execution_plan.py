@@ -4733,14 +4733,28 @@ Available join types:
                 )
             )
 
+        def filter_on_framework(single_filter: SingleFilter, framework: type[ComputeFramework]) -> SingleFilter:
+            # Matches inherit their host's allowed frameworks. Compare them on the chosen one
+            # without changing the stored filters or overriding an incompatible pin.
+            allowed = single_filter.filter_feature.compute_frameworks
+            if allowed and len(allowed) > 1 and framework in allowed:
+                single_filter = copy(single_filter)
+                single_filter.filter_feature.compute_frameworks = {framework}
+            return single_filter
+
         def signature(group: set[Feature]) -> Any:
             chosen = {f.get_compute_framework() for f in group}
             if len(chosen) != 1:
                 return None
+            (framework,) = chosen
             rep = next(iter(group))
-            filters = frozenset(single_filter for f in group for single_filter in filters_by_name.get(f.name, ()))
+            filters = frozenset(
+                filter_on_framework(single_filter, framework)
+                for f in group
+                for single_filter in filters_by_name.get(f.name, ())
+            )
             split_context = rep._split_context_hashable(split_keys)
-            sig = (next(iter(chosen)), rep.options, split_context, rep._input_data_match_part(), filters)
+            sig = (framework, rep.options, split_context, rep._input_data_match_part(), filters)
             # The leading hash makes == follow a dict lookup, which checks hashes first.
             return (hash(sig), sig)
 

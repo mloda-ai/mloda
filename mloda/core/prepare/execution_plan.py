@@ -4327,11 +4327,11 @@ Available join types:
     ) -> dict[Any, set[Feature]]:
         """Greedily merge groups on one chosen framework that differ only in data type or allowed frameworks.
 
-        Merged groups keep the first group's key; artifact groups are skipped (artifact is keyed by the set).
+        Keeps the first group's key; artifact groups are only sorted, not merged (artifact is keyed by the set).
         Same-named features block a merge when they write overlapping columns (a name, or a shared part),
         differ in context options or are targeted by a global filter.
         """
-        if len(groups) < 2 or feature_group.artifact() is not None:
+        if len(groups) < 2:
             return groups
         split_keys = declared_split_keys(feature_group) | frozenset(
             key for group in groups.values() for f in group for key in f.options.split_context_keys
@@ -4366,9 +4366,10 @@ Available join types:
             # The leading hash makes == follow a dict lookup, which checks hashes first.
             return (hash(sig), sig)
 
+        has_artifact = feature_group.artifact() is not None
         merged: list[tuple[Any, set[Feature], Any]] = []
         for key, group in sorted(groups.items(), key=lambda item: sort_key(item[1])):
-            sig = signature(group)
+            sig = None if has_artifact else signature(group)
             names = {f.name for f in group}
             for index, (first_key, members, member_sig) in enumerate(merged):
                 union = members | group

@@ -2187,7 +2187,15 @@ class Engine:
         return kept or compute_frameworks
 
     def set_data_type(self, feature: Feature, feature_group_class: type[FeatureGroup]) -> DataType | None:
-        fg_data_type = feature_group_class.return_data_type_rule(feature)
+        # The rule reads effective options on a copy: feature.options stay pre-default for input_features.
+        options = feature_group_class.options_with_defaults(
+            feature.options, feature_group_class.name_bindings(feature.name)
+        )
+        typed = feature
+        if options is not feature.options:
+            typed = copy(feature)
+            typed.options = options
+        fg_data_type = feature_group_class.return_data_type_rule(typed)
         if feature.data_type and fg_data_type:
             if feature.data_type != fg_data_type:
                 raise ValueError(

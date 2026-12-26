@@ -95,7 +95,9 @@ def _name_bound_keys(cls: type[FeatureGroup], name: str) -> frozenset[str] | Non
 
 def _base_options(cls: type[FeatureGroup], bound_keys: Mapping[str, frozenset[str]] = {}) -> Options | None:
     mapping = _mapping(cls)
+    runtime = runtime_parameter_keys(cls)
     group: dict[str, Any] = {}
+    context: dict[str, Any] = {}
     bound = frozenset[str]().union(*bound_keys.values())
     for key in _required_keys(cls):
         if key in bound:
@@ -103,8 +105,8 @@ def _base_options(cls: type[FeatureGroup], bound_keys: Mapping[str, frozenset[st
         value = _first_value(cls, key, mapping[key])
         if value is None:
             return None
-        group[key] = value
-    return cls.options_with_defaults(Options(group=group), dict.fromkeys(bound), fill_bindings=False)
+        (context if key in runtime else group)[key] = value
+    return cls.options_with_defaults(Options(group=group, context=context), dict.fromkeys(bound), fill_bindings=False)
 
 
 def _without_key(options: Options, key: str) -> Options:
@@ -114,10 +116,13 @@ def _without_key(options: Options, key: str) -> Options:
     )
 
 
-def _with_value(options: Options, key: str, value: Any) -> Options:
+def _with_value(cls: type[FeatureGroup], options: Options, key: str, value: Any) -> Options:
+    """Options with key set to value, in context for a runtime or context-held key, else in group."""
+    placed = {key: value}
+    in_context = key in runtime_parameter_keys(cls) or key in options.context
     return Options(
-        group={**{k: v for k, v in options.group.items() if k != key}, key: value},
-        context={k: v for k, v in options.context.items() if k != key},
+        group={**{k: v for k, v in options.group.items() if k != key}, **({} if in_context else placed)},
+        context={**{k: v for k, v in options.context.items() if k != key}, **(placed if in_context else {})},
     )
 
 
@@ -279,7 +284,7 @@ def _check_strict(
     failures = []
     strict = [(k, v) for k, v in _mapping(cls).items() if v.strict_validation and v.allowed_values]
     for name, (key, _) in product(names, strict):
-        matched, rejection, aborted, _ = _probe(cls, name, _with_value(base, key, _UNKNOWN_VALUE), dac)
+        matched, rejection, aborted, _ = _probe(cls, name, _with_value(cls, base, key, _UNKNOWN_VALUE), dac)
         if aborted is not None:
             failures.append(f"strict: matching '{name}' with an unknown '{key}' value aborted: {aborted}")
         elif matched:
@@ -529,8 +534,18 @@ def _declared_inputs(cls: type[FeatureGroup], names: list[str], base: Options) -
 
 def _expected_types(cls: type[FeatureGroup], names: list[str], base: Options) -> dict[str, DataType]:
     types = {}
+
+    def type_rule(name: str) -> DataType | None:
+        # The engine renames a part request to its base first.
+        split = cls.split_output_part(name)
+        if split is not None and cls.output_parts(split[0], base) is not None:
+            name = split[0]
+        return cls.return_data_type_rule(
+            Feature(name, options=cls.options_with_defaults(base, cls.name_bindings(name)))
+        )
+
     for name in names:
-        rule, _ = safe_field_with_error(lambda: cls.return_data_type_rule(Feature(name, options=base)), None)
+        rule, _ = safe_field_with_error(lambda: type_rule(name), None)
         if rule is not None:
             types[name] = rule
     return types
@@ -1071,12 +1086,7 @@ def _twin_options(
                 value = type(current)((value,))
             if value == current:
                 continue
-            candidate = _with_value(base, key, value)
-            if key in base.context:
-                candidate = Options(
-                    group={k: v for k, v in candidate.group.items() if k != key},
-                    context={**candidate.context, key: value},
-                )
+            candidate = _with_value(cls, base, key, value)
             if (
                 all(_probe(cls, n, candidate, dac).matched for n in names)
                 and all(_route_block(cls, adapter, n, candidate) == (None, None) for n in names)
@@ -1258,6 +1268,19 @@ def _stale_report(declared: _Declared, columns: list[str], adapter: FrameworkAda
     return f"type: {declared.owner} declares a type divergence ('{reason}') that this run on {framework} does not need"
 
 
+def _group_runtime_key_problem(cls: type[FeatureGroup], label: str, options: Options | None) -> str | None:
+    """Engine intake refuses a runtime key in group; names the first one in options, else None."""
+    if options is None:
+        return None
+    key = next((k for k in sorted(runtime_parameter_keys(cls)) if k in options.group), None)
+    if key is None:
+        return None
+    return (
+        f"options: '{key}' is a runtime parameter of {cls.__name__} and must be a context option in {label}, "
+        "not a group option"
+    )
+
+
 class _Resolved(NamedTuple):
     problem: str | None
     requested: list[str] | None
@@ -1265,13 +1288,23 @@ class _Resolved(NamedTuple):
     base: Options | None
 
 
-def _resolve(cls: type[FeatureGroup], base_options: Options | None, requests: Sequence[str] | None) -> _Resolved:
+def _resolve(
+    cls: type[FeatureGroup],
+    base_options: Options | None,
+    requests: Sequence[str] | None,
+    twin_options: Options | None = None,
+) -> _Resolved:
     """The requested names, their bound option keys and the base options; problem names why none can be built."""
     if isinstance(requests, str):
         return _Resolved("names: requests must be a sequence of names, not a string", None, {}, None)
     requested = None if requests is None else list(requests)
     if requested is not None and not requested:
         return _Resolved("names: no requests to check", requested, {}, None)
+    runtime_problem = _group_runtime_key_problem(cls, "base_options", base_options) or _group_runtime_key_problem(
+        cls, "twin_options", twin_options
+    )
+    if runtime_problem is not None:
+        return _Resolved(runtime_problem, requested, {}, None)
     bound_keys = {k: v for k, v in ((n, _name_bound_keys(cls, n)) for n in requested or ()) if v is not None}
     if len(set(bound_keys.values())) > 1:
         problem = "names: the requested names bind different option keys; check them in separate calls"
@@ -1379,7 +1412,7 @@ def check_feature_group_shape(
     secret_failures, secret_notes = _check_secrets(cls)
     secret_failures = [*declaration_failures, *secret_failures]
     secret_notes = [*declaration_notes, *secret_notes]
-    resolved = _resolve(cls, base_options, requests)
+    resolved = _resolve(cls, base_options, requests, twin_options)
     base = resolved.base
     if resolved.problem is not None or base is None:
         string = isinstance(requests, str)

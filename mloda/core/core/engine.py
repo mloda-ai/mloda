@@ -100,7 +100,6 @@ from mloda.core.abstract_plugins.components.credential_handle import (
 from mloda.core.abstract_plugins.components.link import JoinType, Link
 from mloda.core.abstract_plugins.components.match_rejection import collect_match_rejections
 from mloda.core.abstract_plugins.components.input_data.claim_route import (
-    current_feature_group_scope,
     feature_group_scope,
 )
 from mloda.core.abstract_plugins.components.match_hook import call_match_hook
@@ -933,13 +932,15 @@ class Engine:
     def _index_column_part(
         self, feature_group_class: type[FeatureGroup], feature: Feature, column: str
     ) -> tuple[str, str] | None:
-        """The (base, part) a key column resolves to on a group that declares output parts, else None."""
+        """The (base, part) a key column resolves to on a group that declares output parts, else None.
+        The feature's scope points the probe; a pointed miss is None, not an abort, as nobody requested the column."""
         split = feature_group_class.split_output_part(column)
         if split is None or feature_group_class.output_parts(split[0], feature.options._fork()) is None:
             return None
-        return call_match_hook(
-            feature_group_class, column, feature.options._fork(), self.data_access_collection, resolve_parts=True
-        ).part
+        with collect_match_rejections(), feature_group_scope(feature.feature_group_scope, contain_aborts=True):
+            return call_match_hook(
+                feature_group_class, column, feature.options._fork(), self.data_access_collection, resolve_parts=True
+            ).part
 
     def _create_and_add_index_feature(
         self,
@@ -1593,8 +1594,7 @@ class Engine:
         outcome = self._probe_column_name(group, feature, feature.input_data_match, column, read)
         if outcome.refused is not None or outcome.result is not False:
             return outcome
-        with collect_match_rejections(), feature_group_scope(current_feature_group_scope(), contain_aborts=True):
-            part = self._index_column_part(group, feature, column)
+        part = self._index_column_part(group, feature, column)
         if part is None:
             return outcome
         return self._probe_column_name(group, feature, feature.input_data_match, part[0], read)
@@ -1648,9 +1648,11 @@ class Engine:
                     rank = self._root_column_rank(group, root, column)
                     if rank is None or (rank == 1 and match is not None):
                         continue
-                    hook = call_match_hook(
-                        group, column, root.options._fork(), self.data_access_collection, resolve_parts=True
-                    )
+                    # rank 1: the source cannot confirm the column, so a pointed miss moves on to the next root.
+                    with feature_group_scope(root.feature_group_scope, contain_aborts=rank == 1):
+                        hook = call_match_hook(
+                            group, column, root.options._fork(), self.data_access_collection, resolve_parts=True
+                        )
                     if not hook.matched:
                         continue
                     if rank == 0:

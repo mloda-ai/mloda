@@ -14,7 +14,7 @@ the requirement for explicit Links when merging multiple dependencies.
 """
 
 from pathlib import Path
-from typing import Any, ClassVar, cast
+from typing import Any, Callable, ClassVar, cast
 
 import pandas as pd
 import pyarrow as pa
@@ -637,9 +637,10 @@ class LinkSideDownstream(FeatureGroup):
 
 
 class SharedHeaderSide(FeatureGroup):
-    """Intermediate group over one csv file whose key header `id` the other files share."""
+    """Intermediate group over one csv file, keyed by the column `header`."""
 
     side: ClassVar[str] = "base"
+    header: ClassVar[str] = "id"
     path: ClassVar[str] = ""
     framework: ClassVar[type[ComputeFramework]] = PandasDataFrame
 
@@ -652,11 +653,11 @@ class SharedHeaderSide(FeatureGroup):
         return {f"{cls.side}_k", f"{cls.side}_v"}
 
     def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
-        return {Feature(column, options={"CsvFG": self.path}) for column in ("id", f"v{self.side}")}
+        return {Feature(column, options={"CsvFG": self.path}) for column in (self.header, f"v{self.side}")}
 
     @classmethod
     def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
-        columns = {f"{cls.side}_k": "id", f"{cls.side}_v": f"v{cls.side}"}
+        columns = {f"{cls.side}_k": cls.header, f"{cls.side}_v": f"v{cls.side}"}
         if isinstance(data, pa.Table):
             for name, source in columns.items():
                 data = data.append_column(name, data[source])
@@ -705,6 +706,95 @@ class SharedHeaderConsumer(FeatureGroup):
         names = sorted(str(name) for name in features.get_all_names())
         cls.calls.append(names)
         return pd.DataFrame({name: data[[column for column, _ in cls.reads[name]]].sum(axis=1) for name in names})
+
+
+class SharedHeaderAllSidesConsumer(SharedHeaderConsumer):
+    """A second consumer group whose one member reads all three sides."""
+
+    reads: ClassVar[dict[str, list[tuple[str, str | None]]]] = {"q1": [("a_v", None), ("b_v", None), ("c_v", None)]}
+    calls: ClassVar[list[list[str]]] = []
+
+
+class SharedHeaderMiddle(SharedHeaderConsumer):
+    """A middle group whose m3 reads all three sides, so its members land on one frame."""
+
+    reads: ClassVar[dict[str, list[tuple[str, str | None]]]] = {
+        "m1": [("a_v", None), ("b_v", None)],
+        "m2": [("a_v", None), ("c_v", None)],
+        "m3": [("a_v", None), ("b_v", None), ("c_v", None)],
+    }
+    calls: ClassVar[list[list[str]]] = []
+
+
+class SharedHeaderCopyX(SharedHeaderConsumer):
+    """A row-replacing group over side a alone."""
+
+    reads: ClassVar[dict[str, list[tuple[str, str | None]]]] = {"x_k": [("a_k", None)], "x_v": [("a_v", None)]}
+    calls: ClassVar[list[list[str]]] = []
+
+
+class SharedHeaderCopyZ(SharedHeaderConsumer):
+    """A second row-replacing group over side a alone, with other values."""
+
+    reads: ClassVar[dict[str, list[tuple[str, str | None]]]] = {
+        "z_k": [("a_k", None)],
+        "z_v": [("a_k", None), ("a_v", None)],
+    }
+    calls: ClassVar[list[list[str]]] = []
+
+
+class SharedHeaderAppendingConsumer(SharedHeaderConsumer):
+    """Appends its members to the input rows instead of replacing them."""
+
+    replaces: ClassVar[bool] = False
+    calls: ClassVar[list[list[str]]] = []
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        names = sorted(str(name) for name in features.get_all_names())
+        cls.calls.append(names)
+        return data.assign(**{name: data[[column for column, _ in cls.reads[name]]].sum(axis=1) for name in names})
+
+
+# b lists its keys in another order, so a positional join shows in the values.
+# c has a key the others lack; a left join drops it.
+SHARED_HEADER_ROWS = {"a": {1: 1, 2: 2}, "b": {2: 12, 1: 11}, "c": {1: 21, 2: 22, 3: 23}}
+
+
+def _shared_header_sides(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, distinct: bool, arrow: str = ""
+) -> dict[str, type[SharedHeaderSide]]:
+    """Write one csv per side, keyed by `id` or, if distinct, by a header of its own."""
+    classes: list[type[SharedHeaderSide]] = [SharedHeaderSideA, SharedHeaderSideB, SharedHeaderSideC]
+    sides = {side.side: side for side in classes}
+    for name, side in sides.items():
+        path = tmp_path / f"{name}.csv"
+        header = f"id{name}" if distinct else "id"
+        write_csv(path, {header: list(SHARED_HEADER_ROWS[name]), f"v{name}": list(SHARED_HEADER_ROWS[name].values())})
+        monkeypatch.setattr(side, "path", str(path))
+        monkeypatch.setattr(side, "header", header)
+        if name in arrow:
+            monkeypatch.setattr(side, "framework", PyArrowTable)
+    return sides
+
+
+def _shared_header_setup(
+    sides: dict[str, type[SharedHeaderSide]],
+    links: list[str],
+    *consumers: type[SharedHeaderConsumer],
+    link: Callable[[JoinSpec, JoinSpec], Link] = Link.left,
+) -> dict[str, Any]:
+    """Keyword arguments for prepare or run_all, with one link per named pair of sides."""
+    return {
+        "compute_frameworks": [PandasDataFrame, PyArrowTable],
+        "links": {link(JoinSpec(sides[x], f"{x}_k"), JoinSpec(sides[y], f"{y}_k")) for x, y in map(tuple, links)},
+        "data_access_collection": DataAccessCollection(files={side.path for side in sides.values()}),
+        "plugin_collector": PluginCollector.enabled_feature_groups({*sides.values(), *consumers, CsvFG}),
+    }
+
+
+def _sorted_values(results: list[Any]) -> dict[str, list[int]]:
+    return {name: sorted(frame[name].tolist()) for frame in results for name in frame.columns}
 
 
 class TestMissingLinksError:
@@ -1121,45 +1211,52 @@ class TestMissingLinksError:
         assert by_name["cons_plain"] == [1, 2, 3]
 
     @pytest.mark.parametrize(
-        "members, links, arrow, calls",
+        "members, links, arrow, distinct, calls",
         [
-            pytest.param(["ab", "ab"], ["ab"], "", [["p1", "p2"]], id="equal"),
-            pytest.param(["ab", "b"], ["ab"], "", [["p1", "p2"]], id="subset"),
-            pytest.param(["ab", "a", "b"], ["ab"], "", [["p1", "p2", "p3"]], id="both_single_sides"),
-            pytest.param(["a", "b"], [], "", [["p1"], ["p2"]], id="disjoint"),
-            pytest.param(["ab", "bc", "ac"], ["ab", "bc", "ac"], "", [["p1"], ["p2"], ["p3"]], id="triangle"),
-            pytest.param(["bc", "abc"], ["ab", "bc"], "", [["p1"], ["p2"]], id="nested_chain"),
-            pytest.param(["ab", "p1", "ab"], ["ab"], "", [["p1", "p3"], ["p2"]], id="sibling_read"),
-            pytest.param(["ab", "a"], ["ab"], "a", [["p1"], ["p2"]], id="arrow_joined_side"),
-            pytest.param(["ab", "c", "abc"], ["ab", "bc"], "c", [["p1"], ["p2"], ["p3"]], id="arrow_unjoined_side"),
+            pytest.param(["ab", "ab"], ["ab"], "", False, [["p1", "p2"]], id="equal"),
+            pytest.param(["ab", "b"], ["ab"], "", False, [["p1", "p2"]], id="subset"),
+            pytest.param(["ab", "a", "b"], ["ab"], "", False, [["p1", "p2", "p3"]], id="both_single_sides"),
+            pytest.param(["a", "b"], [], "", False, [["p1"], ["p2"]], id="disjoint"),
+            pytest.param(["ab", "bc", "ac"], ["ab", "bc", "ac"], "", False, [["p1"], ["p2"], ["p3"]], id="triangle"),
+            pytest.param(["bc", "abc"], ["ab", "bc"], "", False, [["p1"], ["p2"]], id="nested_chain"),
+            pytest.param(["ab", "p1", "ab"], ["ab"], "", False, [["p1", "p3"], ["p2"]], id="sibling_read"),
+            pytest.param(["ab", "a"], ["ab"], "a", False, [["p1"], ["p2"]], id="arrow_joined_side"),
+            pytest.param(
+                ["ab", "c", "abc"], ["ab", "bc"], "c", False, [["p1"], ["p2"], ["p3"]], id="arrow_unjoined_side"
+            ),
             pytest.param(
                 ["a", "b", "c", "ab", "bc", "ac"],
                 ["ab", "bc", "ac"],
                 "",
+                False,
                 [["p1", "p2", "p4"], ["p3", "p5"], ["p6"]],
                 id="every_side_and_pair",
             ),
+            pytest.param(["ab", "bc"], ["ab", "bc"], "", True, [["p1"], ["p2"]], id="distinct_chain"),
+            pytest.param(["ab", "ac"], ["ab", "ac"], "", True, [["p1"], ["p2"]], id="distinct_star"),
+            pytest.param(["a", "b"], ["ab"], "", True, [["p1"], ["p2"]], id="distinct_disjoint"),
+            pytest.param(
+                ["ab", "bc", "b"],
+                ["ab", "bc"],
+                "",
+                True,
+                [["p1", "p3"], ["p2"]],
+                id="distinct_covered_columns_share_a_call",
+            ),
+            pytest.param(["ab", "abc"], ["ab", "bc"], "", True, [["p1", "p2"]], id="distinct_covered_by_one_column"),
         ],
     )
-    def test_consumer_of_joined_csv_groups_sharing_a_header(
+    def test_consumer_of_joined_csv_groups(
         self,
         tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch,
         members: list[str],
         links: list[str],
         arrow: str,
+        distinct: bool,
         calls: list[list[str]],
     ) -> None:
-        # b lists its keys in another order, so a positional join shows in the values.
-        # c has a key the others lack; a left join drops it.
-        rows = {"a": {1: 1, 2: 2}, "b": {2: 12, 1: 11}, "c": {1: 21, 2: 22, 3: 23}}
-        sides = {side.side: side for side in (SharedHeaderSideA, SharedHeaderSideB, SharedHeaderSideC)}
-        for name, side in sides.items():
-            path = tmp_path / f"{name}.csv"
-            write_csv(path, {"id": list(rows[name]), f"v{name}": list(rows[name].values())})
-            monkeypatch.setattr(side, "path", str(path))
-            if name in arrow:
-                monkeypatch.setattr(side, "framework", PyArrowTable)
+        sides = _shared_header_sides(tmp_path, monkeypatch, distinct, arrow)
         # A member given as "p1" reads that sibling member.
         reads = {
             f"p{i}": [("p1", None)] if member == "p1" else [(f"{name}_v", None) for name in member]
@@ -1168,25 +1265,144 @@ class TestMissingLinksError:
         monkeypatch.setattr(SharedHeaderConsumer, "reads", reads)
         monkeypatch.setattr(SharedHeaderConsumer, "calls", [])
 
-        results = mloda.run_all(
-            list(reads),
-            compute_frameworks=[PandasDataFrame, PyArrowTable],
-            links={Link.left(JoinSpec(sides[x], f"{x}_k"), JoinSpec(sides[y], f"{y}_k")) for x, y in map(tuple, links)},
-            data_access_collection=DataAccessCollection(files={side.path for side in sides.values()}),
-            plugin_collector=PluginCollector.enabled_feature_groups({*sides.values(), SharedHeaderConsumer, CsvFG}),
-        )
+        results = mloda.run_all(list(reads), **_shared_header_setup(sides, links, SharedHeaderConsumer))
 
         assert sorted(SharedHeaderConsumer.calls) == calls
         assert len(results) == len(calls)
-        values = {name: sorted(frame[name].tolist()) for frame in results for name in frame.columns}
         summed = {f"p{i}": members[0] if member == "p1" else member for i, member in enumerate(members, 1)}
         expected = {}
         for call in calls:
             # Left links keep the keys of the leftmost side a call reads.
-            keys = rows[min("".join(summed[member] for member in call))]
+            keys = SHARED_HEADER_ROWS[min("".join(summed[member] for member in call))]
             for member in call:
-                expected[member] = sorted(sum(rows[name][key] for name in summed[member]) for key in keys)
-        assert values == expected
+                expected[member] = sorted(sum(SHARED_HEADER_ROWS[name][key] for name in summed[member]) for key in keys)
+        assert _sorted_values(results) == expected
+
+    def test_split_consumer_beside_a_consumer_of_all_sides_runs(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        sides = _shared_header_sides(tmp_path, monkeypatch, distinct=True)
+        reads: dict[str, list[tuple[str, str | None]]] = {"p1": [("a_v", None)], "p2": [("b_v", None), ("c_v", None)]}
+        monkeypatch.setattr(SharedHeaderConsumer, "reads", reads)
+        monkeypatch.setattr(SharedHeaderConsumer, "calls", [])
+        monkeypatch.setattr(SharedHeaderAllSidesConsumer, "calls", [])
+        setup = _shared_header_setup(sides, ["ab", "bc"], SharedHeaderConsumer, SharedHeaderAllSidesConsumer)
+
+        results = mloda.run_all(["p1", "p2", "q1"], **setup)
+
+        assert sorted(SharedHeaderConsumer.calls) == [["p1"], ["p2"]]
+        assert SharedHeaderAllSidesConsumer.calls == [["q1"]]
+        assert _sorted_values(results) == {"p1": [1, 2], "p2": [32, 34], "q1": [33, 36]}
+
+    @pytest.mark.parametrize(
+        "members, links, unlinked",
+        [
+            pytest.param(["bc", "abc"], ["ab", "ac"], [SharedHeaderSideB, SharedHeaderSideC], id="b_and_c"),
+            pytest.param(["ac", "abc"], ["ab", "bc"], [SharedHeaderSideA, SharedHeaderSideC], id="a_and_c"),
+        ],
+    )
+    def test_consumer_column_reading_unlinked_sides_raises_at_plan_time(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        members: list[str],
+        links: list[str],
+        unlinked: list[type[SharedHeaderSide]],
+    ) -> None:
+        sides = _shared_header_sides(tmp_path, monkeypatch, distinct=False)
+        reads = {f"p{i}": [(f"{name}_v", None) for name in member] for i, member in enumerate(members, 1)}
+        monkeypatch.setattr(SharedHeaderConsumer, "reads", reads)
+
+        with pytest.raises(ValueError) as exc_info:
+            mloda.prepare(list(reads), **_shared_header_setup(sides, links, SharedHeaderConsumer))
+
+        error_message = str(exc_info.value)
+        for fragment in ["SharedHeaderConsumer", "missing Links", *(side.get_class_name() for side in unlinked)]:
+            assert fragment in error_message
+        assert "Internal error" not in error_message
+
+    def test_columns_of_one_middle_frame_share_a_call(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        sides = _shared_header_sides(tmp_path, monkeypatch, distinct=True)
+        reads: dict[str, list[tuple[str, str | None]]] = {"p1": [("m1", None)], "p2": [("m2", None)]}
+        monkeypatch.setattr(SharedHeaderConsumer, "reads", reads)
+        monkeypatch.setattr(SharedHeaderConsumer, "calls", [])
+        monkeypatch.setattr(SharedHeaderMiddle, "calls", [])
+        setup = _shared_header_setup(sides, ["ab", "ac"], SharedHeaderConsumer, SharedHeaderMiddle)
+
+        # m3 is requested only to make the middle group one step over all three sides.
+        results = mloda.run_all(["p1", "p2", "m3"], **setup)
+
+        assert SharedHeaderMiddle.calls == [["m1", "m2", "m3"]]
+        assert SharedHeaderConsumer.calls == [["p1", "p2"]]
+        assert _sorted_values(results) == {"p1": [12, 14], "p2": [22, 24], "m3": [33, 36]}
+
+    def test_two_replacing_groups_over_one_source_are_two_sources(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        sides = _shared_header_sides(tmp_path, monkeypatch, distinct=True)
+        reads: dict[str, list[tuple[str, str | None]]] = {
+            "p1": [("x_v", None), ("z_v", None)],
+            "p2": [("x_v", None), ("b_v", None)],
+        }
+        monkeypatch.setattr(SharedHeaderConsumer, "reads", reads)
+        for group in (SharedHeaderConsumer, SharedHeaderCopyX, SharedHeaderCopyZ):
+            monkeypatch.setattr(group, "calls", [])
+        setup = _shared_header_setup(sides, [], SharedHeaderConsumer, SharedHeaderCopyX, SharedHeaderCopyZ)
+        setup["links"] = {
+            Link.left(JoinSpec(SharedHeaderCopyX, "x_k"), JoinSpec(SharedHeaderCopyZ, "z_k")),
+            Link.left(JoinSpec(SharedHeaderCopyX, "x_k"), JoinSpec(sides["b"], "b_k")),
+        }
+
+        results = mloda.run_all(list(reads), **setup)
+
+        assert sorted(SharedHeaderConsumer.calls) == [["p1"], ["p2"]]
+        assert _sorted_values(results) == {"p1": [3, 6], "p2": [12, 14]}
+
+    def test_consumer_of_appended_csv_groups_splits_by_side(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        sides = _shared_header_sides(tmp_path, monkeypatch, distinct=True)
+        reads: dict[str, list[tuple[str, str | None]]] = {"p1": [("a_v", None)], "p2": [("b_v", None)]}
+        monkeypatch.setattr(SharedHeaderConsumer, "reads", reads)
+        monkeypatch.setattr(SharedHeaderConsumer, "calls", [])
+        setup = _shared_header_setup(sides, ["ab"], SharedHeaderConsumer, link=Link.append)
+
+        results = mloda.run_all(list(reads), **setup)
+
+        assert sorted(SharedHeaderConsumer.calls) == [["p1"], ["p2"]]
+        assert _sorted_values(results) == {"p1": [1, 2], "p2": [11, 12]}
+
+    @pytest.mark.parametrize(
+        "members, values",
+        [
+            # The column reading a sibling also reads side a, so its reads overlap another column's joins.
+            pytest.param(
+                [["a_v", "b_v"], ["b_v", "c_v"], ["p1", "a_v"]],
+                [[12, 14], [32, 34], [13, 16]],
+                id="sibling_reader_sorts_last",
+            ),
+            pytest.param(
+                [["p2", "a_v"], ["a_v", "b_v"], ["b_v", "c_v"]],
+                [[13, 16], [12, 14], [32, 34]],
+                id="sibling_reader_sorts_first",
+            ),
+        ],
+    )
+    def test_appending_consumer_of_joined_csv_groups(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, members: list[list[str]], values: list[list[int]]
+    ) -> None:
+        sides = _shared_header_sides(tmp_path, monkeypatch, distinct=True)
+        reads: dict[str, list[tuple[str, str | None]]] = {
+            f"p{i}": [(column, None) for column in member] for i, member in enumerate(members, 1)
+        }
+        monkeypatch.setattr(SharedHeaderAppendingConsumer, "reads", reads)
+        monkeypatch.setattr(SharedHeaderAppendingConsumer, "calls", [])
+        setup = _shared_header_setup(sides, ["ab", "bc"], SharedHeaderAppendingConsumer)
+
+        results = mloda.run_all(list(reads), **setup)
+
+        assert sorted(SharedHeaderAppendingConsumer.calls) == [["p1"], ["p2"], ["p3"]]
+        assert _sorted_values(results) == dict(zip(reads, values))
 
     @pytest.mark.parametrize(
         "reads, joins_sides",

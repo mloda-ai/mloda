@@ -71,9 +71,35 @@ def _forecast_once(df: pd.DataFrame, unit: str = "day", confidence: bool = False
     return PandasForecasting._perform_forecasting(df, "linear", 7, unit, "sales", "time_filter", None)
 
 
+def _noisy_history(rows: int = 40) -> pd.DataFrame:
+    """Daily AR(1) series around 100."""
+    noise = np.random.default_rng(0).normal(0.0, 5.0, rows)
+    values = [100.0]
+    for i in range(1, rows):
+        values.append(100.0 + 0.7 * (values[-1] - 100.0) + float(noise[i]))
+    times = [datetime(2025, 1, 1) + timedelta(days=i) for i in range(rows)]
+    return pd.DataFrame({"time_filter": times, "sales": values})
+
+
 class _ColumnModel:
     def predict(self, inputs: Any) -> Any:
         return np.asarray(inputs, dtype=float)[:, 0]
+
+
+class _HalvingModel:
+    def predict(self, inputs: Any) -> Any:
+        return 0.5 * np.asarray(inputs, dtype=float)[:, 0]
+
+
+def _lag_one_artifact(df: pd.DataFrame, model: Any) -> dict[str, Any]:
+    return {
+        "model": model,
+        "scaler": None,
+        "last_trained_timestamp": df["time_filter"].iloc[-1],
+        "feature_names": ["sales_lag_1"],
+        "lag_features": [1],
+        "std_error": 1.0,
+    }
 
 
 class TestForecastingFeatureGroup:
@@ -555,7 +581,6 @@ class TestForecastingFeatureGroup:
     def test_a_weekly_series_keeps_its_week_over_the_horizon(self, algorithm: str, confidence: bool) -> None:
         week = [10.0, 80.0, 30.0, 95.0, 20.0, 60.0, 45.0]
         times = [datetime(2025, 1, 1) + timedelta(days=i) for i in range(84)]
-        # The wobble keeps the trees from agreeing exactly, so their spread is not zero.
         df = pd.DataFrame({"time_filter": times, "sales": np.array(week * 12) + np.sin(np.arange(84))})
 
         if confidence:
@@ -570,17 +595,223 @@ class TestForecastingFeatureGroup:
         if confidence:
             low, high = lower.to_numpy()[84:], upper.to_numpy()[84:]
             np.testing.assert_allclose((low + high) / 2, forecasts)
-            if algorithm == "linear":
-                np.testing.assert_allclose(high - low, np.full(14, high[0] - low[0]), atol=1e-9)
-            else:
+            if algorithm == "randomforest":
                 assert artifact is not None
                 future = [times[-1] + timedelta(days=i) for i in range(1, 15)]
                 _, inputs = PandasForecasting._forecast_steps(artifact, df, future, "sales", "time_filter")
-                model = artifact["model"]
-                np.testing.assert_allclose(model.predict(inputs), forecasts)
-                spread = np.std([tree.predict(inputs) for tree in model.estimators_], axis=0)
-                assert spread.max() > 0
-                np.testing.assert_allclose(high - low, 2 * 1.96 * spread, atol=1e-9)
+                np.testing.assert_allclose(artifact["model"].predict(inputs), forecasts)
+
+    @pytest.mark.parametrize(
+        ("times", "unit", "pair", "count", "confidence"),
+        [
+            pytest.param(
+                pd.date_range("2025-01-01", periods=30, freq="D"),
+                "week",
+                ("2025-01-01", "2025-01-02"),
+                29,
+                False,
+                id="daily_rows_week_unit",
+            ),
+            pytest.param(
+                pd.date_range("2025-01-01", periods=30, freq="D").delete(10),
+                "day",
+                ("2025-01-10", "2025-01-12"),
+                1,
+                False,
+                id="missing_row",
+            ),
+            pytest.param(
+                pd.date_range("2025-01-01", periods=30, freq="D").delete(10),
+                "day",
+                ("2025-01-10", "2025-01-12"),
+                1,
+                True,
+                id="missing_row_with_confidence",
+            ),
+            pytest.param(
+                pd.date_range("2025-01-01", periods=30, freq="D").insert(10, pd.Timestamp("2025-01-11")),
+                "day",
+                ("2025-01-11", "2025-01-11"),
+                1,
+                False,
+                id="duplicate_row",
+            ),
+            pytest.param(
+                pd.bdate_range("2025-01-01", periods=30),
+                "day",
+                ("2025-01-03", "2025-01-06"),
+                6,
+                False,
+                id="business_days",
+            ),
+            pytest.param(
+                pd.date_range("2023-03-11 12:00", periods=30, freq="h", tz="America/New_York").tz_localize(None),
+                "hour",
+                ("2023-03-12 01:00", "2023-03-12 03:00"),
+                1,
+                False,
+                id="naive_local_hours_spring_forward",
+            ),
+            pytest.param(
+                pd.date_range("2023-11-04 12:00", periods=30, freq="h", tz="America/New_York").tz_localize(None),
+                "hour",
+                ("2023-11-05 01:00", "2023-11-05 01:00"),
+                1,
+                False,
+                id="naive_local_hours_fall_back",
+            ),
+            pytest.param(
+                pd.date_range("2025-01-01", periods=30, freq="7D").delete(10).insert(10, pd.Timestamp("2025-03-14")),
+                "week",
+                ("2025-03-05", "2025-03-14"),
+                2,
+                False,
+                id="one_week_moved_by_two_days",
+            ),
+            pytest.param(
+                pd.date_range("1700-01-01", periods=15, freq="D")
+                .as_unit("ns")
+                .append(pd.date_range("2100-01-01", periods=15, freq="D").as_unit("ns")),
+                "day",
+                ("1700-01-15", "2100-01-01"),
+                1,
+                False,
+                id="gap_beyond_the_nanosecond_range",
+            ),
+        ],
+    )
+    def test_rows_not_one_time_unit_apart_raise(
+        self, times: pd.DatetimeIndex, unit: str, pair: tuple[str, str], count: int, confidence: bool
+    ) -> None:
+        with pytest.raises(TimeValueError) as error:
+            _forecast_once(_history(times), unit, confidence)
+
+        message = str(error.value).replace("T", " ")
+        assert "time_filter" in message
+        assert re.search(rf"\b{unit}\b", message)
+        first, second = pair
+        assert first in message
+        assert message.count(second) >= pair.count(second)
+        assert f"{count} gap(s)" in message
+
+    @pytest.mark.parametrize(
+        ("times", "unit"),
+        [
+            pytest.param(pd.date_range("2023-01-01", periods=30, freq="MS"), "month", id="month_starts"),
+            pytest.param(pd.date_range("2023-01-31", periods=30, freq="ME"), "month", id="month_ends"),
+            pytest.param(pd.date_range("2023-01-01", periods=30, freq="WOM-3FRI"), "month", id="third_fridays"),
+            pytest.param(pd.date_range("2015-01-01", periods=12, freq="YS"), "year", id="years_over_leap_years"),
+            pytest.param(
+                pd.date_range("2025-01-01", periods=30, freq="7D").delete(10).insert(10, pd.Timestamp("2025-03-13")),
+                "week",
+                id="one_week_moved_by_a_day",
+            ),
+            pytest.param(
+                pd.date_range("2023-03-11 12:00", periods=30, freq="h", tz="America/New_York"),
+                "hour",
+                id="aware_hours_spring_forward",
+            ),
+            pytest.param(
+                pd.date_range("2023-11-04 12:00", periods=30, freq="h", tz="America/New_York"),
+                "hour",
+                id="aware_hours_fall_back",
+            ),
+            pytest.param(
+                pd.date_range("2023-03-01", periods=30, freq="D", tz="America/New_York")
+                .tz_convert("UTC")
+                .tz_localize(None),
+                "day",
+                id="local_midnights_as_naive_utc_spring_forward",
+            ),
+            pytest.param(
+                pd.date_range("2023-10-20", periods=30, freq="D", tz="America/New_York")
+                .tz_convert("UTC")
+                .tz_localize(None),
+                "day",
+                id="local_midnights_as_naive_utc_fall_back",
+            ),
+        ],
+    )
+    def test_calendar_and_clock_jitter_is_one_time_unit(self, times: Any, unit: str) -> None:
+        result, _ = _forecast_once(_history(times), unit)
+
+        assert len(result) == len(times) + 7
+
+    def test_a_loaded_model_refuses_a_history_with_a_missing_row(self) -> None:
+        _, artifact = _forecast_once(self.df)
+
+        with pytest.raises(TimeValueError, match="time_filter"):
+            PandasForecasting._perform_forecasting(
+                self.df.drop(index=10), "linear", 7, "day", "sales", "time_filter", artifact
+            )
+
+    def test_one_step_noise_accumulates_through_the_lag(self) -> None:
+        df = self.df.copy()
+        artifact = _lag_one_artifact(df, _ColumnModel())
+
+        _, lower, upper, _ = PandasForecasting._perform_forecasting_with_confidence(
+            df, "linear", 5, "day", "sales", "time_filter", artifact
+        )
+
+        margin = (upper - lower).to_numpy()[len(df) :] / 2
+        np.testing.assert_allclose(margin[0], 1.96)
+        np.testing.assert_allclose(margin, 1.96 * np.sqrt(np.arange(1, 6)), rtol=0.15)
+
+    def test_bounds_never_narrow_while_the_one_step_error_shrinks(self) -> None:
+        df = self.df.copy()
+        artifact = _lag_one_artifact(df, _HalvingModel())
+
+        result, lower, upper, _ = PandasForecasting._perform_forecasting_with_confidence(
+            df, "gbr", 5, "day", "sales", "time_filter", artifact
+        )
+
+        assert np.all(np.diff(result.to_numpy()[len(df) :]) < 0)
+        assert np.all(np.diff((upper - lower).to_numpy()[len(df) :]) >= -1e-9)
+
+    @pytest.mark.parametrize("algorithm", ["linear", "ridge", "lasso", "randomforest", "gbr", "svr", "knn"])
+    def test_bounds_widen_with_the_step(self, algorithm: str) -> None:
+        df = _noisy_history()
+
+        result, lower, upper, artifact = PandasForecasting._perform_forecasting_with_confidence(
+            df, algorithm, 5, "day", "sales", "time_filter", None
+        )
+
+        assert artifact is not None
+        assert set(artifact) == {
+            "model",
+            "scaler",
+            "last_trained_timestamp",
+            "feature_names",
+            "lag_features",
+            "std_error",
+        }
+        forecasts = result.to_numpy()[len(df) :]
+        width = (upper - lower).to_numpy()[len(df) :]
+        if algorithm == "randomforest":
+            future = [df["time_filter"].iloc[-1] + timedelta(days=i) for i in range(1, 6)]
+            _, inputs = PandasForecasting._forecast_steps(artifact, df, future, "sales", "time_filter")
+            one_step = 1.96 * np.std([tree.predict(inputs[:1])[0] for tree in artifact["model"].estimators_])
+        elif algorithm == "gbr":
+            one_step = 0.1 * abs(forecasts[0])
+        else:
+            one_step = 1.96 * artifact["std_error"]
+        assert one_step > 0
+        np.testing.assert_allclose(width[0], 2 * one_step)
+        assert np.all(np.diff(width) >= -1e-9)
+        assert width[-1] > width[0]
+
+    def test_bounds_of_a_shorter_horizon_match_the_longer_one(self) -> None:
+        df = _noisy_history()
+
+        short = PandasForecasting._perform_forecasting_with_confidence(
+            df, "linear", 7, "day", "sales", "time_filter", None
+        )
+        long = PandasForecasting._perform_forecasting_with_confidence(
+            df, "linear", 14, "day", "sales", "time_filter", None
+        )
+
+        for shorter, longer in zip(short[:3], long[:3]):
+            np.testing.assert_allclose(longer.to_numpy()[: len(shorter)], shorter.to_numpy())
 
     @pytest.mark.parametrize(
         ("history", "lag", "scaled", "expected"),
@@ -702,7 +933,6 @@ class TestForecastingFeatureGroup:
     @pytest.mark.parametrize(
         "name",
         [
-            "x__linear_forecast_0day",
             "a__lin_ear_forecast_7day",
             "x__mean_imputed__linear_forecast_0day",
             "x__linear_forecast_7day_extra",

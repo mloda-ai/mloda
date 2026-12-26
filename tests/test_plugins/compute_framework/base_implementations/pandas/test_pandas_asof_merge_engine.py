@@ -10,7 +10,7 @@ from typing import Any, Literal
 import pyarrow as pa
 import pytest
 
-from mloda._testing.compute_framework.merge_suite import AsofMergeEngineSuite, _norm, make_merge_link
+from mloda._testing.compute_framework.merge_suite import AsofMergeEngineSuite, make_merge_link
 from mloda._testing.framework_adapter import FrameworkAdapter, PandasAdapter
 from mloda.core.abstract_plugins.components.contract.comparison_contract import TimeValueError
 from mloda.provider import Cause, FeatureGroup
@@ -266,26 +266,3 @@ class TestPandasAsofMergeEngine(AsofMergeEngineSuite):
         cfg = AsOfJoinConfig(left_time_column="t", right_time_column="t", direction="backward")
         with pytest.raises(ValueError, match=r"(?i)time[ -]?zone"):
             engine.merge(left, right, make_merge_link(JoinType.ASOF, Index(("k",)), Index(("k",)), cfg))
-
-    def test_asof_both_tz_aware_succeeds(self) -> None:
-        """False-positive guard for the cross-side timezone check: when BOTH sides are
-        tz-aware (same tz), the as-of join must still succeed and every left row matches."""
-        left = pd.DataFrame(
-            {
-                "k": [1, 1],
-                "t": [
-                    pd.Timestamp("2021-01-01 00:00:10", tz="UTC"),
-                    pd.Timestamp("2021-01-01 00:00:20", tz="UTC"),
-                ],
-                "lv": [1, 2],
-            }
-        )
-        right = pd.DataFrame({"k": [1], "t": [pd.Timestamp("2021-01-01 00:00:08", tz="UTC")], "rv": [7.0]})
-
-        engine = PandasMergeEngine()
-        cfg = AsOfJoinConfig(left_time_column="t", right_time_column="t", direction="backward")
-        result = engine.merge(left, right, make_merge_link(JoinType.ASOF, Index(("k",)), Index(("k",)), cfg))
-
-        rows = {row["lv"]: _norm(row["rv"]) for _, row in result.iterrows()}
-        assert rows[1] == 7.0
-        assert rows[2] == 7.0

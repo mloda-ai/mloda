@@ -1223,12 +1223,38 @@ class MergeEngineSuite(ComputeFrameworkSuite, suite_base=True):
         self, adapter: FrameworkAdapter, merge_engine: Any, join_name: str, scenario_key: str, empty_side: str
     ) -> None:
         """A side with a schema and no rows keeps its columns; kept rows of the other side get nulls in them."""
+        self._join_with_empty_side(adapter, merge_engine, join_name, scenario_key, empty_side, untyped=False)
+
+    @pytest.mark.parametrize("empty_side", ["left", "right", "both"])
+    @pytest.mark.parametrize("scenario_key", ["same_key", "multi_mixed_key"])
+    @pytest.mark.parametrize("join_name", JOIN_TYPE_NAMES)
+    def test_join_with_untyped_empty_side_returns_both_sides_columns(
+        self, adapter: FrameworkAdapter, merge_engine: Any, join_name: str, scenario_key: str, empty_side: str
+    ) -> None:
+        """The same when every column of an empty side is null-typed."""
+        self._join_with_empty_side(adapter, merge_engine, join_name, scenario_key, empty_side, untyped=True)
+
+    def _join_with_empty_side(
+        self,
+        adapter: FrameworkAdapter,
+        merge_engine: Any,
+        join_name: str,
+        scenario_key: str,
+        empty_side: str,
+        untyped: bool,
+    ) -> None:
         scenario = MERGE_CONFORMANCE_SCENARIOS[scenario_key]
         empty = ("left", "right") if empty_side == "both" else (empty_side,)
         data = {"left": scenario["left"], "right": scenario["right"]}
         data = {side: _without_rows(table) if side in empty else table for side, table in data.items()}
-        left = self.frame(adapter, f"{scenario_key}_{empty_side}_left", data["left"])
-        right = self.frame(adapter, f"{scenario_key}_{empty_side}_right", data["right"])
+
+        def build(side: str) -> Any:
+            if untyped and side in empty:
+                pa = require("pyarrow", "building null-typed test columns")
+                return adapter.from_typed(data[side], {column: pa.null() for column in data[side].types})
+            return self.frame(adapter, f"{scenario_key}_{empty_side}_{side}", data[side])
+
+        left, right = build("left"), build("right")
         link = make_merge_link(JoinType[join_name], Index(scenario["left_index"]), Index(scenario["right_index"]))
 
         if len(scenario["left_index"]) > 1 and self.is_unsupported("join_multi_key_plain"):

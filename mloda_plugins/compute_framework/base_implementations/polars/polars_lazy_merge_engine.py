@@ -22,7 +22,7 @@ class PolarsLazyMergeEngine(PolarsMergeEngine):
 
     def is_empty_data(self, data: Any) -> bool:
         """For LazyFrames, we can't easily check if empty without collecting.
-        Report non-empty, so no key dtypes are aligned."""
+        Report non-empty, so only Null key dtypes are aligned."""
         return False
 
     def column_exists_in_result(self, result: Any, column_name: str) -> bool:

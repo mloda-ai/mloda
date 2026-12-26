@@ -81,6 +81,14 @@ class PyArrowMergeEngine(BaseMergeEngine):
         return pa.table(new_columns, schema=pa.schema(new_fields))
 
     @staticmethod
+    def _retype_null_column(table: pa.Table, column: str, target: pa.DataType) -> pa.Table:
+        """Cast a null-typed column to the target type, leaving any other column as is."""
+        index = table.schema.get_field_index(column)
+        if not pa.types.is_null(table.schema.field(index).type):
+            return table
+        return table.set_column(index, column, table.column(index).cast(target))
+
+    @staticmethod
     def _joins_natively(t: pa.DataType, asof: bool) -> bool:
         """Whether Arrow's join/asof-join kernels can carry this payload type without a row-index swap."""
         always = (
@@ -372,6 +380,18 @@ class PyArrowMergeEngine(BaseMergeEngine):
         left_data = self._normalize_string_types(left_data, [*join_left_keys, *carried])
         right_data = self._normalize_string_types(right_data, [*join_right_keys, *carried.values()])
 
+        # Arrow cannot join on null-typed keys: take the other side's type, or int64 if both are null.
+        untyped_keys: list[str] = []
+        for left_key, right_key in zip(join_left_keys, join_right_keys):
+            left_type = left_data.schema.field(left_key).type
+            right_type = right_data.schema.field(right_key).type
+            if pa.types.is_null(left_type) and pa.types.is_null(right_type):
+                left_type = right_type = pa.int64()
+                if left_key == right_key:
+                    untyped_keys.append(left_key)
+            left_data = self._retype_null_column(left_data, left_key, right_type)
+            right_data = self._retype_null_column(right_data, right_key, left_type)
+
         placeholders: dict[str, tuple[str, pa.ChunkedArray]] = {}
         left_data = self._swap_out_payload_columns(left_data, join_left_keys, taken, placeholders, asof=False)
         right_data = self._swap_out_payload_columns(right_data, join_right_keys, taken, placeholders, asof=False)
@@ -385,11 +405,16 @@ class PyArrowMergeEngine(BaseMergeEngine):
 
         result = self._restore_payload_columns(result, placeholders)
 
+        # Arrow has no int64 to null cast, so rebuild these.
+        for key in untyped_keys:
+            result = result.set_column(result.column_names.index(key), key, pa.nulls(result.num_rows))
+
         # Inner and left joins keep the left values of a carried key, as does an outer join of two types.
         if jointype in (JoinType.RIGHT, JoinType.OUTER):
             for key, carry in carried.items():
                 values = result[carry]
-                if jointype == JoinType.OUTER:
+                # A null-typed key holds nothing to keep, and coalesce cannot mix it with another type.
+                if jointype == JoinType.OUTER and not pa.types.is_null(result[key].type):
                     if result[key].type != values.type:
                         continue
                     values = pc.coalesce(result[key], values)

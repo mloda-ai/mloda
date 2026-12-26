@@ -177,7 +177,7 @@ class PolarsMergeEngine(BaseMergeEngine):
     def _align_empty_side_join_key_dtypes(
         self, left_data: Any, right_data: Any, left_idx: str | list[str], right_idx: str | list[str]
     ) -> tuple[Any, Any]:
-        """Cast an empty side's join key columns to the other side's dtype;
+        """Cast Null or empty-side join key columns to the other side's dtype;
         if both are empty, left wins unless it is Null.
         """
         left_cols = [left_idx] if isinstance(left_idx, str) else left_idx
@@ -189,9 +189,9 @@ class PolarsMergeEngine(BaseMergeEngine):
                 continue
             left_dtype = left_data.collect_schema()[l_col]
             right_dtype = right_data.collect_schema()[r_col]
-            if left_empty and (not right_empty or left_dtype == pl.Null):
+            if left_dtype == pl.Null or (left_empty and not right_empty and right_dtype != pl.Null):
                 left_data = left_data.with_columns(pl.col(l_col).cast(right_dtype))
-            elif right_empty:
+            elif right_dtype == pl.Null or right_empty:
                 right_data = right_data.with_columns(pl.col(r_col).cast(left_dtype))
         return left_data, right_data
 
@@ -200,6 +200,7 @@ class PolarsMergeEngine(BaseMergeEngine):
         right_keys = list(right_index.index)
 
         # The native join rejects differing key dtypes, such as the Null an empty side's untyped key infers.
+        untyped_left = {name for name, dtype in left_data.collect_schema().items() if dtype == pl.Null}
         left_data, right_data = self._align_empty_side_join_key_dtypes(left_data, right_data, left_keys, right_keys)
 
         left_cols = self.get_column_names(left_data)
@@ -234,7 +235,11 @@ class PolarsMergeEngine(BaseMergeEngine):
             own_pairs = {left_key for left_key, right_key in zip(left_keys, right_keys) if left_key == right_key}
             left_schema, right_schema = left_data.collect_schema(), right_data.collect_schema()
             folded = [key for key in shared_keys if key in own_pairs or left_schema[key] == right_schema[key]]
-            result = result.with_columns([pl.coalesce(key, f"{key}{suffix}").alias(key) for key in folded])
+            # A left key that was Null holds no values, so the right one is taken as is.
+            result = result.with_columns(
+                [pl.col(f"{key}{suffix}").alias(key) for key in shared_keys if key in untyped_left]
+                + [pl.coalesce(key, f"{key}{suffix}").alias(key) for key in folded if key not in untyped_left]
+            )
 
         # Left keys and columns first, then the right ones; a shared name keeps its left position.
         return result.select(list(dict.fromkeys([*left_keys, *left_cols, *right_keys, *right_cols])))

@@ -570,6 +570,17 @@ class TestSqliteTemporalEquiJoin:
         assert sorted(out.column_names) == ["lv", "rv", "t"]
         assert sorted(_pairs(out), key=lambda p: (p[0] or 0, p[1] or 0)) == expected
 
+    def test_outer_join_untyped_empty_left_key_takes_right_type(self, connection: sqlite3.Connection) -> None:
+        """An outer join of a null-typed empty left key keeps the type and values of the right timestamp key."""
+        rtyp = pa.timestamp("us", tz="UTC")
+        left = self._rel(connection, [], pa.null(), "lv", [])
+        right = self._rel(connection, [_S, _R], rtyp, "rv", [9, 8])
+        link = make_merge_link(JoinType.OUTER, Index(("t",)), Index(("t",)))
+        out = SqliteMergeEngine(connection).merge(left, right, link).to_arrow_table()
+        assert sorted(out.column_names) == ["lv", "rv", "t"]
+        assert out.schema.field("t").type == rtyp
+        assert sorted((r["rv"], r["t"]) for r in out.to_pylist()) == [(8, _R), (9, _S)]
+
     def test_dst_berlin_key_matches_utc_key(self, connection: sqlite3.Connection) -> None:
         winter = datetime.datetime(2025, 1, 15, 12, 0, tzinfo=datetime.UTC)
         summer = datetime.datetime(2025, 7, 15, 12, 0, tzinfo=datetime.UTC)

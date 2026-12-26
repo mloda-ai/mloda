@@ -134,76 +134,12 @@ class TestPolarsMergeEngine:
         assert result.schema == pl.Schema({"a": pl.Int64, "b": pl.Int64})
         assert len(result) == 0
 
-    def test_merge_left_with_empty_right(self, index_obj: Any) -> None:
-        """Left join against an empty right side must keep all left rows, right cols null."""
-        left_data = pl.DataFrame({"idx": [1, 2, 3], "col1": ["a", "b", "c"]})
-        right_data = pl.DataFrame({"idx": [], "col2": []})
-
-        engine = PolarsMergeEngine()
-        result = engine.merge_left(left_data, right_data, index_obj, index_obj)
-
-        assert len(result) == 3
-        result_sorted = result.sort("idx")
-        assert result_sorted["idx"].to_list() == [1, 2, 3]
-        assert result_sorted["col1"].to_list() == ["a", "b", "c"]
-        assert result_sorted["col2"].to_list() == [None, None, None]
-
-    def test_merge_right_with_empty_left(self, index_obj: Any) -> None:
-        """Right join against an empty left side must keep all right rows, left cols null."""
-        left_data = pl.DataFrame({"idx": [], "col1": []})
-        right_data = pl.DataFrame({"idx": [1, 2, 3], "col2": ["x", "y", "z"]})
-
-        engine = PolarsMergeEngine()
-        result = engine.merge_right(left_data, right_data, index_obj, index_obj)
-
-        assert len(result) == 3
-        result_sorted = result.sort("idx")
-        assert result_sorted["idx"].to_list() == [1, 2, 3]
-        assert result_sorted["col2"].to_list() == ["x", "y", "z"]
-        assert result_sorted["col1"].to_list() == [None, None, None]
-
-    def test_merge_full_outer_with_empty_right(self, index_obj: Any) -> None:
-        """Full outer join with an empty right side must keep all left rows, right cols null."""
-        left_data = pl.DataFrame({"idx": [1, 2, 3], "col1": ["a", "b", "c"]})
-        right_data = pl.DataFrame({"idx": [], "col2": []})
-
-        engine = PolarsMergeEngine()
-        result = engine.merge_full_outer(left_data, right_data, index_obj, index_obj)
-
-        assert len(result) == 3
-        result_sorted = result.sort("idx")
-        assert result_sorted["idx"].to_list() == [1, 2, 3]
-        assert result_sorted["col1"].to_list() == ["a", "b", "c"]
-        assert result_sorted["col2"].to_list() == [None, None, None]
-
-    def test_merge_full_outer_with_empty_left(self, index_obj: Any) -> None:
-        """Full outer join with an empty left side must keep all right rows, left cols null."""
-        left_data = pl.DataFrame({"idx": [], "col1": []})
-        right_data = pl.DataFrame({"idx": [1, 2, 3], "col2": ["x", "y", "z"]})
-
-        engine = PolarsMergeEngine()
-        result = engine.merge_full_outer(left_data, right_data, index_obj, index_obj)
-
-        assert len(result) == 3
-        result_sorted = result.sort("idx")
-        assert result_sorted["idx"].to_list() == [1, 2, 3]
-        assert result_sorted["col2"].to_list() == ["x", "y", "z"]
-        assert result_sorted["col1"].to_list() == [None, None, None]
-
-    def test_merge_inner_with_untyped_empty_side_returns_all_columns(self, index_obj: Any) -> None:
-        """Inner join with an untyped empty side gives 0 rows and the columns of both sides."""
-        left_data = pl.DataFrame({"idx": [1, 2, 3], "col1": ["a", "b", "c"]})
-        right_data = pl.DataFrame({"idx": [], "col2": []})
-
-        engine = PolarsMergeEngine()
-
-        result = engine.merge_inner(left_data, right_data, index_obj, index_obj)
-        assert len(result) == 0
-        assert result.columns == ["idx", "col1", "col2"]
-
-        result = engine.merge_inner(right_data, left_data, index_obj, index_obj)
-        assert len(result) == 0
-        assert result.columns == ["idx", "col2", "col1"]
+        # A typed empty side keeps its key dtype against a non-empty Null key, in both directions.
+        typed_empty = pl.DataFrame(schema={"idx": pl.Int64, "lv": pl.String})
+        null_keyed = pl.DataFrame({"idx": [None], "rv": ["x"]})
+        for left, right in ((typed_empty, null_keyed), (null_keyed, typed_empty)):
+            result = engine.merge_inner(left, right, index_obj, index_obj)
+            assert result.schema["idx"] == pl.Int64
 
     def test_merge_with_complex_data(self) -> None:
         """Test merge with more complex data structures."""
@@ -339,6 +275,54 @@ class TestPolarsMergeEngine:
             {"a": 2, "b": "y", "x": 2, "y": 2},
             {"a": None, "b": None, "x": None, "y": 3},
         ]
+
+    @pytest.mark.parametrize("lazy", [False, True], ids=["eager", "lazy"])
+    def test_merge_swapped_key_names_with_untyped_empty_left(self, lazy: bool) -> None:
+        """An outer join keeps the right values in both swapped names when the empty left side is untyped."""
+        left = pl.DataFrame(schema={"a": pl.Null, "b": pl.Null, "x": pl.Null})
+        right = pl.DataFrame({"b": [2, 3], "a": ["y", "z"], "y": [2, 3]})
+        engine = PolarsLazyMergeEngine() if lazy else PolarsMergeEngine()
+        link = make_merge_link(JoinType.OUTER, Index(("a", "b")), Index(("b", "a")))
+
+        result = engine.merge(left.lazy() if lazy else left, right.lazy() if lazy else right, link)
+        if lazy:
+            result = result.collect()
+
+        assert sorted(result.columns) == ["a", "b", "x", "y"]
+        assert sorted(result.to_dicts(), key=lambda row: row["y"]) == [
+            {"a": "y", "b": 2, "x": None, "y": 2},
+            {"a": "z", "b": 3, "x": None, "y": 3},
+        ]
+
+    @pytest.mark.parametrize("lazy", [False, True], ids=["eager", "lazy"])
+    @pytest.mark.parametrize(
+        ("untyped_side", "jointype"),
+        [("left", JoinType.LEFT), ("left", JoinType.OUTER), ("right", JoinType.RIGHT), ("right", JoinType.OUTER)],
+    )
+    def test_merge_untyped_all_null_key_with_typed_key(self, untyped_side: str, jointype: JoinType, lazy: bool) -> None:
+        """A null-typed key on either non-empty side joins a typed key and matches nothing."""
+        untyped_payload, typed_payload = ("lv", "rv") if untyped_side == "left" else ("rv", "lv")
+        untyped = pl.DataFrame(
+            {"k": [None, None], untyped_payload: ["a", "b"]}, schema={"k": pl.Null, untyped_payload: pl.String}
+        )
+        typed = pl.DataFrame({"k": [1, 2], typed_payload: ["x", "y"]})
+        left, right = (untyped, typed) if untyped_side == "left" else (typed, untyped)
+        engine = PolarsLazyMergeEngine() if lazy else PolarsMergeEngine()
+        index = Index(("k",))
+        link = make_merge_link(jointype, index, index)
+
+        result = engine.merge(left.lazy() if lazy else left, right.lazy() if lazy else right, link)
+        if lazy:
+            result = result.collect()
+
+        expected: list[dict[str, Any]] = [{"k": None, untyped_payload: v, typed_payload: None} for v in ("a", "b")]
+        if jointype == JoinType.OUTER:
+            expected += [{"k": k, untyped_payload: None, typed_payload: v} for k, v in ((1, "x"), (2, "y"))]
+        assert sorted(result.columns) == ["k", "lv", "rv"]
+        assert (
+            sorted(result.to_dicts(), key=lambda row: (row[untyped_payload] or "~", row[typed_payload] or ""))
+            == expected
+        )
 
 
 class TestPolarsMergeEngineMultiIndex(MergeEngineSuite):

@@ -1737,6 +1737,7 @@ def test_narrower_fold_keeps_every_parent_alive_and_types_consistent(shape: str)
         engine.feature_link_parents[copy_.uuid] = set()
         engine.feature_link_parents[consumers[copy_.uuid]] = {copy_.uuid}
     engine.specialized_from = {}
+    engine._intake_survivors = {}
     engine.resolved_input_feature_names = {}
     engine.input_feature_columns = {}
     engine._declared_options_by_uuid = {}

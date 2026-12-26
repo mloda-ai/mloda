@@ -1444,6 +1444,7 @@ class TestFilters:
             "filters": [
                 {"feature": "segment", "op": "eq", "value": "a"},
                 {"feature": "nope_mcp4", "op": "eq", "value": 1},
+                {"feature": "segment", "op": "eq", "value": "b", "feature_group": "NoSuchGroupMcp4"},
             ],
         }
 
@@ -1452,6 +1453,9 @@ class TestFilters:
         error = _error(result, "validation_failed")
         assert _has_detail(error, path="/filters/1", problem="unmatched_filter")
         assert not _has_detail(error, path="/filters/0")
+        (scoped,) = [d for d in error["details"] if d["path"] == "/filters/2"]
+        assert scoped["problem"] == "unmatched_filter"
+        assert "NoSuchGroupMcp4" in scoped["message"]
         _assert_no_paths(result, tmp_path, "sales.csv")
 
     def test_matched_filter_on_unrequested_column_is_allowed(self, tmp_path: Path) -> None:
@@ -3034,12 +3038,139 @@ class PlannerDeniedTwinInputMcp7(StubFeatureGroup):
     SUPPORTED_NAMES: ClassVar[frozenset[str]] = frozenset({"twin_src"})
 
 
+class PlannerRawRegionPfs(DataCreatorFeatureGroup):
+    """Raw region column."""
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"pfs_region"}
+
+    @classmethod
+    def compute_framework_rule(cls) -> set[type[ComputeFramework]]:
+        return {PandasDataFrame}
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        return {"pfs_region": [" north ", "South"]}
+
+
+class PlannerCleanRegionPfs(FeatureGroup):
+    """Makes a column of the same name from the raw region."""
+
+    @classmethod
+    def match_feature_group_criteria(
+        cls,
+        feature_name: FeatureName | str,
+        options: Options,
+        data_access_collection: DataAccessCollection | None = None,
+    ) -> bool:
+        return str(feature_name) in {"pfs_clean", "pfs_region"}
+
+    def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
+        return {Feature("pfs_region", feature_group=PlannerRawRegionPfs)}
+
+    @classmethod
+    def compute_framework_rule(cls) -> set[type[ComputeFramework]]:
+        return {PandasDataFrame}
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        data["pfs_region"] = data["pfs_region"].str.strip().str.title()
+        data["pfs_clean"] = data["pfs_region"]
+        return data
+
+
+class PlannerFarRegionPfs(FeatureGroup):
+    """Reads the cleaned column without serving the region."""
+
+    @classmethod
+    def match_feature_group_criteria(
+        cls,
+        feature_name: FeatureName | str,
+        options: Options,
+        data_access_collection: DataAccessCollection | None = None,
+    ) -> bool:
+        return str(feature_name) == "pfs_far"
+
+    def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
+        return {Feature("pfs_clean")}
+
+    @classmethod
+    def compute_framework_rule(cls) -> set[type[ComputeFramework]]:
+        return {PandasDataFrame}
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        data["pfs_far"] = data["pfs_clean"]
+        return data
+
+
+class PlannerDeniedRegionPfs(StubFeatureGroup):
+    """Denied group that supports 'pfs_clean', a name the refused plan reads."""
+
+    SUPPORTED_NAMES: ClassVar[frozenset[str]] = frozenset({"pfs_clean"})
+
+
 class TestColumnCollision:
     @staticmethod
     def _refused(tmp_path: Path, features: list[dict[str, Any]], *groups: type[FeatureGroup]) -> dict[str, Any]:
         settings = _settings(tmp_path, compute_frameworks=("NoSeedPyArrowTable",), allow_options=("mode",))
         result = _planner(settings, base=_base(*groups)).explain({"features": features})
         return _error(result, "validation_failed")
+
+    @staticmethod
+    def _explain_region(tmp_path: Path, *filters: dict[str, Any]) -> dict[str, Any]:
+        settings = _settings(tmp_path, compute_frameworks=("PandasDataFrame",), classification={"pfs_region": "public"})
+        planner = _planner(settings, base=_base(PlannerRawRegionPfs, PlannerCleanRegionPfs))
+        result: dict[str, Any] = planner.explain({"features": [{"name": "pfs_clean"}], "filters": list(filters)})
+        return result
+
+    def test_a_refused_plain_filter_is_pointed_at_and_lists_the_groups(self, tmp_path: Path) -> None:
+        plain = {"feature": "pfs_region", "op": "eq", "value": "South"}
+        scoped = {**plain, "feature_group": "PlannerRawRegionPfs"}
+
+        other = {**plain, "value": "North"}
+
+        error = _error(self._explain_region(tmp_path, scoped, plain, other), "validation_failed")
+
+        assert [d["path"] for d in error["details"]] == ["/filters/1/feature", "/filters/2/feature"]
+        detail = error["details"][0]
+        assert detail["problem"] == "column_collision"
+        assert detail["feature_groups"] == ["PlannerCleanRegionPfs", "PlannerRawRegionPfs"]
+        assert 'Feature("pfs_region", feature_group=PlannerRawRegionPfs)' in detail["message"]
+        assert "naming PlannerRawRegionPfs" in detail["message"]
+
+    def test_a_filter_that_names_its_group_plans(self, tmp_path: Path) -> None:
+        scoped = {"feature": "pfs_region", "op": "eq", "value": "South", "feature_group": "PlannerRawRegionPfs"}
+
+        _success(self._explain_region(tmp_path, scoped))
+
+    def test_a_denied_hit_name_is_the_policy_denial_of_a_refused_filter(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        reached: list[str] = []
+        original = Planner._filter_collision_result
+
+        def spy(self: Planner, error: Any, filters: Any) -> dict[str, Any]:
+            reached.append(error.reason)
+            return original(self, error, filters)
+
+        monkeypatch.setattr(Planner, "_filter_collision_result", spy)
+        settings = dataclasses.replace(
+            _settings(tmp_path, compute_frameworks=("PandasDataFrame",), classification={"pfs_region": "public"}),
+            deny_feature_groups=(DENIED, "PlannerDeniedRegionPfs"),
+        )
+        base = _base(PlannerRawRegionPfs, PlannerCleanRegionPfs, PlannerFarRegionPfs, PlannerDeniedRegionPfs)
+        request = {
+            "features": [{"name": "pfs_far"}],
+            "filters": [{"feature": "pfs_region", "op": "eq", "value": "South"}],
+        }
+
+        result = _planner(settings, base=base).explain(request)
+
+        _error(result, "policy_denied")
+        assert reached == ["filter"]
+        assert "pfs_clean" not in json.dumps(result)
 
     def test_direct_twins_get_one_detail_each_with_their_own_pointer(self, tmp_path: Path) -> None:
         features = [

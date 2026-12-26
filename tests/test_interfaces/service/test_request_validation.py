@@ -111,7 +111,17 @@ def test_schema_filters_property() -> None:
     filter_def = schema["$defs"]["filter"]
     assert filter_def["additionalProperties"] is False
     assert set(filter_def["required"]) == {"feature", "op"}
-    assert set(filter_def["properties"]) == {"feature", "op", "value", "values", "min", "max", "max_exclusive"}
+    assert set(filter_def["properties"]) == {
+        "feature",
+        "op",
+        "value",
+        "values",
+        "min",
+        "max",
+        "max_exclusive",
+        "feature_group",
+    }
+    assert filter_def["properties"]["feature_group"] == {"type": "string", "minLength": 1}
     assert set(filter_def["properties"]["op"]["enum"]) == {"eq", "in", "range"}
 
 
@@ -269,6 +279,7 @@ AGREEMENT_CORPUS: list[Any] = [
     _filter_request(op="range", min=1, max=10),
     _filter_request(op="range", min="2025-06-01", max="2025-06-30T12:00:00+02:00"),
     _filter_request(op="range", min="not a time"),
+    _filter_request(op="eq", value=1, feature_group="SomeGroup"),
     {"features": [{"name": "b", "implementation": "x"}]},
     {"features": [{"name": "b", "implementation": ["x", "y"]}]},
     {"features": [{"name": "x", "implementation": ["x", "x"]}]},
@@ -331,6 +342,8 @@ AGREEMENT_CORPUS: list[Any] = [
     _filter_request(op="range", max_exclusive=True),
     _filter_request(op="range", min=1, max_exclusive="yes"),
     _filter_request(op="eq", value=1, extra=1),
+    _filter_request(op="eq", value=1, feature_group=""),
+    _filter_request(op="eq", value=1, feature_group=1),
     {"features": ["a"], "filters": [{"feature": 1, "op": "eq", "value": 1}]},
     {"features": ["a"], "restrict_sources": "sales"},
     {"features": ["a"], "restrict_sources": [1]},

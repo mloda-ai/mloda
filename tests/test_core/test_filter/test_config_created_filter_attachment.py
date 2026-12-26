@@ -1,7 +1,7 @@
-"""A name-only global filter must still attach to a config-created chained feature.
+"""A global filter must still attach to a config-created chained feature.
 
-The filter feature's name is a raw column matching no PREFIX_PATTERN, so its match runs the option
-path, where an absent required in_features key is an immediate non-match until unify_options supplies it.
+The filter column matches no PREFIX_PATTERN, so its match runs the option path, where an absent required
+in_features key is a non-match until unify_options supplies it.
 """
 
 from __future__ import annotations
@@ -9,7 +9,9 @@ from __future__ import annotations
 from typing import Any
 
 import pandas as pd
+import pytest
 
+from mloda.core.abstract_plugins.column_collision_error import ColumnCollisionError
 from mloda.provider import ComputeFramework, DefaultOptionKeys, FeatureSet, DataCreatorFeatureGroup
 from mloda.user import Feature, FilterType, GlobalFilter, Options, PluginCollector, mloda
 from mloda_plugins.compute_framework.base_implementations.pandas.dataframe import PandasDataFrame
@@ -43,10 +45,10 @@ class CfaRoot(DataCreatorFeatureGroup):
 _CFA_ENABLED = PluginCollector.enabled_feature_groups({CfaRoot, AggregatedFeatureGroup})
 
 
-def _planned() -> GlobalFilter:
-    """Plan one options-only aggregation, no source encoded in its name, under a name-only filter."""
+def _planned(filter_feature: Feature | str) -> GlobalFilter:
+    """Plan one options-only aggregation, no source encoded in its name, under one filter."""
     global_filter = GlobalFilter()
-    global_filter.add_filter(CFA_FILTER_COLUMN, FilterType.MIN, {"value": 2})
+    global_filter.add_filter(filter_feature, FilterType.MIN, {"value": 2})
 
     session = mloda.prepare(
         [
@@ -70,7 +72,7 @@ def _planned() -> GlobalFilter:
 
 def test_the_filter_attaches_to_the_config_created_feature() -> None:
     """Without the host's in_features key the filter feature cannot match the aggregation group at all."""
-    global_filter = _planned()
+    global_filter = _planned(Feature(CFA_FILTER_COLUMN, feature_group=AggregatedFeatureGroup))
 
     attached = {
         str(name): sorted(single.name for single in stored)
@@ -80,9 +82,15 @@ def test_the_filter_attaches_to_the_config_created_feature() -> None:
     assert attached == {CFA_HOST: [CFA_FILTER_COLUMN]}, f"the filter must reach the aggregation step: {attached!r}"
 
 
-def test_the_filter_still_attaches_to_the_root_it_reads_from() -> None:
-    """Guard: the filter matching some other group is what keeps a detached aggregation step silent."""
-    global_filter = _planned()
+def test_the_plain_filter_on_the_root_and_the_aggregation_is_refused() -> None:
+    with pytest.raises(ColumnCollisionError) as raised:
+        _planned(CFA_FILTER_COLUMN)
 
-    attached = {group.get_class_name() for group, _name in global_filter.collection}
-    assert CfaRoot.get_class_name() in attached, f"the root must keep its own attachment: {sorted(attached)!r}"
+    message = str(raised.value)
+    root_line = f'Feature("{CFA_FILTER_COLUMN}", feature_group={CfaRoot.__name__})'
+    host_line = f'Feature("{CFA_FILTER_COLUMN}", feature_group={AggregatedFeatureGroup.__name__})'
+    assert root_line in message
+    assert host_line in message
+    assert message.index(root_line) < message.index(host_line)
+    assert raised.value.feature_group == f"{AggregatedFeatureGroup.__name__}, {CfaRoot.__name__}"
+    assert raised.value.reason == "filter"

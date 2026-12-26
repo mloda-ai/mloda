@@ -30,6 +30,7 @@ try:
     from sklearn.svm import SVR
     from sklearn.neighbors import KNeighborsRegressor
     from sklearn.preprocessing import StandardScaler
+    from sklearn.model_selection import KFold
 except ImportError:
     SKLEARN_AVAILABLE = False
 
@@ -137,20 +138,9 @@ class PandasForecasting(Implementation[ForecastingFeatureGroup]):
 
         # Create or load the model
         if model_artifact is None:
-            # Create feature matrix for training
-            X, y = cls._create_features(df, source_feature_name, time_filter_feature, lag_features)
-
-            # Train the model
-            model, scaler = cls._train_model(X, y, algorithm)
-
-            # Create the artifact
-            artifact = {
-                "model": model,
-                "scaler": scaler,
-                "last_trained_timestamp": last_timestamp,
-                "feature_names": X.columns.tolist(),
-                "lag_features": lag_features,
-            }
+            artifact = cls._train_artifact(
+                df, algorithm, source_feature_name, time_filter_feature, lag_features, last_timestamp
+            )
         else:
             # Update the artifact with the new last timestamp
             artifact = model_artifact.copy()
@@ -434,6 +424,43 @@ class PandasForecasting(Implementation[ForecastingFeatureGroup]):
         return forecasts, model_inputs
 
     @classmethod
+    def _train_artifact(
+        cls,
+        df: pd.DataFrame,
+        algorithm: str,
+        source_column: str,
+        time_filter_feature: str,
+        lag_features: list[int],
+        last_timestamp: datetime | date,
+    ) -> dict[str, Any]:
+        """Train on the sorted history and build the artifact."""
+        X, y = cls._create_features(df, source_column, time_filter_feature, lag_features)
+        model, scaler = cls._train_model(X, y, algorithm)
+        return {
+            "model": model,
+            "scaler": scaler,
+            "last_trained_timestamp": last_timestamp,
+            "feature_names": X.columns.tolist(),
+            "lag_features": lag_features,
+            "held_out_error": cls._held_out_error(X, y, algorithm),
+        }
+
+    @classmethod
+    def _held_out_error(cls, X: pd.DataFrame, y: pd.Series, algorithm: str) -> float | None:
+        """RMS of held-out errors capped at the 95th percentile; None if bounds do not read it or under two rows."""
+        if algorithm in ("randomforest", "gbr") or len(X) < 2:
+            return None
+        errors = np.empty(len(X))
+        actual = y.to_numpy(dtype=float)
+        for train, test in KFold(min(5, len(X)), shuffle=True, random_state=42).split(X):
+            model, scaler = cls._train_model(X.iloc[train], y.iloc[train], algorithm)
+            X_test = scaler.transform(X.iloc[test]) if scaler else X.iloc[test]
+            errors[test] = np.abs(actual[test] - np.asarray(model.predict(X_test), dtype=float))
+        # linear can miss a lone held-out row, such as a year end, by far
+        errors = np.minimum(errors, np.quantile(errors, 0.95))
+        return float(np.sqrt(np.mean(errors**2)))
+
+    @classmethod
     def _train_model(cls, X: pd.DataFrame, y: pd.Series, algorithm: str) -> tuple[Any, StandardScaler | None]:
         """
         Train a forecasting model using the specified algorithm.
@@ -464,7 +491,7 @@ class PandasForecasting(Implementation[ForecastingFeatureGroup]):
         elif algorithm == "svr":
             model = SVR(kernel="rbf")
         elif algorithm == "knn":
-            model = KNeighborsRegressor(n_neighbors=5)
+            model = KNeighborsRegressor(n_neighbors=min(5, len(X)))
         else:
             raise ValueError(f"Unsupported forecasting algorithm: {algorithm}")
 
@@ -490,6 +517,7 @@ class PandasForecasting(Implementation[ForecastingFeatureGroup]):
 
         The nominal 95% bounds start from the one-step error of the algorithm and widen with the
         errors of earlier steps, simulated through the lags.
+        Raises ValueError if the algorithm needs a held-out error and the model holds none.
 
         Args:
             data: The pandas DataFrame
@@ -529,27 +557,9 @@ class PandasForecasting(Implementation[ForecastingFeatureGroup]):
 
         # Create or load the model
         if model_artifact is None:
-            # Create feature matrix for training
-            X, y = cls._create_features(df, source_feature_name, time_filter_feature, lag_features)
-
-            # Train the model
-            model, scaler = cls._train_model(X, y, algorithm)
-
-            # Calculate residuals for confidence interval estimation
-            X_scaled = scaler.fit_transform(X) if scaler else X
-            y_pred_train = model.predict(X_scaled)
-            residuals = y - y_pred_train
-            std_error = np.std(residuals)
-
-            # Create the artifact
-            artifact = {
-                "model": model,
-                "scaler": scaler,
-                "last_trained_timestamp": last_timestamp,
-                "feature_names": X.columns.tolist(),
-                "lag_features": lag_features,
-                "std_error": std_error,  # Store for confidence interval calculation
-            }
+            artifact = cls._train_artifact(
+                df, algorithm, source_feature_name, time_filter_feature, lag_features, last_timestamp
+            )
         else:
             # Update the artifact with the new last timestamp
             artifact = model_artifact.copy()
@@ -560,7 +570,12 @@ class PandasForecasting(Implementation[ForecastingFeatureGroup]):
         )
 
         one_step = cls._one_step_errors(
-            artifact["model"], model_inputs, forecasts, algorithm, artifact.get("std_error", 0.0)
+            artifact["model"],
+            model_inputs,
+            forecasts,
+            algorithm,
+            artifact.get("held_out_error"),
+            source_feature_name,
         )
         margin = 1.96 * cls._widened_errors(
             artifact, df, future_timestamps, source_feature_name, time_filter_feature, forecasts, one_step
@@ -583,14 +598,21 @@ class PandasForecasting(Implementation[ForecastingFeatureGroup]):
         model_inputs: np.ndarray[Any, Any],
         forecasts: np.ndarray[Any, Any],
         algorithm: str,
-        std_error: float,
+        held_out_error: float | None,
+        source_column: str,
     ) -> np.ndarray[Any, Any]:
-        """Standard error of each step on its own: tree spread, a 10% margin for GBR, else the training error."""
+        """Standard error of each step on its own: tree spread, a 10% margin for GBR, else the held-out error."""
         if algorithm == "randomforest":
             return np.asarray(np.std([tree.predict(model_inputs) for tree in model.estimators_], axis=0))
         if algorithm == "gbr":
             return np.asarray(0.1 * np.abs(forecasts) / 1.96)
-        return np.full(len(forecasts), std_error, dtype=float)
+        if held_out_error is None:
+            raise ValueError(
+                f"The {algorithm} model for '{source_column}' holds no held-out error (saved by an earlier version, "
+                "or fewer than two training rows), so it has no confidence bounds. Train the model again, on a "
+                "longer history if it is short."
+            )
+        return np.full(len(forecasts), held_out_error, dtype=float)
 
     @classmethod
     def _widened_errors(

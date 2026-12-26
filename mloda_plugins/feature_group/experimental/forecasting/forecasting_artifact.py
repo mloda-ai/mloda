@@ -23,6 +23,7 @@ class ForecastingArtifact(BaseArtifact):
     - scaler: StandardScaler used to normalize features
     - feature_engineering_params: Parameters for feature engineering
     - training_metadata: Information about the training data
+    - held_out_error: One-step error on held-out rows, or None
     """
 
     @classmethod

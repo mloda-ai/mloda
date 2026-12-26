@@ -554,14 +554,6 @@ def _keeps_differing_filters() -> MergeCase:
     )
 
 
-def _keeps_artifact_group() -> MergeCase:
-    return _case(
-        _chosen(Feature("m_a", data_type=DataType.INT32)),
-        _chosen(Feature("m_b", data_type=DataType.INT64)),
-        feature_group=MergeArtifactProbeFG,
-    )
-
-
 def _keeps_when_can_merge_rejects() -> MergeCase:
     return _case(
         _chosen(Feature("m_a", data_type=DataType.INT32)),
@@ -629,7 +621,6 @@ def test_merge_same_framework_groups_merges(build: Callable[[], MergeCase], expe
         (_keeps_list_and_array_split_context, [["m_a"], ["m_b"]]),
         (_keeps_int_and_array_input_data_match, [["m_a"], ["m_b"]]),
         (_keeps_differing_filters, [["m_a"], ["m_b"]]),
-        (_keeps_artifact_group, [["m_a"], ["m_b"]]),
         (_keeps_when_can_merge_rejects, [["m_a"], ["m_b"]]),
         (_keeps_disjoint_parts_with_differing_plain_context, [["x"], ["x"]]),
         (_keeps_same_part_two_types, [["x"], ["x"]]),
@@ -659,6 +650,37 @@ def test_merge_three_groups_is_deterministic_across_input_orders() -> None:
         outcomes.add(next(f.data_type for f in with_y if f.name == FeatureName("merge_x")))
 
     assert len(outcomes) == 1
+
+
+def _artifact_data_types() -> tuple[Feature, Feature, Feature]:
+    return (
+        _chosen(Feature("m_a", data_type=DataType.INT32)),
+        _chosen(Feature("m_b", data_type=DataType.INT64)),
+        _chosen(Feature("m_c", data_type=DataType.STRING)),
+    )
+
+
+def _artifact_options() -> tuple[Feature, Feature, Feature]:
+    return (
+        _chosen(Feature("m_a", options={"unit": "x"})),
+        _chosen(Feature("m_a", options={"unit": "y"})),
+        _chosen(Feature("m_a", options={"unit": "z"})),
+    )
+
+
+@pytest.mark.parametrize("build", [_artifact_data_types, _artifact_options], ids=["data-types", "options"])
+def test_artifact_groups_keep_apart_in_one_content_order(
+    build: Callable[[], tuple[Feature, Feature, Feature]],
+) -> None:
+    features = build()
+    groups = _group(set(features))
+    assert len(groups) == 3
+
+    for order in itertools.permutations(groups.items()):
+        merged = _merge(dict(order), feature_group=MergeArtifactProbeFG)
+
+        assert list(merged.values()) == [{f} for f in features]
+        assert merged == groups
 
 
 def test_merge_tie_on_allowed_framework_sets_is_deterministic() -> None:

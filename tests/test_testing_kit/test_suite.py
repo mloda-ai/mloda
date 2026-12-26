@@ -1585,7 +1585,7 @@ def _temporal_case_keys() -> dict[str, frozenset[str]]:
         "validator": frozenset(dtype_suite._TEMPORAL_CASES) | frozenset(dtype_suite._ZONED_CASES),
         "filter": suites["filter"].case_ids,
         "merge": suites["merge"].case_ids - {"join_multi_key", "join_multi_key_plain", "join_null_key"},
-        "asof": suites["asof"].case_ids,
+        "asof": suites["asof"].case_ids - {"asof_untyped_timestamp"},
     }
 
 

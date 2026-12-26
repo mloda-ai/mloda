@@ -34,6 +34,16 @@ OWN_PAY = "mcp10_own_pay"
 PAY_REPORT = "mcp10_pay_report"
 BADGE_REPORT = "mcp10_badge_report"
 CSV_REPORT = "mcp10_csv_report"
+PARTS = "mcp10_parts"
+PUBLIC_PARTS = "mcp10_public_parts"
+PART_ZERO = f"{PARTS}~0"
+PART_MEAN = f"{PARTS}~mean"
+PART_PCA = f"{PART_ZERO}__pca"
+READ_ZERO = "mcp10_read_zero"
+READ_MEAN = "mcp10_read_mean"
+READ_WHOLE = "mcp10_read_whole"
+# The undeclared parts a__b and c~d only come back with their base.
+RETURNED_PARTS = ("0", "1", "mean", "a__b", "c~d")
 VISITS_FILLED = "visits__mean_imputed"
 SALARY_FILLED = "salary__mean_imputed"
 SALARIES = [90001, 120002, 70003]
@@ -224,7 +234,63 @@ REQUESTS = [
     pytest.param([REPORT_A, REPORT_B], id="a-b"),
     pytest.param([REPORT_B, REPORT_A], id="b-a"),
 ]
+
+
+class PartsMcp10(StubFeatureGroup):
+    """Makes output parts of its one name from salary, for domain a."""
+
+    MATCHED_NAMES, DOMAIN_NAME = frozenset({PARTS}), "a"
+    OUTPUT_PARTS = ("0", "1", "mean")
+    SOURCE: ClassVar[str] = "salary"
+
+    def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
+        return {Feature(self.SOURCE, domain=DEFAULT)}
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        (base,) = cls.MATCHED_NAMES
+        return {**data, **{f"{base}~{part}": list(data[cls.SOURCE]) for part in RETURNED_PARTS}}
+
+
+class PublicPartsMcp10(PartsMcp10):
+    """Makes output parts of its one name from visits."""
+
+    MATCHED_NAMES, SOURCE = frozenset({PUBLIC_PARTS}), "visits"
+
+
+class WholePartMcp10(_CopyMcp10):
+    """Plans a part name of mcp10_parts as a whole name, from visits, for domain b."""
+
+    MATCHED_NAMES, DOMAIN_NAME, READS = frozenset({PART_ZERO}), "b", (("visits", DEFAULT),)
+
+
+class JointZeroMcp10(_CopyMcp10):
+    """Chains on two inputs, the numeric part of domain a and clicks."""
+
+    MATCHED_NAMES = frozenset({f"{PART_ZERO}&clicks__mcp10_joint"})
+    READS = ((PART_ZERO, "a"), ("clicks", DEFAULT))
+
+
+class ReadZeroMcp10(_CopyMcp10):
+    """Reads the numeric part of domain a."""
+
+    MATCHED_NAMES, READS = frozenset({READ_ZERO}), ((PART_ZERO, "a"),)
+
+
+class ReadMeanMcp10(_CopyMcp10):
+    """Reads the named part of domain a."""
+
+    MATCHED_NAMES, READS = frozenset({READ_MEAN}), ((PART_MEAN, "a"),)
+
+
+class ReadWholeMcp10(_CopyMcp10):
+    """Reads the whole name of domain b."""
+
+    MATCHED_NAMES, READS = frozenset({READ_WHOLE}), ((PART_ZERO, "b"),)
+
+
 READERS = {ReportAMcp10, ReportBMcp10, SummaryMcp10, RawReportMcp10, MixedMcp10, TeamMcp10, JoinedMcp10}
+READERS |= {ReadZeroMcp10, ReadMeanMcp10, ReadWholeMcp10}
 
 
 def _planner(tmp_path: Path, *makers: type[FeatureGroup], csv: str = HR_CSV, **settings: Any) -> Planner:
@@ -329,6 +395,33 @@ class TestLabel:
 
         _assert_labels(planner, {feature["name"]: "personal" for feature in features}, features)
 
+    @pytest.mark.parametrize("reverse", [False, True], ids=["base-first", "name-first"])
+    def test_a_caller_name_that_looks_like_a_chain_on_parts_is_withheld(self, tmp_path: Path, reverse: bool) -> None:
+        # The configured feature takes the very name of a part that only comes back with its base.
+        name = f"{PARTS}~a__b"
+        features: list[Any] = [PARTS, _filled(name, "visits")]
+        names = [PARTS, name]
+        if reverse:
+            features, names = features[::-1], names[::-1]
+        planner = _planner(tmp_path, PartsMcp10, allow_options=("imputation_method",), **DEFAULT_INTERNAL)
+        explained = _explain(planner, features)
+        result = Runner(planner).run(explained["plan_id"])
+        assert not is_error(result), result
+        columns = [column for table in result["tables"] for column in table["columns"]]
+
+        assert name in [column["name"] for column in columns]
+        assert {
+            "explain": explained["egress"],
+            "run": [(column["name"], column["classification"], column["in_preview"]) for column in columns],
+        } == {
+            "explain": {
+                "preview_columns": [],
+                "withheld": [{"column": asked, "reason": "classification: personal"} for asked in names],
+            },
+            "run": [(column["name"], "personal", False) for column in columns],
+        }
+        assert not SALARY_VALUE.search(json.dumps(result))
+
     @pytest.mark.parametrize(("settings", "label"), [({}, "unclassified"), (DEFAULT_INTERNAL, "internal")])
     def test_a_maker_without_inputs_counts_as_unlabelled(
         self, tmp_path: Path, settings: dict[str, Any], label: str
@@ -389,6 +482,80 @@ class TestLabel:
         planner = _planner(tmp_path, AVisitScoreMcp10, PayScoreMcp10, classification={**CLASSIFICATION, SCORE: label})
 
         _assert_labels(planner, {REPORT_A: label, REPORT_B: label})
+
+    def test_every_part_of_a_personal_base_is_withheld(self, tmp_path: Path) -> None:
+        planner = _planner(tmp_path, PartsMcp10, **DEFAULT_INTERNAL)
+        explained = _explain(planner, [PARTS])
+        result = Runner(planner).run(explained["plan_id"])
+        assert not is_error(result), result
+        columns = [column for table in result["tables"] for column in table["columns"]]
+
+        assert {
+            "explain": explained["egress"],
+            "run": {column["name"]: (column["classification"], column["in_preview"]) for column in columns},
+        } == {
+            "explain": {
+                "preview_columns": [],
+                "withheld": [{"column": PARTS, "reason": "classification: personal"}],
+            },
+            "run": {f"{PARTS}~{part}": ("personal", False) for part in RETURNED_PARTS},
+        }
+        assert [row for table in result["tables"] for row in table["preview"]["rows"]] == []
+        assert not SALARY_VALUE.search(json.dumps(result))
+
+    @pytest.mark.parametrize("name", [PART_ZERO, PART_MEAN, READ_ZERO, READ_MEAN])
+    def test_a_part_of_a_personal_base_and_its_reader_are_withheld(self, tmp_path: Path, name: str) -> None:
+        _assert_labels(_planner(tmp_path, PartsMcp10, **DEFAULT_INTERNAL), {name: "personal"})
+
+    @pytest.mark.parametrize("part", ["0", "mean"])
+    def test_a_part_of_a_public_base_is_previewed(self, tmp_path: Path, part: str) -> None:
+        _assert_labels(_planner(tmp_path, PublicPartsMcp10), {f"{PUBLIC_PARTS}~{part}": "public"})
+
+    @pytest.mark.parametrize(
+        ("labels", "label"),
+        [
+            pytest.param({PARTS: "confidential"}, "confidential", id="on-the-base"),
+            pytest.param({PARTS: "confidential", PART_ZERO: "public"}, "public", id="on-the-part"),
+        ],
+    )
+    def test_the_nearest_explicit_label_applies_to_a_part(
+        self, tmp_path: Path, labels: dict[str, str], label: str
+    ) -> None:
+        classification = {**CLASSIFICATION, **labels}
+        planner = _planner(tmp_path, PartsMcp10, classification=classification, **DEFAULT_INTERNAL)
+
+        _assert_labels(planner, {PART_ZERO: label})
+
+    def test_a_part_below_a_labelled_part_does_not_take_the_outer_base(self, tmp_path: Path) -> None:
+        planner = _planner(tmp_path, classification={**CLASSIFICATION, PART_ZERO: "public"})
+        steps = [_step((PARTS,), ("salary",)), _step((PART_PCA,), (PART_ZERO,))]
+
+        assert planner.classifications([f"{PART_PCA}~0"], steps) == {f"{PART_PCA}~0": "public"}
+
+    def test_an_unplanned_base_with_an_explicit_label_covers_a_whole_name(self, tmp_path: Path) -> None:
+        planner = _planner(tmp_path, WholePartMcp10, classification={**CLASSIFICATION, PARTS: "personal"})
+
+        _assert_labels(planner, {PART_ZERO: "personal"})
+
+    def test_a_reader_of_a_part_keeps_the_base_label_next_to_a_whole_name(self, tmp_path: Path) -> None:
+        planner = _planner(tmp_path, PartsMcp10, WholePartMcp10, **DEFAULT_INTERNAL)
+
+        _assert_labels(planner, {READ_ZERO: "personal", READ_WHOLE: "personal"})
+
+    @pytest.mark.parametrize(
+        ("makers", "name"),
+        [
+            pytest.param((PartsMcp10,), f"{PART_ZERO}__mean_imputed", id="one-input"),
+            pytest.param((PartsMcp10, JointZeroMcp10), f"{PART_ZERO}&clicks__mcp10_joint", id="two-inputs"),
+        ],
+    )
+    def test_a_chain_on_a_labelled_part_does_not_take_the_base_label(
+        self, tmp_path: Path, makers: Makers, name: str
+    ) -> None:
+        classification = {**CLASSIFICATION, PART_ZERO: "internal"}
+        planner = _planner(tmp_path, *makers, classification=classification)
+
+        _assert_labels(planner, {name: "internal"})
 
 
 class TestLabelWithoutRecordedInputs:
@@ -466,6 +633,18 @@ class TestFilter:
     ) -> None:
         _assert_filter_refused(_planner(tmp_path), features, name)
 
+    @pytest.mark.parametrize("name", [PART_ZERO, PART_MEAN])
+    def test_a_filter_on_a_part_of_a_personal_base_is_refused(self, tmp_path: Path, name: str) -> None:
+        _assert_filter_refused(_planner(tmp_path, PartsMcp10, **DEFAULT_INTERNAL), [PARTS], name)
+
+    @pytest.mark.parametrize("part", ["0", "mean"])
+    def test_a_filter_on_a_part_of_a_public_base_is_accepted(self, tmp_path: Path, part: str) -> None:
+        planner = _planner(tmp_path, PublicPartsMcp10)
+
+        explained = _explain(planner, [PUBLIC_PARTS], filters=[_filter(f"{PUBLIC_PARTS}~{part}")])
+
+        assert explained["egress"]["withheld"] == []
+
     @pytest.mark.parametrize(
         ("maker", "labels"),
         [
@@ -493,6 +672,19 @@ class TestLineage:
         lineage = _explain(_planner(tmp_path, AVisitScoreMcp10, PayScoreMcp10), [REPORT_B])["lineage"]
 
         assert lineage == {REPORT_B: ["hr.salary"]}
+
+    @pytest.mark.parametrize("name", [PART_ZERO, READ_ZERO])
+    def test_lineage_of_a_part_and_its_reader_follows_the_base(self, tmp_path: Path, name: str) -> None:
+        lineage = _explain(_planner(tmp_path, PartsMcp10), [name])["lineage"]
+
+        assert lineage == {name: ["hr.salary"]}
+
+    def test_lineage_of_a_part_reader_keeps_the_base_next_to_a_whole_name(self, tmp_path: Path) -> None:
+        planner = _planner(tmp_path, PartsMcp10, WholePartMcp10)
+
+        lineage = _explain(planner, [READ_ZERO, READ_WHOLE])["lineage"]
+
+        assert lineage == dict.fromkeys([READ_ZERO, READ_WHOLE], ["hr.salary", "hr.visits"])
 
     def test_lineage_of_an_in_place_chain_covers_both_makers(self, tmp_path: Path) -> None:
         lineage = _explain(_planner(tmp_path, AVisitScoreMcp10, PayChainMcp10), [REPORT_B])["lineage"]

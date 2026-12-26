@@ -183,8 +183,9 @@ Credentials a group reads at run time with `read_credential` stay here too (see 
   that classification, whichever FeatureGroup makes it. Any other derived feature takes the strictest classification of
   its inputs. Any other name that a plan makes more than once (by two FeatureGroups, or by one with different inputs)
   takes the strictest classification of all its makers, so a column can be withheld because of a group it does not come
-  from. A classification outside `preview_allows` counts as stricter than any inside it. Unclassified columns are
-  withheld.
+  from. An output part `name~part` without its own entry also takes the classification of `name`, and an entry on a part
+  does not change the classification of `name` or of its readers. A classification outside `preview_allows` counts as
+  stricter than any inside it. Unclassified columns are withheld.
 - A column is `untraced`, and withheld whatever `default_classification` says, when its FeatureGroup has inputs but the
   plan does not record what the column is made from. This is a derived column or join key that a filter or a join added
   to the plan, or a column the FeatureGroup loads itself next to columns it derives. Classify such a column to show it.
@@ -238,9 +239,9 @@ mloda run income segment -o model=small -c timeout:=30
 The explain result (JSON output and `mloda_explain_request`) has a `lineage` map from each requested feature and kept
 index column to the sorted `alias.column` entries it comes from (`set.column` for inline data, `@database.column` for
 a database source, a fixed label without handle or connection detail), following derived features back to their
-inputs. A name that a plan makes more than once lists the entries of all its makers. No source alias or inline set may
-start with `@` or contain `.`, so an entry's origin is everything before its first `.` and the rest is the column,
-which may itself contain dots:
+inputs. A name that a plan makes more than once lists the entries of all its makers, and an output part `name~part` also
+lists those of `name`. No source alias or inline set may start with `@` or contain `.`, so an entry's origin is
+everything before its first `.` and the rest is the column, which may itself contain dots:
 
 ```json
 {"lineage": {"customer_id": ["sales.customer_id"], "income_band": ["sales.income"], "scored": []}}

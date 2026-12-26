@@ -22,6 +22,11 @@ from typing import Any
 from mloda.core.abstract_plugins.components.data_access_collection import DataAccessCollection
 from mloda.core.abstract_plugins.components.default_options_key import DefaultOptionKeys
 from mloda.core.abstract_plugins.components.divergence import MAX_DOCS_LENGTH, divergence_dicts
+from mloda.core.abstract_plugins.components.feature_chainer.feature_chain_parser import (
+    CHAIN_SEPARATOR,
+    COLUMN_SEPARATOR,
+    INPUT_SEPARATOR,
+)
 from mloda.core.abstract_plugins.components.utils import is_nominal_subclass, safe_field
 from mloda.core.abstract_plugins.feature_group import FeatureGroup
 from mloda.core.abstract_plugins.column_collision_error import ColumnCollisionError
@@ -232,6 +237,19 @@ def _producers(steps: Sequence[PlanStep], aliases: Sequence[str | None]) -> Prod
     return producers
 
 
+def _chain_start(name: str, makers: Sequence[tuple[PlanStep, str | None]]) -> int:
+    """The length of the input that every maker of ``name`` provably chains on, else 0."""
+    ends = (CHAIN_SEPARATOR, INPUT_SEPARATOR)
+    chained = (
+        max(
+            (len(i) for i in step.input_feature_edges.get(name, ()) if name.startswith(tuple(i + e for e in ends))),
+            default=0,
+        )
+        for step, _ in makers
+    )
+    return min(chained, default=0)
+
+
 @dataclass(frozen=True)
 class PlannedRequest:
     """A request that passed validation, policy, filter and row-limit checks, with its resolved plan."""
@@ -420,7 +438,7 @@ class Planner:
             return mloda.run_all(planned.parsed.features, output_framework="PythonDictFramework", **kwargs)
 
     def classifications(self, names: Sequence[str], steps: Sequence[PlanStep]) -> dict[str, str]:
-        """Each name's classification: explicit in the settings, else the strictest label of all its makers."""
+        """Each name's classification: explicit in the settings, else the strictest of all its makers and its base."""
         producers = _producers(steps, [_alias_of(step, self._settings.sources) for step in steps])
         return {name: self._classification(name, producers) for name in names}
 
@@ -754,12 +772,25 @@ class Planner:
             "policy": {"verdict": "allowed"},
         }
 
+    def _part_base(self, name: str, producers: Producers) -> str | None:
+        """The longest planned or classified base that ``name`` is an output part of."""
+        # A caller can choose a name that equals a returned part, so only the recorded inputs prove a chain.
+        start = _chain_start(name, producers.get(name, ()))
+        end = name.rfind(COLUMN_SEPARATOR)
+        while end >= start:
+            base = name[:end]
+            if base in producers or base in self._settings.classification:
+                return base
+            end = name.rfind(COLUMN_SEPARATOR, 0, end)
+        return None
+
     def _lineage(self, name: str, producers: Producers, seen: set[str]) -> set[str]:
-        """The known origins of all makers of ``name``; the walk shares ``seen``, so each name is expanded once."""
+        """The known origins of all makers of ``name`` and its base; the shared ``seen`` expands each name once."""
         if name in seen:
             return set()
         seen.add(name)
-        found: set[str] = set()
+        base = self._part_base(name, producers)
+        found = set() if base is None else self._lineage(base, producers, seen)
         for step, alias in producers.get(name, ()):
             origin = alias or _database_alias(step)
             if origin is not None:
@@ -770,7 +801,7 @@ class Planner:
         return found
 
     def _labels(self, name: str, producers: Producers, seen: set[str]) -> set[str]:
-        """The labels of all makers of ``name``; the walk shares ``seen``, as in ``_lineage``."""
+        """The labels of all makers of ``name`` and its base; the walk shares ``seen``, as in ``_lineage``."""
         if name in seen:
             return set()
         seen.add(name)
@@ -778,10 +809,12 @@ class Planner:
         if explicit is not None:
             return {explicit}
         unlabelled = self._settings.default_classification or UNCLASSIFIED
-        if name not in producers:
+        base = self._part_base(name, producers)
+        if base is None and name not in producers:
             return {unlabelled}
-        found: set[str] = set()
-        for step, _ in producers[name]:
+        # The base counts next to the name's own makers: a step names its inputs, not their makers.
+        found = set() if base is None else self._labels(base, producers, seen)
+        for step, _ in producers.get(name, ()):
             inputs = step.input_feature_edges.get(name, ())
             # A step with inputs records none for a name that a filter or a join added, or that the group loads itself.
             # What it is made from is unknown, so neither the labels of its neighbours nor the default label is safe.

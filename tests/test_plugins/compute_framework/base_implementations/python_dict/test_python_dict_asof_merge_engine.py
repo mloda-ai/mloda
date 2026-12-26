@@ -11,7 +11,8 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from mloda._testing.compute_framework.merge_suite import AsofMergeEngineSuite, make_merge_link
-from mloda._testing.framework_adapter import PythonDictAdapter
+from mloda._testing.framework_adapter import FrameworkAdapter, PythonDictAdapter
+from mloda.provider import Cause
 from mloda.user import Index
 from mloda.core.abstract_plugins.components.link import AsOfJoinConfig, JoinType
 from mloda_plugins.compute_framework.base_implementations.python_dict.python_dict_merge_engine import (
@@ -33,6 +34,7 @@ class TestPythonDictAsofMergeEngine(AsofMergeEngineSuite):
     """Unit tests for PythonDictMergeEngine.merge_asof."""
 
     adapter_class = PythonDictAdapter
+    switched_off = {"test_repeated_asof_column_raises": Cause.BACKEND}
 
     def test_nearest_direction(self) -> None:
         """Vector F: PythonDict supports 'nearest' -> closer right row (t=8, gap 2) matched."""
@@ -160,3 +162,6 @@ class TestPythonDictAsofMergeEngine(AsofMergeEngineSuite):
         )
         assert len(result_b["rv"]) == 1
         assert result_b["rv"][0] == 2
+
+    @pytest.mark.skip(reason="A Python dict cannot hold duplicate column names")
+    def test_repeated_asof_column_raises(self, adapter: FrameworkAdapter, merge_engine: Any) -> None: ...

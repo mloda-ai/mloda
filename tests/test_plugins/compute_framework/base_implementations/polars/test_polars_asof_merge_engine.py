@@ -12,7 +12,7 @@ import pytest
 
 from mloda._testing.compute_framework.merge_suite import AsofMergeEngineSuite, make_merge_link
 from mloda._testing.framework_adapter import FrameworkAdapter, PolarsAdapter, PolarsLazyAdapter
-from mloda.provider import TimeValueError
+from mloda.provider import Cause, TimeValueError
 from mloda.user import Index
 from mloda.core.abstract_plugins.components.link import AsOfJoinConfig, JoinType
 
@@ -99,9 +99,17 @@ class TestPolarsAsofMergeEngine(_PolarsAsofTzChecks, AsofMergeEngineSuite):
     """Unit tests for the eager PolarsMergeEngine.merge_asof."""
 
     adapter_class = PolarsAdapter
+    switched_off = {"test_repeated_asof_column_raises": Cause.BACKEND}
+
+    @pytest.mark.skip(reason="Polars cannot hold duplicate column names")
+    def test_repeated_asof_column_raises(self, adapter: FrameworkAdapter, merge_engine: Any) -> None: ...
 
 
 class TestPolarsLazyAsofMergeEngine(_PolarsAsofTzChecks, AsofMergeEngineSuite):
     """Unit tests for the lazy PolarsLazyMergeEngine.merge_asof."""
 
     adapter_class = PolarsLazyAdapter
+    switched_off = {"test_repeated_asof_column_raises": Cause.BACKEND}
+
+    @pytest.mark.skip(reason="Polars cannot hold duplicate column names")
+    def test_repeated_asof_column_raises(self, adapter: FrameworkAdapter, merge_engine: Any) -> None: ...

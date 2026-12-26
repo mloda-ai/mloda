@@ -19,21 +19,6 @@ class TestPandasMergeEngine(MergeEngineSuite):
 
         return (OutOfBoundsDatetime,)
 
-    def test_merge_on_repeated_key_column_raises(self) -> None:
-        """A join key that one side holds twice is rejected by name."""
-        pd = pytest.importorskip("pandas")
-        left = pd.DataFrame([[1, "a", "b"]], columns=["id", "note", "note"])
-        right = pd.DataFrame([[1, "a"]], columns=["rid", "rnote"])
-        link = make_merge_link(JoinType.INNER, Index(("id", "note")), Index(("rid", "rnote")))
-
-        with pytest.raises(ValueError) as excinfo:
-            PandasMergeEngine().merge(left, right, link)
-
-        assert str(excinfo.value) == (
-            "Cannot join on column 'note': it occurs more than once in the left data; "
-            "rename or drop one. Left index: ('id', 'note'), right index: ('rid', 'rnote')."
-        )
-
     def test_merge_keeps_string_and_int_labels_apart(self) -> None:
         """A key "1" is not ambiguous next to an int label 1, since pandas tells them apart."""
         pd = pytest.importorskip("pandas")

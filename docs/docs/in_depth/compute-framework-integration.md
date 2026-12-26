@@ -151,6 +151,12 @@ implement a new compute framework, as long as `extract_column_names` returns the
 columns for a zero-row frame. Feature groups can call
 `<Framework>.extract_column_names(data)` without an instance to resolve available columns.
 
+Implementing `_column_list` (column names in order, repeats included) is enough for
+`extract_column_names` and also turns on the `held_column` refusal, checked by
+`HeldColumnSuite`. A `ComputeFramework`
+subclass implementing only `extract_column_names` works without that refusal; a subclass
+of a built-in framework inherits its `_column_list`.
+
 There is one representational caveat. The schema-bearing frameworks (PyArrow,
 Pandas, Polars, DuckDB, SQLite, Spark, Iceberg) carry their schema as metadata
 even at zero rows, so a zero-row result keeps its columns and passes. The

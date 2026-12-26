@@ -12,7 +12,18 @@ from mloda.core.core.step.feature_group_step import FeatureGroupStep
 from mloda.core.prepare.column_collision import _listing
 from mloda.provider import ComputeFramework, FeatureGroup, FeatureSet
 from mloda.core.filter.global_filter import GlobalFilter
-from mloda.user import ColumnCollisionError, DataType, Feature, Index, JoinSpec, Link, Options, PluginCollector, mloda
+from mloda.user import (
+    ColumnCollisionError,
+    DataType,
+    Feature,
+    Index,
+    JoinSpec,
+    Link,
+    Options,
+    ParallelizationMode,
+    PluginCollector,
+    mloda,
+)
 from mloda.user.python_dict import PythonDictFramework
 from mloda_plugins.compute_framework.base_implementations.pandas.dataframe import PandasDataFrame
 from mloda_plugins.compute_framework.base_implementations.pyarrow.table import PyArrowTable
@@ -24,6 +35,7 @@ from tests.helpers.column_twin_groups import (
     FilterJoinConsumer,
     FilterLeftA,
     ReadChain,
+    ReadBleed,
     ReadExtra,
     ReadLeftSalesJoined,
     ReadRaw,
@@ -35,6 +47,8 @@ from tests.helpers.column_twin_groups import (
     SalesOnlyConsumer,
     SalesOnlySource,
     SalesSource,
+    ScoreAfterBleed,
+    ScoreBleed,
     ScoreChain,
     ScoreClean,
     ScoreClean2,
@@ -47,6 +61,11 @@ from tests.helpers.column_twin_groups import (
     ScorePairB,
     ScoreRaw,
     ScoreRec,
+    ScoreRegion,
+    ScoreRegionDict,
+    ScoreRegionReplace,
+    ScoreRepeat,
+    ScoreRepeatClean,
     ScoreReport,
     ScoreRisk,
     ScoreSales,
@@ -782,6 +801,14 @@ _SCORE_GROUPS: set[type[FeatureGroup]] = {
     ReadRec,
     ScoreWithExtra,
     ReadExtra,
+    ScoreRegion,
+    ScoreRegionDict,
+    ScoreRegionReplace,
+    ScoreRepeat,
+    ScoreRepeatClean,
+    ScoreBleed,
+    ReadBleed,
+    ScoreAfterBleed,
 }
 _SALES = [10, 20, 30]
 _RISK = [7, 14, 21]
@@ -790,6 +817,7 @@ _RAW = [1, 2, 3]
 _CLEAN = [5, 10, 15]
 _VIA_READER = [20, 40, 60]
 _THIRD = [60, 120, 180]
+_REGION = [100, 200, 300]
 # key -> ((name, domain), group whose frame holds the column, its values)
 _SCORES: dict[str, tuple[tuple[str, str | None], str, list[int]]] = {
     "sales": (("score", "Sales"), "ScoreSales", _SALES),
@@ -807,6 +835,9 @@ _SCORES: dict[str, tuple[tuple[str, str | None], str, list[int]]] = {
     "read_rec": (("read_rec", None), "ReadRec", [3, 4, 5]),
     "with_extra": (("score", "Extra"), "ScoreWithExtra", [2, 4, 6]),
     "read_extra": (("read_extra", None), "ReadExtra", [100, 200, 300]),
+    "region": (("score", "Region"), "ScoreRegion", _REGION),
+    "region_replace": (("score", "RegionReplace"), "ScoreRegionReplace", _REGION),
+    "region_dict": (("score", "RegionDict"), "ScoreRegionDict", _REGION),
     # What a min filter on 'score' leaves.
     "sales_over_15": (("score", "Sales"), "ScoreSales", [20, 30]),
     "risk_over_15": (("score", "Risk"), "ScoreRisk", [21]),
@@ -999,6 +1030,15 @@ _OWN_VALUES: dict[str, Callable[[], tuple[list[str], type[ComputeFramework], dic
         NoSeedPandasDataFrame,
         {"global_filter": _min_score(15)},
     ),
+    **{
+        f"{'-'.join(keys)}-{framework.__name__}": partial(lambda k, f: (k, f, {}), keys, framework)
+        for keys, framework in [
+            (["raw", "region"], PandasDataFrame),
+            (["raw", "region"], PythonDictFramework),
+            (["raw", "region_replace"], PyArrowTable),
+            (["raw", "region_dict"], PyArrowTable),
+        ]
+    },
 }
 
 
@@ -1009,7 +1049,7 @@ def test_columns_of_several_writers_keep_their_own_values(case: str) -> None:
     arguments = {**_score_arguments([framework]), **extras}
 
     roots = twin_steps(features, ScoreRaw, **arguments)
-    assert [step.own_frame for step in roots] == [False] * bool({"clean", "read_raw", "report"} & set(keys))
+    assert [step.own_frame for step in roots] == [False] * bool({"raw", "clean", "read_raw", "report"} & set(keys))
     _run_scores(keys, features, arguments)
 
 
@@ -1065,3 +1105,63 @@ def test_an_injected_link_key_in_the_steps_of_two_groups_is_no_collision(framewo
     assert all("idx" in {str(f.name) for f in s.features.features} for s in keyed)
     assert not any(s.own_frame for s in keyed)
     assert len(mloda.run_all(features, **arguments)) == 2
+
+
+def _held(domain: str, *, with_source: bool = False) -> list[Feature]:
+    source = [Feature("score", domain="raw")] if with_source else []
+    return [*source, Feature("score", domain=domain)]
+
+
+_SYNC = ParallelizationMode.SYNC
+# case -> (features, failing group, what the message says about the held column, mode)
+_HELD_COLUMN: dict[str, tuple[Callable[[], list[Feature]], str, str, ParallelizationMode]] = {
+    "other_column": (partial(_held, "Region"), "ScoreRegion", "its input comes from 'ScoreRaw'", _SYNC),
+    "other_column_with_source": (
+        partial(_held, "Region", with_source=True),
+        "ScoreRegion",
+        "written by 'ScoreRaw'",
+        _SYNC,
+    ),
+    "held_column": (partial(_held, "Repeat"), "ScoreRepeat", "written by 'ScoreRaw'", _SYNC),
+    "held_column_multiprocessing": (
+        partial(_held, "Repeat"),
+        "ScoreRepeat",
+        "written by 'ScoreRaw'",
+        ParallelizationMode.MULTIPROCESSING,
+    ),
+    "nearest_writer_of_a_chain": (
+        partial(_held, "RepeatClean"),
+        "ScoreRepeatClean",
+        "written by 'ScoreClean'",
+        _SYNC,
+    ),
+    "written_by_no_ancestor_step_for_that_name": (
+        partial(_held, "AfterBleed"),
+        "ScoreAfterBleed",
+        "its input comes from 'ReadBleed'",
+        _SYNC,
+    ),
+}
+
+
+@pytest.mark.parametrize("case", list(_HELD_COLUMN))
+def test_adding_a_column_the_input_frame_holds_is_refused(case: str, request: pytest.FixtureRequest) -> None:
+    features, group, clause, mode = _HELD_COLUMN[case]
+    arguments = _request(features(), [PyArrowTable], groups=_SCORE_GROUPS)
+    if mode is ParallelizationMode.MULTIPROCESSING:
+        arguments["flight_server"] = request.getfixturevalue("flight_server")
+
+    with pytest.raises(ColumnCollisionError) as raised:
+        mloda.run_all(parallelization_modes={mode}, **arguments)
+
+    error = raised.value
+    assert error.reason == "held_column"
+    assert error.feature == "score"
+    assert error.feature_group == group
+    assert error.compute_framework == "PyArrowTable"
+    message = str(error)
+    assert (
+        f"Feature group '{group}' added the column 'score' to its input frame, which already holds it ({clause})."
+        in message
+    )
+    assert "Replace the column in the returned frame, or return a dict of the group's own columns" in message

@@ -9,7 +9,12 @@ import pyarrow as pa
 import pytest
 
 from mloda._testing.compute_framework.dtype_suite import DataTypeValidatorSuite, DtypeExtractionSuite
-from mloda._testing.compute_framework.frame_suite import AppendColumnsSuite, EmptyResultSuite, SeedSuite
+from mloda._testing.compute_framework.frame_suite import (
+    AppendColumnsSuite,
+    EmptyResultSuite,
+    HeldColumnSuite,
+    SeedSuite,
+)
 from mloda._testing.framework_adapter import PandasAdapter
 from mloda.provider import Cause
 from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnKind, ColumnSemantics, TimeUnit
@@ -259,6 +264,10 @@ class TestPandasSeedSuite(SeedSuite):
         data[column] = values
         data.loc[data.index[0], "a"] = 99
         return data
+
+
+class TestPandasHeldColumnSuite(HeldColumnSuite):
+    adapter_class = PandasAdapter
 
 
 @pytest.mark.parametrize("copy_on_write, shares_memory", [(True, True), (False, False)])

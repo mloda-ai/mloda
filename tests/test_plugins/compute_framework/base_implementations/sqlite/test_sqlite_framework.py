@@ -7,9 +7,15 @@ import pyarrow as pa
 import pytest
 
 from mloda._testing.compute_framework.dtype_suite import DataTypeValidatorSuite, DtypeExtractionSuite
-from mloda._testing.compute_framework.frame_suite import AppendColumnsSuite, EmptyResultSuite, SeedSuite
+from mloda._testing.compute_framework.frame_suite import (
+    AppendColumnsSuite,
+    EmptyResultSuite,
+    HeldColumnSuite,
+    SeedSuite,
+)
 from mloda.provider import Cause
 from mloda._testing.framework_adapter import FrameworkAdapter, SqliteAdapter
+from mloda._testing.typed_data import TypedTestData
 from mloda.user import DataType, FeatureName, ParallelizationMode
 from mloda_plugins.compute_framework.base_implementations.sqlite.sqlite_framework import SqliteFramework
 from mloda_plugins.compute_framework.base_implementations.sqlite.sqlite_relation import (
@@ -355,6 +361,15 @@ class TestSqliteSeedSuite(SeedSuite):
         return data.append_column(column, values)
 
 
+class TestSqliteHeldColumnSuite(HeldColumnSuite):
+    adapter_class = SqliteAdapter
+
+    def duplicate_column_frame(self, adapter: FrameworkAdapter, first_type: DataType, second_type: DataType) -> Any:
+        """The adapter cannot load repeated names, so a raw select repeats the column."""
+        data = TypedTestData({"a": (first_type, (1,))})
+        return self.frame(adapter, "repeated", data).select(_raw_sql="*, a AS a")
+
+
 class TestSqliteIsMissingColumnError:
     def test_unknown_function_is_not_a_missing_column(self) -> None:
         assert SqliteFramework.is_missing_column_error(sqlite3.OperationalError("no such function: f")) is False
@@ -362,3 +377,9 @@ class TestSqliteIsMissingColumnError:
     def test_quoted_string_literal_hint_is_a_missing_column(self) -> None:
         error = sqlite3.OperationalError('no such column: "x" - should this be a string literal in single-quotes?')
         assert SqliteFramework.is_missing_column_error(error) is True
+
+
+def test_column_list_keeps_a_suffixed_name_without_its_base_column(connection: sqlite3.Connection) -> None:
+    relation = SqliteRelation.from_arrow(connection, pa.table({"score:1": [1], "x": [2]}))
+
+    assert list(SqliteFramework._column_list(relation)) == ["score:1", "x"]

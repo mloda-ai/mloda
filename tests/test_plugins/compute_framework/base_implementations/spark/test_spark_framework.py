@@ -28,7 +28,12 @@ from zoneinfo import ZoneInfo
 from types import SimpleNamespace
 from typing import Any
 from mloda._testing.compute_framework.dtype_suite import DataTypeValidatorSuite, DtypeExtractionSuite
-from mloda._testing.compute_framework.frame_suite import AppendColumnsSuite, EmptyResultSuite, SeedSuite
+from mloda._testing.compute_framework.frame_suite import (
+    AppendColumnsSuite,
+    EmptyResultSuite,
+    HeldColumnSuite,
+    SeedSuite,
+)
 from mloda._testing.compute_framework.output_schema_suite import OutputSchemaSuite
 from mloda.provider import Cause
 from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnKind, ColumnSemantics, TimeUnit
@@ -694,6 +699,10 @@ class TestSparkSeedSuite(SparkSessionAdapter, SeedSuite):
         import pyspark.sql.functions as F
 
         return data.withColumn(column, F.lit(0))
+
+
+class TestSparkHeldColumnSuite(SparkSessionAdapter, HeldColumnSuite):
+    """Spark keeps repeated names."""
 
 
 _NO_PER_DATA_CONNECTION = "Spark data does not carry its own connection; no per-data connection check"

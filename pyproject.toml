@@ -84,7 +84,8 @@ docs = [
     # Its nbconvert -> beautifulsoup4 -> soupsieve chain has no patched soupsieve below Python 3.11.5.
     "mkdocs-jupyter; python_full_version >= '3.11.5'",
     "mermaid-py",
-    "marimo",
+    # Floor: configuration injection can exfiltrate operator API keys (GHSA-v9v8-jp27-55gf).
+    "marimo>=0.23.15",
     # Backends the example notebooks execute during the docs build.
     "mloda[pandas]",
     "mloda[polars]",
@@ -218,6 +219,7 @@ exclude-newer-package = { decorator = "2099-01-01T00:00:00Z" }
 # - certifi >= 2026.10.19: bundled emSign root CAs with compromised intermediate CA keys
 # - beautifulsoup4 >= 4.13: makes the lock fail instead of falling back to the 2018 release (which predates
 #   soupsieve) if the docs-extra 3.11.5 marker on mkdocs-jupyter is lost
+# - pymdown-extensions >= 11.0.1: b64 path traversal
 constraint-dependencies = [
     "urllib3>=2.7.0",
     "idna>=3.15",
@@ -228,10 +230,5 @@ constraint-dependencies = [
     "fsspec>=2026.6.0",
     "certifi>=2026.10.19",
     "beautifulsoup4>=4.13",
-]
-# Overrides, not constraints: marimo pins `pymdown-extensions<11`, and the fix for the
-# b64 path-traversal advisory only ships in 11.0. A constraint cannot beat that upper
-# pin, so the pin is overridden here. Drop this once marimo allows 11.x.
-override-dependencies = [
     "pymdown-extensions>=11.0.1",
 ]

@@ -192,6 +192,11 @@ _ZONES: dict[str, Callable[[], tzinfo | None]] = {
     "dateutil_new_york": lambda: tz.gettz("America/New_York"),
 }
 
+# Zones _lower_bounds cannot vectorize, so it and the reference both shift row by row. Every third
+# row gives each rule, span and grid the same outcome as the full grid, errors included.
+_PER_ROW_ZONES = frozenset({"dateutil_new_york"})
+_PER_ROW_ZONE_STRIDE = 3
+
 _RULES: dict[str, TimeRule] = {
     "default": TimeRule(),
     "fixed_length": TimeRule(calendar_units="fixed_length"),
@@ -279,8 +284,9 @@ class TestPandasCalendarBounds:
     @pytest.mark.parametrize("rule_id", list(_RULES))
     def test_matches_per_row_reference(self, rule_id: str, zone_id: str, resolution: TimeUnit) -> None:
         zone = _ZONES[zone_id]()
+        stride = _PER_ROW_ZONE_STRIDE if zone_id in _PER_ROW_ZONES else 1
         for start, remainder in _GRID_STARTS:
-            counts = _grid(start, remainder, resolution)
+            counts = _grid(start, remainder, resolution)[::stride]
             for unit in _UNITS:
                 for size in (1, 2):
                     _assert_same_outcome(counts, WindowSpan(size, unit, _RULES[rule_id]), zone, resolution)

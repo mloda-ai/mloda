@@ -333,9 +333,9 @@ link = Link.inner(
 
 The balanced inheritance rule ensures that joins only occur between "parallel" subclasses - both sides must be at the same level in the inheritance hierarchy relative to the link definition.
 
-Key injection follows the same subclass rule: a link declared on a base class injects its key column into subclass nodes on that side just as it would the declared class, so a subclass must provide that column even when a more specific link also applies. Discriminators narrow the side only when a class matches both sides. A node whose requested feature is itself one of its links' key columns receives no other key, which keeps batches named after their key column distinguishable.
+Key injection follows the same subclass rule: a link declared on a base class injects its key column into subclass nodes on that side just as it would the declared class, so a subclass must provide that column even when a more specific link also applies. Discriminators narrow the side only when a class matches both sides. A node whose requested feature is itself one of its links' key columns receives no other key, which keeps batches named after their key column distinguishable. The exception is a key the reading feature group chose: by `link=` on one of its inputs, when it does not already request that key column, or by `index=` on this node.
 
-When multiple batches match (e.g. three subclasses all matching a base-class link), the engine disambiguates using `right_index`: first by exact `feature.index` match, then by checking whether the feature name appears in the join key columns of `right_index`. Ensure each link's `right_index` contains the column name that uniquely identifies its right-side batch. Members that one link cannot tell apart this way are rejected, see below.
+When multiple batches match (e.g. three subclasses all matching a base-class link), the engine picks the links by their keys: `index=` on an input of either side selects the links with that key on its side (`left_index` or `right_index`), and a link whose key column is requested as another batch of that side belongs to that batch. Give each link a key column that identifies its batch. Members that one link cannot tell apart this way are rejected, see below.
 
 **One consumer joining two members of one link side**
 
@@ -364,13 +364,33 @@ mloda.run_all(
     )
 ```
 
-mloda will then use the merge implementation in the compute framework and use the given links to join datasets, if needed. A join happens only for a feature group whose `input_features()` read both linked groups. Requested features of two linked groups come back as separate frames unless a feature reads both; planning logs a warning then.
+mloda will then use the merge implementation in the compute framework and use the given links to join datasets, if needed. A join happens only for a feature group whose `input_features()` read both linked groups. Requested features of two linked groups come back as separate frames unless a feature reads both; planning logs a warning then. A reader that stacks (`APPEND`, `UNION`) and also joins on keys runs the stack first.
 
 A feature between a join side and the feature consuming the join runs on that side's compute framework. The one exception is a direct input of the consumer that is pinned to another framework: the join then reads that side through the input's hop. Still rejected at plan time are an off-framework feature below another input of the consumer, one side reaching the consumer through two different frameworks, inputs off the sides' framework when the two sides differ in framework, and any such input for APPEND or UNION links. A requested feature that a feature below a join consumer reads on a frame hopped after a join changing its frame is rejected too, since it would return the joined rows (this holds also for joins that keep the feature's side, as duplicate or extra rows on the other side would still change its rows); allow it on the join's framework or request it separately. If one consumer is requested with options that reach different variants of the join sides, each variant gets its own join, also when the variants differ on one side only, and each consumer waits only on its own join. Consumers of one RIGHT link never split across its two sides; when one consumer cannot run on the right side's framework, siblings on the same side frameworks join on the left with it.
 
 If one feature group produces a Link side and also reads that Link's merged frame, batching can make the side wait on its own join. `mloda.prepare` then names the group and recommends splitting the side feature and the join reader into separate feature groups. For example, keep `g1` in the group named by the Link and put a feature reading `g1` and the other side's columns in a separate reader group. The diagnostic requires an actual dependency cycle, including any intervening framework hops; a class used only as a side with a separate reader remains valid. It is also raised when the group runs in several calls under one set of options, one on the side and another reading the merged frame.
 
 When features of one group need different joins, mloda calls the group once per set of joined sources, and each call returns its own frame. Only features that read the same sources share a call. `mloda.prepare` raises a `ValueError` for a feature that reads two results computed on different joins, naming the joins of each input. Declare the same inputs on both, so they share one call.
+
+#### Which link a reader gets
+
+A reader is a feature group that reads both sides of a link. For each pair of groups it reads, it gets:
+
+1.  its own link: `Feature(..., link=...)` on one of its inputs,
+2.  else the link of a reader it builds on,
+3.  else a link of the run: `links=`, or the `link=` of another reader.
+
+`index=` on an input is inherited the same way: the reader's own, else that of a reader it builds on.
+
+So two readers can join the same two groups on different columns, and a reader of one table is not affected by a reader that appends or unions that table with another.
+
+When several links between two different feature groups fit, planning stops with a `ValueError`. Declare the intended link on one input of the reader, or set `index=` on its inputs.
+
+Limits, each of which is refused:
+
+-   for one pair of groups: links of different join types, links declared in opposite directions, or two `RIGHT` links,
+-   a reader that writes its own link on top of a reader with another link for the same pair,
+-   two readers that stack the same tables on different keys.
 
 #### Columns both sides return
 

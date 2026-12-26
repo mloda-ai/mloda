@@ -16,6 +16,7 @@ from typing import Any
 import pytest
 
 from mloda.core.abstract_plugins.components.feature import Feature
+from mloda.core.abstract_plugins.components.index.index import Index
 from mloda.core.abstract_plugins.components.options import Options
 from mloda.core.abstract_plugins.feature_group import FeatureGroup
 from mloda.core.core.engine import Engine
@@ -267,3 +268,32 @@ class TestLinkKeyOnlyMerge:
         expected = existing_options if survivor_has_entry else host_options
         assert list(engine._declared_options_by_uuid) == [existing.uuid]
         assert engine._declared_options_by_uuid[existing.uuid] is expected
+
+
+class TestMergeKeepsIndex:
+    """The survivor of a merge takes the other's index if it has none, and keeps its own otherwise."""
+
+    @pytest.mark.parametrize("own, other, expected", [(None, "b", "b"), ("a", "b", "a"), ("a", None, "a")])
+    def test_add_feature_to_collection(self, own: str | None, other: str | None, expected: str) -> None:
+        engine = _intake_engine()
+        first = Feature(name="k", index=None if own is None else Index((own,)))
+        second = Feature(name="k", index=None if other is None else Index((other,)))
+
+        assert engine.add_feature_to_collection(FeatureGroup, first, None) is True
+        assert engine.add_feature_to_collection(FeatureGroup, second, None) is False
+
+        (survivor,) = engine.feature_group_collection[FeatureGroup]
+        assert survivor.index == Index((expected,))
+
+    @pytest.mark.parametrize("own, other, expected", [(None, "b", "b"), ("a", "b", "a"), ("a", None, "a")])
+    def test_merge_host_into(self, own: str | None, other: str | None, expected: str) -> None:
+        engine = _intake_engine()
+        engine.specialized_from = {}
+        engine.resolved_input_feature_names = {}
+        engine.input_feature_columns = {}
+        existing = Feature(name="k", index=None if own is None else Index((own,)))
+        host = Feature(name="k", index=None if other is None else Index((other,)))
+
+        engine._merge_host_into(existing, host)
+
+        assert existing.index == Index((expected,))

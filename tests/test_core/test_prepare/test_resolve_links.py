@@ -1,9 +1,15 @@
-"""order_ordered_ids_by_relation must not silently drop an entry when two ids collide on one position."""
+"""Link ordering: the trekker sort key, and no id lost when two collide on one position."""
 
 from collections import OrderedDict
 from uuid import uuid4
 
-from mloda.core.prepare.resolve_links import LinkTrekker
+import pytest
+
+from mloda.core.abstract_plugins.components.link import AsOfJoinConfig, JoinType
+from mloda.core.prepare.resolve_links import LinkTrekker, trekker_content_key
+from mloda._testing.compute_framework.merge_suite import make_merge_link
+from mloda.user import Index
+from mloda_plugins.compute_framework.base_implementations.pandas.dataframe import PandasDataFrame
 
 
 def test_order_ordered_ids_by_relation_keeps_both_ids_that_collide_on_one_position() -> None:
@@ -89,3 +95,16 @@ def test_order_ordered_ids_by_relation_treats_a_self_edge_as_a_no_op() -> None:
     trekker.order_ordered_ids_by_relation()
 
     assert list(trekker.order.keys()) == [uuid_k, uuid_m]
+
+
+@pytest.mark.parametrize("keyed", [JoinType.INNER, JoinType.LEFT, JoinType.RIGHT, JoinType.OUTER, JoinType.ASOF])
+@pytest.mark.parametrize("stack", [JoinType.APPEND, JoinType.UNION])
+def test_trekker_content_key_sorts_stacks_before_keyed_joins(stack: JoinType, keyed: JoinType) -> None:
+    config = AsOfJoinConfig("t", "t") if keyed is JoinType.ASOF else None
+    stack_link = make_merge_link(stack, Index(("k",)), Index(("k",)))
+    keyed_link = make_merge_link(keyed, Index(("k",)), Index(("k",)), config)
+
+    stack_key = trekker_content_key((stack_link, PandasDataFrame, PandasDataFrame))
+    keyed_key = trekker_content_key((keyed_link, PandasDataFrame, PandasDataFrame))
+
+    assert stack_key < keyed_key

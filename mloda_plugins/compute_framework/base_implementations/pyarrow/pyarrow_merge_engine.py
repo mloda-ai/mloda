@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import numbers
+from collections import Counter
 from collections.abc import Sequence
 from datetime import timedelta
 from typing import Any
@@ -66,9 +67,7 @@ class PyArrowMergeEngine(BaseMergeEngine):
         new_columns = []
         new_fields = []
 
-        for field in schema:
-            column = table[field.name]
-
+        for field, column in zip(schema, table.columns):
             # If this is a join key column and has a string-like type, normalize it
             if field.name in key_columns and (pa.types.is_string(field.type) or pa.types.is_large_string(field.type)):
                 # Cast to standard string type
@@ -146,12 +145,13 @@ class PyArrowMergeEngine(BaseMergeEngine):
         placeholders: dict[str, tuple[str, pa.ChunkedArray]],
         asof: bool,
     ) -> pa.Table:
-        """Swap payload columns the join cannot carry for row-index placeholders."""
+        """Swap payload columns the join cannot carry, repeated names included, for row-index placeholders."""
+        counts = Counter(table.column_names)
         row_index: pa.Array | None = None
         for i, field in enumerate(table.schema):
             if field.name in key_columns:
                 continue
-            if PyArrowMergeEngine._joins_natively(field.type, asof):
+            if counts[field.name] == 1 and PyArrowMergeEngine._joins_natively(field.type, asof):
                 continue
             if row_index is None:
                 n = table.num_rows
@@ -245,7 +245,7 @@ class PyArrowMergeEngine(BaseMergeEngine):
         right_cols = list(right_data.column_names)
 
         right_match = set(by_right) | {rt}
-        right_value_keep = [c for c in right_cols if c not in right_match and c not in left_cols]
+        right_value_keep = [i for i, c in enumerate(right_cols) if c not in right_match and c not in left_cols]
         right_key_carry = [c for c in right_match if c not in left_cols]
 
         right_select = by_right + [rt] + right_value_keep
@@ -321,7 +321,12 @@ class PyArrowMergeEngine(BaseMergeEngine):
         return data.set_column(index, pa.field(column, parsed.type), parsed)
 
     def _project_columns(self, data: Any, columns: Sequence[tuple[str, str]]) -> Any:
-        return pa.table([data[source] for _, source in columns], names=[target for target, _ in columns])
+        positions: dict[str, list[int]] = {}
+        for i, name in enumerate(data.column_names):
+            positions.setdefault(name, []).append(i)
+        # Each request for a repeated name takes its next occurrence.
+        picked = [positions[s].pop(0) if len(positions[s]) > 1 else positions[s][0] for _, s in columns]
+        return pa.table([data.column(i) for i in picked], names=[target for target, _ in columns])
 
     def get_column_names(self, data: Any) -> list[str] | None:
         return list(data.column_names)
@@ -357,7 +362,9 @@ class PyArrowMergeEngine(BaseMergeEngine):
             if key in left_keys:
                 carried[key] = pick_helper_column_name(taken=taken, prefix="mloda_right_key_carry")
                 taken.add(carried[key])
-        right_data = right_data.select([c for c in right_data.column_names if c not in clashing or c in carried])
+        right_data = right_data.select(
+            [i for i, c in enumerate(right_data.column_names) if c not in clashing or c in carried]
+        )
         right_data = right_data.rename_columns([carried.get(c, c) for c in right_data.column_names])
 
         # Normalize string types in join key columns to ensure compatibility

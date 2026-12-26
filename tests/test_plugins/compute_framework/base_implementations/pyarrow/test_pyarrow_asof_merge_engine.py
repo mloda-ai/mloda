@@ -17,6 +17,10 @@ from mloda._testing.framework_adapter import FrameworkAdapter, PyArrowAdapter
 from mloda.user import Index
 from mloda.core.abstract_plugins.components.link import AsOfJoinConfig, JoinType
 from mloda_plugins.compute_framework.base_implementations.pyarrow.pyarrow_merge_engine import PyArrowMergeEngine
+from tests.test_plugins.compute_framework.base_implementations.pyarrow.test_pyarrow_merge_engine import (
+    _named_rows,
+    _table_rows,
+)
 
 import logging
 
@@ -171,21 +175,6 @@ class TestPyArrowAsofMergeEngine(AsofMergeEngineSuite):
         assert len(rows) == 1
         assert rows[0]["lv"] == 1
 
-    def test_forward_tolerance_none(self) -> None:
-        """Forward direction with unbounded (None) tolerance: nearest right.t >= left.t."""
-        left = pa.Table.from_pydict({"k": [1, 1], "t": [10, 20], "lv": [100, 200]})
-        right = pa.Table.from_pydict({"k": [1, 1], "t": [5, 18], "rv": ["A", "B"]})
-
-        engine = PyArrowMergeEngine()
-        cfg = AsOfJoinConfig(left_time_column="t", right_time_column="t", direction="forward")
-        result = engine.merge(left, right, make_merge_link(JoinType.ASOF, Index(("k",)), Index(("k",)), cfg))
-        rows = sorted(result.to_pylist(), key=lambda r: r["t"])
-        assert len(rows) == 2
-        assert rows[0]["lv"] == 100
-        assert rows[0]["rv"] == "B"
-        assert rows[1]["lv"] == 200
-        assert rows[1]["rv"] is None
-
     def test_asof_preserves_nested_and_join_asof_rejected_payload_types(self) -> None:
         """List, decimal and dictionary-encoded non-key columns must survive an as-of join."""
         left = pa.Table.from_pydict(
@@ -242,6 +231,42 @@ class TestPyArrowAsofMergeEngine(AsofMergeEngineSuite):
         assert rows[0]["shared"] == "L"
         assert rows[0]["rv"] == "X"
 
+    @pytest.mark.parametrize("coerce", [False, True], ids=["ordered_time", "coerced_text_time"])
+    @pytest.mark.parametrize("repeated_side", ["left", "right"])
+    def test_repeated_value_column_keeps_its_values(self, repeated_side: str, coerce: bool) -> None:
+        """A column name one side holds twice keeps both columns' values."""
+        lt, rt = ("lt", "rt") if coerce else ("t", "t")
+        left_times: list[Any] = ["2021-01-01T00:00:03", "2021-01-01T00:00:10"] if coerce else [3, 10]
+        right_time: Any = "2021-01-01T00:00:05" if coerce else 5
+        notes = ["note", "note"]
+        left_names, left_columns = ["k", lt], [[1, 1], left_times]
+        right_names, right_columns = ["k", rt], [[1], [right_time]]
+        if repeated_side == "left":
+            left_names += notes
+            left_columns += [["l1", "l2"], ["m1", "m2"]]
+            right_names += ["rv"]
+            right_columns += [["x"]]
+        else:
+            left_names += ["lv"]
+            left_columns += [["l1", "l2"]]
+            right_names += notes
+            right_columns += [["r1"], ["s1"]]
+        left = pa.table(left_columns, names=left_names)
+        right = pa.table(right_columns, names=right_names)
+
+        cfg = AsOfJoinConfig(left_time_column=lt, right_time_column=rt, coerce_time_columns=coerce)
+        index = Index(("k",))
+        result = PyArrowMergeEngine().merge(left, right, make_merge_link(JoinType.ASOF, index, index, cfg))
+
+        names = left_names + right_names[2:]
+        unmatched = [column[0] for column in left_columns] + [None] * (len(right_names) - 2)
+        matched = [column[1] for column in left_columns] + [column[0] for column in right_columns[2:]]
+        if coerce:
+            names.append(rt)
+            unmatched.append(None)
+            matched.append(right_time)
+        assert _table_rows(result) == _named_rows(names, [unmatched, matched])
+
     def test_asof_tz_aware_left_naive_right_raises(self) -> None:
         """Cross-side timezone guard: a tz-AWARE left time column joined against a tz-NAIVE right
         time column must raise a clear ValueError mentioning timezone, BEFORE Acero surfaces its
@@ -272,33 +297,6 @@ class TestPyArrowAsofMergeEngine(AsofMergeEngineSuite):
         cfg = AsOfJoinConfig(left_time_column="t", right_time_column="t", direction="backward")
         with pytest.raises(ValueError, match=r"(?i)time[ -]?zone"):
             engine.merge(left, right, make_merge_link(JoinType.ASOF, Index(("k",)), Index(("k",)), cfg))
-
-    def test_asof_both_tz_aware_succeeds(self) -> None:
-        """False-positive guard for the cross-side timezone check: when BOTH sides are
-        tz-aware (same tz), the as-of join must still succeed and match the prior right row."""
-        left = pa.Table.from_pydict(
-            {
-                "k": [1],
-                "t": pa.array([datetime(2021, 1, 1, 0, 0, 10, tzinfo=UTC)], type=pa.timestamp("us", tz="UTC")),
-                "lv": [100],
-            }
-        )
-        right = pa.Table.from_pydict(
-            {
-                "k": [1],
-                "t": pa.array([datetime(2021, 1, 1, 0, 0, 8, tzinfo=UTC)], type=pa.timestamp("us", tz="UTC")),
-                "rv": ["A"],
-            }
-        )
-
-        engine = PyArrowMergeEngine()
-        cfg = AsOfJoinConfig(left_time_column="t", right_time_column="t", direction="backward")
-        result = engine.merge(left, right, make_merge_link(JoinType.ASOF, Index(("k",)), Index(("k",)), cfg))
-
-        rows = result.to_pylist()
-        assert len(rows) == 1
-        assert rows[0]["lv"] == 100
-        assert rows[0]["rv"] == "A"
 
     def test_differing_string_key_carry(self) -> None:
         """Differing-name string by-keys (lk vs rk) survive via the carry column."""

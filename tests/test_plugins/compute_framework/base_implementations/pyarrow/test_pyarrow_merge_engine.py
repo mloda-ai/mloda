@@ -13,9 +13,49 @@ except ImportError:
     pa = None  # type: ignore[assignment, unused-ignore]
 
 
+_Frame = tuple[list[str], list[list[Any]]]
+
+
+def _table(frame: _Frame) -> Any:
+    names, rows = frame
+    return pa.table([list(column) for column in zip(*rows)], names=names)
+
+
+def _named_rows(names: list[str], rows: list[list[Any]]) -> list[list[tuple[str, str]]]:
+    """Order-free view of rows that keeps repeated column names apart."""
+    return sorted(sorted(zip(names, map(repr, row))) for row in rows)
+
+
+def _table_rows(table: Any) -> list[list[tuple[str, str]]]:
+    return _named_rows(table.column_names, [list(row) for row in zip(*(c.to_pylist() for c in table.columns))])
+
+
+def _expected_join(left: _Frame, right: _Frame, left_key: str, right_key: str, jointype: JoinType) -> _Frame:
+    """Nested-loop join: a NULL key never matches and a same-named key comes back once."""
+    (left_names, left_rows), (right_names, right_rows) = left, right
+    li, ri = left_names.index(left_key), right_names.index(right_key)
+    pairs: list[tuple[list[Any] | None, list[Any] | None]] = [
+        (lrow, rrow) for lrow in left_rows for rrow in right_rows if lrow[li] is not None and lrow[li] == rrow[ri]
+    ]
+    if jointype in (JoinType.LEFT, JoinType.OUTER):
+        pairs += [(lrow, None) for lrow in left_rows if not any(lrow is matched for matched, _ in pairs)]
+    if jointype in (JoinType.RIGHT, JoinType.OUTER):
+        pairs += [(None, rrow) for rrow in right_rows if not any(rrow is matched for _, matched in pairs)]
+
+    kept = [i for i in range(len(right_names)) if not (i == ri and left_key == right_key)]
+    rows: list[list[Any]] = []
+    for lrow, rrow in pairs:
+        row = list(lrow) if lrow is not None else [None] * len(left_names)
+        if lrow is None and rrow is not None and left_key == right_key:
+            row[li] = rrow[ri]
+        row += [None if rrow is None else rrow[i] for i in kept]
+        rows.append(row)
+    return left_names + [right_names[i] for i in kept], rows
+
+
 @pytest.mark.skipif(pa is None, reason="PyArrow is not installed. Skipping this test.")
 class TestPyArrowMergeEngineHelperColumnCollision:
-    """Regression: the different-index-name path must not collide with a user column."""
+    """Regression: colliding helper names and repeated payload names keep every user column."""
 
     def test_merge_inner_different_index_names_with_existing_helper_name(self) -> None:
         """A user column named like the first right-key helper survives, and no helper leaks."""
@@ -41,21 +81,34 @@ class TestPyArrowMergeEngineHelperColumnCollision:
         # The synthetic join-key helper must NOT leak into the output schema.
         assert set(result.column_names) == {"left_id", "lval", "right_id", "mloda_right_join_key0__", "rval"}
 
+    @pytest.mark.parametrize("repeated_side", ["left", "right"])
+    @pytest.mark.parametrize("keys", [("k", "k", "k"), ("ak", "bk", "ck")], ids=["same_keys", "differing_keys"])
     @pytest.mark.parametrize("jointype", [JoinType.INNER, JoinType.LEFT, JoinType.RIGHT, JoinType.OUTER])
-    def test_merge_differing_keys_with_shared_payload_column(self, jointype: JoinType) -> None:
-        """Differing key names plus a SHARED non-key column name must not crash the helper drop.
+    def test_merge_twice_with_shared_payload_column(
+        self, jointype: JoinType, keys: tuple[str, str, str], repeated_side: str
+    ) -> None:
+        """Every occurrence of a shared non-key column keeps its own values through a second join."""
+        a_key, b_key, c_key = keys
+        a: _Frame = ([a_key, "note"], [[1, "a1"], [2, "a2"], [3, "a3"], [6, "a6"]])
+        b: _Frame = ([b_key, "note"], [[2, "b2"], [3, "b3"], [4, "b4"]])
+        c: _Frame = ([c_key, "note"], [[1, "c1"], [3, "c3"], [4, "c4"], [5, "c5"]])
 
-        Arrow's join result then holds two same-named payload columns, so dropping helpers by
-        name would raise ``KeyError: Field "value" exists 2 times``. Dropping by index avoids it,
-        and both original key columns must survive.
-        """
-        left = pa.Table.from_pydict({"lk": [1, 2, 3], "value": ["a", "b", "c"]})
-        right = pa.Table.from_pydict({"rk": [1, 2, 4], "value": ["x", "y", "z"]})
+        def merge(left: Any, right: Any, left_key: str, right_key: str) -> Any:
+            link = make_merge_link(jointype, Index((left_key,)), Index((right_key,)))
+            return PyArrowMergeEngine().merge(left, right, link)
 
-        result = PyArrowMergeEngine().merge(left, right, make_merge_link(jointype, Index(("lk",)), Index(("rk",))))
+        first = merge(_table(a), _table(b), a_key, b_key)
+        first_expected = _expected_join(a, b, a_key, b_key, jointype)
+        assert _table_rows(first) == _named_rows(*first_expected)
 
-        assert "lk" in result.column_names
-        assert "rk" in result.column_names
+        if repeated_side == "left":
+            result = merge(first, _table(c), a_key, c_key)
+            expected = _expected_join(first_expected, c, a_key, c_key, jointype)
+        else:
+            result = merge(_table(c), first, c_key, a_key)
+            expected = _expected_join(c, first_expected, c_key, a_key, jointype)
+
+        assert _table_rows(result) == _named_rows(*expected)
 
     def test_merge_swapped_key_names_of_differing_types(self) -> None:
         """An outer join keeps the left columns and their types when a swapped name differs in type."""

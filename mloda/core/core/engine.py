@@ -2077,15 +2077,13 @@ class Engine:
                     raise ValueError(f"Feature {feature.name} cannot use {infeasible[cfw]}")
             if feature.uuid in self.handle_kept_off:
                 # Runs only to record the ambiguity of a kept-off input.
-                self._drop_unconnected_required(
-                    feature, feature.compute_frameworks & compute_frameworks, feature_group_class
-                )
+                self._drop_unconnected_required(feature, feature.compute_frameworks & compute_frameworks)
         else:
             if infeasible and not compute_frameworks - infeasible.keys():
                 raise ValueError(f"Feature {feature.name} cannot use {'; '.join(sorted(infeasible.values()))}")
             # Hash-safe only because this runs before add_feature_to_collection stores the feature.
             feature.compute_frameworks = self._drop_unconnected_required(
-                feature, compute_frameworks - infeasible.keys(), feature_group_class
+                feature, compute_frameworks - infeasible.keys()
             )
             for cfw, reason in infeasible.items():
                 self.connection_reasons.setdefault(feature.uuid, {})[cfw] = reason
@@ -2170,7 +2168,6 @@ class Engine:
         self,
         feature: Feature,
         compute_frameworks: set[type[ComputeFramework]],
-        feature_group_class: type[FeatureGroup],
     ) -> set[type[ComputeFramework]]:
         """Drop REQUIRED frameworks without a connection handle; keep the set if none would remain."""
         kept: set[type[ComputeFramework]] = set()

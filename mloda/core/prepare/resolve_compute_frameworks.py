@@ -145,14 +145,9 @@ class ResolveComputeFrameworks:
         if link.jointype in (JoinType.APPEND, JoinType.UNION):
             return left_cfw if running == {left_cfw} else None
 
-        if link.jointype in JoinType:
-            if running == {left_cfw}:
-                return left_cfw
-            if running == {right_cfw}:
-                self.to_invert_trekker_collection.append(trekker)
-                return right_cfw
-            return None
-
-        raise ValueError(
-            f"This jointype is not implemented: {link.jointype}. Possible types are: {[member.value for member in JoinType]}"
-        )
+        if running == {left_cfw}:
+            return left_cfw
+        if running == {right_cfw}:
+            self.to_invert_trekker_collection.append(trekker)
+            return right_cfw
+        return None

@@ -212,10 +212,7 @@ class IcebergFramework(ComputeFramework):
             schema = data.schema()
             if column_name not in set(schema.column_names):
                 return None
-            field = schema.find_field(column_name)
-            if field is None:
-                return None
-            return str(field.field_type)
+            return str(schema.find_field(column_name).field_type)
         if pa is not None and isinstance(data, pa.Table):
             arrow_type = arrow_schema_field_type(data.schema, column_name)
             if arrow_type is None:
@@ -255,8 +252,7 @@ class IcebergFramework(ComputeFramework):
         schema = table.schema()
         if column_name not in schema.column_names:
             return None
-        field = schema.find_field(column_name)
-        return None if field is None else field.field_type
+        return schema.find_field(column_name).field_type
 
     def _exact_row_count(self, data: Any) -> int | None:
         if IcebergTable is None or not isinstance(data, IcebergTable):
@@ -291,8 +287,7 @@ class IcebergFramework(ComputeFramework):
                 return None
             seen: dict[str, str | None] = {}
             for name in names:
-                field = schema.find_field(name)
-                seen.setdefault(name, None if field is None else str(field.field_type))
+                seen.setdefault(name, str(schema.find_field(name).field_type))
             return tuple((name, seen[name]) for name in sorted(seen, key=str))
         if pa is not None and isinstance(data, pa.Table):
             return arrow_schema_output_schema(data.schema)

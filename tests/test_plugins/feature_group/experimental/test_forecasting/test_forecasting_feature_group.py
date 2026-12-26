@@ -12,6 +12,8 @@ from typing import Any
 from zoneinfo import ZoneInfo
 from unittest.mock import Mock
 import pytest
+import sklearn
+from sklearn.preprocessing import StandardScaler
 
 from mloda._testing.time_rule import SHIFT_CASES, ShiftCase, assert_time_rule
 from mloda.provider import DEFAULT_TIME_RULE, TimeRule, TimeValueError
@@ -67,6 +69,11 @@ def _forecast_once(df: pd.DataFrame, unit: str = "day", confidence: bool = False
         )
         return result[0], result[3]
     return PandasForecasting._perform_forecasting(df, "linear", 7, unit, "sales", "time_filter", None)
+
+
+class _ColumnModel:
+    def predict(self, inputs: Any) -> Any:
+        return np.asarray(inputs, dtype=float)[:, 0]
 
 
 class TestForecastingFeatureGroup:
@@ -264,41 +271,6 @@ class TestForecastingFeatureGroup:
         called.assert_called_once_with(self.df, "linear", 7, "day", "sales", "time_filter", None, rule)
         assert (perform if confidence else perform_with_confidence).call_count == 0
 
-    def test_pandas_forecasting(self) -> None:
-        """Test forecasting with the Pandas implementation."""
-        # Perform forecasting
-        result, artifact = PandasForecasting._perform_forecasting(
-            self.df, "linear", 7, "day", "sales", "time_filter", None
-        )
-
-        # Check that the result is a pandas Series
-        assert isinstance(result, pd.Series)
-
-        # Check that the artifact contains the expected keys
-        assert artifact is not None
-        assert "model" in artifact
-        assert "scaler" in artifact
-        assert "last_trained_timestamp" in artifact
-        assert "feature_names" in artifact
-
-        # Check that the result contains forecasts for the future
-        assert len(result) == 37  # 30 original points + 7 forecast points
-
-        # Test with a pre-trained model
-        result2, artifact2 = PandasForecasting._perform_forecasting(
-            self.df, "linear", 7, "day", "sales", "time_filter", artifact
-        )
-
-        # Check that the result is a pandas Series
-        assert isinstance(result2, pd.Series)
-
-        # Check that the artifact contains the expected keys
-        assert artifact2 is not None
-        assert "model" in artifact2
-        assert "scaler" in artifact2
-        assert "last_trained_timestamp" in artifact2
-        assert "feature_names" in artifact2
-
     def test_different_algorithms(self) -> None:
         """Test different forecasting algorithms."""
         algorithms = ["linear", "ridge", "lasso", "randomforest", "gbr", "svr", "knn"]
@@ -374,6 +346,7 @@ class TestForecastingFeatureGroup:
 
         # Check that the result contains the forecast feature
         assert feature_name in result_df2.columns
+        assert np.allclose(result_df2[feature_name].to_numpy(), result_df[feature_name].to_numpy())
 
     @pytest.mark.parametrize("confidence", [False, True])
     def test_calculate_feature_accepts_object_date_reference_column(
@@ -478,6 +451,15 @@ class TestForecastingFeatureGroup:
         assert len(result) == 37
         assert artifact is not None
 
+    @pytest.mark.parametrize("confidence", [False, True])
+    def test_pandas_transform_output_does_not_change_the_forecast(self, confidence: bool) -> None:
+        expected, _ = _forecast_once(self.df, confidence=confidence)
+
+        with sklearn.config_context(transform_output="pandas"):
+            result, _ = _forecast_once(self.df, confidence=confidence)
+
+        np.testing.assert_allclose(result, expected)
+
     @pytest.mark.parametrize(
         ("zone", "local", "expected_hour"),
         [
@@ -489,9 +471,8 @@ class TestForecastingFeatureGroup:
         self, zone: str, local: datetime, expected_hour: int
     ) -> None:
         step = local.replace(tzinfo=ZoneInfo(zone))
-        df = _history(pd.Series([datetime(2025, 1, 1)], dtype="datetime64[us]"))
 
-        features = PandasForecasting._create_future_features(df, [step], "sales", "time_filter", [1])
+        features = PandasForecasting._create_future_features([step], "time_filter")
 
         assert features["hour"].tolist() == [expected_hour]
 
@@ -541,6 +522,8 @@ class TestForecastingFeatureGroup:
         forecast_values = result_df[feature_name].to_numpy()
         assert np.allclose(forecast_values[:30], df_unsorted["sales"].to_numpy())
         assert np.isfinite(forecast_values[30:]).all()
+        sorted_values = self._calculate(self.df)[feature_name].to_numpy()
+        np.testing.assert_allclose(forecast_values[30:], sorted_values[30:])
 
     def test_calculate_feature_multiple_horizons_not_truncated(self) -> None:
         """Requesting two horizons together must not truncate the longer forecast; the shorter is NaN-padded."""
@@ -562,6 +545,99 @@ class TestForecastingFeatureGroup:
 
         assert np.allclose(result_df["sales__linear_forecast_14day"].to_numpy()[:30], self.df["sales"].to_numpy())
         assert np.allclose(result_df["sales__linear_forecast_7day"].to_numpy()[:30], self.df["sales"].to_numpy())
+        assert np.allclose(
+            result_df["sales__linear_forecast_14day"].to_numpy()[:37],
+            result_df["sales__linear_forecast_7day"].to_numpy()[:37],
+        )
+
+    @pytest.mark.parametrize("confidence", [False, True], ids=["point", "bounds"])
+    @pytest.mark.parametrize("algorithm", ["linear", "randomforest"])
+    def test_a_weekly_series_keeps_its_week_over_the_horizon(self, algorithm: str, confidence: bool) -> None:
+        week = [10.0, 80.0, 30.0, 95.0, 20.0, 60.0, 45.0]
+        times = [datetime(2025, 1, 1) + timedelta(days=i) for i in range(84)]
+        # The wobble keeps the trees from agreeing exactly, so their spread is not zero.
+        df = pd.DataFrame({"time_filter": times, "sales": np.array(week * 12) + np.sin(np.arange(84))})
+
+        if confidence:
+            result, lower, upper, artifact = PandasForecasting._perform_forecasting_with_confidence(
+                df, algorithm, 14, "day", "sales", "time_filter", None
+            )
+        else:
+            result, _ = PandasForecasting._perform_forecasting(df, algorithm, 14, "day", "sales", "time_filter", None)
+
+        forecasts = result.to_numpy()[84:]
+        np.testing.assert_allclose(forecasts, week * 2, atol=5.0)
+        if confidence:
+            low, high = lower.to_numpy()[84:], upper.to_numpy()[84:]
+            np.testing.assert_allclose((low + high) / 2, forecasts)
+            if algorithm == "linear":
+                np.testing.assert_allclose(high - low, np.full(14, high[0] - low[0]), atol=1e-9)
+            else:
+                assert artifact is not None
+                future = [times[-1] + timedelta(days=i) for i in range(1, 15)]
+                _, inputs = PandasForecasting._forecast_steps(artifact, df, future, "sales", "time_filter")
+                model = artifact["model"]
+                np.testing.assert_allclose(model.predict(inputs), forecasts)
+                spread = np.std([tree.predict(inputs) for tree in model.estimators_], axis=0)
+                assert spread.max() > 0
+                np.testing.assert_allclose(high - low, 2 * 1.96 * spread, atol=1e-9)
+
+    @pytest.mark.parametrize(
+        ("history", "lag", "scaled", "expected"),
+        [
+            ([1.0, 2.0, 3.0, 4.0, 5.0], 2, True, [4.0, 5.0, 4.0, 5.0]),
+            ([1.0, 2.0], 3, True, [1.0, 1.0, 2.0, 1.0]),
+            ([1.0, 2.0, 3.0, 4.0, 5.0], 2, False, [4.0, 5.0, 4.0, 5.0]),
+        ],
+        ids=["within_history", "before_first_row", "without_scaler"],
+    )
+    def test_each_step_reads_its_lag_from_history_then_forecasts(
+        self, history: list[float], lag: int, scaled: bool, expected: list[float]
+    ) -> None:
+        names = [f"sales_lag_{lag}"]
+        identity = StandardScaler(with_mean=False, with_std=False).fit(pd.DataFrame([[0.0]], columns=names))
+        scaler = identity if scaled else None
+        artifact = {"model": _ColumnModel(), "scaler": scaler, "feature_names": names, "lag_features": [lag]}
+        times = [datetime(2025, 1, 1) + timedelta(days=i) for i in range(len(history))]
+        df = pd.DataFrame({"time_filter": times, "sales": history})
+
+        result, _ = PandasForecasting._perform_forecasting(df, "linear", 4, "day", "sales", "time_filter", artifact)
+
+        assert result.tolist()[len(history) :] == expected
+
+    @pytest.mark.parametrize(
+        ("time_unit", "data_size", "expected"),
+        [
+            ("hour", 47, [1, 2, 3]),
+            ("hour", 48, [1, 2, 3, 24]),
+            ("day", 30, [1, 2, 3, 7]),
+            ("week", 56, [1, 2, 3]),
+            ("week", 57, [1, 2, 3, 52]),
+            ("month", 16, [1, 2, 3]),
+            ("month", 17, [1, 2, 3, 12]),
+        ],
+    )
+    def test_lag_features_follow_the_cycle_of_the_time_unit(
+        self, time_unit: str, data_size: int, expected: list[int]
+    ) -> None:
+        assert PandasForecasting._determine_lag_features(time_unit, data_size) == expected
+
+    @pytest.mark.parametrize(("dtype", "null"), [("float64", np.nan), ("Float64", pd.NA)])
+    def test_a_null_at_a_lag_a_later_step_reads_raises(self, dtype: str, null: Any) -> None:
+        df = self.df.copy()
+        df["sales"] = df["sales"].astype(dtype)
+        df.loc[len(df) - 5, "sales"] = null
+
+        with pytest.raises(ValueError, match="NaN"):
+            _forecast_once(df)
+
+    def test_a_null_no_step_reads_gives_finite_forecasts(self) -> None:
+        df = self.df.copy()
+        df.loc[5, "sales"] = np.nan
+
+        result, _ = _forecast_once(df)
+
+        assert np.isfinite(result.to_numpy()[len(df) :]).all()
 
     def test_replaces_rows_is_declared(self) -> None:
         assert ForecastingFeatureGroup.replaces_rows() is True
@@ -766,21 +842,6 @@ class TestForecastingFeatureGroup:
 
         assert f"{self.FEATURE_NAME}~0" in result.columns
         assert self.FEATURE_NAME not in result.columns
-
-    def test_expanded_source_confidence_intervals(self) -> None:
-        """Confidence bounds on an expanded source are named `name~<s>~lower/~upper`."""
-        options = Options(group=self.options.group.copy(), context=self.options.context.copy())
-        options.add_to_group(ForecastingFeatureGroup.OUTPUT_CONFIDENCE_INTERVALS, True)
-        feature_set = FeatureSet()
-        feature_set.add(Feature(self.FEATURE_NAME, options))
-
-        result = self._calculate(self._expanded_df(["2", "10"]), feature_set)
-
-        for suffix in ("2", "10"):
-            base = f"{self.FEATURE_NAME}~{suffix}"
-            assert base in result.columns
-            assert f"{base}~lower" in result.columns
-            assert f"{base}~upper" in result.columns
 
     @pytest.mark.parametrize("output_confidence_intervals", [False, True])
     def test_expanded_source_artifact_round_trip(self, output_confidence_intervals: bool) -> None:

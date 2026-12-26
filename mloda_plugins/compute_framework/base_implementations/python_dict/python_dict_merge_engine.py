@@ -3,7 +3,7 @@ from datetime import timedelta
 from typing import Any
 from mloda.core.abstract_plugins.components.contract.comparison_contract import ColumnKind
 from mloda.core.abstract_plugins.components.contract.time_value import parse_time_column
-from mloda.core.abstract_plugins.components.link import AsOfJoinConfig, JoinType
+from mloda.core.abstract_plugins.components.link import AsOfJoinConfig
 from mloda.core.abstract_plugins.components.merge.base_merge_engine import BaseMergeEngine
 from mloda.core.abstract_plugins.components.index.index import Index
 from mloda_plugins.compute_framework.base_implementations.python_dict.python_dict_utils import (
@@ -52,16 +52,16 @@ class PythonDictMergeEngine(BaseMergeEngine):
         return groups
 
     def _merge_inner(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
-        return self.join_logic("inner", left_data, right_data, left_index, right_index, JoinType.INNER)
+        return self.join_logic("inner", left_data, right_data, left_index, right_index)
 
     def _merge_left(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
-        return self.join_logic("left", left_data, right_data, left_index, right_index, JoinType.LEFT)
+        return self.join_logic("left", left_data, right_data, left_index, right_index)
 
     def _merge_right(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
-        return self.join_logic("right", left_data, right_data, left_index, right_index, JoinType.RIGHT)
+        return self.join_logic("right", left_data, right_data, left_index, right_index)
 
     def _merge_full_outer(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
-        return self.join_logic("outer", left_data, right_data, left_index, right_index, JoinType.OUTER)
+        return self.join_logic("outer", left_data, right_data, left_index, right_index)
 
     def _merge_append(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
         columns = self._ordered_columns(left_data.keys(), right_data.keys())
@@ -70,7 +70,7 @@ class PythonDictMergeEngine(BaseMergeEngine):
         return self._to_columnar(left_rows + right_rows, columns)
 
     def _merge_union(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
-        return self.join_logic("union", left_data, right_data, left_index, right_index, JoinType.UNION)
+        return self.join_logic("union", left_data, right_data, left_index, right_index)
 
     def _merge_asof(
         self,
@@ -180,9 +180,7 @@ class PythonDictMergeEngine(BaseMergeEngine):
             return None
         return best
 
-    def join_logic(
-        self, join_type: str, left_data: Any, right_data: Any, left_index: Index, right_index: Index, jointype: JoinType
-    ) -> Any:
+    def join_logic(self, join_type: str, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
         """
         Common join logic for all join types.
 
@@ -192,7 +190,6 @@ class PythonDictMergeEngine(BaseMergeEngine):
             right_data: Right dataset as a columnar dict
             left_index: Index object containing left join columns
             right_index: Index object containing right join columns
-            jointype: JoinType enum value
 
         Returns:
             dict[str, list[Any]]: Joined result as a columnar dict
@@ -209,7 +206,7 @@ class PythonDictMergeEngine(BaseMergeEngine):
         elif join_type == "outer":
             return self._outer_join(left_data, right_data, left_cols, right_cols)
         elif join_type == "union":
-            return self._union_join(left_data, right_data, left_cols, right_cols)
+            return self._union_join(left_data, right_data)
         else:
             raise ValueError(f"Join type {join_type} is not supported")
 
@@ -340,9 +337,7 @@ class PythonDictMergeEngine(BaseMergeEngine):
 
         return self._to_columnar(result, out_columns)
 
-    def _union_join(
-        self, left_data: Any, right_data: Any, left_cols: tuple[str, ...], right_cols: tuple[str, ...]
-    ) -> Any:
+    def _union_join(self, left_data: Any, right_data: Any) -> Any:
         """Performs union, dropping rows that fully duplicate an earlier row over the output columns."""
         left_rows = self._to_rows(left_data)
         right_rows = self._to_rows(right_data)

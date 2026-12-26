@@ -162,7 +162,7 @@ class FeatureChainParser:
 
     @classmethod
     def _validate_property_value(
-        cls, found_property_val: Any, property_value: Any, property_name: str, original_property_config: PropertySpec
+        cls, found_property_val: Any, property_name: str, original_property_config: PropertySpec
     ) -> None:
         """
         Unified validation: if strict validation -> apply the element_validator OR check membership.
@@ -310,7 +310,7 @@ class FeatureChainParser:
 
     @classmethod
     def _process_found_property_value(
-        cls, found_property_value: Any, property_value: Any, property_name: str, original_property_config: PropertySpec
+        cls, found_property_value: Any, property_name: str, original_property_config: PropertySpec
     ) -> list[Any]:
         if scalar_refuses(original_property_config, found_property_value):
             # Contained: a container for a scalar key is this candidate's own verdict, recorded as its reason.
@@ -320,7 +320,7 @@ class FeatureChainParser:
         collected_property_value: list[Any] = []
         for found_property_val in cls._unpack_property_value(found_property_value):
             # Use unified validation function
-            cls._validate_property_value(found_property_val, property_value, property_name, original_property_config)
+            cls._validate_property_value(found_property_val, property_name, original_property_config)
 
             collected_property_value.append(found_property_val)
 
@@ -354,9 +354,7 @@ class FeatureChainParser:
         # An opted-in spec treats a present-as-None value as PRESENT, so it flows through validation (#768).
         if not option_key_is_present(property_config, property_name, options):
             return None
-        return cls._process_found_property_value(
-            found_property_value, cls.extract_property_values(property_config), property_name, property_config
-        )
+        return cls._process_found_property_value(found_property_value, property_name, property_config)
 
     @classmethod
     def _validate_present_option_values(cls, options: Options, property_mapping: Mapping[str, PropertySpec]) -> None:
@@ -383,7 +381,7 @@ class FeatureChainParser:
             raise PropertyValueRejection(f"Property value {safe_value_text(text)} failed name conversion for '{key}'")
         for key, value in bindings.items():
             spec = cls._require_spec(cls.__name__, key, property_mapping[key])
-            cls._process_found_property_value(value, cls.extract_property_values(spec), key, spec)
+            cls._process_found_property_value(value, key, spec)
 
     @classmethod
     def _validate_options_against_property_mapping(

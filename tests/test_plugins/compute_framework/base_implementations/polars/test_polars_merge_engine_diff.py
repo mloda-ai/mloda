@@ -82,8 +82,8 @@ class TestPolarsMergeEngineDifferences:
         right_lazy = right_df.lazy()
 
         # Test inner join
-        eager_result = eager_engine.join_logic("inner", left_df, right_df, self.idx, self.idx, JoinType.INNER)
-        lazy_result = lazy_engine.join_logic("inner", left_lazy, right_lazy, self.idx, self.idx, JoinType.INNER)
+        eager_result = eager_engine.join_logic("inner", left_df, right_df, self.idx, self.idx)
+        lazy_result = lazy_engine.join_logic("inner", left_lazy, right_lazy, self.idx, self.idx)
 
         # Results should be equivalent when lazy is collected
         assert lazy_result.collect().equals(eager_result)

@@ -306,7 +306,7 @@ def test_operation_group_shape_check_passes(group: type[Any]) -> None:
     assert check_operation_group_shape(group).failures == ()
 
 
-EXPECTED_CONTRACT_VERSION: dict[type[Any], int] = {TimeWindowFeatureGroup: 2, ForecastingFeatureGroup: 2}
+EXPECTED_CONTRACT_VERSION: dict[type[Any], int] = {TimeWindowFeatureGroup: 2, ForecastingFeatureGroup: 3}
 
 
 @pytest.mark.parametrize("group", OPERATION_GROUPS, ids=GROUP_IDS)

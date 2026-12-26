@@ -699,7 +699,6 @@ class ExecutionPlan:
             if isinstance(pex, tuple):
                 if pex[0].uuid not in decided:
                     decided[pex[0].uuid] = self.decide_link_joins(
-                        pex[0],
                         keys_by_link[pex[0].uuid],
                         link_trekker,
                         graph,
@@ -707,7 +706,7 @@ class ExecutionPlan:
                         child_links,
                         owning_steps,
                     )
-                fw_execution_plan.extend(self._build_decisions(decided[pex[0].uuid][pex], graph))
+                fw_execution_plan.extend(self._build_decisions(decided[pex[0].uuid][pex]))
             else:
                 fw_execution_plan.append(pex)
 
@@ -2904,7 +2903,7 @@ Available join types:
                 )
             )
 
-    def _build_decisions(self, decisions: list[JoinDecision | DeclinedJoin], graph: Graph) -> list[JoinStep]:
+    def _build_decisions(self, decisions: list[JoinDecision | DeclinedJoin]) -> list[JoinStep]:
         """Build each decision in order; a declined orientation is recorded once."""
         join_steps: list[JoinStep] = []
         for decision in decisions:
@@ -2912,7 +2911,7 @@ Available join types:
                 if decision.attempted_key not in self.declined_orientations:
                     self.declined_orientations.append(decision.attempted_key)
                 continue
-            js = self._build_join(decision, graph)
+            js = self._build_join(decision)
             if decision.fanned_out:
                 js.split_consumers = decision.consumers
             join_steps.append(js)
@@ -2920,7 +2919,6 @@ Available join types:
 
     def decide_link_joins(
         self,
-        link: Link,
         keys: list[LinkFrameworkTrekker],
         link_trekker: LinkTrekker,
         graph: Graph,
@@ -3465,7 +3463,7 @@ Available join types:
         )
         return left_uuids, right_uuids, frozenset(destination_uuids), frozenset(source_uuids)
 
-    def _build_join(self, decision: JoinDecision, graph: Graph) -> JoinStep:
+    def _build_join(self, decision: JoinDecision) -> JoinStep:
         """Phase 2: build the record and JoinStep a decision describes; no side or framework choice here."""
         link = decision.link_fw[0]
         side = decision.destination_side

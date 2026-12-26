@@ -343,8 +343,13 @@ class BaseMergeEngine(ABC):
             )
 
     def get_column_names(self, data: Any) -> list[str] | None:
-        """Column names of the data, or None when the engine cannot tell (skips the missing-column check)."""
+        """Column names, or None when the engine cannot tell (skips the missing- and repeated-column checks)."""
         return None
+
+    def _count_column(self, data: Any, column: str) -> int:
+        """How often the data holds the column; 0 when get_column_names returns None."""
+        names = self.get_column_names(data)
+        return 0 if names is None else names.count(column)
 
     def _check_asof_columns_present(self, left_data: Any, right_data: Any, asof_config: AsOfJoinConfig) -> None:
         for side, data, column in (
@@ -368,12 +373,9 @@ class BaseMergeEngine(ABC):
             ("left", left_data, left_index, asof_config.left_time_column if asof_config else None),
             ("right", right_data, right_index, asof_config.right_time_column if asof_config else None),
         ):
-            names = self.get_column_names(data)
-            if names is None:
-                continue
             columns = list(index.index) if time_column is None else [*index.index, time_column]
             for column in columns:
-                if names.count(column) > 1:
+                if self._count_column(data, column) > 1:
                     raise ValueError(
                         f"Cannot join on column '{column}': it occurs more than once in the {side} data; "
                         f"rename or drop one. Left index: {left_index.index}, right index: {right_index.index}."

@@ -208,6 +208,7 @@ class ExecutionPlan:
         input_feature_columns: dict[UUID, tuple[str, ...]] | None = None,
         filter_ties: Collection[tuple[UUID, UUID]] = (),
         key_ties: Collection[tuple[UUID, UUID]] = (),
+        reader_indexes: Mapping[UUID, Mapping[UUID, Index]] | None = None,
     ) -> None:
         self.implementations = () if implementations is None else implementations
         # Read only while building; cleared afterwards so the plan never holds a connection.
@@ -229,6 +230,7 @@ class ExecutionPlan:
         # Members of a split option group, by one uuid standing for that group.
         self._split_group_of: dict[UUID, UUID] = {}
         self._links_of: dict[UUID, set[UUID]] = {}
+        self.reader_indexes = reader_indexes or {}
 
         # Helper variable
         self.feature_set_collections: list[set[UUID]] = []
@@ -1016,6 +1018,8 @@ class ExecutionPlan:
         calls: list[_SourceCall] = []
         calls_of: dict[frozenset[Any], list[_SourceCall]] = defaultdict(list)
 
+        links = set().union(*self._links_of.values())
+
         def sources(uuid: UUID) -> frozenset[Any]:
             return self._row_sources(edges[uuid], nodes, call_of) | self._links_read(uuid, nodes)
 
@@ -1025,7 +1029,9 @@ class ExecutionPlan:
             for parent in edges[feature.uuid]:
                 if nodes[parent].feature_group_class is nodes[feature.uuid].feature_group_class:
                     own_inputs[str(nodes[parent].feature.name)].add(parent)
-            call = next((c for c in calls_of[needed] if c.takes(feature, inputs, own_inputs)), None)
+            # A feature that joins a call for its filter column may read fewer links than that call.
+            fitting = calls_of[needed] if may_open else [c for c in calls if needed <= c.sources <= needed | links]
+            call = next((c for c in fitting if c.takes(feature, inputs, own_inputs)), None)
             if call is None:
                 if not may_open:
                     raise ValueError(self._unfiltered_call_error(feature, foreign, nodes))
@@ -3651,7 +3657,9 @@ Available join types:
         append_sides: AppendOrUnionSides | None = None
         side = JoinSide.RIGHT if swap_sides else JoinSide.LEFT
         if link.jointype in (JoinType.APPEND, JoinType.UNION):
-            append_sides = self.resolve_append_or_union_sides(link, link_fw, required_uuids, graph, pre_execution_plan)
+            append_sides = self.resolve_append_or_union_sides(
+                link, link_fw, required_uuids, graph, pre_execution_plan, children_uuids
+            )
             destination_framework = append_sides.destination_framework
             source_framework = append_sides.source_framework
             side = JoinSide.LEFT
@@ -3911,6 +3919,7 @@ Available join types:
         required_uuids: set[UUID],
         graph: Graph,
         pre_execution_plan: list[LinkFrameworkTrekker | FeatureGroupStep],
+        readers: Collection[UUID],
     ) -> AppendOrUnionSides:
         """Resolve the left/right feature uuids and frameworks for an APPEND or UNION link; neither
         inverts, so the resolved sides stay in declared order."""
@@ -3923,6 +3932,7 @@ Available join types:
         left_feature_uuid = None
         right_feature_uuid = None
         destination_framework, source_framework = link_fw[1], link_fw[2]
+        below: set[UUID] = set().union(*(graph.parent_to_children_mapping.get(r, set()) for r in readers))
 
         # Identify the left and right feature UUIDs
         for uuid in required_uuids:
@@ -3933,19 +3943,17 @@ Available join types:
             # Get the feature, its index and feature groups
             feature = graph.get_nodes()[uuid].feature
             feature_feature_group = self.find_fg_per_uuid(pre_execution_plan, uuid)
-            feature_index = feature.index
-            if feature_index is None:
-                continue
+            feature_indexes = self._stacking_indexes(uuid, (readers, below), graph)
 
             # Match the left index and feature group
-            if left_index == feature_index and feature_feature_group == left_feature_group:
+            if left_index in feature_indexes and feature_feature_group == left_feature_group:
                 if left_feature_uuid is not None:
                     raise ValueError(f"Are the indexes for append or union set double? {left_index}")
                 destination_framework = feature.get_compute_framework()
                 left_feature_uuid = uuid
 
             # Match the right index and feature group
-            if right_index == feature_index and feature_feature_group == right_feature_group:
+            if right_index in feature_indexes and feature_feature_group == right_feature_group:
                 if right_feature_uuid is not None:
                     raise ValueError(f"Are the indexes for append or union set double? {right_index}")
                 right_feature_uuid = uuid
@@ -3964,6 +3972,16 @@ Available join types:
             raise ValueError(self._append_or_union_orientation_error(link, "right", link_fw[2], source_framework))
 
         return AppendOrUnionSides(destination_framework, source_framework, left_feature_uuid, right_feature_uuid)
+
+    def _stacking_indexes(self, uuid: UUID, tiers: tuple[Collection[UUID], ...], graph: Graph) -> set[Index]:
+        """The index= the first tier of readers wrote on a feature, else the one the feature holds."""
+        # An input that several readers share holds the index= of the first one only.
+        for readers in tiers:
+            written = {self.reader_indexes[r][uuid] for r in readers if uuid in self.reader_indexes.get(r, {})}
+            if written:
+                return written
+        index = graph.get_nodes()[uuid].feature.index
+        return set() if index is None else {index}
 
     def reduce_children_to_one_level(self, children_uuids: set[UUID], graph: Graph) -> set[UUID]:
         """

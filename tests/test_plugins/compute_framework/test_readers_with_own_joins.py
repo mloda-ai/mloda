@@ -7,7 +7,7 @@ import pytest
 from mloda.provider import DataCreatorFeatureGroup, FeatureGroup, FeatureSet
 from mloda.user import Feature, FeatureName, Index, JoinSpec, Link, Options, ParallelizationMode, PluginCollector, mloda
 from mloda_plugins.compute_framework.base_implementations.pandas.dataframe import PandasDataFrame  # noqa: F401
-from mloda_plugins.compute_framework.base_implementations.polars.dataframe import PolarsDataFrame  # noqa: F401
+from mloda_plugins.compute_framework.base_implementations.polars.dataframe import PolarsDataFrame
 from mloda_plugins.compute_framework.base_implementations.pyarrow.table import PyArrowTable  # noqa: F401
 from mloda_plugins.compute_framework.base_implementations.python_dict.python_dict_framework import (  # noqa: F401
     PythonDictFramework,
@@ -16,9 +16,13 @@ from tests.helpers.frame_records import records_from_frame
 
 
 PANDAS = "PandasDataFrame"
-FRAMEWORKS = ["PandasDataFrame", "PolarsDataFrame", "PyArrowTable", "PythonDictFramework"]
+POLARS = pytest.param(
+    "PolarsDataFrame",
+    marks=pytest.mark.skipif(not PolarsDataFrame.is_available(), reason="Polars is not installed."),
+)
+FRAMEWORKS = ["PandasDataFrame", POLARS, "PyArrowTable", "PythonDictFramework"]
 # PyArrow has no union, and append needs equal schemas.
-STACK_FRAMEWORKS = ["PandasDataFrame", "PolarsDataFrame", "PythonDictFramework"]
+STACK_FRAMEWORKS = ["PandasDataFrame", POLARS, "PythonDictFramework"]
 
 
 class _RjSource(DataCreatorFeatureGroup):
@@ -747,3 +751,46 @@ def test_index_chooses_between_two_links_of_the_run(case: str, reverse: bool) ->
     got = _run(requests, _INDEX_GROUPS, {_LA, _LB}, PANDAS)
 
     assert got == rows
+
+
+# ---------------------------------------------------------------------------
+# Readers stacking the same groups, each through its own link and index= keys
+# ---------------------------------------------------------------------------
+def _own_keys_stack_reader(kind: str, side: int) -> type[_RjReader]:
+    factory = {"append": Link.append, "union": Link.union}[kind]
+    left, right = (_ON_A, _ON_B)[side]
+    link = factory(left, right)
+    name = f"RjStacked{kind.title()}{'AB'[side]}"
+    return _reader(
+        name, _LV_RV, _In("rj_lv", link=link, key=left.index.index[0]), _In("rj_rv", key=right.index.index[0])
+    )
+
+
+def _on_top_of_stack(kind: str, below: str) -> type[_RjReader]:
+    return _reader(f"RjOnStacked{kind.title()}", (below, "rj_lv"), _In(below), _In("rj_lv"))
+
+
+_OWN_KEYS_STACKS = {kind: (_own_keys_stack_reader(kind, 0), _own_keys_stack_reader(kind, 1)) for kind in _STACK_LINKS}
+_ON_OWN_KEYS_STACKS = {
+    kind: _on_top_of_stack(kind, pair[0].get_class_name()) for kind, pair in _OWN_KEYS_STACKS.items()
+}
+
+_LV_RV_STACKED = sorted(["l1|-", "l2|-", "l3|-", "-|r1", "-|r2", "-|r3"])
+_ON_LV_RV_STACKED = sorted(["l1|-|l1", "l2|-|l2", "l3|-|l3", "-|r1|-", "-|r2|-", "-|r3|-"])
+
+
+@pytest.mark.parametrize("kind", ["append", "union"])
+@pytest.mark.parametrize("on_top", [False, True], ids=["two_readers", "reader_on_top"])
+@pytest.mark.parametrize("reverse", [False, True], ids=["a_first", "b_first"])
+def test_two_readers_stack_the_same_groups_on_their_own_keys(kind: str, on_top: bool, reverse: bool) -> None:
+    stacks = _OWN_KEYS_STACKS[kind]
+    expected = {reader.get_class_name(): _LV_RV_STACKED for reader in stacks}
+    readers: set[type[FeatureGroup]] = set(stacks)
+    if on_top:
+        top = _ON_OWN_KEYS_STACKS[kind]
+        readers.add(top)
+        expected[top.get_class_name()] = _ON_LV_RV_STACKED
+
+    got = _run(_ordered(list(expected), reverse), {RjLeft, RjRight} | readers, None, PANDAS)
+
+    assert got == expected

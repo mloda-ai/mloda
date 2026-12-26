@@ -368,6 +368,7 @@ class Engine:
                 graph, self.implementations, variant_blocks=self.variant_blocks
             ).resolve()
 
+        reader_joins = self._reader_joins()
         # resolve graph into a queue
         resolver = ResolveGraph(
             graph,
@@ -381,7 +382,7 @@ class Engine:
             implementations=self.implementations,
             handle_of=self._resolve_handle,
             connection_reasons=self.connection_reasons,
-            reader_joins=self._reader_joins(),
+            reader_joins=reader_joins,
         )
         resolver.create_initial_queue()
 
@@ -415,6 +416,7 @@ class Engine:
             input_feature_columns=self.input_feature_columns,
             filter_ties=self.filter_ties,
             key_ties=self.key_ties,
+            reader_indexes={reader: joins.indexes for reader, joins in reader_joins.items()},
         )
         execution_planner.create_execution_plan(
             planned_queue,

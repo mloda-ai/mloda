@@ -386,11 +386,10 @@ So two readers can join the same two groups on different columns, and a reader o
 
 When several links between two different feature groups fit, planning stops with a `ValueError`. Declare the intended link on one input of the reader, or set `index=` on its inputs.
 
-Limits, each of which is refused:
+Limits:
 
--   for one pair of groups: links of different join types, links declared in opposite directions, or two `RIGHT` links,
--   a reader that writes its own link on top of a reader with another link for the same pair,
--   two readers that stack the same tables on different keys.
+-   Planning stops with an error when one pair of groups has links of different join types, two `RIGHT` links, or links declared in opposite directions (`APPEND` and `UNION` may run in opposite directions).
+-   A reader that writes its own link on top of a reader with another link for the same pair is not refused at planning. The run fails with a `MissingInputFeatureError`.
 
 #### Columns both sides return
 

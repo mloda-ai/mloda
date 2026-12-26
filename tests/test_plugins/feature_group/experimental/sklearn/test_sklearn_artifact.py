@@ -155,7 +155,8 @@ class TestSklearnArtifact:
         default_dir.chmod(0o755)
         with pytest.raises(PermissionError, match="not shared") as exc_info:
             SklearnArtifact.custom_loader(features)
-        assert "artifact_storage_path" in str(exc_info.value)
+        for part in ("artifact_storage_path", "chmod 700", "fsGroup", "fsGroupChangePolicy: OnRootMismatch"):
+            assert part in str(exc_info.value)
         with pytest.raises(PermissionError, match="not shared"):
             SklearnArtifact.custom_saver(features, {"refuse_key": {"value": 2}})
 

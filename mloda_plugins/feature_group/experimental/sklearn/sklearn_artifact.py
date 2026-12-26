@@ -103,7 +103,9 @@ class SklearnArtifact(BaseArtifact):
             if dir_stat.st_uid != os.geteuid() or stat.S_IMODE(dir_stat.st_mode) & 0o077:
                 raise PermissionError(
                     f"Default sklearn artifact dir {storage_dir} must be owned by the current user and not shared; "
-                    "fix its permissions or set artifact_storage_path"
+                    "run chmod 700 on it or set artifact_storage_path. On a Kubernetes volume, fsGroup opens the "
+                    "folder up again on every mount: also set fsGroupChangePolicy: OnRootMismatch in the pod's "
+                    "securityContext"
                 )
         return storage_dir
 

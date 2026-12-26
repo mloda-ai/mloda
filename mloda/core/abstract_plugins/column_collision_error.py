@@ -1,8 +1,8 @@
-"""ColumnCollisionError: two steps would write one column into one frame and the plan cannot fork it."""
+"""ColumnCollisionError: two writers would put one column into one frame."""
 
 
 class ColumnCollisionError(ValueError):
-    """Raised at plan time when two requests or feature groups would write the same column into one frame.
+    """Raised at plan time for colliding writers, at run time (reason "held_column") for a repeated column.
 
     Several feature groups or frameworks are listed sorted and comma-separated; reason "feature_groups" marks the former.
     """

@@ -1,14 +1,21 @@
-"""Tests for improved error messages in ComputeFramework."""
+"""Tests for improved error messages in ComputeFramework, including the held column refusal."""
 
+from collections.abc import Callable
 from typing import Any
 
+import pandas as pd
+import pyarrow as pa
 import pytest
 
+from mloda.core.abstract_plugins.column_collision_error import ColumnCollisionError
 from mloda.core.abstract_plugins.compute_framework import ComputeFramework
 from mloda.core.abstract_plugins.components.feature import Feature
 from mloda.core.abstract_plugins.components.feature_set import FeatureSet
 from mloda.core.abstract_plugins.feature_group import FeatureGroup
 from mloda.core.abstract_plugins.components.parallelization_modes import ParallelizationMode
+from mloda.core.filter.global_filter import GlobalFilter
+from mloda_plugins.compute_framework.base_implementations.pandas.dataframe import PandasDataFrame
+from mloda_plugins.compute_framework.base_implementations.pyarrow.table import PyArrowTable
 
 
 class DictComputeFramework(ComputeFramework):
@@ -19,8 +26,8 @@ class DictComputeFramework(ComputeFramework):
         return dict
 
 
-def _make_cfw() -> DictComputeFramework:
-    cfw = DictComputeFramework(mode=ParallelizationMode.SYNC, children_if_root=frozenset())
+def _make_cfw(framework: type[ComputeFramework] = DictComputeFramework) -> ComputeFramework:
+    cfw = framework(mode=ParallelizationMode.SYNC, children_if_root=frozenset())
     return cfw
 
 
@@ -148,3 +155,133 @@ class TestValidateExpectedFrameworkErrorMessage:
 
         with pytest.raises(ValueError, match="calculate_feature"):
             cfw.validate_expected_framework()
+
+
+class _ConcatScore(FeatureGroup):
+    @classmethod
+    def calculate_feature(cls, data: Any, features: Any) -> Any:
+        return pd.concat([data, data[["score"]] * 2], axis=1)
+
+
+class _InsertScore(FeatureGroup):
+    @classmethod
+    def calculate_feature(cls, data: Any, features: Any) -> Any:
+        data.insert(0, "score", [9, 9, 9], allow_duplicates=True)
+        return data
+
+
+class _ConcatAll(FeatureGroup):
+    @classmethod
+    def calculate_feature(cls, data: Any, features: Any) -> Any:
+        return pd.concat([data, data], axis=1)
+
+
+class _ArrayScore(FeatureGroup):
+    @classmethod
+    def calculate_feature(cls, data: Any, features: Any) -> Any:
+        return pa.array([9, 9, 9])
+
+
+class _AppendScorePart(FeatureGroup):
+    @classmethod
+    def calculate_feature(cls, data: Any, features: Any) -> Any:
+        return data.append_column("score~part", pa.array([9, 9, 9]))
+
+
+class _AppendScoreAndOther(FeatureGroup):
+    @classmethod
+    def calculate_feature(cls, data: Any, features: Any) -> Any:
+        return data.append_column("score", pa.array([9, 9, 9])).append_column("other", pa.array([9, 9, 9]))
+
+
+class _RootRepeat(FeatureGroup):
+    @classmethod
+    def calculate_feature(cls, data: Any, features: Any) -> Any:
+        return _arrow("score", "score")
+
+
+class _ListedColumnsFramework(ComputeFramework):
+    @classmethod
+    def _column_list(cls, data: Any) -> list[str]:
+        return ["a", "b", "a"]
+
+
+def test_extract_column_names_derives_from_the_column_list() -> None:
+    assert _ListedColumnsFramework.extract_column_names(object()) == {"a", "b"}
+
+
+class _NoColumnListFramework(ComputeFramework):
+    @classmethod
+    def expected_data_framework(cls) -> Any:
+        return pa.Table
+
+    @classmethod
+    def extract_column_names(cls, data: Any) -> set[str]:
+        return set(data.column_names)
+
+
+def _arrow(*names: str) -> Any:
+    return pa.Table.from_arrays([pa.array([1, 2, 3]) for _ in names], names=list(names))
+
+
+def _frame() -> Any:
+    return pd.DataFrame({"score": [1, 2, 3], "x": [4, 5, 6]})
+
+
+def _score_set(name: str = "score", filtered: bool = False) -> FeatureSet:
+    features = FeatureSet([Feature(name)])
+    if filtered:
+        global_filter = GlobalFilter()
+        global_filter.add_filter("score", "min", {"value": 2})
+        features.add_filters(set(global_filter.filters))
+    return features
+
+
+# case -> (framework, group, input frame, repeated column, filtered)
+_ADDS_A_HELD_COLUMN: dict[str, tuple[type[ComputeFramework], type[FeatureGroup], Callable[[], Any], str, bool]] = {
+    "pandas_insert_in_place": (PandasDataFrame, _InsertScore, _frame, "score", False),
+    "pyarrow_returned_array": (PyArrowTable, _ArrayScore, lambda: _arrow("score", "x"), "score", False),
+    "output_part": (PyArrowTable, _AppendScorePart, lambda: _arrow("score", "score~part"), "score~part", False),
+    "before_the_filter": (PandasDataFrame, _ConcatScore, _frame, "score", True),
+    # the repeated int label is listed first
+    "non_string_label": (
+        PandasDataFrame,
+        _ConcatAll,
+        lambda: _frame().rename(columns={"score": 0, "x": "score"}),
+        "score",
+        False,
+    ),
+}
+
+
+@pytest.mark.parametrize("case", list(_ADDS_A_HELD_COLUMN))
+def test_a_step_adding_a_column_its_input_holds_is_refused(case: str) -> None:
+    framework, group, frame, column, filtered = _ADDS_A_HELD_COLUMN[case]
+
+    with pytest.raises(ColumnCollisionError) as raised:
+        _make_cfw(framework).run_calculation(group, _score_set(filtered=filtered), location=None, data=frame())
+
+    error = raised.value
+    assert error.reason == "held_column"
+    assert error.feature_group == group.__name__
+    assert error.compute_framework == framework.__name__
+    assert f"added the column '{column}' to its input frame, which already holds it." in str(error)
+
+
+# case -> (framework, group, input frame, requested feature)
+_NOT_BLAMED: dict[str, tuple[type[ComputeFramework], type[FeatureGroup], Callable[[], Any], str]] = {
+    "foreign_input_frame": (PyArrowTable, _RootRepeat, _frame, "score"),
+    "column_the_step_does_not_own": (PyArrowTable, _AppendScoreAndOther, lambda: _arrow("score"), "other"),
+    "root_result_with_a_repeat": (PyArrowTable, _RootRepeat, lambda: None, "score"),
+    "framework_without_a_column_list": (_NoColumnListFramework, _RootRepeat, lambda: _arrow("score"), "score"),
+}
+
+
+@pytest.mark.parametrize("case", list(_NOT_BLAMED))
+def test_a_repeated_column_the_step_did_not_add_is_not_blamed(case: str) -> None:
+    framework, group, frame, name = _NOT_BLAMED[case]
+    cfw = _make_cfw(framework)
+
+    cfw.run_calculation(group, _score_set(name), location=None, data=frame())
+
+    assert cfw.data.column_names.count("score") == 2

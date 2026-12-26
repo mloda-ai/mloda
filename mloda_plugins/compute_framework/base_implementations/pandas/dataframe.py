@@ -133,8 +133,8 @@ class PandasDataFrame(ComputeFramework):
         return data[[f for f in _selected_feature_names]]
 
     @classmethod
-    def extract_column_names(cls, data: Any) -> set[str]:
-        return set(data.columns)
+    def _column_list(cls, data: Any) -> Sequence[str]:
+        return list(data.columns)
 
     def _first_column(self, data: Any, column_name: str) -> tuple[int, Any] | None:
         """Return (position, dtype) of column_name's first occurrence; a duplicated label indexes to a DataFrame."""

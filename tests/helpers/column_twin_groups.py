@@ -1488,3 +1488,58 @@ class ScoreWithExtra(_ScoreBase):
 class ReadExtra(_ScoreBase):
     NAME = "read_extra"
     INPUTS = (("extra", "Extra"),)
+
+
+class ScoreRegion(_ScoreBase):
+    """Appends 'score' from 'region', over a frame that holds the root's 'score'."""
+
+    NAME, DOMAIN = "score", "Region"
+    INPUTS = (("region", "raw"),)
+
+
+class ScoreRegionReplace(_ScoreOverwrite):
+    NAME, DOMAIN = "score", "RegionReplace"
+    INPUTS = (("region", "raw"),)
+
+
+class ScoreRegionDict(_ScoreBase):
+    """Returns a dict of its own 'score', without replaces_rows()."""
+
+    NAME, DOMAIN = "score", "RegionDict"
+    INPUTS = (("region", "raw"),)
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        return {cls.NAME: read_column(data, "region")}
+
+
+class ScoreRepeat(_ScoreBase):
+    """Appends 'score' over the 'score' it reads."""
+
+    NAME, DOMAIN = "score", "Repeat"
+    INPUTS = (("score", "raw"),)
+
+
+class ScoreRepeatClean(ScoreRepeat):
+    DOMAIN = "RepeatClean"
+    INPUTS = (("score", "Clean"),)
+
+
+class ScoreBleed(_ScoreBase):
+    """Appends 'bleed' and, unasked, 'score'."""
+
+    NAME, DOMAIN = "bleed", "Bleed"
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        return append_column(super().calculate_feature(data, features), "score", read_column(data, "twin_src"))
+
+
+class ReadBleed(_ScoreBase):
+    NAME = "read_bleed"
+    INPUTS = (("bleed", "Bleed"),)
+
+
+class ScoreAfterBleed(_ScoreBase):
+    NAME, DOMAIN = "score", "AfterBleed"
+    INPUTS = (("read_bleed", "reader"),)

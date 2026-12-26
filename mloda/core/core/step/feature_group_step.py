@@ -1,4 +1,4 @@
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import Any, Literal
 from uuid import UUID, uuid4
 from mloda.core.abstract_plugins.components.base_artifact import BaseArtifact
@@ -29,6 +29,7 @@ class FeatureGroupStep(Step):
     own_frame_reason: Literal["replaces_rows", "filter", "twin"] | None = None
     planned_frame: UUID | None = None
     hook_context_templates: _HookContextTemplates | None = None
+    upstream_writers: Mapping[str, str] | None = None
 
     def __init__(
         self,
@@ -160,6 +161,7 @@ class FeatureGroupStep(Step):
             data,
             after_calculate=after_calculate,
             templates=self.hook_context_templates,
+            held_by=self.upstream_writers,
         )
         cfw.validate_expected_framework(location)
         return data

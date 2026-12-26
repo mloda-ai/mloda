@@ -16,6 +16,7 @@ from mloda._testing.compute_framework_shape import (
     assert_compute_framework_shape,
     check_compute_framework_shape,
     serves_asof_merge,
+    serves_column_list,
     serves_connection,
     serves_seed,
 )
@@ -288,35 +289,47 @@ def test_serves_connection_requires_an_overridden_connection_matches() -> None:
     assert serves_connection(CfConnectionOwn) is True
 
 
-SERVES_SEED = [
-    ("mloda.user.python_dict", "PythonDictFramework", True),
-    ("mloda.user.pyarrow", "PyArrowTable", True),
-    ("mloda.user.pandas", "PandasDataFrame", True),
-    ("mloda.user.polars", "PolarsDataFrame", True),
-    ("mloda.user.polars", "PolarsLazyDataFrame", True),
-    ("mloda.user.duckdb", "DuckDBFramework", True),
-    ("mloda.user.sqlite", "SqliteFramework", True),
-    ("mloda.user.spark", "SparkFramework", True),
-    ("mloda.user.iceberg", "IcebergFramework", True),
+# (module, class name, serves_seed, serves_column_list)
+SERVES_FRAME_HOOKS = [
+    ("mloda.user.python_dict", "PythonDictFramework", True, False),
+    ("mloda.user.pyarrow", "PyArrowTable", True, True),
+    ("mloda.user.pandas", "PandasDataFrame", True, True),
+    ("mloda.user.polars", "PolarsDataFrame", True, False),
+    ("mloda.user.polars", "PolarsLazyDataFrame", True, False),
+    ("mloda.user.duckdb", "DuckDBFramework", True, True),
+    ("mloda.user.sqlite", "SqliteFramework", True, True),
+    ("mloda.user.spark", "SparkFramework", True, True),
+    ("mloda.user.iceberg", "IcebergFramework", True, True),
 ]
 
 
-@pytest.mark.parametrize(("module", "name", "expected"), SERVES_SEED, ids=[b[1] for b in SERVES_SEED])
-def test_serves_seed_pins_the_built_in_frameworks(module: str, name: str, expected: bool) -> None:
-    assert serves_seed(getattr(importlib.import_module(module), name)) is expected
+@pytest.mark.parametrize(
+    ("module", "name", "seed", "column_list"), SERVES_FRAME_HOOKS, ids=[b[1] for b in SERVES_FRAME_HOOKS]
+)
+def test_serves_seed_and_column_list_pin_the_built_in_frameworks(
+    module: str, name: str, seed: bool, column_list: bool
+) -> None:
+    cls = getattr(importlib.import_module(module), name)
+    assert serves_seed(cls) is seed
+    assert serves_column_list(cls) is column_list
 
 
-def test_serves_seed_requires_an_overridden_seed_frame() -> None:
-    class CfSeedPlain(ComputeFramework):
+@pytest.mark.parametrize(
+    ("serves", "hook"),
+    [(serves_seed, "seed_frame"), (serves_column_list, "_column_list")],
+    ids=["seed", "column_list"],
+)
+def test_serves_requires_an_overridden_hook(serves: Callable[[type[ComputeFramework]], bool], hook: str) -> None:
+    class CfHookPlain(ComputeFramework):
         pass
 
-    class CfSeedOwn(ComputeFramework):
-        @classmethod
-        def seed_frame(cls, data: Any) -> Any | None:
-            return data
+    class CfHookOwn(CfHookPlain):
+        pass
 
-    assert serves_seed(CfSeedPlain) is False
-    assert serves_seed(CfSeedOwn) is True
+    setattr(CfHookOwn, hook, classmethod(lambda cls, data: None))
+
+    assert serves(CfHookPlain) is False
+    assert serves(CfHookOwn) is True
 
 
 @pytest.mark.parametrize(

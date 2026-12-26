@@ -193,8 +193,8 @@ class DuckDBFramework(ComputeFramework):
         return data.select(*list(_selected_feature_names))
 
     @classmethod
-    def extract_column_names(cls, data: Any) -> set[str]:
-        return set(data.columns)
+    def _column_list(cls, data: Any) -> Sequence[str]:
+        return list(data.columns)
 
     def _row_count(self, data: Any) -> int | None:
         """A DuckdbRelation's __len__ runs a COUNT query; never call it for observability."""

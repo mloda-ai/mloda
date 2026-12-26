@@ -3,7 +3,12 @@ import pytest
 import pyarrow as pa
 
 from mloda._testing.compute_framework.dtype_suite import DataTypeValidatorSuite, DtypeExtractionSuite
-from mloda._testing.compute_framework.frame_suite import AppendColumnsSuite, EmptyResultSuite, SeedSuite
+from mloda._testing.compute_framework.frame_suite import (
+    AppendColumnsSuite,
+    EmptyResultSuite,
+    HeldColumnSuite,
+    SeedSuite,
+)
 from mloda._testing.framework_adapter import PyArrowAdapter
 from mloda.provider import EmptyResultError
 from mloda.user import FeatureName
@@ -88,6 +93,10 @@ class TestPyArrowSeedSuite(SeedSuite):
 
     def change_in_place(self, data: Any, column: str, values: list[Any]) -> Any:
         return data.append_column(column, pa.array(values))
+
+
+class TestPyArrowHeldColumnSuite(HeldColumnSuite):
+    adapter_class = PyArrowAdapter
 
 
 class _FakeGuardFeatureGroup:

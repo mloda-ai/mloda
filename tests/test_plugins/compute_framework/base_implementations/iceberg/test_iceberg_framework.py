@@ -6,6 +6,7 @@ from mloda._testing.compute_framework.dtype_suite import DataTypeValidatorSuite,
 from mloda._testing.compute_framework.frame_suite import (
     AppendColumnsSuite,
     EmptyResultSuite,
+    HeldColumnSuite,
     SeedSuite,
     _NonRootFeatureGroup,
     _RowReplacingFeatureGroup,
@@ -446,6 +447,10 @@ class TestIcebergSeedSuite(SeedSuite):
 
     def change_in_place(self, data: Any, column: str, values: list[Any]) -> Any:
         return data.append_column(column, pa.array(values))
+
+
+class TestIcebergHeldColumnSuite(HeldColumnSuite):
+    adapter_class = IcebergAdapter
 
 
 @pytest.mark.skipif(

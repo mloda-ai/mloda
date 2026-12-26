@@ -1,4 +1,4 @@
-"""Conformance suites for the empty-result schema contract, ComputeFramework._append_columns and seed_frame."""
+"""Conformance suites for empty results, ComputeFramework._append_columns, seed_frame and held columns."""
 
 from __future__ import annotations
 
@@ -10,17 +10,18 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from mloda._testing.compute_framework.host import ComputeFrameworkSuite
-from mloda._testing.compute_framework_shape import serves_seed
+from mloda._testing.compute_framework_shape import serves_column_list, serves_seed
 from mloda._testing.framework_adapter import FrameworkAdapter
 from mloda._testing.compute_framework.ignore_timezone import IGNORE_TIMEZONE_VALUES, set_ignore_timezone
 from mloda._testing.source import reclaim
 from mloda._testing.typed_data import TypedTestData
+from mloda.core.abstract_plugins.column_collision_error import ColumnCollisionError
 from mloda.core.abstract_plugins.components.divergence import TemporalLimit
 from mloda.core.abstract_plugins.compute_framework import ComputeFramework
-from mloda.provider import DataCreatorFeatureGroup, TimeValueError
-from mloda.user import DataType
+from mloda.provider import DataCreatorFeatureGroup, FeatureGroup, FeatureSet, TimeValueError
+from mloda.user import DataType, Feature
 
-__all__ = ["AppendColumnsSuite", "EmptyResultSuite", "SeedSuite"]
+__all__ = ["AppendColumnsSuite", "EmptyResultSuite", "HeldColumnSuite", "SeedSuite"]
 
 _ONE_ROW = TypedTestData(
     {"a": (DataType.INT64, (1,)), "flag": (DataType.BOOLEAN, (True,)), "name": (DataType.STRING, ("x",))}
@@ -116,6 +117,75 @@ def _data_creator_stub() -> type[DataCreatorFeatureGroup]:
     return reclaim.track(_DataCreatorStub)
 
 
+class _ReclaimsBuiltClasses:
+    """Autouse reclaim of the classes a suite builds."""
+
+    @pytest.fixture(autouse=True)
+    # The "_a_" prefix sorts it first among autouse fixtures, so its mark is the outermost.
+    def _a_reclaim_suite_built_classes(self) -> Iterator[None]:
+        yield from reclaim.reclaimed_scope()
+
+
+def _returning_group(frame: Any = None) -> type[FeatureGroup]:
+    """A fresh tracked group returning ``frame``, or its input data when None."""
+
+    class _ReturningGroup(FeatureGroup):
+        @classmethod
+        def calculate_feature(cls, data: Any, features: Any) -> Any:
+            return data if frame is None else frame
+
+    return reclaim.track(_ReturningGroup)
+
+
+class HeldColumnSuite(_ReclaimsBuiltClasses, ComputeFrameworkSuite, suite_base=True):
+    """Contract tests of _column_list and the refusal of a step repeating a column its input holds."""
+
+    aspect = "held column"
+
+    def _serves(self, adapter: FrameworkAdapter, framework: type[ComputeFramework]) -> bool:
+        return serves_column_list(framework)
+
+    def _repeated(self, adapter: FrameworkAdapter) -> Any:
+        return self.duplicate_column_frame(adapter, DataType.INT64, DataType.INT64)
+
+    def _run(self, framework_instance: Any, group: type[FeatureGroup], data: Any) -> Any:
+        framework_instance.run_calculation(group, FeatureSet([Feature("a")]), location=None, data=data)
+        return framework_instance.data
+
+    def test_column_list_keeps_repeats(self, adapter: FrameworkAdapter, framework: type[ComputeFramework]) -> None:
+        frame = self._repeated(adapter)
+
+        columns = framework._column_list(frame)
+
+        assert columns is not None
+        assert list(columns).count("a") == 2
+        assert "a" in framework.extract_column_names(frame)
+
+    def test_step_repeating_a_held_column_is_refused(
+        self, adapter: FrameworkAdapter, framework: type[ComputeFramework], framework_instance: Any
+    ) -> None:
+        data = self.frame(adapter, "single", TypedTestData({"a": (DataType.INT64, (1,))}))
+        group = _returning_group(self._repeated(adapter))
+
+        with pytest.raises(ColumnCollisionError) as raised:
+            self._run(framework_instance, group, data)
+
+        error = raised.value
+        assert error.reason == "held_column"
+        assert error.feature == "a"
+        assert error.feature_group == group.get_class_name()
+        assert error.compute_framework == framework.get_class_name()
+
+    def test_repeat_already_in_the_input_is_not_blamed(
+        self, adapter: FrameworkAdapter, framework: type[ComputeFramework], framework_instance: Any
+    ) -> None:
+        result = self._run(framework_instance, _returning_group(), self._repeated(adapter))
+
+        columns = framework._column_list(result)
+        assert columns is not None
+        assert list(columns).count("a") == 2
+
+
 class SeedSuite(ComputeFrameworkSuite, suite_base=True):
     """Contract tests of seed_frame: a seed shares the source's data and is isolated from changes on either side."""
 
@@ -158,7 +228,7 @@ class SeedSuite(ComputeFrameworkSuite, suite_base=True):
         assert self.rows(adapter, seed) == before
 
 
-class AppendColumnsSuite(ComputeFrameworkSuite, suite_base=True):
+class AppendColumnsSuite(_ReclaimsBuiltClasses, ComputeFrameworkSuite, suite_base=True):
     """Contract tests of _append_columns and its callers; hooks cover lazy plans, single columns and foreign data."""
 
     aspect = "append columns"
@@ -195,11 +265,6 @@ class AppendColumnsSuite(ComputeFrameworkSuite, suite_base=True):
         )
         declared.update({name: frozenset(limits) for name, held, limits in flags if not held})
         return declared
-
-    @pytest.fixture(autouse=True)
-    # The "_a_" prefix sorts it first among autouse fixtures, so its mark is the outermost.
-    def _a_reclaim_suite_built_classes(self) -> Iterator[None]:
-        yield from reclaim.reclaimed_scope()
 
     def single_column(self, values: list[Any]) -> Any | None:
         """Return the framework's single-column type holding ``values``; None when it has no such branch."""

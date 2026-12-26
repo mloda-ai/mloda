@@ -16,7 +16,12 @@ import pytest
 from mloda._testing.compute_framework.connection_suite import ConnectionEndToEndSuite, ConnectionPickSuite
 from mloda._testing.compute_framework.dtype_suite import DataTypeValidatorSuite, DtypeExtractionSuite
 from mloda._testing.compute_framework.filter_suite import FilterEngineSuite
-from mloda._testing.compute_framework.frame_suite import AppendColumnsSuite, EmptyResultSuite, SeedSuite
+from mloda._testing.compute_framework.frame_suite import (
+    AppendColumnsSuite,
+    EmptyResultSuite,
+    HeldColumnSuite,
+    SeedSuite,
+)
 from mloda._testing.compute_framework.mask_suite import MaskEngineSuite
 from mloda._testing.compute_framework.merge_suite import AsofMergeEngineSuite, MergeEngineSuite
 from mloda._testing.compute_framework.output_schema_suite import OutputSchemaSuite
@@ -30,6 +35,7 @@ from mloda._testing.compute_framework.run_all_suite import (
 from mloda._testing.compute_framework_shape import (
     applicable_aspects,
     serves_asof_merge,
+    serves_column_list,
     serves_connection,
     serves_seed,
 )
@@ -306,6 +312,21 @@ CONTRACTS: tuple[MixinContract, ...] = (
         ),
         resolver=_framework_of_adapter,
         applies=serves_seed,
+    ),
+    MixinContract(
+        ComputeFramework,
+        HeldColumnSuite,
+        "adapter_class",
+        (
+            f"{_FRAMEWORKS}.duckdb.test_duckdb_framework",
+            f"{_FRAMEWORKS}.iceberg.test_iceberg_framework",
+            f"{_FRAMEWORKS}.pandas.test_pandas_dataframe",
+            f"{_FRAMEWORKS}.pyarrow.test_pyarrow_table",
+            f"{_FRAMEWORKS}.spark.test_spark_framework",
+            f"{_FRAMEWORKS}.sqlite.test_sqlite_framework",
+        ),
+        resolver=_framework_of_adapter,
+        applies=serves_column_list,
     ),
     MixinContract(
         ComputeFramework,

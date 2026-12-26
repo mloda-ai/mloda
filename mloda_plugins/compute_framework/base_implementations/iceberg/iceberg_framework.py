@@ -201,11 +201,16 @@ class IcebergFramework(ComputeFramework):
         return data.select(selected)
 
     @classmethod
-    def extract_column_names(cls, data: Any) -> set[str]:
+    def _column_list(cls, data: Any) -> Sequence[str]:
         if IcebergTable is not None and isinstance(data, IcebergTable):
-            return set(data.schema().column_names)
+            return list(data.schema().column_names)
         # After transform, data may be a PyArrow table
-        return set(data.schema.names)
+        return list(data.schema.names)
+
+    @classmethod
+    def _is_native_frame(cls, data: Any) -> bool:
+        """A PyArrow table is native too, as transform emits it."""
+        return (pa is not None and isinstance(data, pa.Table)) or super()._is_native_frame(data)
 
     def _extract_column_dtype(self, data: Any, column_name: str) -> str | None:
         if IcebergTable is not None and isinstance(data, IcebergTable):

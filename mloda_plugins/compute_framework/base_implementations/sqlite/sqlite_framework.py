@@ -148,6 +148,14 @@ class SqliteFramework(ComputeFramework):
         return data.select(*list(_selected_feature_names))
 
     @classmethod
+    def _column_list(cls, data: Any) -> Sequence[str]:
+        """SQLite renames a repeated column to `name:N`, which is undone here."""
+        names = data.columns
+        present = set(names)
+        matches = [(name, re.fullmatch(r"(.+):\d+", name)) for name in names]
+        return [match[1] if match and match[1] in present else name for name, match in matches]
+
+    @classmethod
     def extract_column_names(cls, data: Any) -> set[str]:
         return set(data.columns)
 

@@ -77,7 +77,7 @@ EXPORT_MATRIX: list[tuple[str, str, str]] = [
     ("steward", "CredentialReadRefused", "credential_access"),
     # Raised when a provider writes into the frozen compiled plan.
     ("provider", "FrozenPlanError", "plan_freeze"),
-    # Raised at plan time when two steps would write one column into one frame and the plan cannot fork it.
+    # Raised at plan time for an unforkable column collision, or at run time when a step repeats a held column.
     ("user", "ColumnCollisionError", "column_collision"),
 ]
 

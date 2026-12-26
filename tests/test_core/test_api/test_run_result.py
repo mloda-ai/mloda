@@ -16,8 +16,8 @@ Contract under test:
   * ``RunResult.frames()`` pairs each frame with the compute ``PlanStep`` that produced it, by
     ``step_uuid``, not by list position.
   * ``RunResult.frame_for(feature)`` returns the frame whose compute step requested the feature: a
-    ``str`` matches by name, a ``Feature`` also by a subset of its group options; no match or an
-    ambiguous name raises ``ValueError``.
+    ``str`` matches by name, a ``Feature`` also by its group options, split context, connection,
+    compute framework, domain and feature_group; no match or an ambiguous name raises ``ValueError``.
 
 The chained ``plan_info_sales__mean_aggr`` request reuses the feature groups registered by
 ``tests/test_core/test_api/test_plan_info.py`` so no new registry-wide data creator group's name claim is made.
@@ -68,7 +68,12 @@ from mloda.core.abstract_plugins.components.hashable_dict import HashableDict
 from mloda.core.abstract_plugins.components.credential import Credential
 from mloda.core.abstract_plugins.components.run_outcome import RunOutcome
 from mloda.core.abstract_plugins.components.step_duration import StepDuration
+from tests.helpers.column_twin_groups import DomainPSource, DomainSSource
 from tests.helpers.credential_handle_stubs import HANDLE_KEY, ChsRawSecretFG, ChsVaultFG
+from tests.test_core.test_api.feature_config.test_feature_config_feature_group_scope import (
+    ConfigScopeSourceA,
+    ConfigScopeSourceB,
+)
 from tests.test_core.test_api.test_plan_info import PlanInfoPandasSource
 
 _PLUGINS = PluginCollector.enabled_feature_groups({PlanInfoPandasSource, AggregatedFeatureGroup})
@@ -236,14 +241,22 @@ def _order_probe_ids_in_plan(plan: list[PlanStep]) -> list[str]:
     return ids
 
 
-def _run_probe(features: list[Feature | str], data_access_collection: DataAccessCollection | None = None) -> Any:
+def _run_sync(
+    features: list[Feature | str],
+    plugins: PluginCollector,
+    data_access_collection: DataAccessCollection | None = None,
+) -> Any:
     return mlodaAPI.run_all(
         features,
         data_access_collection=data_access_collection,
         compute_frameworks=[PandasDataFrame],
         parallelization_modes={ParallelizationMode.SYNC},
-        plugin_collector=_PROBE_PLUGINS,
+        plugin_collector=plugins,
     )
+
+
+def _run_probe(features: list[Feature | str], data_access_collection: DataAccessCollection | None = None) -> Any:
+    return _run_sync(features, _PROBE_PLUGINS, data_access_collection)
 
 
 # Helpers return Any on purpose: the concrete return types (RunResult/ResultStream) are exactly
@@ -779,21 +792,11 @@ _DEFAULTS_PLUGINS = PluginCollector.enabled_feature_groups({RunResultDefaultsPro
 
 
 def _run_defaults_probe() -> Any:
-    return mlodaAPI.run_all(
-        ["run_result_defaults_value"],
-        compute_frameworks=[PandasDataFrame],
-        parallelization_modes={ParallelizationMode.SYNC},
-        plugin_collector=_DEFAULTS_PLUGINS,
-    )
+    return _run_defaults_probe_with(["run_result_defaults_value"])
 
 
 def _run_defaults_probe_with(features: list[Feature | str]) -> Any:
-    return mlodaAPI.run_all(
-        features,
-        compute_frameworks=[PandasDataFrame],
-        parallelization_modes={ParallelizationMode.SYNC},
-        plugin_collector=_DEFAULTS_PLUGINS,
-    )
+    return _run_sync(features, _DEFAULTS_PLUGINS)
 
 
 class RunResultAnyFrameworkProbe(DataCreatorFeatureGroup):
@@ -846,12 +849,48 @@ def _run_secret_probe() -> Any:
     )
 
 
-def _split_twin(tag: str) -> Feature:
+def _split_twin(tag: Any) -> Feature:
     return Feature("run_result_defaults_value", Options(context={"tag": tag}), split_context_keys={"tag"})
 
 
 def _run_split_twins() -> Any:
     return _run_defaults_probe_with([_split_twin("a"), _split_twin("b")])
+
+
+_DOMAIN_GROUPS: dict[str, type[DataCreatorFeatureGroup]] = {"default_domain": DomainPSource, "Sales": DomainSSource}
+
+
+def _run_domain_pins(domains: list[str]) -> Any:
+    plugins = PluginCollector.enabled_feature_groups({DomainPSource, DomainSSource})
+    return _run_sync([Feature("twin_pin", domain=d) for d in domains], plugins)
+
+
+_SCOPE_PLUGINS = PluginCollector.enabled_feature_groups({ConfigScopeSourceA, ConfigScopeSourceB})
+
+
+class RunResultParentScopeSource(DataCreatorFeatureGroup):
+    """Parent of RunResultChildScopeSource, in the same domain."""
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"run_result_family_value"}
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        return {"run_result_family_value": [1]}
+
+
+class RunResultChildScopeSource(RunResultParentScopeSource):
+    """Matches only the context mode "s"; its class name sorts before the parent's."""
+
+    @classmethod
+    def match_feature_group_criteria(cls, feature_name: Any, options: Any, data_access_collection: Any = None) -> bool:
+        return options.get("mode") == "s" and super().match_feature_group_criteria(
+            feature_name, options, data_access_collection
+        )
+
+
+_FAMILY_PLUGINS = PluginCollector.enabled_feature_groups({RunResultParentScopeSource, RunResultChildScopeSource})
 
 
 def _split_digest(value: Any) -> str:
@@ -884,6 +923,28 @@ class _NoPropertyMappingGroup:
     @staticmethod
     def options_with_defaults(options: Options, bindings: dict[str, Any]) -> Options:
         return options
+
+
+class _RaisingDomainGroup(_NoPropertyMappingGroup):
+    @classmethod
+    def get_class_name(cls) -> str:
+        return cls.__name__
+
+    @classmethod
+    def get_domain(cls) -> Any:
+        raise RuntimeError("no domain")
+
+
+class _NoDomainGroup(_NoPropertyMappingGroup):
+    @classmethod
+    def get_class_name(cls) -> str:
+        return cls.__name__
+
+
+class _StrDomainGroup(_NoDomainGroup):
+    @classmethod
+    def get_domain(cls) -> str:
+        return "Sales"
 
 
 def _split_step(split_context: dict[str, Any], feature_group: Any = None) -> PlanStep:
@@ -944,6 +1005,17 @@ def _arange_with_zeroed_middle() -> Any:
     return array
 
 
+def _split_function() -> None:
+    pass
+
+
+def _same_named_class() -> type:
+    class _Twin:
+        pass
+
+    return _Twin
+
+
 _SAME_SPLIT_VALUE: list[tuple[str, Any, Any]] = [
     ("set_int_float", {1}, {1.0}),
     ("dict_key_bool_int", {1: "x"}, {True: "x"}),
@@ -975,6 +1047,7 @@ _SAME_SPLIT_VALUE: list[tuple[str, Any, Any]] = [
     ("object_arrays", np.array([1, "a"], dtype=object), np.array([1, "a"], dtype=object)),
     ("self_referential_lists", _self_referential_list(), _self_referential_list()),
     ("equal_bytearrays", bytearray(b"a"), bytearray(b"a")),
+    ("function_in_list_tuple", [_split_function], (_split_function,)),
 ]
 
 _OTHER_SPLIT_VALUE: list[tuple[str, Any, Any]] = [
@@ -1004,7 +1077,17 @@ _OTHER_SPLIT_VALUE: list[tuple[str, Any, Any]] = [
     ("bytearrays", bytearray(b"a"), bytearray(b"b")),
     ("bytearray_repr_str", bytearray(b"a"), "bytearray(b'a')"),
     ("hashable_dict_dict", HashableDict({"a": 1}), {"a": 1}),
+    ("address_like_strs", "p at 0x1", "p at 0x2"),
+    ("address_like_dict_keys", {"p at 0x1": 1}, {"p at 0x2": 1}),
+    ("address_like_bytes", b"p at 0x1", b"p at 0x2"),
+    ("address_like_bytearrays", bytearray(b"p at 0x1"), bytearray(b"p at 0x2")),
+    ("lambdas", lambda: 1, lambda: 2),
+    ("classes_sharing_a_qualname", _same_named_class(), _same_named_class()),
+    ("lone_surrogates", "\ud800", "\udc00"),
 ]
+
+
+_CLOSING_SENTENCE = "Pass a Feature with the domain, feature_group, compute_framework or options of the one you want."
 
 
 class TestRunResultFrameFor:
@@ -1158,12 +1241,26 @@ class TestRunResultFrameFor:
         assert results.frame_for(feature(_SECRET_A))["run_result_secret_value"].tolist() == [_SECRET_A]
         assert results.frame_for(feature(_SECRET_B))["run_result_secret_value"].tolist() == [_SECRET_B]
 
-    def test_a_str_request_stays_ambiguous_for_split_context_twins_and_says_options(self) -> None:
+    def test_a_str_request_stays_ambiguous_for_split_context_twins_and_names_the_split_key(self) -> None:
         with pytest.raises(ValueError, match="ambiguous") as excinfo:
             _run_split_twins().frame_for("run_result_defaults_value")
 
-        assert "Pass a Feature with the options of the one you want." in str(excinfo.value)
+        assert _CLOSING_SENTENCE in str(excinfo.value)
         assert "split context key(s) ['tag']" in str(excinfo.value)
+
+    @pytest.mark.parametrize(
+        ("a", "b"),
+        [
+            pytest.param("p at 0x1", "p at 0x2", id="address_like_strs"),
+            pytest.param(lambda: 1, lambda: 2, id="lambdas"),
+        ],
+    )
+    def test_split_twins_that_render_alike_resolve_to_their_own_frame(self, a: Any, b: Any) -> None:
+        results = _run_defaults_probe_with([_split_twin(a), _split_twin(b)])
+
+        assert len(results) == len(results.frames()) == 2
+        assert results.frame_for(_split_twin(a)) is results[0]
+        assert results.frame_for(_split_twin(b)) is results[1]
 
     @pytest.mark.parametrize(
         ("step_contexts", "context", "expected"),
@@ -1422,6 +1519,116 @@ class TestRunResultFrameFor:
         frame = results.frame_for("base_feature")
 
         assert "base_feature~0" in frame.columns
+
+    @pytest.mark.parametrize("domains", [["default_domain", "Sales"], ["Sales", "default_domain"]])
+    def test_feature_domain_selects_the_frame_of_that_domain(self, domains: list[str]) -> None:
+        results = _run_domain_pins(domains)
+        by_group = {step.feature_group: frame for step, frame in results.frames()}
+        assert len(by_group) == 2
+
+        for index, domain in enumerate(domains):
+            expected = by_group[_DOMAIN_GROUPS[domain]]
+            assert results.frame_for(Feature("twin_pin", domain=domain)) is expected
+            assert results[index] is expected
+
+    def test_a_str_request_over_two_domains_is_ambiguous_and_names_both(self) -> None:
+        results = _run_domain_pins(["default_domain", "Sales"])
+
+        with pytest.raises(ValueError, match="ambiguous") as excinfo:
+            results.frame_for("twin_pin")
+
+        assert "default_domain" in str(excinfo.value)
+        assert "Sales" in str(excinfo.value)
+        assert _CLOSING_SENTENCE in str(excinfo.value)
+
+    @pytest.mark.parametrize(
+        ("ask", "named"),
+        [
+            pytest.param(Feature("twin_pin", domain="Risk"), "Risk", id="domain"),
+            pytest.param(Feature("twin_pin", feature_group="NoSuchGroup"), "NoSuchGroup", id="feature_group"),
+            pytest.param(Feature("twin_pin", feature_group=RunResultProbe), "RunResultProbe", id="feature_group_class"),
+        ],
+    )
+    def test_a_domain_or_feature_group_no_step_has_raises_and_names_it(self, ask: Feature, named: str) -> None:
+        results = _run_domain_pins(["default_domain"])
+
+        with pytest.raises(ValueError, match="No frame requested") as excinfo:
+            results.frame_for(ask)
+
+        assert named in str(excinfo.value)
+
+    def test_a_parent_feature_group_is_ambiguous_until_the_domain_narrows_it(self) -> None:
+        results = _run_domain_pins(["default_domain", "Sales"])
+        by_group = {step.feature_group: frame for step, frame in results.frames()}
+
+        with pytest.raises(ValueError, match="ambiguous"):
+            results.frame_for(Feature("twin_pin", feature_group=DomainPSource))
+        narrowed = Feature("twin_pin", domain="Sales", feature_group=DomainPSource)
+        assert results.frame_for(narrowed) is by_group[DomainSSource]
+
+    @pytest.mark.parametrize("as_name", [False, True], ids=["class", "class_name"])
+    def test_a_parent_scope_in_one_domain_selects_the_parent_over_its_subclass(self, as_name: bool) -> None:
+        def ask(group: type[DataCreatorFeatureGroup], mode: str) -> Feature:
+            scope: str | type[DataCreatorFeatureGroup] = group.get_class_name() if as_name else group
+            return Feature("run_result_family_value", Options(context={"mode": mode}), feature_group=scope)
+
+        asks = [ask(RunResultParentScopeSource, "p"), ask(RunResultChildScopeSource, "s")]
+        results = _run_sync([*asks], _FAMILY_PLUGINS)
+        by_group = {step.feature_group: frame for step, frame in results.frames()}
+        assert len(by_group) == 2
+
+        for index, group in enumerate([RunResultParentScopeSource, RunResultChildScopeSource]):
+            assert results.frame_for(asks[index]) is by_group[group]
+            assert results[index] is by_group[group]
+
+    def test_a_parent_scope_keeps_a_subclass_that_was_preferred_over_the_parent(self) -> None:
+        parent = _split_step({}, RunResultParentScopeSource)
+        child = dataclasses.replace(
+            _split_step({}, RunResultChildScopeSource), specialized_from=(RunResultParentScopeSource,)
+        )
+
+        matched = steps_for_feature(Feature("x", feature_group=RunResultParentScopeSource), [parent, child], {})
+
+        assert [s.step_uuid for s in matched] == [parent.step_uuid, child.step_uuid]
+
+    @pytest.mark.parametrize(
+        ("groups", "as_name"),
+        [
+            pytest.param([ConfigScopeSourceA, ConfigScopeSourceB], False, id="class"),
+            pytest.param([ConfigScopeSourceB, ConfigScopeSourceA], True, id="class_name"),
+        ],
+    )
+    def test_feature_group_scope_selects_the_frame_of_that_group(
+        self, groups: list[type[DataCreatorFeatureGroup]], as_name: bool
+    ) -> None:
+        def ask(group: type[DataCreatorFeatureGroup], context: dict[str, Any] | None = None) -> Feature:
+            scope: str | type[DataCreatorFeatureGroup] = group.get_class_name() if as_name else group
+            return Feature("config_shared_token", Options(context=context or {}), feature_group=scope)
+
+        # A plain context value, since requests differing only in feature_group are refused as duplicates.
+        results = _run_sync([ask(g, {"tag": g.__name__}) for g in groups], _SCOPE_PLUGINS)
+        by_group = {step.feature_group: frame for step, frame in results.frames()}
+        assert len(by_group) == 2
+
+        for index, group in enumerate(groups):
+            assert results.frame_for(ask(group)) is by_group[group]
+            assert results[index] is by_group[group]
+
+    @pytest.mark.parametrize("group", [_RaisingDomainGroup, _NoDomainGroup, _StrDomainGroup, None])
+    def test_a_step_without_a_readable_domain_matches_a_str_but_no_domain_ask(self, group: type | None) -> None:
+        from mloda.user import RunResult
+
+        steps = [_split_step({}, group), _split_step({}, group)]
+        items = [(cast(Any, step.step_uuid), object()) for step in steps]
+        results = RunResult([frame for _, frame in items], steps, items)
+
+        with pytest.raises(ValueError, match="ambiguous"):
+            results.frame_for("x")
+        with pytest.raises(ValueError, match="No frame requested"):
+            results.frame_for(Feature("x", domain="Sales"))
+        if group is None:
+            with pytest.raises(ValueError, match="No frame requested"):
+                results.frame_for(Feature("x", feature_group="NoSuchGroup"))
 
 
 class TestResultStreamFrames:

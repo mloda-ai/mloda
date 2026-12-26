@@ -1,10 +1,12 @@
 import hashlib
 import heapq
 import hmac
+import itertools
 import math
 import pickle  # nosec B403
 import secrets
 import sys
+import types
 from collections.abc import Collection, Iterable, Mapping
 from datetime import date, time, timedelta
 from decimal import Decimal
@@ -15,6 +17,7 @@ from types import SimpleNamespace
 from dataclasses import dataclass, field
 from typing import Any, Literal, TYPE_CHECKING
 from uuid import UUID
+from weakref import WeakKeyDictionary
 
 from mloda.core.abstract_plugins.components.base_feature_group_version import BaseFeatureGroupVersion
 from mloda.core.abstract_plugins.components.credential_scrub import (
@@ -330,13 +333,20 @@ def match_digests(group: Mapping[Any, Any]) -> dict[Any, str]:
 # Above this many digits plus exponent, a Decimal would build a huge int as a Fraction.
 _MAX_DECIMAL_SIZE = 400
 
+# Not id(): ids are reused after garbage collection.
+_IDENTITY_TOKENS: WeakKeyDictionary[Any, int] = WeakKeyDictionary()
+_TOKEN_COUNTER = itertools.count()
+
 
 def _leaf_form(value: Any) -> Any:
     """One form for hashable leaves that compare equal."""
+    # Hex keeps the address regex of stable_text off user text.
     if isinstance(value, str):
-        return str.__str__(value)
+        return (str, str.encode(value, "utf-8", "surrogatepass").hex())
     if isinstance(value, bytes):
-        return bytes(value)
+        return (bytes, value.hex())
+    if isinstance(value, (types.FunctionType, type)):
+        return (type(value), repr(value), _IDENTITY_TOKENS.setdefault(value, next(_TOKEN_COUNTER)))
     # Never import numpy here. Not recursive: a long double's item() is itself.
     numpy = sys.modules.get("numpy")
     if numpy is not None and isinstance(value, numpy.generic) and value.dtype.kind in "biufc":
@@ -379,6 +389,8 @@ def _split_form(value: Any, ancestors: frozenset[int] = frozenset(), alike: bool
         return frozenset(_split_form(item, ancestors, False) for item in value)
     if unhashable_part(value, catching=(TypeError,)) is None:
         return _leaf_form(value)
+    if isinstance(value, bytearray):
+        return (type(value), value.hex())
     if not (hasattr(value, "dtype") and hasattr(value, "tobytes")):
         return (type(value), repr(value))
     content = (
@@ -390,7 +402,8 @@ def _split_form(value: Any, ancestors: frozenset[int] = frozenset(), alike: bool
 
 
 def split_digest(value: Any) -> str:
-    """Per-process keyed digest of a split value; equal when grouping merges, bar rare types like truncated frames."""
+    """Per-process keyed digest of a split value; equal when grouping merges, bar rare types like truncated frames.
+    Address-like text in another object's repr (partials, methods, default reprs, paths, dataclasses) is not told apart."""
     return hmac.new(_PROCESS_KEY, stable_text(_split_form(value)).encode(), hashlib.sha256).hexdigest()
 
 

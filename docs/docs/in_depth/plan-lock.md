@@ -84,7 +84,7 @@ An older lock of a plan whose records carry `feature_group_hash`, `credential_ha
 
 Twins are compute steps of one feature group that write the same feature name (including injected ones), transitively, for example one name under two option sets or on two frameworks. The two sides of a link both write its index column but are different groups, so they are not twins.
 
-`PlanStep.twin_key` is a 12 hex digit key of a compute step's feature names, group options, split-context values and input data match, scrubbed like the content hash. It holds no feature group or framework, so read it next to them. It is a pseudonym, not an address: a low-entropy value can be found by trying values, and twins that differ only in a scrubbed value, or whose sources have a fallback identity, share a key, so pick their results by request. Values render as in `plan_content_hash`.
+`PlanStep.twin_key` is a 12 hex digit key of a compute step's feature names, group options, split-context values and input data match, scrubbed like the content hash. It holds no feature group or framework, so read it next to them. It is a pseudonym, not an address: a low-entropy value can be found by trying values, and twins that differ only in a scrubbed value, in address-like text or in function identity, or whose sources have a fallback identity, share a key, so pick their results by request. Values render as in `plan_content_hash`.
 
 The lock holds no option values, so `twin_ordinal` tells twins apart instead: value-free, ordered by the record text, lock-only. It does not say which request a record answers; `explain` and the twin key do. `plan_content_hash` tells twins apart by their option values, and a change of a split-context value shows in `plan_content_hash`, not in the lock.
 

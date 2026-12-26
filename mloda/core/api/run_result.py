@@ -6,6 +6,7 @@ from types import TracebackType
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
+from mloda.core.abstract_plugins.components.domain import Domain
 from mloda.core.abstract_plugins.components.failed_rows import FailedRows
 from mloda.core.abstract_plugins.components.run_outcome import RunOutcome
 from mloda.core.abstract_plugins.components.step_duration import StepDuration
@@ -13,11 +14,13 @@ from mloda.core.abstract_plugins.components.validators.options_validator import 
 from mloda.core.abstract_plugins.components.handle_option_names import CONNECTION_HANDLE_OPTION
 from mloda.core.abstract_plugins.components.hashable_dict import _deep_equal
 from mloda.core.abstract_plugins.components.property_spec import PropertySpec
+from mloda.core.abstract_plugins.components.utils import safe_field
 from mloda.core.abstract_plugins.components.credential_handle import (
     credential_handle_keys,
     handle_option_keys,
 )
 from mloda.core.api.plan_info import PlanStep, _key_id, match_digests, snapshot_group, split_digest
+from mloda.core.prepare.identify_feature_group import matches_feature_group_scope
 
 if TYPE_CHECKING:
     from mloda.core.abstract_plugins.components.feature import Feature
@@ -105,7 +108,7 @@ class RunResult(_RunOutcomeFields, list[Any]):
         return [(steps[step_uuid], frame) for step_uuid, frame in self._result_items]
 
     def frame_for(self, feature: "Feature | str") -> Any:
-        """Return the frame whose step requested ``feature`` (a Feature also matches options); else ValueError."""
+        """Return the frame whose step requested ``feature`` (a Feature also matches options and pins); else ValueError."""
         name = feature if isinstance(feature, str) else str(feature.name)
         group: dict[Any, Any] | None = None
         if not isinstance(feature, str):
@@ -125,25 +128,47 @@ class RunResult(_RunOutcomeFields, list[Any]):
             available = sorted({n for step, _ in frames for n in step.requested_feature_names})
             validated: frozenset[tuple[str, str]] = frozenset().union(*map(_validated, self._plan))
             detail = f" with group options {_redacted(group, validated)}" if group is not None else ""
+            if not isinstance(feature, str):
+                if feature.domain is not None:
+                    detail += f" in domain '{feature.domain.name}'"
+                scope = feature.feature_group_scope
+                if scope is not None:
+                    detail += f" of feature group {scope if isinstance(scope, str) else scope.get_class_name()}"
             hint = ""
             if name not in available:
                 computed = sorted({str(step.feature_group_name) for step in self._plan if name in step.feature_names})
                 if computed:
                     hint = f"; '{name}' was computed by {', '.join(computed)} but not requested; request it to get its frame"
             raise ValueError(f"No frame requested feature '{name}'{detail}. Requested features: {available}{hint}")
+        domains = [_domain_of(step) for step, _ in pairs]
         matches = [
             f"(group options {_redacted(_group_of(step), _validated(step))}, "
+            f"domain {None if domain is None else domain.name}, "
             f"feature group {step.feature_group_name}, "
             f"compute framework {step.compute_framework_name})"
-            for step, _ in pairs
+            for (step, _), domain in zip(pairs, domains)
         ]
         keys = {k for step, _ in pairs for k in step._split_context}
         differing = sorted(k for k in keys if len({step._split_context.get(k) for step, _ in pairs}) > 1)
         split = f"They differ in split context key(s) {differing}. " if differing else ""
         raise ValueError(
             f"Feature name '{name}' is ambiguous, {len(pairs)} frames match: {'; '.join(matches)}. "
-            f"{split}Pass a Feature with the options of the one you want."
+            f"{split}Pass a Feature with the domain, feature_group, compute_framework or options of the one you want."
         )
+
+
+def _domain_of(step: PlanStep) -> Domain | None:
+    """The domain of the step's feature group, None when it has no readable one."""
+    group = step.feature_group
+    if group is None:
+        return None
+    domain = safe_field(lambda: group.get_domain(), None)
+    return domain if isinstance(domain, Domain) else None
+
+
+def _is_exactly(group: type | None, scope: str | type) -> bool:
+    """Whether the group is the scope itself, not a subclass of it."""
+    return group is not None and (group.__name__ == scope if isinstance(scope, str) else group is scope)
 
 
 def _asked_context(feature: "Feature", step: PlanStep) -> Mapping[str, Any]:
@@ -172,7 +197,7 @@ def _agrees(step: PlanStep, key: str, asked: Mapping[str, Any], raw: Mapping[str
 
 
 def steps_for_feature(feature: "Feature", steps: list[PlanStep], connection_handles: dict[int, str]) -> list[PlanStep]:
-    """The steps among ``steps`` (named by the feature) matching its group options, split context and connection."""
+    """The steps among ``steps`` (named by the feature) that match what the feature asks for."""
 
     def wanted(step: PlanStep) -> dict[Any, Any]:
         keys = frozenset() if step.feature_group is None else frozenset(credential_handle_keys(step.feature_group))
@@ -183,11 +208,16 @@ def steps_for_feature(feature: "Feature", steps: list[PlanStep], connection_hand
 
     digests = match_digests(feature.options.group)
     pinned = feature.compute_frameworks
+    scope = feature.feature_group_scope
     matched = [
         step
         for step in steps
         if all(k in _group_of(step) and _deep_equal(_group_of(step)[k], v) for k, v in wanted(step).items())
         and (not pinned or step.compute_framework in pinned)
+        and (feature.domain is None or _domain_of(step) == feature.domain)
+        and (
+            scope is None or (step.feature_group is not None and matches_feature_group_scope(step.feature_group, scope))
+        )
     ]
     if len(matched) > 1:
         narrowed = [step for step in matched if all(step._match_digests.get(k) == d for k, d in digests.items())]
@@ -206,6 +236,12 @@ def steps_for_feature(feature: "Feature", steps: list[PlanStep], connection_hand
             ]
 
         matched = agreeing(False) or agreeing(True) or matched
+    if scope is not None and len(matched) > 1:
+        exact = [step for step in matched if _is_exactly(step.feature_group, scope)]
+        # A subclass that replaced the scope may have answered the request for it, so that stays ambiguous.
+        replaced = any(_is_exactly(parent, scope) for step in matched for parent in step.specialized_from)
+        if exact and not replaced and len({_domain_of(step) for step in matched}) == 1:
+            matched = exact
     fewest = min((len(_group_of(step)) for step in matched), default=0)
     return [step for step in matched if len(_group_of(step)) == fewest]
 

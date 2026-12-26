@@ -1583,18 +1583,6 @@ Available join types:
         hop.copy_readers |= frozenset(readers)
         return frozenset(readers)
 
-    @staticmethod
-    def _same_framework_mids(ep: JoinStep, consumers: frozenset[UUID], graph: Graph) -> set[UUID]:
-        """Consumer parents on the destination framework that write into a link side's frame."""
-        nodes = graph.get_nodes()
-        side_members = ep.destination_framework_uuids | ep.source_framework_uuids
-        return {
-            parent
-            for consumer in consumers
-            for parent in graph.parent_to_children_mapping[consumer]
-            if parent not in side_members and nodes[parent].feature.get_compute_framework() == ep.destination_framework
-        }
-
     def _carrier_scan(
         self,
         children_uuids: set[UUID],
@@ -1926,6 +1914,15 @@ Available join types:
         last_writer: dict[UUID, UUID] = {}
         routed_joins: set[UUID] = set()
 
+        def copy_after_inputs(ep: JoinStep, hop: TransformFrameworkStep) -> None:
+            """Let a private copy wait for the inputs of the join's consumers that land in the frame it copies."""
+            copied = destination_frames[ep.uuid]
+            read = set().union(*(graph.parent_to_children_mapping[c] for c in consumers_by_token[ep.uuid]))
+            inputs = {u for u in read - ep.source_framework_uuids if u in owning_step_of}
+            hop.order_after_uuids |= {u for u in inputs if frames_of({u}) & copied}
+            # Multiprocessing also needs the inputs uploaded that land outside the copied frame.
+            need_to_upload_collector.update(inputs)
+
         def chain_join(ep: JoinStep) -> None:
             group = chain_of[ep.uuid]
             group_hops = chain_hops[group]
@@ -1933,6 +1930,7 @@ Available join types:
             hop = group_hops.get(dest_frame)
             if hop is None:
                 hop = group_hops[dest_frame] = self._destination_hop(ep, graph, owning_step_of, True)
+                copy_after_inputs(ep, hop)
                 new_execution_plan.append(hop)
             source_hop = group_hops.get(source_frame)
             same_framework = ep.destination_framework == ep.source_framework
@@ -1995,6 +1993,8 @@ Available join types:
                         ep.required_uuids.add(destination_hop.uuid)
                         ep.destination_hop_uuid = destination_hop.uuid
                         need_to_upload_collector.update(ep.carriers or ep.destination_framework_uuids)
+                        if not ep.carriers:
+                            copy_after_inputs(ep, destination_hop)
                         self._redirect_consumers_to_hop(
                             ep, destination_hop, execution_plan, own_consumers(ep), required_by, visible_uuids
                         )
@@ -2042,9 +2042,8 @@ Available join types:
                         ep.destination_hop_uuid = destination_hop.uuid
                         need_to_upload_collector.update(ep.carriers)
                         if not ep.carriers:
-                            mids = self._same_framework_mids(ep, ep.split_consumers or frozenset(), graph)
-                            destination_hop.order_after_uuids |= mids
-                            need_to_upload_collector.update(mids | ep.destination_framework_uuids)
+                            copy_after_inputs(ep, destination_hop)
+                            need_to_upload_collector.update(ep.destination_framework_uuids)
                         self._redirect_consumers_to_hop(
                             ep, destination_hop, execution_plan, own_consumers(ep), required_by, visible_uuids
                         )

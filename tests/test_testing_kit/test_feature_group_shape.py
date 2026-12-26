@@ -1804,6 +1804,66 @@ def test_run_hooks_see_declared_defaults_and_baselines(hook: str, base: Options 
     assert set(seen) == {expected}, seen
 
 
+def make_default_reading_group(seen: list[Any], hook: str) -> type[FeatureGroup]:
+    """One resolution hook records rp_mode and answers differently unless it reads the declared default."""
+
+    class DefaultReadingGroup(FeatureGroup):
+        PROPERTY_MAPPING = {"rp_mode": property_spec("Mode.", default="a")}
+
+        @classmethod
+        def feature_names_supported(cls) -> set[str]:
+            return {"rp_out"}
+
+        @classmethod
+        def match_feature_group_criteria(
+            cls, feature_name: Any, options: Options, data_access_collection: Any = None
+        ) -> bool:
+            if hook == "match":
+                seen.append(options.get("rp_mode"))
+                if options.get("rp_mode") != "a":
+                    return False
+            return super().match_feature_group_criteria(feature_name, options, data_access_collection)
+
+        @classmethod
+        def supports_compute_framework(
+            cls, feature_name: Any, options: Options, compute_framework: Any, part: str | None = None
+        ) -> bool:
+            if hook != "route":
+                return True
+            seen.append(options.get("rp_mode"))
+            return bool(options.get("rp_mode") == "a")
+
+        @classmethod
+        def output_parts(cls, feature_name: str, options: Options) -> tuple[str, ...] | None:
+            if hook != "parts":
+                return None
+            seen.append(options.get("rp_mode"))
+            return ("q",) if options.get("rp_mode") == "a" else ("p",)
+
+        def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
+            if hook != "inputs":
+                return {Feature("toy_src")}
+            seen.append(options.get("rp_mode"))
+            return {Feature("toy_src" if options.get("rp_mode") == "a" else "rp_missing")}
+
+        @classmethod
+        def calculate_feature(cls, data: Any, features: Any) -> Any:
+            return _double_into(data, "rp_out~q" if hook == "parts" else "rp_out", "toy_src")
+
+    return DefaultReadingGroup
+
+
+@pytest.mark.parametrize("hook", ["match", "route", "parts", "inputs"])
+def test_resolution_hooks_see_no_declared_default_without_base_options(hook: str) -> None:
+    seen: list[Any] = []
+    group = make_default_reading_group(seen, hook)
+    result = check_feature_group_shape(group, input_data=_toy_data(), require_run=True)
+    assert set(seen) == {None}, seen
+    explicit = check_feature_group_shape(group, Options(), input_data=_toy_data(), require_run=True)
+    assert explicit.failures != ()
+    assert result.failures == explicit.failures
+
+
 @pytest.mark.parametrize(
     ("which", "argument", "with_data"),
     [("shape", "base_options", True), ("shape", "twin_options", False), ("result_types", "base_options", True)],
@@ -1820,11 +1880,13 @@ def test_a_runtime_key_in_group_fails(which: str, argument: str, with_data: bool
     ), result.failures
 
 
-def test_the_kit_places_runtime_keys_in_context() -> None:
+def test_the_kit_places_keys_in_their_section() -> None:
     class RequiredRuntimeGroup(make_runtime_group([])):  # type: ignore[misc]
         PROPERTY_MAPPING = {
             "rp_factor": property_spec("Factor.", allowed_values=(2, 3), strict=True, runtime=True),
             "rp_plain": property_spec("Plain.", default="p"),
+            "rp_context": property_spec("Context.", allowed_values=("a", "b"), default="a"),
+            "rp_grouped": property_spec("Grouped.", allowed_values=("a", "b"), default="a", context=False),
         }
 
     base = fgs._base_options(RequiredRuntimeGroup)
@@ -1836,6 +1898,13 @@ def test_the_kit_places_runtime_keys_in_context() -> None:
     assert added.context == {"rp_factor": 3} and not added.group, added
     held = fgs._with_value(RequiredRuntimeGroup, Options(context={"rp_plain": "p"}), "rp_plain", "q")
     assert held.context.get("rp_plain") == "q" and "rp_plain" not in held.group, held
+    for start in (base, Options()):
+        in_context = fgs._with_value(RequiredRuntimeGroup, start, "rp_context", "b")
+        assert in_context.context.get("rp_context") == "b" and "rp_context" not in in_context.group, in_context
+        in_group = fgs._with_value(RequiredRuntimeGroup, start, "rp_grouped", "b")
+        assert in_group.group.get("rp_grouped") == "b" and "rp_grouped" not in in_group.context, in_group
+    kept = fgs._with_value(RequiredRuntimeGroup, Options(group={"rp_context": "a"}), "rp_context", "b")
+    assert kept.group == {"rp_context": "b"} and not kept.context, kept
     result = check_feature_group_shape(RequiredRuntimeGroup, input_data=_toy_data())
     assert result.failures == (), result.failures
 

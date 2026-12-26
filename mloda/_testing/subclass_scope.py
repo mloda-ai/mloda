@@ -23,6 +23,7 @@ from mloda._testing.feature_group_shape import (
     _same,
     _written,
     _serving_implementation,
+    _with_value,
 )
 from mloda._testing.framework_adapter import FrameworkAdapter, PythonDictAdapter
 from mloda._testing.result import CheckResult
@@ -78,7 +79,7 @@ def _optional_probes(
             continue
         value = _first_value(parent, key, spec)
         if value is not None:
-            probes.append((key, Options(group={**base.group, key: value}, context=dict(base.context))))
+            probes.append((key, _with_value(parent, base, key, value)))
     return probes
 
 

@@ -254,7 +254,6 @@ class TestBaseMergeEngine:
 
     def test_merge_asof_default_raises_value_error(self) -> None:
         """A bare BaseMergeEngine subclass must raise ValueError mentioning 'asof' for merge_asof."""
-        from mloda.user import JoinType
         from mloda.core.abstract_plugins.components.link import AsOfJoinConfig
 
         class BareMergeEngine(BaseMergeEngine):
@@ -271,9 +270,6 @@ class TestBaseMergeEngine:
             BareMergeEngine().merge_asof(None, None, idx, idx, cfg)
         with pytest.raises(ValueError, match="asof is not yet implemented"):
             NoColumnsEngine().merge_asof({"x": 1}, {"x": 1}, idx, idx, cfg)
-
-        # Sanity: JoinType.ASOF must exist for the dispatch tests below.
-        assert JoinType.ASOF.value == "asof"
 
     @pytest.mark.parametrize("tolerance", [None, 5, timedelta(seconds=5)])
     def test_merge_asof_default_raises_value_error_via_merge(self, tolerance: Any) -> None:

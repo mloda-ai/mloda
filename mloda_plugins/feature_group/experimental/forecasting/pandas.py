@@ -67,6 +67,34 @@ class PandasForecasting(Implementation[ForecastingFeatureGroup]):
         return data
 
     @classmethod
+    def _check_row_spacing(cls, times: pd.Series, time_unit: str) -> None:
+        """Raise ValueError when consecutive history rows are not one time_unit apart.
+
+        Lags count rows, not time, so a gap or a duplicate row shifts every lag and silently
+        produces a wrong forecast. The check compares wall-clock calendar steps for every time
+        unit, so daylight saving changes are not reported.
+        """
+        if len(times) < 2:
+            return
+        ordered = times.sort_values()
+        walls = cls._wall_clock(ordered)
+        steps = walls.diff().iloc[1:]
+        if time_unit == "month":
+            bad = steps[(steps < pd.Timedelta(days=28)) | (steps > pd.Timedelta(days=31))]
+        elif time_unit == "year":
+            bad = steps[(steps < pd.Timedelta(days=365)) | (steps > pd.Timedelta(days=366))]
+        else:
+            expected = pd.Timedelta(
+                1, unit={"second": "s", "minute": "m", "hour": "h", "day": "D", "week": "W"}[time_unit]
+            )
+            bad = steps[steps != expected]
+        if len(bad) > 0:
+            raise ValueError(
+                f"History rows must be one {time_unit} apart: lags count rows, not time, so a gap or a "
+                f"duplicate row shifts every lag. Found {len(bad)} row(s) with a different spacing."
+            )
+
+    @classmethod
     def _perform_forecasting(
         cls,
         data: pd.DataFrame,
@@ -117,6 +145,8 @@ class PandasForecasting(Implementation[ForecastingFeatureGroup]):
 
         # Sort data by time
         df = df.sort_values(by=time_filter_feature).copy()
+
+        cls._check_row_spacing(to_datetime_series(df[time_filter_feature]), time_unit)
 
         last_timestamp = cls._last_reference_value(df[time_filter_feature])
 
@@ -486,6 +516,8 @@ class PandasForecasting(Implementation[ForecastingFeatureGroup]):
 
         # Sort data by time
         df = df.sort_values(by=time_filter_feature).copy()
+
+        cls._check_row_spacing(to_datetime_series(df[time_filter_feature]), time_unit)
 
         last_timestamp = cls._last_reference_value(df[time_filter_feature])
 

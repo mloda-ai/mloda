@@ -4330,6 +4330,11 @@ Available join types:
         Merged groups keep the first group's key; artifact groups are skipped (artifact is keyed by the set).
         Same-named features block a merge when they write overlapping columns (a name, or a shared part),
         differ in context options or are targeted by a global filter.
+
+        Groups are ordered by content (name, data type, rendered options, allowed frameworks and rendered
+        input match) before falling back to uuid. Values whose stable_text renders identically (for example
+        opaque objects whose address-free reprs match, or large arrays with the same clipped repr) still tie
+        on the content key and fall back to uuid.
         """
         if len(groups) < 2 or feature_group.artifact() is not None:
             return groups
@@ -4342,18 +4347,18 @@ Available join types:
         }
 
         def sort_key(group: set[Feature]) -> tuple[tuple[Any, ...], ...]:
-            return tuple(
-                sorted(
-                    (
-                        str(f.name),
-                        str(f.data_type),
-                        stable_text(f.options),
-                        tuple(sorted(c.get_class_name() for c in f.compute_frameworks or ())),
-                        str(f.uuid),
-                    )
-                    for f in group
+            def feature_key(f: Feature) -> tuple[Any, ...]:
+                match = f._input_data_match_part()
+                return (
+                    str(f.name),
+                    str(f.data_type),
+                    stable_text(f.options),
+                    tuple(sorted(c.get_class_name() for c in f.compute_frameworks or ())),
+                    stable_text(match.data if match is not None else None),
+                    str(f.uuid),
                 )
-            )
+
+            return tuple(sorted(feature_key(f) for f in group))
 
         def signature(group: set[Feature]) -> Any:
             chosen = {f.get_compute_framework() for f in group}

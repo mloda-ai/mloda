@@ -16,11 +16,13 @@ participate.
 import itertools
 from collections.abc import Callable
 from typing import Any, cast
+from uuid import UUID
 
 import numpy as np
 import pytest
 
 from mloda.core.filter.global_filter import GlobalFilter
+from mloda.core.abstract_plugins.components.input_data.claim_route import SourceMatch
 from mloda.core.prepare.execution_plan import ExecutionPlan
 from mloda.provider import BaseArtifact, ComputeFramework, FeatureGroup, SourceFeatureGroup
 from mloda.user import DataType, Feature, FeatureName, FilterType, Options, SingleFilter
@@ -676,3 +678,17 @@ def test_merge_tie_on_allowed_framework_sets_is_deterministic() -> None:
         with_y = next(group for group in merged.values() if y in group)
         assert x_pandas in with_y
         assert x_arrow not in with_y
+
+
+def test_merge_orders_same_name_groups_by_input_data_match_not_uuid() -> None:
+    """Groups differing only in input_data_match order by the match content, not by random uuid."""
+    first = _chosen(_holding("input_data_match", "merge_x", SourceMatch(source="z"), DataType.INT32))
+    second = _chosen(_holding("input_data_match", "merge_x", SourceMatch(source="a"), DataType.INT32))
+    first.uuid = UUID(int=1)
+    second.uuid = UUID(int=2)
+    groups = _group({first, second})
+    assert len(groups) == 2
+
+    merged = _merge(groups)
+
+    assert list(merged.values()) == [{second}, {first}]

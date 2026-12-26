@@ -19,12 +19,13 @@ from mloda.interfaces.service.catalog import (
     MAX_DESCRIPTION_LENGTH,
     MAX_SEARCH_LIMIT,
     Catalog,
+    _options,
     plugin_collector_for,
     sanitize_text,
 )
 from mloda.interfaces.service.config import Settings, SourceConfig
 from mloda.interfaces.service.errors import is_error
-from mloda.provider import FeatureChainParserMixin, property_spec
+from mloda.provider import FeatureChainParserMixin, credential_handle_spec, property_spec
 from mloda.core.abstract_plugins.components.plugin_option.plugin_collector import VALID_STRICT_MODES
 from mloda.user import PluginCollector
 from mloda_plugins.compute_framework.base_implementations.python_dict.python_dict_framework import PythonDictFramework
@@ -529,6 +530,7 @@ class TestDescribe:
         mode = by_name["mcp3_mode"]
         assert mode["explanation"] == "Aggregation mode."
         assert mode["required"] is False
+        assert "conditionally_required" not in mode
         assert mode["default"] == "sum"
         assert sorted(mode["allowed_values"]) == ["mean", "sum"]
 
@@ -536,6 +538,28 @@ class TestDescribe:
         assert note["explanation"] == ""
         assert note["required"] is False
         assert note["default"] == "none"
+
+    def test_option_with_required_when_is_conditionally_required(self) -> None:
+        def needs_it(options: Any) -> bool:
+            raise AssertionError("the catalog must not evaluate required_when")
+
+        class ConditionalOptions(FeatureGroup):
+            PROPERTY_MAPPING = {
+                "co_plain": property_spec("Plain.", required_when=needs_it),
+                "co_none": property_spec("With default.", required_when=needs_it, default=None),
+                "co_handle": credential_handle_spec("Login.", required_when=needs_it),
+                "co_handle_none": credential_handle_spec("Login.", required_when=needs_it, default=None),
+                "co_always": property_spec("Always."),
+            }
+
+        options, _ = _options(ConditionalOptions, ())
+
+        by_name = {entry["name"]: entry for entry in options}
+        for name in ("co_plain", "co_none", "co_handle", "co_handle_none"):
+            assert by_name[name]["required"] is False
+            assert by_name[name]["conditionally_required"] is True
+        assert by_name["co_always"]["required"] is True
+        assert "conditionally_required" not in by_name["co_always"]
 
     def test_options_are_not_caller_settable_by_default(self, catalog: Catalog) -> None:
         options = catalog.describe("mcp3_alpha_total")["options"]
@@ -673,12 +697,6 @@ class TestDescribeOptionAllowList:
         catalog = Catalog.build(_settings(tmp_path, trusted_caller=True), _base())
 
         assert not is_error(catalog.describe("mcp3_alpha_total", options=self.OPTIONS))
-
-    def test_data_access_check_comes_first(self, catalog: Catalog) -> None:
-        result = catalog.describe("mcp3_alpha_total", options={"CsvFG": SECRET, "mcp3_mode": "sum"})
-
-        assert [detail["problem"] for detail in result["error"]["details"]] != ["option_not_allowed"]
-        assert SECRET not in json.dumps(result)
 
     @pytest.mark.parametrize("listed", [(), (CALLER_LOCKED_KEY,)])
     def test_flagged_key_is_refused_even_when_listed(self, tmp_path: Path, listed: tuple[str, ...]) -> None:

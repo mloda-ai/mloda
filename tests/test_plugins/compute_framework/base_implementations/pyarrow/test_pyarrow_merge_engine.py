@@ -55,7 +55,7 @@ def _expected_join(left: _Frame, right: _Frame, left_key: str, right_key: str, j
 
 @pytest.mark.skipif(pa is None, reason="PyArrow is not installed. Skipping this test.")
 class TestPyArrowMergeEngineHelperColumnCollision:
-    """Regression: colliding helper names and repeated payload names keep every user column."""
+    """Regression: colliding helper names and repeated payload names keep every user column; repeated keys raise."""
 
     def test_merge_inner_different_index_names_with_existing_helper_name(self) -> None:
         """A user column named like the first right-key helper survives, and no helper leaks."""
@@ -109,6 +109,24 @@ class TestPyArrowMergeEngineHelperColumnCollision:
             expected = _expected_join(c, first_expected, c_key, a_key, jointype)
 
         assert _table_rows(result) == _named_rows(*expected)
+
+    @pytest.mark.parametrize("repeated_side", ["left", "right"])
+    def test_merge_on_repeated_key_column_raises(self, repeated_side: str) -> None:
+        """A join key that one side holds twice is rejected by name."""
+        left_names, right_names = ["id", "note"], ["rid", "rnote"]
+        column = "note" if repeated_side == "left" else "rnote"
+        (left_names if repeated_side == "left" else right_names).append(column)
+        left = pa.table([[1]] * len(left_names), names=left_names)
+        right = pa.table([[1]] * len(right_names), names=right_names)
+        link = make_merge_link(JoinType.INNER, Index(("id", "note")), Index(("rid", "rnote")))
+
+        with pytest.raises(ValueError) as excinfo:
+            PyArrowMergeEngine().merge(left, right, link)
+
+        assert str(excinfo.value) == (
+            f"Cannot join on column '{column}': it occurs more than once in the {repeated_side} data; "
+            "rename or drop one. Left index: ('id', 'note'), right index: ('rid', 'rnote')."
+        )
 
     def test_merge_swapped_key_names_of_differing_types(self) -> None:
         """An outer join keeps the left columns and their types when a swapped name differs in type."""

@@ -314,8 +314,8 @@ def _step(made: tuple[str, ...], reads: tuple[str, ...]) -> PlanStep:
     return PlanStep("compute", made, None, None, None, None, input_feature_names=reads, input_feature_edges=edges)
 
 
-def _filter(name: str) -> dict[str, Any]:
-    return {"feature": name, "op": "range", "min": 80000, "max": 200000}
+def _filter(name: str, **scope: str) -> dict[str, Any]:
+    return {"feature": name, "op": "range", "min": 80000, "max": 200000, **scope}
 
 
 def _explain(planner: Planner, features: list[Any], **request: Any) -> dict[str, Any]:
@@ -350,8 +350,8 @@ def _assert_labels(planner: Planner, labels: dict[str, str], features: list[Any]
         assert not SALARY_VALUE.search(json.dumps(result))
 
 
-def _assert_filter_refused(planner: Planner, features: list[str], name: str) -> None:
-    result = planner.explain({"features": features, "filters": [_filter(name)]})
+def _assert_filter_refused(planner: Planner, features: list[str], name: str, **scope: str) -> None:
+    result = planner.explain({"features": features, "filters": [_filter(name, **scope)]})
     assert is_error(result), f"accepted with egress {result['egress']}"
     assert result["error"]["code"] == "policy_denied"
     assert [(detail["path"], detail["problem"]) for detail in result["error"]["details"]] == [
@@ -616,8 +616,24 @@ class TestFilter:
     def test_a_filter_on_a_name_with_a_personal_maker_is_refused(self, tmp_path: Path, features: list[str]) -> None:
         _assert_filter_refused(_planner(tmp_path, AVisitScoreMcp10, PayScoreMcp10), features, SCORE)
 
-    def test_a_filter_on_the_name_of_an_in_place_chain_is_refused(self, tmp_path: Path) -> None:
-        _assert_filter_refused(_planner(tmp_path, AVisitScoreMcp10, PayChainMcp10), [REPORT_B], SCORE)
+    @pytest.mark.parametrize("group", [AVisitScoreMcp10, PayChainMcp10])
+    def test_a_filter_on_the_name_of_an_in_place_chain_is_refused(
+        self, tmp_path: Path, group: type[FeatureGroup]
+    ) -> None:
+        planner = _planner(tmp_path, AVisitScoreMcp10, PayChainMcp10)
+
+        _assert_filter_refused(planner, [REPORT_B], SCORE, feature_group=group.__name__)
+
+    def test_an_unscoped_filter_on_an_in_place_chain_is_a_collision(self, tmp_path: Path) -> None:
+        planner = _planner(tmp_path, AVisitScoreMcp10, PayChainMcp10)
+
+        result = planner.explain({"features": [REPORT_B], "filters": [_filter(SCORE)]})
+
+        assert is_error(result), f"accepted with egress {result['egress']}"
+        assert result["error"]["code"] == "validation_failed"
+        (detail,) = result["error"]["details"]
+        assert (detail["path"], detail["problem"]) == ("/filters/0/feature", "column_collision")
+        assert detail["feature_groups"] == ["AVisitScoreMcp10", "PayChainMcp10"]
 
     @pytest.mark.parametrize(
         ("features", "name"),

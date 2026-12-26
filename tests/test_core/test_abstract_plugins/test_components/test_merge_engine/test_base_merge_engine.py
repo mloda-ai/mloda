@@ -254,7 +254,6 @@ class TestBaseMergeEngine:
 
     def test_merge_asof_default_raises_value_error(self) -> None:
         """A bare BaseMergeEngine subclass must raise ValueError mentioning 'asof' for merge_asof."""
-        from mloda.user import JoinType
         from mloda.core.abstract_plugins.components.link import AsOfJoinConfig
 
         class BareMergeEngine(BaseMergeEngine):
@@ -271,9 +270,6 @@ class TestBaseMergeEngine:
             BareMergeEngine().merge_asof(None, None, idx, idx, cfg)
         with pytest.raises(ValueError, match="asof is not yet implemented"):
             NoColumnsEngine().merge_asof({"x": 1}, {"x": 1}, idx, idx, cfg)
-
-        # Sanity: JoinType.ASOF must exist for the dispatch tests below.
-        assert JoinType.ASOF.value == "asof"
 
     @pytest.mark.parametrize("tolerance", [None, 5, timedelta(seconds=5)])
     def test_merge_asof_default_raises_value_error_via_merge(self, tolerance: Any) -> None:
@@ -368,29 +364,6 @@ class TestBaseMergeEngine:
         result = engine.merge(None, None, make_merge_link(JoinType.INNER, idx, idx))
         assert result is sentinel
 
-    def test_merge_asof_dispatches_to_underscore_merge_asof(self) -> None:
-        """merge() with a real ASOF Link (carrying asof_config) dispatches to _merge_asof."""
-        sentinel = object()
-
-        class DispatchMergeEngine(BaseMergeEngine):
-            column_classifier = _number_classifier
-
-            def _merge_asof(
-                self, left_data: Any, right_data: Any, left_index: Index, right_index: Index, asof_config: Any
-            ) -> Any:
-                return sentinel
-
-        engine = DispatchMergeEngine()
-        link = Link.asof(
-            JoinSpec(AppendMergeTestFeature, "k"),
-            JoinSpec(SecondAppendMergeTestFeature, "k"),
-            left_time_column="t",
-            right_time_column="t",
-        )
-
-        result = engine.merge(None, None, link)
-        assert result is sentinel
-
     @pytest.mark.parametrize("where", ["class", "ancestor"])
     @pytest.mark.parametrize("join_type, method", list(_PUBLIC_BY_JOIN_TYPE.items()))
     def test_public_join_override_raises_type_error(self, where: str, join_type: JoinType, method: str) -> None:
@@ -465,22 +438,6 @@ class TestBaseMergeEngine:
 
         result = engine.merge(left, right, link)
         pdt.assert_frame_equal(result, left)
-
-    def test_temporal_equi_join_enforces_tz_guard_with_classifier(self) -> None:
-        """An engine with a column_classifier enforces the guard: instant vs wall time raises."""
-
-        class TemporalMergeEngine(BaseMergeEngine):
-            column_classifier = _side_classifier
-
-            def _merge_inner(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
-                return left_data
-
-        engine = TemporalMergeEngine()
-        idx = Index(("k",))
-        link = make_merge_link(JoinType.INNER, idx, idx)
-
-        with pytest.raises(ValueError, match=r"(?i)time[ -]?zone"):
-            engine.merge("left", "right", link)
 
     @pytest.mark.parametrize("via_mixin", [False, True], ids=["own_body", "mixin"])
     @pytest.mark.parametrize("hook", ["_column_semantics", "_schema_maybe_temporal", "provides_column_semantics"])

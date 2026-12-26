@@ -151,6 +151,10 @@ class PandasMergeEngine(BaseMergeEngine):
     def get_column_names(self, data: Any) -> list[str] | None:
         return [str(c) for c in data.columns]
 
+    def _count_column(self, data: Any, column: str) -> int:
+        """Count raw labels, so an int label 1 and a string label "1" stay apart."""
+        return list(data.columns).count(column)
+
     def _coerce_asof_time_column(self, data: Any, column: str, empty_kind: ColumnKind | None = None) -> Any:
         series = data[column]
         present = series.notna() & (series != "")

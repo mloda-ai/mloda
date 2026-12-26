@@ -267,6 +267,36 @@ class TestPyArrowAsofMergeEngine(AsofMergeEngineSuite):
             matched.append(right_time)
         assert _table_rows(result) == _named_rows(names, [unmatched, matched])
 
+    @pytest.mark.parametrize(
+        "repeated_side, column, coerce",
+        [
+            ("left", "k", False),
+            ("right", "rk", False),
+            ("left", "t", False),
+            ("right", "rt", False),
+            ("left", "t", True),
+        ],
+        ids=["by_key_left", "by_key_right", "time_left", "time_right", "coerced_text_time_left"],
+    )
+    def test_repeated_join_column_raises(self, repeated_side: str, column: str, coerce: bool) -> None:
+        """A by-key or time column that one side holds twice is rejected by name."""
+        time_value: Any = "2021-01-01T00:00:05" if coerce else 5
+        values = {"k": 1, "rk": 1, "t": time_value, "rt": time_value}
+        left_names, right_names = ["k", "t"], ["rk", "rt"]
+        (left_names if repeated_side == "left" else right_names).append(column)
+        left = pa.table([[values[name]] for name in left_names], names=left_names)
+        right = pa.table([[values[name]] for name in right_names], names=right_names)
+        cfg = AsOfJoinConfig(left_time_column="t", right_time_column="rt", coerce_time_columns=coerce)
+        link = make_merge_link(JoinType.ASOF, Index(("k",)), Index(("rk",)), cfg)
+
+        with pytest.raises(ValueError) as excinfo:
+            PyArrowMergeEngine().merge(left, right, link)
+
+        assert str(excinfo.value) == (
+            f"Cannot join on column '{column}': it occurs more than once in the {repeated_side} data; "
+            "rename or drop one. Left index: ('k',), right index: ('rk',)."
+        )
+
     def test_asof_tz_aware_left_naive_right_raises(self) -> None:
         """Cross-side timezone guard: a tz-AWARE left time column joined against a tz-NAIVE right
         time column must raise a clear ValueError mentioning timezone, BEFORE Acero surfaces its

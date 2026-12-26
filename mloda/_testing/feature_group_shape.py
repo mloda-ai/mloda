@@ -117,12 +117,12 @@ def _without_key(options: Options, key: str) -> Options:
 
 
 def _with_value(cls: type[FeatureGroup], options: Options, key: str, value: Any) -> Options:
-    """Options with key set to value, a runtime key in context, any other key in group."""
+    """Options with key set to value, in context for a runtime or context-held key, else in group."""
     placed = {key: value}
-    runtime = key in runtime_parameter_keys(cls)
+    in_context = key in runtime_parameter_keys(cls) or key in options.context
     return Options(
-        group={**{k: v for k, v in options.group.items() if k != key}, **({} if runtime else placed)},
-        context={**{k: v for k, v in options.context.items() if k != key}, **(placed if runtime else {})},
+        group={**{k: v for k, v in options.group.items() if k != key}, **({} if in_context else placed)},
+        context={**{k: v for k, v in options.context.items() if k != key}, **(placed if in_context else {})},
     )
 
 
@@ -534,8 +534,18 @@ def _declared_inputs(cls: type[FeatureGroup], names: list[str], base: Options) -
 
 def _expected_types(cls: type[FeatureGroup], names: list[str], base: Options) -> dict[str, DataType]:
     types = {}
+
+    def type_rule(name: str) -> DataType | None:
+        # The engine renames a part request to its base first.
+        split = cls.split_output_part(name)
+        if split is not None and cls.output_parts(split[0], base) is not None:
+            name = split[0]
+        return cls.return_data_type_rule(
+            Feature(name, options=cls.options_with_defaults(base, cls.name_bindings(name)))
+        )
+
     for name in names:
-        rule, _ = safe_field_with_error(lambda: cls.return_data_type_rule(Feature(name, options=base)), None)
+        rule, _ = safe_field_with_error(lambda: type_rule(name), None)
         if rule is not None:
             types[name] = rule
     return types
@@ -1077,11 +1087,6 @@ def _twin_options(
             if value == current:
                 continue
             candidate = _with_value(cls, base, key, value)
-            if key in base.context:
-                candidate = Options(
-                    group={k: v for k, v in candidate.group.items() if k != key},
-                    context={**candidate.context, key: value},
-                )
             if (
                 all(_probe(cls, n, candidate, dac).matched for n in names)
                 and all(_route_block(cls, adapter, n, candidate) == (None, None) for n in names)
@@ -1117,9 +1122,6 @@ def _check_twins(
     def shown(error: str) -> str:
         return error if dac is None else dac.redact(error)
 
-    runtime_problem = _group_runtime_key_problem(cls, "twin_options", twin_options)
-    if runtime_problem is not None:
-        return [f"twins: {runtime_problem}"]
     if twin_options is not None:
         unmatched = [n for n in names if not _probe(cls, n, _overlaid(base, twin_options), dac).matched]
         if unmatched:
@@ -1286,14 +1288,21 @@ class _Resolved(NamedTuple):
     base: Options | None
 
 
-def _resolve(cls: type[FeatureGroup], base_options: Options | None, requests: Sequence[str] | None) -> _Resolved:
+def _resolve(
+    cls: type[FeatureGroup],
+    base_options: Options | None,
+    requests: Sequence[str] | None,
+    twin_options: Options | None = None,
+) -> _Resolved:
     """The requested names, their bound option keys and the base options; problem names why none can be built."""
     if isinstance(requests, str):
         return _Resolved("names: requests must be a sequence of names, not a string", None, {}, None)
     requested = None if requests is None else list(requests)
     if requested is not None and not requested:
         return _Resolved("names: no requests to check", requested, {}, None)
-    runtime_problem = _group_runtime_key_problem(cls, "base_options", base_options)
+    runtime_problem = _group_runtime_key_problem(cls, "base_options", base_options) or _group_runtime_key_problem(
+        cls, "twin_options", twin_options
+    )
     if runtime_problem is not None:
         return _Resolved(runtime_problem, requested, {}, None)
     bound_keys = {k: v for k, v in ((n, _name_bound_keys(cls, n)) for n in requested or ()) if v is not None}
@@ -1403,7 +1412,7 @@ def check_feature_group_shape(
     secret_failures, secret_notes = _check_secrets(cls)
     secret_failures = [*declaration_failures, *secret_failures]
     secret_notes = [*declaration_notes, *secret_notes]
-    resolved = _resolve(cls, base_options, requests)
+    resolved = _resolve(cls, base_options, requests, twin_options)
     base = resolved.base
     if resolved.problem is not None or base is None:
         string = isinstance(requests, str)

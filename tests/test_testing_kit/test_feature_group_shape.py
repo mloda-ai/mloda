@@ -34,6 +34,7 @@ from mloda.core.abstract_plugins.implementation import Implementation
 from mloda.core.abstract_plugins.operation_feature_group import OperationFeatureGroup
 from mloda.core.abstract_plugins.components.divergence import Cause, Divergence, DivergenceKind
 from tests.mixins.name_path_group import make_name_path_group
+from tests.test_core.test_abstract_plugins.name_bound_fixtures import make_name_bound_fg
 from mloda.provider import DefaultOptionKeys, FeatureChainParserMixin, SubtypeDeclaration
 from mloda.user.python_dict import PythonDictFramework
 from mloda_plugins.compute_framework.base_implementations.pandas.dataframe import PandasDataFrame
@@ -1767,7 +1768,10 @@ def make_runtime_group(seen: list[Any], hook: str = "calculate", key: str = "rp_
 
         @classmethod
         def return_data_type_rule(cls, feature: Feature) -> DataType | None:
-            return DataType.INT64
+            if hook != "type":
+                return DataType.INT64
+            seen.append(feature.options.get(key))
+            return DataType.INT64 if feature.options.get(key) == 2 else DataType.STRING
 
         @classmethod
         def validate_input_features(cls, data: Any, features: Any) -> None:
@@ -1785,8 +1789,13 @@ def make_runtime_group(seen: list[Any], hook: str = "calculate", key: str = "rp_
 
 @pytest.mark.parametrize(
     ("hook", "base", "expected"),
-    [("calculate", None, 2), ("calculate", Options(context={"rp_factor": 5}), 5), ("validate", Options(), 2)],
-    ids=["default", "baseline", "validate_hook"],
+    [
+        ("calculate", None, 2),
+        ("calculate", Options(context={"rp_factor": 5}), 5),
+        ("validate", Options(), 2),
+        ("type", Options(), 2),
+    ],
+    ids=["default", "baseline", "validate_hook", "type_rule"],
 )
 def test_run_hooks_see_declared_defaults_and_baselines(hook: str, base: Options | None, expected: int) -> None:
     seen: list[Any] = []
@@ -1795,20 +1804,20 @@ def test_run_hooks_see_declared_defaults_and_baselines(hook: str, base: Options 
     assert set(seen) == {expected}, seen
 
 
-def test_a_runtime_key_in_group_base_options_fails() -> None:
-    result = check_feature_group_shape(make_runtime_group([]), Options(group={"rp_factor": 5}), input_data=_toy_data())
-    assert any("'rp_factor' is a runtime parameter" in f and "base_options" in f for f in result.failures), (
-        result.failures
-    )
-
-
-def test_a_runtime_key_in_group_twin_options_fails() -> None:
-    result = check_feature_group_shape(
-        make_runtime_group([]), input_data=_toy_data(), twin_options=Options(group={"rp_factor": 5})
-    )
-    assert any("'rp_factor' is a runtime parameter" in f and "twin_options" in f for f in result.failures), (
-        result.failures
-    )
+@pytest.mark.parametrize(
+    ("which", "argument", "with_data"),
+    [("shape", "base_options", True), ("shape", "twin_options", False), ("result_types", "base_options", True)],
+    ids=["base_options", "twin_options_without_input_data", "result_types"],
+)
+def test_a_runtime_key_in_group_fails(which: str, argument: str, with_data: bool) -> None:
+    kwargs: dict[str, Any] = {argument: Options(group={"rp_factor": 5})}
+    if with_data:
+        kwargs["input_data"] = _toy_data()
+    result = _checker(which)(make_runtime_group([]), **kwargs)
+    assert any(
+        f.startswith("options:") and "'rp_factor' is a runtime parameter" in f and argument in f
+        for f in result.failures
+    ), result.failures
 
 
 def test_the_kit_places_runtime_keys_in_context() -> None:
@@ -1823,8 +1832,53 @@ def test_the_kit_places_runtime_keys_in_context() -> None:
     assert "rp_factor" in base.context and "rp_factor" not in base.group
     moved = fgs._with_value(RequiredRuntimeGroup, base, "rp_factor", 3)
     assert moved.context["rp_factor"] == 3 and "rp_factor" not in moved.group
+    added = fgs._with_value(RequiredRuntimeGroup, Options(), "rp_factor", 3)
+    assert added.context == {"rp_factor": 3} and not added.group, added
+    held = fgs._with_value(RequiredRuntimeGroup, Options(context={"rp_plain": "p"}), "rp_plain", "q")
+    assert held.context.get("rp_plain") == "q" and "rp_plain" not in held.group, held
     result = check_feature_group_shape(RequiredRuntimeGroup, input_data=_toy_data())
     assert result.failures == (), result.failures
+
+
+def _make_bound_type_group(parts: tuple[str, ...] | None = None) -> type[FeatureGroup]:
+    """Binds kind from the name; the type rule is INT64 only for the base name with kind "b"."""
+    name = "toy_src__shapetype_b"
+    bound = make_name_bound_fg("ShapeTypeRule", __name__, "shapetype", ("kind",), defaults={"kind": "a"})
+
+    class BoundTypeGroup(bound):  # type: ignore[valid-type, misc]
+        OUTPUT_PARTS = parts
+
+        @classmethod
+        def return_data_type_rule(cls, feature: Feature) -> DataType | None:
+            bound_to_base = str(feature.name) == name and feature.options.get("kind") == "b"
+            return DataType.INT64 if bound_to_base else DataType.STRING
+
+        @classmethod
+        def calculate_feature(cls, data: Any, features: Any) -> Any:
+            return _double_into(data, name, "toy_src")
+
+    return BoundTypeGroup
+
+
+def test_the_type_rule_sees_the_value_the_name_binds() -> None:
+    name = "toy_src__shapetype_b"
+    result = check_feature_group_shape(_make_bound_type_group(), Options(), requests=[name], input_data=_toy_data())
+    assert result.failures == (), result.failures
+
+
+@pytest.mark.parametrize(
+    ("parts", "requested", "expected"),
+    [
+        (("p",), "toy_src__shapetype_b~p", DataType.INT64),
+        (None, "toy_src__shapetype_b~x", DataType.STRING),
+    ],
+    ids=["declared_part_reads_as_base", "undeclared_part_stays_whole"],
+)
+def test_the_type_rule_reads_a_part_request_like_the_engine(
+    parts: tuple[str, ...] | None, requested: str, expected: DataType
+) -> None:
+    group = _make_bound_type_group(parts)
+    assert fgs._expected_types(group, [requested], Options()) == {requested: expected}
 
 
 def test_run_reading_a_plain_key_as_runtime_parameter_lists_only_runtime_keys() -> None:

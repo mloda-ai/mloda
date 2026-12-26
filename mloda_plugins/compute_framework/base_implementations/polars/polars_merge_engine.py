@@ -1,4 +1,5 @@
 from collections.abc import Sequence
+from datetime import timedelta
 from typing import Any
 
 from mloda.core.abstract_plugins.components.link import AsOfJoinConfig
@@ -62,6 +63,22 @@ class PolarsMergeEngine(BaseMergeEngine):
         left_cols = self.get_column_names(left_data)
         right_cols = self.get_column_names(right_data)
 
+        left_schema, right_schema = left_data.collect_schema(), right_data.collect_schema()
+        null_pairs = [
+            (left_key, right_key)
+            for left_key, right_key in zip([*by_left, lt], [*by_right, rt])
+            if pl.Null in (left_schema[left_key], right_schema[right_key])
+        ]
+        left_data, right_data = self._align_empty_side_join_key_dtypes(
+            left_data, right_data, [pair[0] for pair in null_pairs], [pair[1] for pair in null_pairs]
+        )
+        untimed = left_schema[lt] == pl.Null and right_schema[rt] == pl.Null
+        if untimed:
+            # join_asof rejects Null time columns, so they join as a placeholder dtype.
+            placeholder = pl.Datetime("us") if isinstance(asof_config.tolerance, timedelta) else pl.Float64
+            left_data = left_data.with_columns(pl.col(lt).cast(placeholder))
+            right_data = right_data.with_columns(pl.col(rt).cast(placeholder))
+
         left_sorted = left_data.sort(lt)
         right_sorted = right_data.sort(rt)
 
@@ -87,6 +104,9 @@ class PolarsMergeEngine(BaseMergeEngine):
         desired = list(left_cols) + [c for c in right_cols if c not in left_cols]
         present = self.get_column_names(result)
         result = result.select([c for c in desired if c in present])
+        if untimed:
+            times = [lt] if rt in left_cols else [lt, rt]
+            result = result.with_columns([pl.col(c).cast(pl.Null) for c in dict.fromkeys(times) if c in present])
         return result
 
     def _align_time_keys(self, left_data: Any, right_data: Any, pairs: list[tuple[str, str]]) -> tuple[Any, Any]:

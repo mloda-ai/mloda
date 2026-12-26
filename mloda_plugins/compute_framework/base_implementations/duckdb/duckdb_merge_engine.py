@@ -121,6 +121,8 @@ class DuckDBMergeEngine(SqlBaseMergeEngine):
         conds = [f"L.{quote_ident(lb)} = R.{quote_ident(rmap[rb])}" for lb, rb in zip(left_by, right_by)]
         conds.append(f"L.{quote_ident(lt)} {op} R.{quote_ident(rmap[rt])}")
         tolerance = asof_config.tolerance
+        if tolerance is not None and self._classify(left_data, lt) is None:
+            tolerance = None  # A NULL-typed column matches nothing, and NULL - INTERVAL does not bind.
         qlt, qrt_on = f"L.{quote_ident(lt)}", f"R.{quote_ident(rmap[rt])}"
         if isinstance(tolerance, timedelta):
             interval = f"to_microseconds({duration_micros(tolerance)})"

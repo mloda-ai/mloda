@@ -99,6 +99,7 @@ class PandasMergeEngine(BaseMergeEngine):
             right_sorted = right_sorted.assign(**{rt: self._dates_to_datetime(right_sorted[rt])})
         left_empty = len(left_sorted) == 0 and pd.api.types.is_object_dtype(left_sorted[lt].dtype)
         right_empty = len(right_sorted) == 0 and pd.api.types.is_object_dtype(right_sorted[rt].dtype)
+        restore_dtypes: dict[str, Any] = {}
         if len(left_sorted) == 0 or len(right_sorted) == 0:
             # No match is possible, and pandas checks the tolerance against the placeholder dtype.
             kwargs.pop("tolerance", None)
@@ -110,6 +111,9 @@ class PandasMergeEngine(BaseMergeEngine):
                 right_sorted = right_sorted.assign(
                     **{rt: right_sorted[rt].astype("float64" if left_empty else left_sorted[lt].dtype)}
                 )
+            left_sorted, right_sorted, restore_dtypes = self._align_empty_side_dtypes(
+                left_sorted, right_sorted, list(zip(by_left, by_right)), (lt, rt)
+            )
         result = self.pd_merge_asof()(
             left_sorted,
             right_sorted,
@@ -129,7 +133,36 @@ class PandasMergeEngine(BaseMergeEngine):
             result[rt_out] = self._datetime_to_dates(result[rt_out], left_dates.dtype)
         if right_is_date and lt != rt:
             result[rt_out] = self._datetime_to_dates(result[rt_out], right_dtype)
+        for column, dtype in restore_dtypes.items():
+            result[column] = result[column].astype(dtype)
         return result
+
+    @staticmethod
+    def _align_empty_side_dtypes(
+        left: Any, right: Any, by_pairs: list[tuple[str, str]], time_pair: tuple[str, str]
+    ) -> tuple[Any, Any, dict[str, Any]]:
+        """Give an empty side the other side's key dtypes; also return the output dtypes to restore."""
+        restore: dict[str, Any] = {}
+        both_empty = len(left) == 0 and len(right) == 0
+        for i, (left_col, right_col) in enumerate([*by_pairs, time_pair]):
+            left_dtype, right_dtype = left[left_col].dtype, right[right_col].dtype
+            is_time = i == len(by_pairs)
+            if is_time and not all(pd.api.types.is_numeric_dtype(d) for d in (left_dtype, right_dtype)):
+                continue
+            if both_empty and not is_time and (left_dtype != right_dtype or pd.api.types.is_string_dtype(left_dtype)):
+                # pandas can raise ArrowInvalid on two empty str by-keys, so they join as object.
+                differ = left_col != right_col
+                restore.setdefault(f"{left_col}_x" if differ and left_col in right.columns else left_col, left_dtype)
+                if differ:
+                    restore.setdefault(f"{right_col}_y" if right_col in left.columns else right_col, right_dtype)
+                left = left.assign(**{left_col: left[left_col].astype(object)})
+                right = right.assign(**{right_col: right[right_col].astype(object)})
+            elif left_dtype != right_dtype:
+                if len(right) == 0:
+                    right = right.assign(**{right_col: right[right_col].astype(left_dtype)})
+                else:
+                    left = left.assign(**{left_col: left[left_col].astype(right_dtype)})
+        return left, right, restore
 
     def _is_date(self, data: Any, column: str) -> bool:
         found = self._classify(data, column)

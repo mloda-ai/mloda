@@ -11,6 +11,7 @@ import pytest
 
 from mloda._testing.compute_framework.merge_suite import AsofMergeEngineSuite, _norm, make_merge_link
 from mloda._testing.framework_adapter import DuckDBAdapter, FrameworkAdapter
+from mloda.provider import Cause
 from mloda.user import Index
 from mloda.core.abstract_plugins.components.link import AsOfJoinConfig, JoinType
 from mloda_plugins.compute_framework.base_implementations.duckdb.duckdb_merge_engine import DuckDBMergeEngine
@@ -28,6 +29,8 @@ except ImportError:
     duckdb = None  # type: ignore[assignment]
     pa = None  # type: ignore[assignment, unused-ignore]
 
+IS_DUCKDB_1X = duckdb is not None and duckdb.__version__.startswith("1.")
+
 
 def _frame(adapter: FrameworkAdapter, rows: list[dict[str, Any]]) -> Any:
     return adapter.from_arrow(pa.Table.from_pylist(rows))
@@ -37,6 +40,11 @@ class TestDuckDBAsofMergeEngine(AsofMergeEngineSuite):
     """Unit tests for DuckDBMergeEngine.merge_asof."""
 
     adapter_class = DuckDBAdapter
+    unsupported_cases = (
+        {"asof_untyped_timestamp": (Cause.BACKEND, "DuckDB 1.x types an all-null column as INTEGER")}
+        if IS_DUCKDB_1X
+        else {}
+    )
 
     @pytest.mark.skipif(duckdb is None, reason="DuckDB is not installed")
     @pytest.mark.parametrize(

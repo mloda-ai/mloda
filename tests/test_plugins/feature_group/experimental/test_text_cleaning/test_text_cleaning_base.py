@@ -193,9 +193,10 @@ class TestImplementationsConformToTheReferenceContract:
         assert TextCleaningFeatureGroup.subtype_universe() == frozenset()
 
     @pytest.mark.parametrize("operation", sorted(TextCleaningFeatureGroup.SUPPORTED_OPERATIONS))
-    def test_implementations_give_the_same_output(self, operation: str) -> None:
+    def test_implementations_give_the_same_output(self, operation: str, monkeypatch: pytest.MonkeyPatch) -> None:
         if operation == "remove_stopwords":
             pytest.importorskip("nltk")
+            monkeypatch.setattr(TextCleaningFeatureGroup, "_load_english_stopwords", lambda _: {"hello,"})
         pandas_out = _cleaned(PandasTextCleaning, pd.DataFrame({"t": _TEXTS}), operation)
         python_dict_out = _cleaned(PythonDictTextCleaning, {"t": list(_TEXTS)}, operation)
         assert python_dict_out == pandas_out

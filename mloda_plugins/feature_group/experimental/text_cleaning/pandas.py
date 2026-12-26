@@ -135,21 +135,24 @@ class PandasTextCleaning(Implementation[TextCleaningFeatureGroup]):
 
         Returns:
             The text with stopwords removed
+
+        Raises:
+            ImportError: If nltk is not installed
+            LookupError: If the English stopword list is missing and cannot be downloaded
         """
         try:
             import nltk  # imported here: nltk pulls in scipy, which plugin import should not pay
+        except ImportError as error:
+            raise ImportError(TextCleaningFeatureGroup.NLTK_MISSING_MESSAGE) from error
 
-            stop_words = TextCleaningFeatureGroup._load_english_stopwords(nltk)
+        stop_words = TextCleaningFeatureGroup._load_english_stopwords(nltk)
 
-            def remove_stopwords_from_text(input_str: str) -> str:
-                words = input_str.split()
-                filtered_words = [word for word in words if word.lower() not in stop_words]
-                return " ".join(filtered_words)
+        def remove_stopwords_from_text(input_str: str) -> str:
+            words = input_str.split()
+            filtered_words = [word for word in words if word.lower() not in stop_words]
+            return " ".join(filtered_words)
 
-            return text.apply(remove_stopwords_from_text)
-        except Exception:
-            # If there's an error, return the original text
-            return text
+        return text.apply(remove_stopwords_from_text)
 
     @classmethod
     def _remove_punctuation(cls, text: pd.Series) -> pd.Series:

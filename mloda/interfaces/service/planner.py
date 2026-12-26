@@ -362,6 +362,8 @@ class Planner:
                 )
                 return error_result("validation_failed", detail["message"], [detail])
             if isinstance(error, ColumnCollisionError):
+                if error.reason == "filter":
+                    return self._filter_collision_result(error, request.get("filters", []))
                 return self._collision_result(error, request_names)
             return failure_result("Planning", error, trusted=self._settings.trusted_caller)
         if missing and (
@@ -610,9 +612,12 @@ class Planner:
             detail["suggestion"] = close[0]
         return error_result("validation_failed", detail["message"], [detail])
 
-    def _collision_result(self, error: ColumnCollisionError, request_names: Sequence[str]) -> dict[str, Any]:
+    def _collision_denial(self, error: ColumnCollisionError) -> dict[str, Any] | None:
         leaked = [*error.planned_names, *error.inputs, *(n for path in error.resolving_paths for n in path)]
-        denied = self._denied([("/features", n) for n in dict.fromkeys(str(n) for n in leaked)])
+        return self._denied([("/features", n) for n in dict.fromkeys(str(n) for n in leaked)])
+
+    def _collision_result(self, error: ColumnCollisionError, request_names: Sequence[str]) -> dict[str, Any]:
+        denied = self._collision_denial(error)
         if denied is not None:
             return denied
         message = sanitize_text(str(error), 4 * MAX_NAME_LENGTH)
@@ -623,6 +628,27 @@ class Planner:
                 "message": message,
             }
             for index in dict.fromkeys(i if i >= 0 else -1 for i in _collision_indices(error, request_names))
+        ]
+        return error_result("validation_failed", message, details)
+
+    def _filter_collision_result(
+        self, error: ColumnCollisionError, filters: Sequence[Mapping[str, Any]]
+    ) -> dict[str, Any]:
+        """Point at the request's unscoped filters on the refused column and list the groups to choose from."""
+        denied = self._collision_denial(error)
+        if denied is not None:
+            return denied
+        message = sanitize_text(str(error), 4 * MAX_NAME_LENGTH)
+        groups = [sanitize_text(name, MAX_NAME_LENGTH) for name in error.feature_group.split(", ")]
+        details = [
+            {
+                "path": f"/filters/{index}/feature",
+                "problem": "column_collision",
+                "message": message,
+                "feature_groups": groups,
+            }
+            for index, item in enumerate(filters)
+            if item["feature"] == error.feature and "feature_group" not in item
         ]
         return error_result("validation_failed", message, details)
 
@@ -705,15 +731,15 @@ class Planner:
         if parsed.global_filter is None:
             return None
         matched = plan_filter.matched_filter_uuids if plan_filter is not None else set()
-        details = [
-            {
-                "path": f"/filters/{index}",
-                "problem": "unmatched_filter",
-                "message": f"No planned FeatureGroup applies the filter on '{sanitize_text(filters[index]['feature'])}'.",
-            }
-            for index, uuid in enumerate(parsed.filter_uuids)
-            if uuid not in matched
-        ]
+        details = []
+        for index, uuid in enumerate(parsed.filter_uuids):
+            if uuid in matched:
+                continue
+            item = filters[index]
+            message = f"No planned FeatureGroup applies the filter on '{sanitize_text(item['feature'])}'"
+            if "feature_group" in item:
+                message += f" of feature group '{sanitize_text(item['feature_group'], MAX_NAME_LENGTH)}'"
+            details.append({"path": f"/filters/{index}", "problem": "unmatched_filter", "message": f"{message}."})
         if not details:
             return None
         return error_result("validation_failed", "A filter matches no planned feature.", details)

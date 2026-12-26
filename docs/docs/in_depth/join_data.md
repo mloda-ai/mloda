@@ -370,6 +370,8 @@ A feature between a join side and the feature consuming the join runs on that si
 
 If one feature group produces a Link side and also reads that Link's merged frame, batching can make the side wait on its own join. `mloda.prepare` then names the group and recommends splitting the side feature and the join reader into separate feature groups. For example, keep `g1` in the group named by the Link and put a feature reading `g1` and the other side's columns in a separate reader group. The diagnostic requires an actual dependency cycle, including any intervening framework hops; a class used only as a side with a separate reader remains valid.
 
+When features of one group need different joins, mloda calls the group once per set of joined sources, and each call returns its own frame. If one feature reads all the sources that other features need, those features share its call.
+
 #### Columns both sides return
 
 > **Warning**: After a join, do not read a column that both sides return, unless it is a join key with the same name on both sides. Depending on the backend, the read fails or returns the wrong side's values without an error. Rename the column in one of the two feature groups ([example](access-feature-data.md#reading-the-same-column-from-two-files)).

@@ -522,6 +522,7 @@ class ExecutionPlan:
                     links_pre_calulated,
                     nodes,
                     root_parent_children_mapping=root_parent_children_mapping,
+                    child_links=child_links,
                 )
                 for fg_step in feature_group_steps.values():
                     pre_execution_plan.append(fg_step)
@@ -1004,6 +1005,70 @@ class ExecutionPlan:
                     "Align the options of the differing requests or request the features in separate runs."
                 )
         return [set(bucket) for bucket in buckets]
+
+    def _split_by_sources(
+        self, features: set[Feature], ancestors_of: dict[UUID, set[UUID]], nodes: dict[UUID, NodeProperties]
+    ) -> list[set[Feature]]:
+        """Bucket members so that one member of each bucket reads every source its bucket needs."""
+        # Keep the group whole for same-named variants or a member without parents (an injected link key).
+        if len({f.name for f in features}) < len(features) or not all(ancestors_of.get(f.uuid) for f in features):
+            return [features]
+        producer_index = self._feature_set_index()
+        member_uuids = {f.uuid for f in features}
+        inputs_of_step: dict[int, set[UUID]] = {}
+
+        def inputs_behind(step: int) -> set[UUID]:
+            """What the step's members read; a row-replacing step hides it, since its frame is its own."""
+            if step not in inputs_of_step:
+                held = self.feature_set_collections[step]
+                replaces = nodes[next(iter(held))].feature_group_class.replaces_rows()
+                read = set() if replaces else set().union(*(self._edge_parents.get(u, set()) for u in held))
+                # One input per producer step is enough.
+                inputs_of_step[step] = set(
+                    {producer_index[u][-1] if u in producer_index else u: u for u in read}.values()
+                )
+            return inputs_of_step[step]
+
+        def sources_of(uuid: UUID) -> frozenset[int]:
+            """The steps whose frames the feature reads: roots and row-replacing steps."""
+            found: set[int] = set()
+            seen: set[int] = set()
+            todo = set(self._edge_parents.get(uuid, set()))
+            while todo:
+                read = todo.pop()
+                if read not in producer_index:
+                    # Not planned yet (append and union links): look through it.
+                    todo |= self._edge_parents.get(read, set())
+                    continue
+                step = producer_index[read][-1]
+                if step in seen:
+                    continue
+                seen.add(step)
+                if behind := inputs_behind(step):
+                    todo |= behind
+                else:
+                    found.add(step)
+            return frozenset(found)
+
+        # Members reading each other stay together.
+        units: list[tuple[set[UUID], frozenset[int]]] = []
+        for feature in sorted(features, key=lambda f: str(f.name)):
+            members = {feature.uuid} | (ancestors_of[feature.uuid] & member_uuids)
+            sources = sources_of(feature.uuid)
+            for unit in [u for u in units if u[0] & members]:
+                units.remove(unit)
+                members |= unit[0]
+                sources |= unit[1]
+            units.append((members, sources))
+
+        distinct = list(dict.fromkeys(sources for _, sources in units))
+        widest = [sources for sources in distinct if not any(sources < other for other in distinct)]
+        if len(widest) == 1:
+            return [features]
+        buckets: dict[frozenset[int], set[UUID]] = {sources: set() for sources in widest}
+        for members, sources in units:
+            buckets[next(w for w in widest if sources <= w)] |= members
+        return [{f for f in features if f.uuid in uuids} for uuids in buckets.values()]
 
     @staticmethod
     def _conflicting_variants_error(
@@ -4048,6 +4113,7 @@ Available join types:
         pre_required_uuids: set[UUID],
         nodes: dict[UUID, NodeProperties] | None = None,
         root_parent_children_mapping: dict[UUID, set[UUID]] | None = None,
+        child_links: dict[UUID, set[LinkFrameworkTrekker]] | None = None,
     ) -> dict[Any, FeatureGroupStep]:
         feature_group, features = feature_group_features[0], feature_group_features[1]
         group_uuids = {f.uuid for f in features} if feature_group.replaces_rows() else None
@@ -4105,23 +4171,29 @@ Available join types:
         if root_parent_children_mapping is None:
             root_parent_children_mapping = self.get_parent_children_mapping(parent_to_children_mapping)
 
-        split_groups: list[tuple[Any, int, set[Feature]]] = []
+        split_groups: list[tuple[Any, int, set[Feature], set[UUID]]] = []
         for f_hash, features in features_grouped_by_framework_and_options.items():
             if nodes is None:
-                split_groups.append((f_hash, 0, features))
+                split_groups.append((f_hash, 0, features, pre_required_uuids))
                 continue
-            for bucket_idx, members in enumerate(
-                self._split_by_variant_conflicts(features, parent_to_children_mapping, nodes)
-            ):
-                split_groups.append((f_hash, bucket_idx, members))
+            buckets = self._split_by_variant_conflicts(features, parent_to_children_mapping, nodes)
+            links = [pre_required_uuids] * len(buckets)
+            if len(buckets) == 1:
+                buckets = self._split_by_sources(features, parent_to_children_mapping, nodes)
+                if len(buckets) > 1:
+                    # A bucket waiting for another bucket's joins could close a cycle.
+                    links = [self.retrieve_links_which_must_be_calculated_before(b, child_links or {}) for b in buckets]
+            split_groups.extend(
+                (f_hash, index, members, required) for index, (members, required) in enumerate(zip(buckets, links))
+            )
 
-        for f_hash, bucket_idx, features in split_groups:
+        for f_hash, bucket_idx, features, required_links in split_groups:
             sub_groups = self._split_features_by_dependency_levels(features, parent_to_children_mapping, group_uuids)
             for level_idx, sub_features in enumerate(sub_groups):
                 pre_calculated = self.retrieve_nodes_which_must_be_calculated_before(
                     sub_features, parent_to_children_mapping
                 )
-                pre_calculated.update(copy(pre_required_uuids))
+                pre_calculated.update(copy(required_links))
 
                 chosen = {f.get_compute_framework() for f in sub_features}
                 if len(chosen) != 1:

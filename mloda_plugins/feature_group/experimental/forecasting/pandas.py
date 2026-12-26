@@ -186,8 +186,8 @@ class PandasForecasting(Implementation[ForecastingFeatureGroup]):
             first, second = df[time_column].iloc[bad[0]], df[time_column].iloc[bad[0] + 1]
             raise TimeValueError(
                 f"Reference time column '{time_column}' has {len(bad)} gap(s) that are not one {time_unit} long, "
-                f"the first between {first} and {second}. Fill or resample missing rows, drop duplicates, "
-                "and use a zone-aware column for local times."
+                f"the first between {first} and {second}. Use the time unit the rows are spaced by, fill or resample "
+                "missing rows, drop duplicates, and use a zone-aware column for local times."
             )
         return df
 
@@ -399,35 +399,38 @@ class PandasForecasting(Implementation[ForecastingFeatureGroup]):
         time_filter_feature: str,
         noise: np.ndarray[Any, Any] | None = None,
     ) -> tuple[np.ndarray[Any, Any], np.ndarray[Any, Any]]:
-        """Forecasts and (scaled) model inputs per step; (steps, paths) noise adds a path axis, fed to later lags."""
+        """Forecasts and (steps, features) scaled model inputs per step, the inputs of the first path only.
+
+        (steps, paths) noise adds a path axis to the forecasts and is fed to later lags.
+        """
         model, scaler = artifact["model"], artifact["scaler"]
         feature_names = artifact["feature_names"]
         lag_columns = {lag: feature_names.index(f"{in_features}_lag_{lag}") for lag in artifact["lag_features"]}
 
         time_features = cls._create_future_features(future_timestamps, time_filter_feature)
         steps, paths = len(future_timestamps), 1 if noise is None else noise.shape[1]
-        matrix = np.empty((steps, paths, len(feature_names)))
+        matrix = np.empty((steps, len(feature_names)))
         for column, name in enumerate(feature_names):
             if column not in lag_columns.values():
-                matrix[:, :, column] = time_features[name].to_numpy(dtype=float)[:, None]
+                matrix[:, column] = time_features[name].to_numpy(dtype=float)
 
         values: list[Any] = df[in_features].to_numpy(dtype=float, na_value=np.nan).tolist()
         forecasts = np.empty((steps, paths))
         model_inputs = np.empty_like(matrix)
         for step in range(steps):
+            rows = np.repeat(matrix[step : step + 1], paths, axis=0)
             for lag, column in lag_columns.items():
                 # A lag reaching before the first row reads the oldest value
-                matrix[step, :, column] = values[-min(lag, len(values))]
-            rows = matrix[step]
+                rows[:, column] = values[-min(lag, len(values))]
             if scaler is not None:
                 # The scaler was fitted with column names
                 rows = scaler.transform(pd.DataFrame(rows, columns=feature_names))
-            model_inputs[step] = rows
+            model_inputs[step] = np.asarray(rows)[0]
             forecasts[step] = model.predict(rows)
             values.append(forecasts[step] if noise is None else forecasts[step] + noise[step])
 
         if noise is None:
-            return forecasts[:, 0], model_inputs[:, 0]
+            return forecasts[:, 0], model_inputs
         return forecasts, model_inputs
 
     @classmethod
@@ -485,7 +488,7 @@ class PandasForecasting(Implementation[ForecastingFeatureGroup]):
         """
         Perform forecasting with confidence intervals.
 
-        The 95% bounds start from the one-step error of the algorithm and widen with the
+        The nominal 95% bounds start from the one-step error of the algorithm and widen with the
         errors of earlier steps, simulated through the lags.
 
         Args:

@@ -42,6 +42,7 @@ _FILTER_PROPERTIES: dict[str, dict[str, Any]] = {
     "min": {"type": ["string", "number"]},
     "max": {"type": ["string", "number"]},
     "max_exclusive": {"type": "boolean"},
+    "feature_group": {"type": "string", "minLength": 1},
 }
 _FILTER_REQUIRED = ["feature", "op"]
 _OP_PARAMETERS: dict[str, tuple[str, ...]] = {
@@ -488,21 +489,30 @@ def _load_feature_config(item: dict[str, Any], path: str) -> list[Feature | str]
         return Problem(path=path, problem="invalid_feature_config", message=str(error))
 
 
-def _build_filter(filters: list[dict[str, Any]]) -> tuple[GlobalFilter | None, tuple[UUID, ...]]:
+def _build_filter(filters: list[dict[str, Any]]) -> tuple[GlobalFilter | None, tuple[UUID, ...]] | list[Problem]:
     if not filters:
         return None, ()
     global_filter = GlobalFilter()
     uuids: list[UUID] = []
-    for item in filters:
+    problems: list[Problem] = []
+    for index, item in enumerate(filters):
         op = item["op"]
         parameter = {key: item[key] for key in _OP_PARAMETERS[op] if key in item}
         if "values" in parameter:
             parameter["values"] = tuple(parameter["values"])
-        global_filter.add_filter(item["feature"], _OP_FILTER_TYPES[op], parameter)
+        feature: Feature | str = item["feature"]
+        if "feature_group" in item:
+            scoped = {"name": feature, "feature_group": item["feature_group"]}
+            loaded = _load_feature_config(scoped, _pointer("filters", index, "feature_group"))
+            if isinstance(loaded, Problem):
+                problems.append(loaded)
+                continue
+            (feature,) = loaded
+        global_filter.add_filter(feature, _OP_FILTER_TYPES[op], parameter)
         # An equal filter merges into the stored one, so look the stored uuid up by equality.
-        declared = SingleFilter(item["feature"], _OP_FILTER_TYPES[op], parameter)
+        declared = SingleFilter(feature, _OP_FILTER_TYPES[op], parameter)
         uuids.append(next(stored.uuid for stored in global_filter.filters if stored == declared))
-    return global_filter, tuple(uuids)
+    return problems or (global_filter, tuple(uuids))
 
 
 def _inline_data_problems(data: Mapping[str, Mapping[str, list[Any]]]) -> list[Problem]:
@@ -572,7 +582,10 @@ def build_request(request: Mapping[str, Any], *, settings: Settings | None = Non
     problems.extend(_inline_data_problems(inline_data))
     if problems:
         return problems
-    global_filter, filter_uuids = _build_filter(request.get("filters", []))
+    built = _build_filter(request.get("filters", []))
+    if isinstance(built, list):
+        return built
+    global_filter, filter_uuids = built
     return ParsedRequest(
         features=features,
         global_filter=global_filter,

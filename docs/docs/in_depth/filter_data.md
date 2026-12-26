@@ -278,6 +278,23 @@ beside it is refused at plan time. To cut the whole run, filter a root column.
 
 `GlobalFilter.probes` records what every probe matched, empty results included, for debugging.
 
+### A column and the one made from it
+
+A plain filter (no `feature_group=`, no `domain=`) attaches to every feature group that serves its column. If one
+of those features is computed, directly or through other steps, from a feature of another of those groups,
+planning raises `ColumnCollisionError`: the two columns share a name but may hold different values. Independent
+tables with the same column are fine. Name the group you mean:
+
+```python
+from mloda.user import Feature, GlobalFilter
+
+global_filter = GlobalFilter()
+global_filter.add_filter(Feature("region", feature_group="RawRegion"), "equal", {"value": "south"})
+```
+
+To filter both, add one filter per group. Time filters take a `Feature` as `event_time_column` or
+`validity_time_column` in the same way.
+
 ### Two independent concerns
 
 Filters involve two decisions that are **independent** of each other:
@@ -398,7 +415,8 @@ Filter: status == "active"
 
 A pipeline may need the same filter for two purposes in separate steps. Because
 filters are deep-copied independently for each FeatureGroup, both steps run
-without interference:
+without interference (if the steps are chained and both serve the filter column,
+declare [one filter per group](#a-column-and-the-one-made-from-it)):
 
 | Stage | Step 1 (inline mask FG) | Step 2 (regular FG) |
 |-------|------------------------|-------------------|

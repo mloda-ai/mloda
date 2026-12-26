@@ -79,6 +79,26 @@ def test_range_filter_carries_only_present_keys() -> None:
     assert single.parameter.max_value is None
 
 
+def test_filter_feature_group_scopes_the_single_filter() -> None:
+    item = {"feature": "a", "op": "eq", "value": 1}
+    parsed = _parsed({"features": ["a"], "filters": [{**item, "feature_group": "SalesGroup"}, item]})
+
+    assert parsed.global_filter is not None
+    scopes = {single.uuid: single.filter_feature.feature_group_scope for single in parsed.global_filter.filters}
+    assert [scopes[uuid] for uuid in parsed.filter_uuids] == ["SalesGroup", None]
+    assert len(set(parsed.filter_uuids)) == 2
+
+
+@pytest.mark.parametrize("scope", ["FeatureGroup", "   "], ids=["root", "blank"])
+def test_filter_scoped_to_the_root_or_a_blank_feature_group_is_a_problem(scope: str) -> None:
+    filters = [{"feature": "a", "op": "eq", "value": 1, "feature_group": scope}]
+
+    result = build_request({"features": ["a"], "filters": filters})
+
+    assert isinstance(result, list), result
+    assert [problem.path for problem in result] == ["/filters/0/feature_group"]
+
+
 def test_normalized_is_json_serialisable() -> None:
     request = {"features": FEATURES, "filters": [{"feature": "a", "op": "eq", "value": 1}], "restrict_sources": ["s"]}
     json.dumps(_parsed(request).normalized)

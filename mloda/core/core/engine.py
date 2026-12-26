@@ -20,6 +20,7 @@ from mloda.core.abstract_plugins.components.input_data.reader_probe import (
 from mloda.core.abstract_plugins.components.plugin_option.plugin_collector import PluginCollector
 from mloda.core.filter.global_filter import GlobalFilter
 from mloda.core.prepare.accessible_plugins import EnvironmentPreconditionError, PreFilterPlugins
+from mloda.core.prepare.ambiguous_filter import refuse_ambiguous_filters
 from mloda.core.abstract_plugins.components.feature_name import FeatureName
 from mloda.core.abstract_plugins.components.data_access_collection import (
     DataAccessCollection,
@@ -194,6 +195,8 @@ class Engine:
         self.input_feature_columns: dict[UUID, tuple[str, ...]] = {}
         # Per consumer uuid, the names of its inputs declared with forward_group=False.
         self.forward_false_inputs: dict[UUID, frozenset[str]] = {}
+        # Per merged-away feature uuid, the uuid of the feature it merged into.
+        self._intake_survivors: dict[UUID, UUID] = {}
         # Per input uuid, (consumer, directive, key) of the handle option a directive kept off it.
         self.handle_kept_off: dict[UUID, tuple[str, str, str]] = {}
         # Per input uuid, the reasons its REQUIRED frameworks found no connection; refused if it is a root.
@@ -382,6 +385,8 @@ class Engine:
         self._split_root_twins_by_context()
         self._split_twins_contradicting_the_name()
         self._reject_twins_sharing_a_frame()
+        if self.global_filter:
+            refuse_ambiguous_filters(self.global_filter, graph, self._intake_survivors)
         resolver.resolver_links.warn_on_unjoined_links()
 
         planned_queue = resolver.resolver_compute_framework.links(
@@ -1669,6 +1674,7 @@ class Engine:
 
     def _merge_host_into(self, existing: Feature, host: Feature) -> None:
         """Folds a displaced host into its equal feature, as the duplicate path of add_feature_to_collection does."""
+        self._intake_survivors[host.uuid] = existing.uuid
         declared = self._declared_options_by_uuid.get(host.uuid)
         # An injected twin records no declaration; comparing a lone request with its options would warn falsely.
         if declared is not None and existing.uuid in self._declared_options_by_uuid:
@@ -1806,6 +1812,7 @@ class Engine:
             return True
 
         if existing_feature is not None:
+            self._intake_survivors[feature.uuid] = existing_feature.uuid
             if check_cascade and self.resolved_input_feature_names.get(existing_feature.uuid):
                 resolved_keys = self._cascade_keys_at_resolution.get(
                     existing_feature.uuid, existing_feature.options.cascade_context_keys

@@ -128,6 +128,11 @@ The resource `mloda://schema/feature-request` is the JSON Schema of a request. A
 }
 ```
 
+A filter may carry `feature_group`, the class name of the feature group whose column it filters. Without it, a
+filter that hits a column and the one computed from it is `validation_failed`: each `column_collision` detail points
+at the filter and lists the `feature_groups` to choose from (see
+[A column and the one made from it](filter_data.md#a-column-and-the-one-made-from-it)).
+
 An ISO-8601 text bound (`min`, `max`, `eq` or `in` values) on a date or timestamp column is parsed by its own shape and then checked like the matching native bound, so a kind or awareness mismatch or text outside the ISO profile fails the run with `TimeValueError`; on a text column the text is compared as text.
 
 `data` is optional inline data, `{"<set>": {"<column>": [values]}}`. It needs `inline_data = true` under `[mcp]`

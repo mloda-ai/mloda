@@ -5,6 +5,7 @@ class ColumnCollisionError(ValueError):
     """Raised at plan time when two requests or feature groups would write the same column into one frame.
 
     Several feature groups or frameworks are listed sorted and comma-separated; reason "feature_groups" marks the former.
+    Reason "filter" marks a plain filter that hits a column and the one made from it.
     """
 
     def __init__(

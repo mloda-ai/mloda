@@ -116,12 +116,15 @@ class ForecastingFeatureGroup(TimeReferenceMixin, FeatureChainParserMixin, Opera
 
     ## Requirements
     - The reference column must be an instant, a wall time or a date (years 0001 to 9999)
+    - Consecutive rows of the whole history must be one time unit apart (within 25%), also with a loaded model;
+      business-day rows with a `day` unit and naive local hourly rows across a DST change are rejected
+    - Confidence bounds widen with the step and are never narrower than at an earlier step
     - By default, the feature group will use DefaultOptionKeys.reference_time (default: "reference_time")
     - You can specify a custom time column by setting the reference_time option in the feature group options
     - The `time_rule` group option (a mapping of `TimeRule` knobs) sets how horizon steps are computed
     """
 
-    CONTRACT_VERSION = 3
+    CONTRACT_VERSION = 4
 
     # Option keys for forecasting configuration
     ALGORITHM = "algorithm"

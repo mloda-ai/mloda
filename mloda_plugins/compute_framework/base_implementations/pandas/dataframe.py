@@ -163,6 +163,12 @@ class PandasDataFrame(ComputeFramework):
             return None
         return str(dtype)
 
+    def _validate_filter_dtype_compatibility(self, data: Any, single_filter: Any, fg_name: str) -> None:
+        found = self._first_column(data, single_filter.filter_feature.name)
+        if found is not None and pandas_type_semantics.is_untyped(data.iloc[:, found[0]]):
+            return
+        super()._validate_filter_dtype_compatibility(data, single_filter, fg_name)
+
     def _extract_column_data_type(self, data: Any, column_name: str) -> DataType | None:
         found = self._first_column(data, column_name)
         if found is None:

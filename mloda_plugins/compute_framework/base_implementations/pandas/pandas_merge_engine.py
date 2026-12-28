@@ -60,7 +60,7 @@ class PandasMergeEngine(BaseMergeEngine):
     def _merge_append(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
         if len(left_data) == 0:
             left_data = self._adopt_dtypes(left_data, right_data)
-        elif len(right_data) == 0:
+        if len(right_data) == 0:
             right_data = self._adopt_dtypes(right_data, left_data)
         return self.pd_concat()([left_data, right_data], ignore_index=True)
 

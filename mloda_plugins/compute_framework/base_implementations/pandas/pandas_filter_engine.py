@@ -3,7 +3,10 @@ from mloda.core.abstract_plugins.components.mask.null_or_nan import split_null_o
 from mloda.provider import BaseFilterEngine
 from mloda.user import SingleFilter
 from mloda_plugins.compute_framework.base_implementations.pandas import pandas_type_semantics
-from mloda_plugins.compute_framework.base_implementations.pandas.pandas_type_semantics import null_or_nan_mask
+from mloda_plugins.compute_framework.base_implementations.pandas.pandas_type_semantics import (
+    is_untyped,
+    null_or_nan_mask,
+)
 
 
 class PandasFilterEngine(BaseFilterEngine):
@@ -21,6 +24,9 @@ class PandasFilterEngine(BaseFilterEngine):
         if min_parameter is None or max_parameter is None:
             raise ValueError(f"Filter parameter {filter_feature.parameter} not supported")
 
+        if is_untyped(data[filter_feature.name]):
+            return data.iloc[:0]
+
         if max_operator is True:
             return data[(data[filter_feature.name] >= min_parameter) & (data[filter_feature.name] < max_parameter)]
 
@@ -31,14 +37,20 @@ class PandasFilterEngine(BaseFilterEngine):
         value = filter_feature.parameter.value
         if value is None:
             raise ValueError(f"Filter parameter 'value' not found in {filter_feature.parameter}")
+        if is_untyped(data[filter_feature.name]):
+            return data.iloc[:0]
         return data[data[filter_feature.name] >= value]
 
     @classmethod
     def _apply_max_exclusive_filter(cls, data: Any, column_name: str, threshold: Any) -> Any:
+        if is_untyped(data[column_name]):
+            return data.iloc[:0]
         return data[data[column_name] < threshold]
 
     @classmethod
     def _apply_max_inclusive_filter(cls, data: Any, column_name: str, threshold: Any) -> Any:
+        if is_untyped(data[column_name]):
+            return data.iloc[:0]
         return data[data[column_name] <= threshold]
 
     @classmethod

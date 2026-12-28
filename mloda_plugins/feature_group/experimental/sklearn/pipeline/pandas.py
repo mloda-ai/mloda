@@ -102,6 +102,13 @@ class PandasSklearnPipeline(Implementation[SklearnPipelineFeatureGroup]):
         # Extract the specified columns
         feature_data = data[source_features]
 
+        # Runs before the fills, which fail on some non-numeric dtypes (category).
+        if len(feature_data) == 0:
+            # An object column is untyped when empty, so only typed non-numeric sources are rejected here.
+            typed = feature_data.loc[:, (feature_data.dtypes.astype(str) != "object").to_numpy()]
+            if typed.select_dtypes(include=["number", "bool"]).shape[1] != typed.shape[1]:
+                raise ValueError("Cannot apply sklearn pipeline to zero rows of non-numeric sources.")
+
         # Handle missing values - for prediction, we need to handle them differently
         # than during training. Here we'll use simple forward fill and backward fill
         feature_data = feature_data.ffill().bfill()
@@ -112,11 +119,6 @@ class PandasSklearnPipeline(Implementation[SklearnPipelineFeatureGroup]):
         # Convert to numpy array and apply pipeline
         X = feature_data.values
         if X.shape[0] == 0:
-            # An object column is untyped when empty, so only typed non-numeric sources are rejected here.
-            typed = feature_data.loc[:, (feature_data.dtypes.astype(str) != "object").to_numpy()]
-            if typed.select_dtypes(include=["number", "bool"]).shape[1] != typed.shape[1]:
-                raise ValueError("Cannot apply sklearn pipeline to zero rows of non-numeric sources.")
-
             # Probe one all-zero row for fitted width and dtype, then all-ones if rejected; slice to zero rows.
             first_error: ValueError | None = None
             for fill in (0, 1):

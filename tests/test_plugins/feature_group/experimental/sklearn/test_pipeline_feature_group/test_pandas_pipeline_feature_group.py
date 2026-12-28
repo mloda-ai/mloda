@@ -291,12 +291,20 @@ class TestPandasSklearnPipelineOnZeroInputRows:
         with pytest.raises(ValueError, match=NO_ROWS_MESSAGE):
             PandasSklearnPipeline.calculate(SklearnPipelineFeatureGroup, data, features, None)
 
-    def test_zero_rows_with_a_fitted_non_numeric_pipeline_raise_a_clear_error(self) -> None:
+    @pytest.mark.parametrize(
+        "dtype,message",
+        [
+            ("object", "rejects the all-zero and all-ones probe rows"),
+            ("string", "non-numeric sources"),
+            ("category", "non-numeric sources"),
+        ],
+    )
+    def test_zero_rows_with_a_fitted_non_numeric_pipeline_raise_a_clear_error(self, dtype: str, message: str) -> None:
         sklearn_preprocessing = pytest.importorskip("sklearn.preprocessing")
         fitted = sklearn_preprocessing.OneHotEncoder(sparse_output=False).fit(np.array([["x"], ["y"]], dtype=object))
-        empty = pd.DataFrame({"s": pd.Series([], dtype=object)})
+        empty = pd.DataFrame({"s": pd.Series([], dtype=dtype)})
 
-        with pytest.raises(ValueError, match=r"Cannot .* zero rows"):
+        with pytest.raises(ValueError, match=rf"Cannot .* zero rows.*{message}"):
             PandasSklearnPipeline._apply_pipeline(empty, ["s"], fitted)
 
     def test_zero_rows_of_untyped_sources_keep_the_fitted_width_and_dtype(self) -> None:

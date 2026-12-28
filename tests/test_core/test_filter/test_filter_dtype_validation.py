@@ -5,9 +5,17 @@ defaults added to ComputeFramework (issue #371). Framework-specific
 _extract_column_dtype tests live in the DtypeExtractionSuite.
 """
 
+from typing import Any
+from uuid import uuid4
+
+import pandas as pd
+import pytest
+
 from mloda.core.abstract_plugins.compute_framework import ComputeFramework
 from mloda.core.abstract_plugins.components.parallelization_modes import ParallelizationMode
-from uuid import uuid4
+from mloda.provider import DataCreatorFeatureGroup, FeatureSet
+from mloda.user import Feature, GlobalFilter, PluginCollector, SingleFilter, mloda
+from mloda_plugins.compute_framework.base_implementations.pandas.dataframe import PandasDataFrame
 
 
 class TestIsStringDtype:
@@ -111,3 +119,80 @@ class TestCollectFilterValues:
         sf = SingleFilter("col", "min", {"min": 5})
         values = ComputeFramework._collect_filter_values(sf)
         assert values == [5]
+
+
+NUMERIC_FILTERS = [
+    pytest.param("min", {"value": 2}, id="min"),
+    pytest.param("max", {"value": 2}, id="max"),
+    pytest.param("range", {"min": 1, "max": 3}, id="range"),
+    pytest.param("equal", {"value": 2}, id="equal"),
+]
+
+
+class UntypedEmptyFilterRoot(DataCreatorFeatureGroup):
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"untyped_filter_x", "untyped_filter_y"}
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        return {"untyped_filter_x": [], "untyped_filter_y": []}
+
+
+@pytest.mark.parametrize(
+    "filter_type,parameter", [*NUMERIC_FILTERS, pytest.param("equal", {"value": "a"}, id="string_equal")]
+)
+def test_filter_on_an_untyped_empty_column_returns_zero_rows(filter_type: str, parameter: dict[str, Any]) -> None:
+    global_filter = GlobalFilter()
+    global_filter.add_filter("untyped_filter_x", filter_type, parameter)
+
+    result = mloda.run_all(
+        [Feature("untyped_filter_x"), Feature("untyped_filter_y")],
+        compute_frameworks=[PandasDataFrame],
+        global_filter=global_filter,
+        plugin_collector=PluginCollector.enabled_feature_groups({UntypedEmptyFilterRoot}),
+    )
+
+    assert len(result) == 1
+    assert len(result[0]) == 0
+    assert set(result[0].columns) == {"untyped_filter_x", "untyped_filter_y"}
+
+
+def _filter_object_column(values: list[Any], filter_type: str, parameter: dict[str, Any]) -> Any:
+    """Run the framework's filter validation and elimination on an object column."""
+    single_filter = SingleFilter("rv", filter_type, parameter)
+
+    class _FeaturesStub:
+        filter_engine = PandasDataFrame.filter_engine
+        filters = {single_filter}
+
+        @staticmethod
+        def get_all_names() -> set[str]:
+            return {"rv"}
+
+        @staticmethod
+        def filters_reapplied(feature_group: Any) -> bool:
+            return True
+
+    framework = PandasDataFrame(mode=ParallelizationMode.SYNC, children_if_root=frozenset())
+    data = pd.DataFrame({"rv": pd.Series(values, dtype=object)})
+    return framework.run_final_filter(data, _FeaturesStub())
+
+
+@pytest.mark.parametrize("filter_type,parameter", NUMERIC_FILTERS)
+def test_numeric_filter_removes_the_rows_of_an_all_null_object_column(
+    filter_type: str, parameter: dict[str, Any]
+) -> None:
+    result = _filter_object_column([None, None], filter_type, parameter)
+
+    assert len(result) == 0
+    assert list(result.columns) == ["rv"]
+
+
+@pytest.mark.parametrize("values", [["a", "b"], [None, "b"]], ids=["strings", "strings_and_null"])
+@pytest.mark.parametrize("filter_type,parameter", NUMERIC_FILTERS)
+def test_numeric_filter_on_an_object_column_of_strings_raises(
+    filter_type: str, parameter: dict[str, Any], values: list[Any]
+) -> None:
+    with pytest.raises(ValueError, match="expects numeric comparison"):
+        _filter_object_column(values, filter_type, parameter)

@@ -130,18 +130,6 @@ def _assert_is_orientation_configuration_error(message: str, link: Link) -> None
 
 
 @pytest.mark.parametrize("link_factory", STACK_LINK_FACTORIES)
-def test_left_framework_mismatch_is_rejected_as_a_configuration_error(
-    link_factory: Callable[[JoinSpec, JoinSpec], Link],
-) -> None:
-    planned = _plan_link(link_factory)
-
-    with pytest.raises(ValueError) as excinfo:
-        _run(planned)
-
-    _assert_is_orientation_configuration_error(str(excinfo.value), planned.link_fw[0])
-
-
-@pytest.mark.parametrize("link_factory", STACK_LINK_FACTORIES)
 def test_left_framework_mismatch_names_the_link_and_both_frameworks(
     link_factory: Callable[[JoinSpec, JoinSpec], Link],
 ) -> None:

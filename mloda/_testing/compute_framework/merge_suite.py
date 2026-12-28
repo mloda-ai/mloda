@@ -1025,6 +1025,22 @@ class MergeEngineSuite(ComputeFrameworkSuite, suite_base=True):
         assert sorted(row["ts"].astimezone(UTC) for row in rows) == [_REPEATED_FIRST, _REPEATED_SECOND]
         assert {row["ts"].utcoffset() for row in rows} == {timedelta(hours=2), timedelta(hours=1)}
 
+    @pytest.mark.parametrize("repeated_side", ["left", "right"])
+    def test_repeated_join_key_raises(self, adapter: FrameworkAdapter, merge_engine: Any, repeated_side: str) -> None:
+        """A join key that one side holds twice is rejected, naming the column, side and both indexes."""
+        repeated = self.duplicate_column_frame(adapter, DataType.INT64, DataType.INT64)
+        other = self.frame(adapter, "repeated_key_other", TypedTestData({"b": (_I, [1])}))
+        sides = [(repeated, Index(("a",))), (other, Index(("b",)))]
+        (left, left_index), (right, right_index) = sides if repeated_side == "left" else sides[::-1]
+
+        with pytest.raises(ValueError) as excinfo:
+            merge_engine.merge(left, right, make_merge_link(JoinType.INNER, left_index, right_index))
+
+        assert str(excinfo.value) == (
+            f"Cannot join on column 'a': it occurs more than once in the {repeated_side} data; "
+            f"rename or drop one. Left index: {left_index.index}, right index: {right_index.index}."
+        )
+
     @pytest.mark.parametrize("entry", ["merge", "direct"])
     @pytest.mark.parametrize("join_name", JOIN_TYPE_NAMES)
     def test_mismatched_index_lengths_raises(
@@ -1382,6 +1398,26 @@ class AsofMergeEngineSuite(ComputeFrameworkSuite, suite_base=True):
         actual_columns = set(rows[0])
         assert actual_columns == set(expected_columns), (
             f"Column set mismatch: got {sorted(actual_columns)}, expected {sorted(expected_columns)}"
+        )
+
+    @pytest.mark.parametrize("repeated_side", ["left", "right"])
+    def test_repeated_asof_column_raises(
+        self, adapter: FrameworkAdapter, merge_engine: Any, repeated_side: str
+    ) -> None:
+        """A by-key or time column that one side holds twice is rejected, naming column, side and both indexes."""
+        repeated = self.duplicate_column_frame(adapter, DataType.INT64, DataType.INT64)
+        other = self.frame(adapter, "repeated_asof_other", TypedTestData({"b": (_I, [1])}))
+        sides = [(repeated, "a"), (other, "b")]
+        (left, left_key), (right, right_key) = sides if repeated_side == "left" else sides[::-1]
+        left_index, right_index = Index((left_key,)), Index((right_key,))
+        cfg = AsOfJoinConfig(left_time_column=left_key, right_time_column=right_key)
+
+        with pytest.raises(ValueError) as excinfo:
+            self._asof(merge_engine, left, right, left_index, right_index, cfg)
+
+        assert str(excinfo.value) == (
+            f"Cannot join on column 'a': it occurs more than once in the {repeated_side} data; "
+            f"rename or drop one. Left index: {left_index.index}, right index: {right_index.index}."
         )
 
     def test_backward_single_key(self, adapter: FrameworkAdapter, merge_engine: Any) -> None:

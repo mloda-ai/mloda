@@ -6,7 +6,7 @@ import pyarrow as pa
 import pytest
 
 from mloda._testing.compute_framework.merge_suite import MergeEngineSuite, make_merge_link
-from mloda._testing.framework_adapter import SqliteAdapter
+from mloda._testing.framework_adapter import FrameworkAdapter, SqliteAdapter
 from mloda.provider import Cause
 from mloda.user import JoinType
 from mloda.user import Index
@@ -329,7 +329,11 @@ def test_execute_sql_raises_value_error_when_no_connection() -> None:
 
 class TestSqliteMergeEngineMultiIndex(MergeEngineSuite):
     adapter_class = SqliteAdapter
+    switched_off = {"test_repeated_join_key_raises": Cause.BACKEND}
     unsupported_cases = {"join_overflow": (Cause.BACKEND, "SQLite stores microseconds, so it cannot hold the ns key")}
+
+    @pytest.mark.skip(reason="SQLite cannot hold duplicate column names")
+    def test_repeated_join_key_raises(self, adapter: FrameworkAdapter, merge_engine: Any) -> None: ...
 
 
 class TestSqliteUnionResultTypes:

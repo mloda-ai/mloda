@@ -41,10 +41,14 @@ class TestSqliteAsofMergeEngine(AsofMergeEngineSuite):
     adapter_class = SqliteAdapter
     switched_off = {
         "test_timedelta_tolerance_duration": Cause.BACKEND,
+        "test_repeated_asof_column_raises": Cause.BACKEND,
     }
 
     @pytest.mark.skip(reason="SQLite cannot hold a duration column")
     def test_timedelta_tolerance_duration(self, adapter: FrameworkAdapter, merge_engine: Any) -> None: ...
+
+    @pytest.mark.skip(reason="SQLite cannot hold duplicate column names")
+    def test_repeated_asof_column_raises(self, adapter: FrameworkAdapter, merge_engine: Any) -> None: ...
 
     def test_nearest_raises_value_error(self, adapter: FrameworkAdapter, merge_engine: Any) -> None:
         """Vector F: SQLite native ASOF cannot express 'nearest' in v1 -> ValueError."""

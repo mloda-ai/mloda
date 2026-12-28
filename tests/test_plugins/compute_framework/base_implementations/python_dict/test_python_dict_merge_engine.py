@@ -4,7 +4,8 @@ from typing import Any
 import pytest
 
 from mloda._testing.compute_framework.merge_suite import MergeEngineSuite, make_merge_link
-from mloda._testing.framework_adapter import PythonDictAdapter
+from mloda._testing.framework_adapter import FrameworkAdapter, PythonDictAdapter
+from mloda.provider import Cause
 from mloda.user import JoinType
 from mloda.user import Index
 from mloda_plugins.compute_framework.base_implementations.python_dict.python_dict_merge_engine import (
@@ -315,3 +316,7 @@ class TestPythonDictMergeEngineMultiIndex(MergeEngineSuite):
     """Test PythonDictMergeEngine using the shared merge suite."""
 
     adapter_class = PythonDictAdapter
+    switched_off = {"test_repeated_join_key_raises": Cause.BACKEND}
+
+    @pytest.mark.skip(reason="A Python dict cannot hold duplicate column names")
+    def test_repeated_join_key_raises(self, adapter: FrameworkAdapter, merge_engine: Any) -> None: ...

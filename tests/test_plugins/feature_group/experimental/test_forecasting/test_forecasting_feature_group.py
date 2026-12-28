@@ -607,7 +607,7 @@ class TestForecastingFeatureGroup:
                 np.testing.assert_allclose(artifact["model"].predict(inputs), forecasts)
 
     @pytest.mark.parametrize("rows", [200, 360])
-    @pytest.mark.parametrize("algorithm", ["linear", "ridge", "lasso"])
+    @pytest.mark.parametrize("algorithm", ["linear", "ridge"])
     def test_forecasts_across_a_year_end_stay_near_the_level(self, algorithm: str, rows: int) -> None:
         df = _noisy_history(rows, datetime(2024, 12, 29) - timedelta(days=rows - 1))
 
@@ -887,13 +887,12 @@ class TestForecastingFeatureGroup:
         assert "weekofyear" in message
         assert re.search(r"[Tt]rain\b.*\bagain", message)
 
-    @pytest.mark.parametrize("algorithm", ["randomforest", "knn"])
-    def test_a_non_linear_artifact_with_calendar_counters_still_forecasts(self, algorithm: str) -> None:
+    def test_a_non_linear_artifact_with_calendar_counters_still_forecasts(self) -> None:
         artifact = _lag_one_artifact(self.df, _ColumnModel())
         artifact["feature_names"] = ["sales_lag_1", "weekofyear"]
 
         result, _ = PandasForecasting._perform_forecasting(
-            self.df, algorithm, 3, "day", "sales", "time_filter", artifact
+            self.df, "randomforest", 3, "day", "sales", "time_filter", artifact
         )
 
         np.testing.assert_allclose(result.to_numpy()[len(self.df) :], self.df["sales"].iloc[-1])

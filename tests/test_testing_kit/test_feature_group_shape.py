@@ -2710,6 +2710,12 @@ def test_declared_name_with_tilde_has_no_parts_of_its_own() -> None:
     assert not any("declared part" in f for f in result.failures), result.failures
 
 
+def test_separate_tilde_name_does_not_count_as_writing_its_prefix() -> None:
+    group = make_run_group("parts_never_b", names=frozenset({"rg_out", "rg_out~a"}))
+    result = check_feature_group_shape(group, input_data=_run_data(), adapter=PythonDictAdapter())
+    assert "outputs: 'rg_out' is missing from the result" in result.failures, result.failures
+
+
 def test_plain_column_without_part_columns_satisfies_concrete_parts() -> None:
     group = make_run_group("plain_only", output_parts=("a", "b"))
     result = check_feature_group_shape(group, input_data=_run_data(), adapter=PythonDictAdapter())

@@ -171,6 +171,12 @@ def _engine_name(
     return _probe(cls, name, options._fork(), dac).part or (name, None)
 
 
+def _part_written_bases(cls: type[FeatureGroup], names: list[str], options: Options, columns: set[str]) -> set[str]:
+    """The bases of part requests whose part column is in columns."""
+    split = (_engine_name(cls, name, options) for name in names)
+    return {base for base, part in split if part is not None and f"{base}~{part}" in columns}
+
+
 def _foreign_name(cls: type[FeatureGroup]) -> str:
     name = _FOREIGN_NAME
     supported = cls.feature_names_supported()
@@ -618,7 +624,7 @@ def _check_outputs(
     columns = {c for c, _, _ in found}
     written = {n for _, n, _ in found}
     # A base requested next to its part counts as written by the part columns.
-    written |= {n for n in names if any(c.startswith(f"{n}~") for c in columns)}
+    written |= _part_written_bases(cls, names, base, columns)
     failures = [f"outputs: '{n}' is missing from the result" for n in names if n not in written]
     for name in names:
         if name in columns:

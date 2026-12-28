@@ -293,6 +293,7 @@ def make_backend_family(
     aborts: Callable[[Any, Options], bool] | None = None,
     parent_ungated: bool = False,
     spec: PropertySpec | None = None,
+    runtime_siblings: bool = False,
 ) -> Family:
     """Inert parent and two siblings; a sibling matches the bare name only with its own BACKENDS value."""
 
@@ -317,18 +318,24 @@ def make_backend_family(
                 return False
             if parent_ungated and cls is BackendParent:
                 return True
-            section = options.context if declared else options.group
+            section = options.context if declared or runtime_siblings else options.group
             if key in section and section[key] in cls.BACKENDS:
                 return True
             if cls.BACKENDS or parent_records:
                 record_match_rejection(cls.__name__, "backend not served", code=CoreDeclineCode.OPTION_VALUE_REJECTED)
             return False
 
+    sibling_mapping = {key: property_spec("Backend.", default=None, runtime=True)}
+
     class BackendA(BackendParent):
         BACKENDS = {values[0]: "a"}
+        if runtime_siblings:
+            PROPERTY_MAPPING = sibling_mapping
 
     class BackendB(BackendParent):
         BACKENDS = {values[1]: "b"}
+        if runtime_siblings:
+            PROPERTY_MAPPING = sibling_mapping
         if ungated_second:
 
             @classmethod
@@ -1010,6 +1017,32 @@ def test_unrequested_and_input_columns_are_not_compared(make: Callable[[], Pair]
     assert check_subclass_scope(sub, parent, SELECTING, input_data=data).failures == ()
 
 
+@pytest.mark.parametrize(
+    ("divergences", "passes"),
+    [pytest.param((CHANGED_PART,), True, id="declared"), pytest.param((), False, id="undeclared")],
+)
+def test_part_request_change_is_excused_by_a_part_record(divergences: tuple[Divergence, ...], passes: bool) -> None:
+    parent, sub = make_changed(_calc(2, 9), divergences, parts=True)
+    result = check_subclass_scope(sub, parent, SELECTING, requests=["sc_a~p"], input_data=DATA)
+    assert result.passed is passes, result.failures
+    assert all(f.startswith("values:") and "differs" in f for f in result.failures), result.failures
+
+
+def test_base_requested_next_to_its_part_counts_as_written_by_the_part_column() -> None:
+    def calc(cls: Any, data: Any, features: Any) -> Any:
+        for feature in features.features:
+            column = "sc_a~p" if feature.requested_parts else "sc_a"
+            data[column] = [v * 2 for v in data["sc_src"]]
+        return data
+
+    class PartOnlyParent(make_parent(parts=True)):  # type: ignore[misc]
+        calculate_feature = classmethod(calc)
+
+    sub = _gated_subclass(PartOnlyParent, "variant")
+    result = check_subclass_scope(sub, PartOnlyParent, SELECTING, requests=["sc_a", "sc_a~p"], input_data=DATA)
+    assert result.failures == (), result.failures
+
+
 EMPTY = TypedTestData({"sc_src": (DataType.INT64, [])})
 
 
@@ -1249,6 +1282,7 @@ def test_deferred_selecting_keys_note_the_bare_steal(
         pytest.param({}, True, id="bare_str_value"),
         pytest.param({"values": (1, 2)}, False, id="non_str_values"),
         pytest.param({"spec": PropertySpec("Backend.", context=False)}, False, id="required_group_key"),
+        pytest.param({"runtime_siblings": True}, False, id="runtime_key_on_siblings_only"),
     ],
 )
 def test_well_scoped_inert_family_passes(kwargs: dict[str, Any], as_str: bool) -> None:
@@ -1334,6 +1368,7 @@ def test_broken_family_fails_only_its_prefix(
         "aborts",
         "is_parent",
         "runtime_key_in_group",
+        "group_only_key_in_context",
     ],
 )
 def test_sibling_setup_failures(case: str) -> None:
@@ -1366,6 +1401,17 @@ def test_sibling_setup_failures(case: str) -> None:
 
         claims = {RuntimeA: ["a"], RuntimeB: ["b"]}
         base = Options(group={"rt_factor": 3})
+    elif case == "group_only_key_in_context":
+        only = {"go_factor": property_spec("Factor.", default=2, context=False, group_only=True)}
+
+        class GroupOnlyA(first):  # type: ignore[valid-type, misc]
+            PROPERTY_MAPPING = only
+
+        class GroupOnlyB(second):  # type: ignore[valid-type, misc]
+            PROPERTY_MAPPING = only
+
+        claims = {GroupOnlyA: ["a"], GroupOnlyB: ["b"]}
+        base = Options(context={"go_factor": 3})
     result = check_sibling_scope(parent, claims, "backend", requests, base_options=base)
     assert not result.passed
     expected = "names:" if case == "no_names" else "setup:"
@@ -1374,6 +1420,8 @@ def test_sibling_setup_failures(case: str) -> None:
         assert any("match aborted" in f for f in result.failures), result.failures
     if case == "runtime_key_in_group":
         assert len(result.failures) == 1 and "'rt_factor'" in result.failures[0], result.failures
+    if case == "group_only_key_in_context":
+        assert len(result.failures) == 1 and "'go_factor'" in result.failures[0], result.failures
 
 
 def test_sibling_unloaded_compute_framework_is_a_setup_failure_naming_the_class(

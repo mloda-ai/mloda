@@ -240,17 +240,26 @@ class TestPandasAsofMergeEngine(AsofMergeEngineSuite):
 
     @pytest.mark.parametrize("empty_side", ["left", "right"])
     @pytest.mark.parametrize("keys", [[1, 2], ["a", "b"]], ids=["int_key", "str_key"])
-    def test_native_empty_dict_side_joins(self, keys: list[Any], empty_side: str) -> None:
-        """A side transformed from a dict of empty lists (float64 columns) joins an int time column."""
+    @pytest.mark.parametrize(
+        "times",
+        [
+            [10, 20, 5],
+            [datetime(2021, 1, 10), datetime(2021, 1, 20), datetime(2021, 1, 5)],
+            [date(2021, 1, 10), date(2021, 1, 20), date(2021, 1, 5)],
+        ],
+        ids=["int_time", "datetime_time", "date_time"],
+    )
+    def test_native_empty_dict_side_joins(self, times: list[Any], keys: list[Any], empty_side: str) -> None:
+        """A side transformed from a dict of empty lists joins an int, datetime or date time column."""
         framework = PandasDataFrame(mode=ParallelizationMode.SYNC, children_if_root=frozenset())
         value = "rv" if empty_side == "right" else "lv"
         empty = framework.transform({"k": [], "t": [], value: []}, [])
         if empty_side == "right":
-            left = framework.transform({"k": keys, "t": [10, 20], "lv": [1, 2]}, [])
+            left = framework.transform({"k": keys, "t": times[:2], "lv": [1, 2]}, [])
             right = empty
         else:
             left = empty
-            right = framework.transform({"k": keys[:1], "t": [5], "rv": [7]}, [])
+            right = framework.transform({"k": keys[:1], "t": times[2:], "rv": [7]}, [])
         cfg = AsOfJoinConfig(left_time_column="t", right_time_column="t")
 
         result = PandasMergeEngine().merge(
@@ -261,7 +270,7 @@ class TestPandasAsofMergeEngine(AsofMergeEngineSuite):
         if empty_side == "left":
             assert len(result) == 0
             return
-        assert result[["k", "t", "lv"]].to_dict("list") == {"k": keys, "t": [10, 20], "lv": [1, 2]}
+        assert result[["k", "t", "lv"]].to_dict("list") == {"k": keys, "t": times[:2], "lv": [1, 2]}
         assert result["rv"].isna().all()
 
     def test_all_null_object_time_column_with_rows_raises(self) -> None:

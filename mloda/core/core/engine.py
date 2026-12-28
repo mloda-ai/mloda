@@ -1073,6 +1073,9 @@ class Engine:
             for match in matched_filters:
                 # The queue twin is named like host resolution; the stored filter keeps the part column name.
                 self._set_feature_name(match.filter_feature, feature_group, match.output_part)
+                # A part filter takes the type its group's requests carry, so it shares their step.
+                if match.filter_feature.parts_only and match.filter_feature.data_type:
+                    match.filter_feature.data_type = self.set_data_type(match.filter_feature, feature_group_class)
                 stored_name = match.filter_feature.name
                 if match.filter_feature.requested_parts:
                     (part,) = match.filter_feature.requested_parts

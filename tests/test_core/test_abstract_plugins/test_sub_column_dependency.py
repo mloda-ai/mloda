@@ -1665,9 +1665,9 @@ class TypedPartProducer(DataCreatorFeatureGroup):
 
 
 class RuledPartProducer(DataCreatorFeatureGroup):
-    """Types `ruled` as int64 by rule and writes a str part region; counts calculate_feature calls."""
+    """Types `ruled` as int64 by rule, writes parts region (str) and score (double); counts calls."""
 
-    OUTPUT_PARTS = ("region",)
+    OUTPUT_PARTS = ("region", "score")
     calls = 0
     own_values: ClassVar[list[Any]] = [1, 2]
 
@@ -1686,10 +1686,7 @@ class RuledPartProducer(DataCreatorFeatureGroup):
     @classmethod
     def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
         RuledPartProducer.calls += 1
-        columns = {"ruled": cls.own_values, "ruled~region": ["A", "B"]}
-        if next(iter(features.features)).chosen_compute_framework is PythonDictFramework:
-            return [dict(zip(columns, row)) for row in zip(*columns.values())]
-        return pa.table(columns)
+        return pa.table({"ruled": cls.own_values, "ruled~region": ["A", "B"], "ruled~score": [1.5, 2.5]})
 
 
 class WrongOwnColumnProducer(RuledPartProducer):
@@ -2015,7 +2012,7 @@ class TestDeclaredOutputParts:
 
         assert RuledPartProducer.calls == 1
         names = {str(r.name) if isinstance(r, Feature) else r for r in requests}
-        expected = {"ruled": [1, 2], "ruled~region": ["A", "B"]}
+        expected = {"ruled": [1, 2], "ruled~region": ["A", "B"], "ruled~score": [1.5, 2.5]}
         # A whole request returns its declared parts too.
         assert _columns(results) == (set(expected) if "ruled" in names else names)
         for name in names:
@@ -2027,7 +2024,7 @@ class TestDeclaredOutputParts:
         results = _run(features, RuledPartProducer, frameworks=[PythonDictFramework, PyArrowTable])
 
         assert RuledPartProducer.calls == 1
-        assert _columns(results) == {"ruled", "ruled~region"}
+        assert _columns(results) == {"ruled", "ruled~region", "ruled~score"}
         assert all(isinstance(frame, pa.Table) for frame in results)
 
     def test_consumer_reads_a_typed_whole_and_a_differently_typed_part(self) -> None:
@@ -2041,8 +2038,9 @@ class TestDeclaredOutputParts:
             ([Feature.int64_of("ruled~region")], DataType.INT64),
             (["ruled", Feature.int64_of("ruled~region")], DataType.INT64),
             (["ruled", Feature.double_of("ruled~region")], DataType.DOUBLE),
+            ([Feature.str_of("ruled~region"), Feature.int64_of("ruled~region")], DataType.INT64),
         ],
-        ids=["rule_type_alone", "rule_type_with_whole", "other_type_with_whole"],
+        ids=["rule_type_alone", "rule_type_with_whole", "other_type_with_whole", "rule_type_with_right_type"],
     )
     def test_wrongly_typed_part_is_named(self, requests: list[Feature | str], declared: DataType) -> None:
         with pytest.raises(DataTypeMismatchError) as exc_info:
@@ -2996,3 +2994,34 @@ class TestTypedSiblingParts:
 
         assert column_values([results.frame_for("ptyped~s")], "ptyped~s") == ["a", "b", "c"]
         assert column_values([results.frame_for("ptyped~n")], "ptyped~n") == [2, 3]
+
+    @pytest.mark.parametrize(
+        ("requests", "expected"),
+        [
+            (["ruled"], {"ruled": [1], "ruled~region": ["A"], "ruled~score": [1.5]}),
+            (
+                ["ruled", Feature.str_of("ruled~region")],
+                {"ruled": [1], "ruled~region": ["A"], "ruled~score": [1.5]},
+            ),
+            ([Feature.double_of("ruled~score")], {"ruled~score": [1.5]}),
+        ],
+        ids=["whole", "whole_typed_part", "other_typed_part"],
+    )
+    def test_filter_on_a_typed_part_feature_filters_the_shared_computation(
+        self, requests: list[Feature | str], expected: dict[str, list[Any]]
+    ) -> None:
+        global_filter = GlobalFilter()
+        global_filter.add_filter(Feature.str_of("ruled~region"), "equal", {"value": "A"})
+
+        results = mloda.run_all(
+            copy.deepcopy(requests),
+            compute_frameworks=[PyArrowTable],
+            plugin_collector=_collector(RuledPartProducer),
+            parallelization_modes={ParallelizationMode.SYNC},
+            global_filter=global_filter,
+        )
+
+        assert RuledPartProducer.calls == 1
+        assert _columns(results) == set(expected)
+        for name, values in expected.items():
+            assert column_values(results, name) == values

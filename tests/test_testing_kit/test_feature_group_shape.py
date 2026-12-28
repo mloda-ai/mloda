@@ -386,6 +386,13 @@ def make_run_group(
 
                 strings = [str(v) for v in data["rg_src"].to_pylist()]
                 return data.append_column("rg_out", pa.array(strings, type=pa.string()))
+            if kind == "part_retyped_on_zero_rows":
+                import pandas as pd
+
+                data["rg_out"] = data["rg_src"] * 2
+                part_dtype = "string" if len(data) else "int64"
+                data["rg_out~a"] = pd.Series([str(v) for v in data["rg_src"]], index=data.index, dtype=part_dtype)
+                return data
             if kind == "emits_na":
                 import pandas as pd
 
@@ -1688,6 +1695,7 @@ def test_requested_name_already_in_input_data_fails_outputs() -> None:
         ("input_retyped_on_zero_rows", "zero_rows:", PandasAdapter),
         ("input_retyped_both", "zero_rows:", PandasAdapter),
         ("input_widened_with_rows", "zero_rows:", PandasAdapter),
+        ("part_retyped_on_zero_rows", "zero_rows:", PandasAdapter),
         ("iceberg_scan", "zero_rows:", IcebergAdapter),
         ("leaks_cell_in_error", "error_values:", PythonDictAdapter),
         ("nondeterministic", "determinism:", PythonDictAdapter),
@@ -2453,32 +2461,38 @@ def test_implementation_record_excuses_a_type_failure(
         assert all(f.startswith("type:") for f in result.failures), result.failures
 
 
+def test_group_record_excuses_a_type_failure() -> None:
+    group = make_run_group("wrong_type")
+    setattr(group, "DIVERGENCES", (_record(_TYPE),))
+    result = check_feature_group_shape(group, input_data=_run_data(), adapter=PythonDictAdapter())
+    assert result.failures == (), result.failures
+    assert any(n.startswith("type: ") and "stores ints as strings" in n for n in result.notes), result.notes
+
+
 @pytest.mark.parametrize(
-    ("parts", "outputs", "requests", "excused"),
+    ("outputs", "requests", "excused"),
     [
-        (None, frozenset(), None, True),
-        (("a", "b"), frozenset({"a"}), None, True),
-        (("a", "b"), frozenset({"a"}), ["rg_out~a"], True),
-        (("a", "b"), frozenset({"b"}), ["rg_out~a"], False),
+        (frozenset({"a"}), None, True),
+        (frozenset({"a"}), ["rg_out~a"], True),
+        (frozenset({"b"}), ["rg_out~a"], False),
     ],
-    ids=["default", "part_record_whole_request", "part_record_part_request", "other_part_record_part_request"],
+    ids=["part_record_whole_request", "part_record_part_request", "other_part_record_part_request"],
 )
-def test_group_record_excuses_a_type_failure(
-    parts: tuple[str, ...] | None, outputs: frozenset[str], requests: list[str] | None, excused: bool
+def test_part_record_excuses_a_zero_row_type_change(
+    outputs: frozenset[str], requests: list[str] | None, excused: bool
 ) -> None:
     group = make_run_group(
-        "wrong_type_part" if parts else "wrong_type",
-        output_parts=parts,
-        names=frozenset({"rg_out", "rg_out~a"}) if requests else frozenset({"rg_out"}),
+        "part_retyped_on_zero_rows",
+        output_parts=("a", "b"),
     )
     setattr(group, "DIVERGENCES", (_record(_TYPE, outputs=outputs),))
-    result = check_feature_group_shape(group, requests=requests, input_data=_run_data(), adapter=PythonDictAdapter())
+    result = check_feature_group_shape(group, requests=requests, input_data=_run_data(), adapter=PandasAdapter())
+    needle = "column 'rg_out~a' changes type on zero rows"
     if excused:
         assert result.failures == (), result.failures
-        assert any(n.startswith("type: ") and "stores ints as strings" in n for n in result.notes), result.notes
+        assert any(needle in n and "stores ints as strings" in n for n in result.notes), result.notes
     else:
-        assert result.failures
-        assert all(f.startswith("type:") for f in result.failures), result.failures
+        assert result.failures == (f"zero_rows: {needle}",), result.failures
 
 
 @pytest.mark.parametrize(
@@ -2698,10 +2712,15 @@ def test_concrete_declared_parts_fail_only_their_sub_check(
     assert any(phrase in f for f in result.failures), result.failures
 
 
-def test_wrong_typed_part_failure_names_the_column() -> None:
-    result = check_feature_group_shape(make_run_group("wrong_type_part"), input_data=_run_data())
-    assert any("rg_out~a" in f for f in result.failures), result.failures
-    assert all(f.startswith("type:") for f in result.failures), result.failures
+@pytest.mark.parametrize(
+    ("parts", "requests"),
+    [(None, None), (("a", "b"), None), (("a", "b"), ["rg_out~a"])],
+    ids=["whole_request_undeclared", "whole_request_declared", "part_request"],
+)
+def test_part_of_another_type_passes(parts: tuple[str, ...] | None, requests: list[str] | None) -> None:
+    group = make_run_group("wrong_type_part", output_parts=parts)
+    result = check_feature_group_shape(group, requests=requests, input_data=_run_data(), adapter=PythonDictAdapter())
+    assert result.failures == (), result.failures
 
 
 def test_declared_name_with_tilde_has_no_parts_of_its_own() -> None:

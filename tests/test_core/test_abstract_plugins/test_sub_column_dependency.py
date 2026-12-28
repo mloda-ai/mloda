@@ -1664,6 +1664,60 @@ class TypedPartProducer(DataCreatorFeatureGroup):
         return pa.table({"ptyped~n": [1, 2, 3], "ptyped~s": ["a", "b", "c"]})
 
 
+class RuledPartProducer(DataCreatorFeatureGroup):
+    """Types `ruled` as int64 by rule and writes a str part region; counts calculate_feature calls."""
+
+    OUTPUT_PARTS = ("region",)
+    calls = 0
+    own_values: ClassVar[list[Any]] = [1, 2]
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"ruled"}
+
+    @classmethod
+    def return_data_type_rule(cls, feature: Feature) -> DataType | None:
+        return DataType.INT64
+
+    @classmethod
+    def compute_framework_rule(cls) -> set[type[ComputeFramework]]:
+        return {PyArrowTable, PythonDictFramework}
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        RuledPartProducer.calls += 1
+        columns = {"ruled": cls.own_values, "ruled~region": ["A", "B"]}
+        if next(iter(features.features)).chosen_compute_framework is PythonDictFramework:
+            return [dict(zip(columns, row)) for row in zip(*columns.values())]
+        return pa.table(columns)
+
+
+class WrongOwnColumnProducer(RuledPartProducer):
+    """Writes a str `ruled` against the int64 rule."""
+
+    own_values: ClassVar[list[Any]] = ["x", "y"]
+
+
+class RuledPartConsumer(FeatureGroup):
+    """Reads `ruled` and its str-typed part region."""
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"ruled_consumer_output"}
+
+    def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
+        return {Feature("ruled"), Feature.str_of("ruled~region")}
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        values = [f"{n}:{r}" for n, r in zip(column_values([data], "ruled"), column_values([data], "ruled~region"))]
+        return _with_column(data, "ruled_consumer_output", values)
+
+    @classmethod
+    def compute_framework_rule(cls) -> set[type[ComputeFramework]]:
+        return {PyArrowTable}
+
+
 class TypedModeConsumer(PlainFlexibleConsumer):
     """Reads the int64 part in mode 1 and the str part in mode 2, prefixing each value with its mode."""
 
@@ -1731,6 +1785,7 @@ def _reset_measure_state() -> None:
     ConfigPartProducer.handed = []
     ChainPartAwareProducer.calls = 0
     TwoOutputConsumer.calls = []
+    RuledPartProducer.calls = 0
 
 
 def _collector(*groups: type[FeatureGroup]) -> PluginCollector:
@@ -1943,6 +1998,66 @@ class TestDeclaredOutputParts:
 
         assert _columns(results) == {"measure~value", "measure~unit"}
 
+    @pytest.mark.parametrize(
+        "requests",
+        [
+            ["ruled"],
+            ["ruled~region"],
+            ["ruled", "ruled~region"],
+            ["ruled~region", "ruled"],
+            ["ruled", Feature.str_of("ruled~region")],
+            ["ruled~region", Feature.str_of("ruled~region")],
+        ],
+        ids=["whole", "part", "whole_part", "part_whole", "whole_typed_part", "part_typed_part"],
+    )
+    def test_typed_group_serves_whole_and_part_in_one_computation(self, requests: list[Feature | str]) -> None:
+        results = _run(copy.deepcopy(requests), RuledPartProducer, frameworks=[PyArrowTable])
+
+        assert RuledPartProducer.calls == 1
+        names = {str(r.name) if isinstance(r, Feature) else r for r in requests}
+        expected = {"ruled": [1, 2], "ruled~region": ["A", "B"]}
+        # A whole request returns its declared parts too.
+        assert _columns(results) == (set(expected) if "ruled" in names else names)
+        for name in names:
+            assert column_values(results, name) == expected[name]
+
+    def test_pinned_whole_and_wide_part_of_a_typed_group_compute_once(self) -> None:
+        features: list[Feature | str] = [Feature("ruled", compute_framework="PyArrowTable"), "ruled~region"]
+
+        results = _run(features, RuledPartProducer, frameworks=[PythonDictFramework, PyArrowTable])
+
+        assert RuledPartProducer.calls == 1
+        assert _columns(results) == {"ruled", "ruled~region"}
+        assert all(isinstance(frame, pa.Table) for frame in results)
+
+    def test_consumer_reads_a_typed_whole_and_a_differently_typed_part(self) -> None:
+        results = _run(["ruled_consumer_output"], RuledPartProducer, RuledPartConsumer, frameworks=[PyArrowTable])
+
+        assert column_values(results, "ruled_consumer_output") == ["1:A", "2:B"]
+
+    @pytest.mark.parametrize(
+        ("requests", "declared"),
+        [
+            ([Feature.int64_of("ruled~region")], DataType.INT64),
+            (["ruled", Feature.int64_of("ruled~region")], DataType.INT64),
+            (["ruled", Feature.double_of("ruled~region")], DataType.DOUBLE),
+        ],
+        ids=["rule_type_alone", "rule_type_with_whole", "other_type_with_whole"],
+    )
+    def test_wrongly_typed_part_is_named(self, requests: list[Feature | str], declared: DataType) -> None:
+        with pytest.raises(DataTypeMismatchError) as exc_info:
+            _run(copy.deepcopy(requests), RuledPartProducer, frameworks=[PyArrowTable])
+
+        assert exc_info.value.feature_name == "ruled~region"
+        assert exc_info.value.declared == declared
+
+    @pytest.mark.parametrize("part", ["ruled~region", Feature.str_of("ruled~region")], ids=["untyped", "typed"])
+    def test_own_column_is_still_checked_beside_a_part(self, part: Feature | str) -> None:
+        with pytest.raises(DataTypeMismatchError) as exc_info:
+            _run(["ruled", copy.deepcopy(part)], WrongOwnColumnProducer, frameworks=[PyArrowTable])
+
+        assert exc_info.value.feature_name == "ruled"
+
 
 class TestSplitOutputPart:
     """FeatureGroup.split_output_part(name) -> (base, part) | None (assumed public name)."""
@@ -1993,14 +2108,16 @@ class TestRequestedPartsOnFeature:
         plain = copy.copy(feature)
         plain.requested_parts = frozenset()
         plain.result_parts = None
+        plain.part_types = frozenset({("value", DataType.STRING)})
         assert feature == plain
         assert hash(feature) == hash(plain)
         restored = pickle.loads(pickle.dumps(feature))  # nosec B301
         assert restored.requested_parts == feature.requested_parts == frozenset({"value"})
+        assert restored.part_types == feature.part_types == frozenset()
 
     @staticmethod
-    def _feature(part: str | None, initial: bool = True) -> Feature:
-        feature = Feature("measure")
+    def _feature(part: str | None, initial: bool = True, data_type: DataType | None = None) -> Feature:
+        feature = Feature("measure", data_type=data_type)
         feature.initial_requested_data = initial
         feature.record_part(part)
         return feature
@@ -2025,6 +2142,15 @@ class TestRequestedPartsOnFeature:
 
         assert part_first.parts_only is False
         assert whole_first.parts_only is False
+
+    @pytest.mark.parametrize("typed_first", [True, False], ids=["typed-first", "untyped-first"])
+    def test_typed_part_survives_the_union_with_an_untyped_twin(self, typed_first: bool) -> None:
+        typed = self._feature("value", data_type=DataType.STRING)
+        untyped = self._feature("value")
+        first, second = (typed, untyped) if typed_first else (untyped, typed)
+        first.absorb_parts(second)
+
+        assert first.part_types == frozenset({("value", DataType.STRING)})
 
 
 class TestFrameForDeclaredPart:

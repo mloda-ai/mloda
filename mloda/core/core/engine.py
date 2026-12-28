@@ -2300,6 +2300,9 @@ class Engine:
             typed = copy(feature)
             typed.options = options
         fg_data_type = feature_group_class.return_data_type_rule(typed)
+        # A part request's type is checked on the part (part_types), never against the rule.
+        if feature.parts_only:
+            return fg_data_type or feature.data_type
         if feature.data_type and fg_data_type:
             if feature.data_type != fg_data_type:
                 raise ValueError(

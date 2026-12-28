@@ -598,8 +598,9 @@ def _expected_types(cls: type[FeatureGroup], names: list[str], base: Options) ->
     types = {}
 
     def type_rule(name: str) -> DataType | None:
-        # The engine renames a part request to its base first.
-        name = _engine_name(cls, name, base)[0]
+        # The rule types own columns only, never a declared part.
+        if _engine_name(cls, name, base)[1] is not None:
+            return None
         return cls.return_data_type_rule(
             Feature(name, options=cls.options_with_defaults(base, cls.name_bindings(name)))
         )
@@ -772,7 +773,7 @@ def _check_zero_rows(
     names: list[str],
     base: Options,
     result: Any,
-    expected: dict[str, DataType],
+    typed: dict[str, DataType],
     notes: list[str],
     covering: _Coverage,
     used: set[_Declared],
@@ -828,8 +829,7 @@ def _check_zero_rows(
             return rerun[0]
 
         for column in (c for c in columns if c in out_columns):
-            mapped = _compared([column], names)
-            data_type = expected.get(mapped[0][1]) if mapped else None
+            data_type = typed.get(column)
             exact = None if data_type is None else adapter.has_type(result, column, data_type)
             if exact is False:
                 continue
@@ -1242,7 +1242,6 @@ def _check_twins(
 
 
 class _TypeSetup(NamedTuple):
-    expected: dict[str, DataType]
     typed: dict[str, DataType]
     records: list[_Declared]
     covering: _Coverage
@@ -1257,11 +1256,10 @@ def _type_setup(
     result: Any,
 ) -> _TypeSetup:
     expected = _expected_types(cls, names, base)
-    # A feature's declared type applies to each of its part columns.
     written = _written(adapter, data, result, names)
-    typed = {column: expected[name] for column, name, _ in written if name in expected}
+    typed = {column: expected[name] for column, name, parts in written if name in expected and not parts}
     records = _declared_records(cls, adapter)
-    return _TypeSetup(expected, typed, records, _coverage(cls, base, records, written))
+    return _TypeSetup(typed, records, _coverage(cls, base, records, written))
 
 
 def _run_checks(
@@ -1282,13 +1280,13 @@ def _run_checks(
     if not first.ran:
         return failures
     names, result = first.names, first.result
-    expected, typed, records, covering = _type_setup(cls, adapter, data, names, base, result)
+    typed, records, covering = _type_setup(cls, adapter, data, names, base, result)
     used: set[_Declared] = set()
     failures += _check_types(adapter, typed, result, notes, covering, used)
     unchanged: set[str] = set()
     if data.types:
         zero_failures, unchanged = _check_zero_rows(
-            cls, adapter, data, names, base, result, expected, notes, covering, used
+            cls, adapter, data, names, base, result, typed, notes, covering, used
         )
         failures += zero_failures
         failures += _check_error_values(cls, adapter, data, names, base, notes)
@@ -1423,7 +1421,7 @@ def check_feature_group_result_types(
     first = _first_run(cls, _run_names(cls, resolved.requested), base, input_data, run_adapter, notes, require_run)
     failures += first.failures
     if first.ran:
-        _, typed, _, covering = _type_setup(cls, run_adapter, input_data, first.names, base, first.result)
+        typed, _, covering = _type_setup(cls, run_adapter, input_data, first.names, base, first.result)
         failures += _check_types(run_adapter, typed, first.result, notes, covering, set())
     return CheckResult(check=check, subject=cls.__name__, failures=tuple(failures), notes=tuple(notes))
 

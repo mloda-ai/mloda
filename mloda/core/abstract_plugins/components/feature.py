@@ -243,6 +243,8 @@ class Feature:
 
         # Engine-stamped output parts (requested, selected by the initial request, parts-only); not in eq/hash.
         self.requested_parts: frozenset[str] = frozenset()
+        # Types the requests declared for parts; data_type speaks for the own column only.
+        self.part_types: frozenset[tuple[str, DataType]] = frozenset()
         self.result_parts: frozenset[str] | None = None
         # Engine-stamped: added only as a link's join key; the planner, not the output check, owns its presence.
         self.link_key_only: bool = False
@@ -318,10 +320,13 @@ class Feature:
             self.requested_parts = frozenset({part})
             self.result_parts = frozenset({part})
             self.parts_only = True
+            if self.data_type is not None:
+                self.part_types = frozenset({(part, self.data_type)})
 
     def absorb_parts(self, other: Feature) -> None:
         """Union a merged twin's parts in; call before the initial_requested_data flags merge."""
         self.requested_parts |= other.requested_parts
+        self.part_types |= other.part_types
         self.parts_only = self.parts_only and other.parts_only
         if other.initial_requested_data and not self.initial_requested_data:
             self.result_parts = other.result_parts

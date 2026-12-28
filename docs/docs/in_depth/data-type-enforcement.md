@@ -51,7 +51,11 @@ The rule returns either:
 - a concrete `DataType`: the group always emits this type;
 - `None` (the default): no fixed type / polymorphic.
 
-Reconciliation with the user's declared type, at planning:
+The rule covers the feature's own column, not its `~` [parts](multiple_result_columns.md#declaring-output-parts).
+The only way to type a part is on the request, `Feature.str_of("measure~unit")`. That type is checked on the part
+column and never compared with the rule. An untyped part is not checked.
+
+Reconciliation with the user's declared type for the own column, at planning:
 
 - rule returns a concrete `DataType` that **differs** from the user's declared type → planning raises a mismatch (loud, early);
 - rule returns `None` → the user's declared type (if any) stands;

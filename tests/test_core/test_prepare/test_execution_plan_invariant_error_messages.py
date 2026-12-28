@@ -74,4 +74,4 @@ def test_a_step_whose_features_hold_different_chosen_frameworks_raises() -> None
     with pytest.raises(
         ValueError, match=r"_MixedStepFG mixes compute frameworks \['PandasDataFrame', 'PyArrowTable'\]"
     ):
-        ExecutionPlan().run_feature_group((_MixedStepFG, {first, second}), {}, set())
+        ExecutionPlan().run_feature_group((_MixedStepFG, {first, second}), {}, {})

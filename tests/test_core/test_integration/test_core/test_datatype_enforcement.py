@@ -139,6 +139,19 @@ class RowReducer(FeatureGroup):
         return pa.table({k: v for k, v in columns.items() if k == "raw_key" or k in names})
 
 
+class TwoSourceReducer(RowReducer):
+    """RowReducer serving red_dim from the dim source beside red_sum from the raw source."""
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"red_sum", "red_dim"}
+
+    def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
+        if str(feature_name) == "red_dim":
+            return {Feature("dim_key")}
+        return super().input_features(options, feature_name)
+
+
 class RawPlusOne(FeatureGroup):
     """Non-reducing sibling reading the same input frame as RowReducer."""
 
@@ -224,6 +237,15 @@ class JoinSideOnly(JoinSideAndReader):
         return {"self_join_key"}
 
 
+class ForeignOptionSideAndReader(JoinSideAndReader):
+    """The label reads the key without the label's group options."""
+
+    def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
+        if str(feature_name) == "self_join_key":
+            return {Feature("raw_key")}
+        return {Feature("self_join_key", forward_group=False), Feature("dim_label")}
+
+
 class SeparateJoinReader(FeatureGroup):
     @classmethod
     def feature_names_supported(cls) -> set[str]:
@@ -292,6 +314,7 @@ class SplitFrameConsumer(FeatureGroup):
 
     _INPUTS = {
         "count_and_sum": {"red_count", "red_sum"},
+        "sum_and_dim": {"red_sum", "red_dim"},
         "sum_and_key": {"red_sum", "raw_key"},
         "sum_and_plus_one": {"red_sum", "raw_plus_one"},
         "joined_and_plus_one": {ReducedJoinedBack.get_class_name(), "raw_plus_one"},
@@ -913,11 +936,12 @@ class TestJoinSideReaderCycle:
         dim: type[FeatureGroup],
         reverse: bool,
         modes: set[ParallelizationMode],
+        options: Options | None = None,
     ) -> Any:
         left, right = JoinSpec(side, "self_join_key"), JoinSpec(dim, "dim_key")
         link = Link.inner(right, left) if reverse else Link.inner(left, right)
         return mloda.prepare(
-            [Feature("self_joined_label", feature_group=reader)],
+            [Feature("self_joined_label", options=options, feature_group=reader)],
             compute_frameworks=[PyArrowTable, PythonDictFramework],
             parallelization_modes=modes,
             links={link},
@@ -951,6 +975,19 @@ class TestJoinSideReaderCycle:
 
         assert len(result) == 1
         assert sorted(result[0].column("self_joined_label").to_pylist()) == ["1:a", "1:a", "2:b"]
+
+
+@PARALLELIZATION_MODES_SYNC_THREADING
+def test_side_and_reader_under_different_group_options_compute(
+    modes: set[ParallelizationMode], flight_server: Any
+) -> None:
+    group = ForeignOptionSideAndReader
+    # The dim is the left side, so the key read without options and the one under them land on different frames.
+    session = TestJoinSideReaderCycle._prepare(group, group, ReducerDim, True, modes, options=Options(group={"k": 1}))
+    result = session.run(parallelization_modes=modes, flight_server=flight_server)
+
+    assert len(result) == 1
+    assert sorted(result[0].column("self_joined_label").to_pylist()) == ["1:a", "1:a", "2:b"]
 
 
 @PARALLELIZATION_MODES_ALL
@@ -1200,9 +1237,10 @@ class TestRowReducingGroupPlan:
         assert session.engine is not None
 
     @pytest.mark.parametrize(
-        "feature, extra_groups, consumer, parents, hint, links",
+        "group, feature, extra_groups, consumer, parents, hint, links",
         [
             (
+                RowReducer,
                 Feature("count_and_sum"),
                 {SplitFrameConsumer},
                 SplitFrameConsumer,
@@ -1211,6 +1249,7 @@ class TestRowReducingGroupPlan:
                 None,
             ),
             (
+                RowReducer,
                 Feature(ReducedJoinedBack.get_class_name()),
                 {ReducedJoinedBack},
                 ReducedJoinedBack,
@@ -1219,6 +1258,7 @@ class TestRowReducingGroupPlan:
                 None,
             ),
             (
+                RowReducer,
                 Feature("sum_and_key"),
                 {SplitFrameConsumer},
                 SplitFrameConsumer,
@@ -1227,6 +1267,7 @@ class TestRowReducingGroupPlan:
                 None,
             ),
             (
+                RowReducer,
                 Feature("sum_and_plus_one"),
                 {SplitFrameConsumer, RawPlusOne},
                 SplitFrameConsumer,
@@ -1235,6 +1276,7 @@ class TestRowReducingGroupPlan:
                 None,
             ),
             (
+                RowReducer,
                 Feature("dict_sum_and_val"),
                 {DictSplitFrameConsumer},
                 DictSplitFrameConsumer,
@@ -1243,6 +1285,7 @@ class TestRowReducingGroupPlan:
                 None,
             ),
             (
+                RowReducer,
                 Feature("count_and_val"),
                 {SplitFrameConsumer},
                 SplitFrameConsumer,
@@ -1251,6 +1294,7 @@ class TestRowReducingGroupPlan:
                 {_RAW_REDUCER_LINK},
             ),
             (
+                RowReducer,
                 Feature("count_sum_and_key"),
                 {SplitFrameConsumer},
                 SplitFrameConsumer,
@@ -1259,12 +1303,23 @@ class TestRowReducingGroupPlan:
                 {_RAW_REDUCER_LINK},
             ),
             (
+                RowReducer,
                 Feature("joined_and_count"),
                 {SplitFrameConsumer, ReducedJoinedBack},
                 SplitFrameConsumer,
                 ("red_count",),
                 "expose the needed column",
                 {_RAW_REDUCER_LINK},
+            ),
+            (
+                TwoSourceReducer,
+                Feature("sum_and_dim"),
+                {ReducerDim, SplitFrameConsumer},
+                SplitFrameConsumer,
+                # This message names the parent group, not the features read from it.
+                (TwoSourceReducer.get_class_name(),),
+                "separate steps",
+                None,
             ),
         ],
         ids=[
@@ -1276,10 +1331,12 @@ class TestRowReducingGroupPlan:
             "linked_reduced_and_unreduced",
             "linked_count_sum_and_key",
             "linked_joined_and_count",
+            "calls_split_by_their_sources",
         ],
     )
     def test_consumer_reading_two_frames_raises_at_prepare(
         self,
+        group: type[FeatureGroup],
         feature: Feature,
         extra_groups: set[type[FeatureGroup]],
         consumer: type[FeatureGroup],
@@ -1288,7 +1345,7 @@ class TestRowReducingGroupPlan:
         links: set[Link] | None,
     ) -> None:
         with pytest.raises(ValueError) as exc_info:
-            _plan_reducer(RowReducer, [feature], extra_groups=extra_groups, links=links)
+            _plan_reducer(group, [feature], extra_groups=extra_groups, links=links)
 
         message = str(exc_info.value)
         assert consumer.get_class_name() in message

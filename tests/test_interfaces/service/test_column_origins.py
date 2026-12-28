@@ -557,13 +557,9 @@ class TestLabel:
 
         _assert_labels(planner, {name: "internal"})
 
-
-class TestLabelWithoutRecordedInputs:
-    """The plan has no inputs for a name that mloda adds for a filter or a join, or that the group loads itself."""
-
     @pytest.mark.parametrize("name", [SALARY_FILLED, f"{SALARY_FILLED}__mean_imputed"], ids=["itself", "its-reader"])
-    def test_a_name_added_for_a_filter_is_untraced(self, tmp_path: Path, name: str) -> None:
-        labels = {VISITS_FILLED: "public", name: "untraced", "salary": "personal"}
+    def test_a_requested_name_that_a_filter_also_added_is_traced(self, tmp_path: Path, name: str) -> None:
+        labels = {VISITS_FILLED: "public", name: "personal", "salary": "personal"}
 
         _assert_labels(_planner(tmp_path, trusted_caller=True), labels, filters=[_filter(SALARY_FILLED)])
 
@@ -571,11 +567,13 @@ class TestLabelWithoutRecordedInputs:
     def test_a_join_key_made_from_salary_is_withheld_in_every_order(
         self, tmp_path: Path, names: tuple[str, ...]
     ) -> None:
-        # The join adds the key before the request resolves it, unless the request names the key first.
-        key = "personal" if names.index(PAY_KEY) < names.index(PAY_REPORT) else "untraced"
-        labels = {PAY_REPORT: "public", PAY_KEY: key, "salary": "personal"}
+        labels = {PAY_REPORT: "public", PAY_KEY: "personal", "salary": "personal"}
 
         _assert_labels(_planner(tmp_path), {name: labels[name] for name in names})
+
+
+class TestLabelWithoutRecordedInputs:
+    """The plan records no inputs for a column that a group loads or hands on, or that only mloda adds."""
 
     @pytest.mark.parametrize(
         ("settings", "label"),
@@ -718,7 +716,7 @@ class TestLineage:
         ("lineage", "filters"),
         [
             pytest.param(
-                {VISITS_FILLED: ["hr.visits"], SALARY_FILLED: [], "salary": ["hr.salary"]},
+                {VISITS_FILLED: ["hr.visits"], SALARY_FILLED: ["hr.salary"], "salary": ["hr.salary"]},
                 [_filter(SALARY_FILLED)],
                 id="added-for-a-filter",
             ),

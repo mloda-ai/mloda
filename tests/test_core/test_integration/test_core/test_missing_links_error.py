@@ -13,6 +13,7 @@ This prevents confusing KeyError messages at runtime and educates users about
 the requirement for explicit Links when merging multiple dependencies.
 """
 
+import re
 from pathlib import Path
 from typing import Any, Callable, ClassVar, cast
 
@@ -232,6 +233,65 @@ class R5Root(DataCreatorFeatureGroup):
     @classmethod
     def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
         return {"id": [1, 2, 3], "r5": [1, 2, 3]}
+
+
+class VersionedReader(FeatureGroup):
+    """ver_value scales metric_a by its option; either reader copies the version scaled by 10."""
+
+    calls: ClassVar[list[list[str]]] = []
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"ver_value", "a_ver_reader", "z_ver_reader"}
+
+    def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
+        if str(feature_name) == "ver_value":
+            # Both versions read one metric_a, so only the versions themselves can keep the calls apart.
+            return {Feature("metric_a", forward_group=False)}
+        return {Feature("ver_value", options={"times": 10})}
+
+    @classmethod
+    def compute_framework_rule(cls) -> set[type[ComputeFramework]] | None:
+        return {PandasDataFrame}
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        cls.calls.append(sorted(str(f.name) for f in features.features))
+        columns = {}
+        for f in features.features:
+            name = str(f.name)
+            columns[name] = data["metric_a"] * f.options.get("times", 1) if name == "ver_value" else data["ver_value"]
+        return data.assign(**columns)
+
+
+_CYCLE_INPUTS = {"cycle_x1": "r5", "cycle_y": "cycle_x1", "cycle_x2": "cycle_y"}
+
+
+class CycleGroupG(FeatureGroup):
+    """cycle_x1 and cycle_x2 sit on either side of CycleGroupH's cycle_y; each adds 1 to its input."""
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"cycle_x1", "cycle_x2"}
+
+    def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
+        return {Feature(_CYCLE_INPUTS[str(feature_name)])}
+
+    @classmethod
+    def compute_framework_rule(cls) -> set[type[ComputeFramework]] | None:
+        return {PyArrowTable}
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        for name in (str(name) for name in features.get_all_names()):
+            data = data.append_column(name, pc.add(data[_CYCLE_INPUTS[name]], 1))
+        return data
+
+
+class CycleGroupH(CycleGroupG):
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"cycle_y"}
 
 
 def _non_forwarded_k(value: int) -> Options:
@@ -597,7 +657,8 @@ class LinkSideConsumer(FeatureGroup):
     @classmethod
     def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
         for name in features.get_all_names():
-            data = data.append_column(str(name), data.column("pm"))
+            if name != "id":
+                data = data.append_column(str(name), data.column("pm"))
         return data
 
     @classmethod
@@ -716,7 +777,7 @@ class SharedHeaderAllSidesConsumer(SharedHeaderConsumer):
 
 
 class SharedHeaderMiddle(SharedHeaderConsumer):
-    """A middle group whose m3 reads all three sides, so its members land on one frame."""
+    """A middle group whose members read different sides; m3 reads all three."""
 
     reads: ClassVar[dict[str, list[tuple[str, str | None]]]] = {
         "m1": [("a_v", None), ("b_v", None)],
@@ -754,6 +815,92 @@ class SharedHeaderAppendingConsumer(SharedHeaderConsumer):
         names = sorted(str(name) for name in features.get_all_names())
         cls.calls.append(names)
         return data.assign(**{name: data[[column for column, _ in cls.reads[name]]].sum(axis=1) for name in names})
+
+
+class BesideSplitSourceA(DataCreatorFeatureGroup):
+    """One side of BesideSplitConsumer."""
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"beside_a"}
+
+    @classmethod
+    def compute_framework_rule(cls) -> set[type[ComputeFramework]] | None:
+        return {PyArrowTable}
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        return {"beside_a": [1, 2, 3]}
+
+
+class BesideSplitSourceB(DataCreatorFeatureGroup):
+    """The other side of BesideSplitConsumer."""
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"beside_b"}
+
+    @classmethod
+    def compute_framework_rule(cls) -> set[type[ComputeFramework]] | None:
+        return {PyArrowTable}
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        return {"beside_b": [10, 20, 30]}
+
+
+class BesideSplitConsumer(FeatureGroup):
+    """beside_x and beside_y read one source each; beside_none declares no inputs."""
+
+    calls: ClassVar[list[list[str]]] = []
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"beside_x", "beside_y", "beside_none"}
+
+    @classmethod
+    def compute_framework_rule(cls) -> set[type[ComputeFramework]] | None:
+        return {PyArrowTable}
+
+    def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
+        source = {"beside_x": "beside_a", "beside_y": "beside_b"}.get(str(feature_name))
+        return None if source is None else {Feature(source)}
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        names = sorted(str(name) for name in features.get_all_names())
+        cls.calls.append(names)
+        sources = {"beside_x": "beside_a", "beside_y": "beside_b"}
+        rows = 3 if data is None else data.num_rows
+        return pa.table({name: data[sources[name]] if name in sources else [7] * rows for name in names})
+
+
+class OwnRootsReader(FeatureGroup):
+    """own_d1 reads own_r1 and own_d2 reads own_r2; own_r1 and own_r2 declare no inputs."""
+
+    calls: ClassVar[list[list[str]]] = []
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"own_r1", "own_r2", "own_d1", "own_d2"}
+
+    @classmethod
+    def compute_framework_rule(cls) -> set[type[ComputeFramework]] | None:
+        return {PyArrowTable}
+
+    def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
+        source = {"own_d1": "own_r1", "own_d2": "own_r2"}.get(str(feature_name))
+        return None if source is None else {Feature(source)}
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        names = sorted(str(name) for name in features.get_all_names())
+        cls.calls.append(names)
+        if data is None:
+            return pa.table({name: {"own_r1": [1, 2, 3], "own_r2": [10, 20, 30]}[name] for name in names})
+        for name in names:
+            data = data.append_column(name, pc.add(data[name.replace("_d", "_r")], 1))
+        return data
 
 
 # b lists its keys in another order, so a positional join shows in the values.
@@ -1166,27 +1313,55 @@ class TestMissingLinksError:
         assert by_name["iq_plain"] == [1, 2, 3]
         assert by_name["iq_dep"] == [2, 3, 4]
 
-    def test_split_consumer_that_is_a_link_side_raises_at_plan_time(self) -> None:
+    @pytest.mark.parametrize("reader", ["a_ver_reader", "z_ver_reader"], ids=["reader_packed_first", "packed_last"])
+    def test_member_reading_another_version_of_a_member_runs_in_its_own_call(
+        self, monkeypatch: pytest.MonkeyPatch, reader: str
+    ) -> None:
+        monkeypatch.setattr(VersionedReader, "calls", [])
+
+        results = mloda.run_all(
+            [reader, "ver_value"],
+            compute_frameworks=[PandasDataFrame],
+            plugin_collector=PluginCollector.enabled_feature_groups({SplitMetricSource, VersionedReader}),
+        )
+
+        values = {name: frame[name].tolist() for frame in results for name in frame.columns}
+        assert values == {reader: [100, 200, 300], "ver_value": [10, 20, 30]}
+        # The version read is one call, the two requested features are one each.
+        assert sorted(VersionedReader.calls) == sorted([["ver_value"], ["ver_value"], [reader]])
+
+    @pytest.mark.parametrize("reverse", [False, True], ids=["in_order", "reversed"])
+    def test_groups_reading_each_other_still_plan(self, reverse: bool) -> None:
+        names = list(_CYCLE_INPUTS)
+
+        results = mloda.run_all(
+            [Feature(name) for name in (names[::-1] if reverse else names)],
+            compute_frameworks=[PyArrowTable],
+            plugin_collector=PluginCollector.enabled_feature_groups({R5Root, CycleGroupG, CycleGroupH}),
+        )
+
+        values = {name: table[name].to_pylist() for table in results for name in table.column_names}
+        assert values == {"cycle_x1": [2, 3, 4], "cycle_y": [3, 4, 5], "cycle_x2": [4, 5, 6]}
+
+    def test_split_consumer_that_is_a_link_side_computes(self) -> None:
         link = Link.inner(JoinSpec(LinkSideConsumer, "id"), JoinSpec(LinkSideOther, "id"))
 
-        with pytest.raises(ValueError) as exc_info:
-            mloda.prepare(
-                features=[
-                    Feature.int64_of("LinkSideDownstream"),
-                    Feature.int64_of("ls_x"),
-                    Feature.int64_of("ls_plain"),
-                ],
-                links={link},
-                compute_frameworks=[PyArrowTable],
-                plugin_collector=PluginCollector.enabled_feature_groups(
-                    {ScalingSource, LinkSideConsumer, LinkSideOther, LinkSideDownstream}
-                ),
-            )
+        results = mloda.run_all(
+            [Feature.int64_of("LinkSideDownstream"), Feature.int64_of("ls_x"), Feature.int64_of("ls_plain")],
+            links={link},
+            compute_frameworks=[PyArrowTable],
+            plugin_collector=PluginCollector.enabled_feature_groups(
+                {ScalingSource, LinkSideConsumer, LinkSideOther, LinkSideDownstream}
+            ),
+        )
 
-        assert "LinkSideConsumer" in str(exc_info.value)
-        assert "cannot be split" in str(exc_info.value)
+        by_name = {name: sorted(table[name].to_pylist()) for table in results for name in table.column_names}
+        # ls_o reaches ids 1, 2, 3 as 30, 20, 10.
+        assert by_name["LinkSideDownstream"] == [1030, 2020, 3010]
+        assert by_name["ls_x"] == [1000, 2000, 3000]
+        assert by_name["ls_plain"] == [1, 2, 3]
 
-    def test_merge_guard_keeps_data_type_groups_with_conflicting_variants_apart(self) -> None:
+    def test_merged_data_type_groups_still_split_by_source(self) -> None:
         features = [Feature.int32_of("cons_x"), Feature.int64_of("cons_plain")]
         plugins = PluginCollector.enabled_feature_groups({ScalingSource, ScalingConsumer})
 
@@ -1210,15 +1385,18 @@ class TestMissingLinksError:
         assert by_name["cons_x"] == [1000, 2000, 3000]
         assert by_name["cons_plain"] == [1, 2, 3]
 
+    @pytest.mark.parametrize("reverse", [False, True], ids=["in_order", "reversed"])
     @pytest.mark.parametrize(
         "members, links, arrow, distinct, calls",
         [
             pytest.param(["ab", "ab"], ["ab"], "", False, [["p1", "p2"]], id="equal"),
-            pytest.param(["ab", "b"], ["ab"], "", False, [["p1", "p2"]], id="subset"),
-            pytest.param(["ab", "a", "b"], ["ab"], "", False, [["p1", "p2", "p3"]], id="both_single_sides"),
+            pytest.param(["ab", "b"], ["ab"], "", False, [["p1"], ["p2"]], id="subset"),
+            pytest.param(["ab", "a", "b"], ["ab"], "", False, [["p1"], ["p2"], ["p3"]], id="both_single_sides"),
             pytest.param(["a", "b"], [], "", False, [["p1"], ["p2"]], id="disjoint"),
             pytest.param(["ab", "bc", "ac"], ["ab", "bc", "ac"], "", False, [["p1"], ["p2"], ["p3"]], id="triangle"),
             pytest.param(["bc", "abc"], ["ab", "bc"], "", False, [["p1"], ["p2"]], id="nested_chain"),
+            pytest.param(["bc", "abc"], ["ab", "bc"], "", True, [["p1"], ["p2"]], id="nested_chain_distinct_headers"),
+            pytest.param(["ab", "bc"], ["ab", "bc"], "", False, [["p1"], ["p2"]], id="chain"),
             pytest.param(["ab", "p1", "ab"], ["ab"], "", False, [["p1", "p3"], ["p2"]], id="sibling_read"),
             pytest.param(["ab", "a"], ["ab"], "a", False, [["p1"], ["p2"]], id="arrow_joined_side"),
             pytest.param(
@@ -1229,7 +1407,7 @@ class TestMissingLinksError:
                 ["ab", "bc", "ac"],
                 "",
                 False,
-                [["p1", "p2", "p4"], ["p3", "p5"], ["p6"]],
+                [["p1"], ["p2"], ["p3"], ["p4"], ["p5"], ["p6"]],
                 id="every_side_and_pair",
             ),
             pytest.param(["ab", "bc"], ["ab", "bc"], "", True, [["p1"], ["p2"]], id="distinct_chain"),
@@ -1240,10 +1418,12 @@ class TestMissingLinksError:
                 ["ab", "bc"],
                 "",
                 True,
-                [["p1", "p3"], ["p2"]],
-                id="distinct_covered_columns_share_a_call",
+                [["p1"], ["p2"], ["p3"]],
+                id="distinct_covered_columns_run_apart",
             ),
-            pytest.param(["ab", "abc"], ["ab", "bc"], "", True, [["p1", "p2"]], id="distinct_covered_by_one_column"),
+            pytest.param(
+                ["ab", "abc"], ["ab", "bc"], "", True, [["p1"], ["p2"]], id="distinct_subset_of_one_column_runs_apart"
+            ),
         ],
     )
     def test_consumer_of_joined_csv_groups(
@@ -1255,6 +1435,7 @@ class TestMissingLinksError:
         arrow: str,
         distinct: bool,
         calls: list[list[str]],
+        reverse: bool,
     ) -> None:
         sides = _shared_header_sides(tmp_path, monkeypatch, distinct, arrow)
         # A member given as "p1" reads that sibling member.
@@ -1264,18 +1445,20 @@ class TestMissingLinksError:
         }
         monkeypatch.setattr(SharedHeaderConsumer, "reads", reads)
         monkeypatch.setattr(SharedHeaderConsumer, "calls", [])
+        setup = _shared_header_setup(sides, links, SharedHeaderConsumer)
 
-        results = mloda.run_all(list(reads), **_shared_header_setup(sides, links, SharedHeaderConsumer))
+        results = mloda.run_all(list(reads)[::-1] if reverse else list(reads), **setup)
 
         assert sorted(SharedHeaderConsumer.calls) == calls
         assert len(results) == len(calls)
         summed = {f"p{i}": members[0] if member == "p1" else member for i, member in enumerate(members, 1)}
-        expected = {}
-        for call in calls:
-            # Left links keep the keys of the leftmost side a call reads.
-            keys = SHARED_HEADER_ROWS[min("".join(summed[member] for member in call))]
-            for member in call:
-                expected[member] = sorted(sum(SHARED_HEADER_ROWS[name][key] for name in summed[member]) for key in keys)
+        # Left links keep the keys of the leftmost side a member reads, as if it were requested alone.
+        expected = {
+            member: sorted(
+                sum(SHARED_HEADER_ROWS[side][key] for side in sides) for key in SHARED_HEADER_ROWS[min(sides)]
+            )
+            for member, sides in summed.items()
+        }
         assert _sorted_values(results) == expected
 
     def test_split_consumer_beside_a_consumer_of_all_sides_runs(
@@ -1321,7 +1504,9 @@ class TestMissingLinksError:
             assert fragment in error_message
         assert "Internal error" not in error_message
 
-    def test_columns_of_one_middle_frame_share_a_call(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_columns_of_one_middle_group_with_other_sources_run_apart(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         sides = _shared_header_sides(tmp_path, monkeypatch, distinct=True)
         reads: dict[str, list[tuple[str, str | None]]] = {"p1": [("m1", None)], "p2": [("m2", None)]}
         monkeypatch.setattr(SharedHeaderConsumer, "reads", reads)
@@ -1329,11 +1514,11 @@ class TestMissingLinksError:
         monkeypatch.setattr(SharedHeaderMiddle, "calls", [])
         setup = _shared_header_setup(sides, ["ab", "ac"], SharedHeaderConsumer, SharedHeaderMiddle)
 
-        # m3 is requested only to make the middle group one step over all three sides.
+        # m1, m2 and m3 each read other sides, so neither the middle nor the outer group shares a call.
         results = mloda.run_all(["p1", "p2", "m3"], **setup)
 
-        assert SharedHeaderMiddle.calls == [["m1", "m2", "m3"]]
-        assert SharedHeaderConsumer.calls == [["p1", "p2"]]
+        assert sorted(SharedHeaderMiddle.calls) == [["m1"], ["m2"], ["m3"]]
+        assert sorted(SharedHeaderConsumer.calls) == [["p1"], ["p2"]]
         assert _sorted_values(results) == {"p1": [12, 14], "p2": [22, 24], "m3": [33, 36]}
 
     def test_two_replacing_groups_over_one_source_are_two_sources(
@@ -1404,18 +1589,49 @@ class TestMissingLinksError:
         assert sorted(SharedHeaderAppendingConsumer.calls) == [["p1"], ["p2"], ["p3"]]
         assert _sorted_values(results) == dict(zip(reads, values))
 
+    @pytest.mark.parametrize("reverse", [False, True], ids=["in_order", "reversed"])
+    @pytest.mark.parametrize("distinct", [False, True], ids=["shared_header", "distinct_headers"])
     @pytest.mark.parametrize(
-        "reads, joins_sides",
+        "members, links",
+        [
+            pytest.param(["bc", "abc"], ["ab", "ac"], id="nested_without_their_link"),
+            pytest.param(["ac", "abc"], ["ab", "bc"], id="ends_without_their_link"),
+        ],
+    )
+    def test_consumer_member_without_its_own_link_is_refused_by_name(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        members: list[str],
+        links: list[str],
+        distinct: bool,
+        reverse: bool,
+    ) -> None:
+        sides = _shared_header_sides(tmp_path, monkeypatch, distinct)
+        reads = {f"p{i}": [(f"{name}_v", None) for name in member] for i, member in enumerate(members, 1)}
+        monkeypatch.setattr(SharedHeaderConsumer, "reads", reads)
+        monkeypatch.setattr(SharedHeaderConsumer, "calls", [])
+        setup = _shared_header_setup(sides, links, SharedHeaderConsumer)
+
+        with pytest.raises(ValueError, match="SharedHeaderConsumer"):
+            mloda.run_all(list(reads)[::-1] if reverse else list(reads), **setup)
+
+        assert SharedHeaderConsumer.calls == []
+
+    @pytest.mark.parametrize(
+        "reads, joins_sides, column",
         [
             pytest.param(
                 {"p1": [("wa", "a"), ("wb", "b")], "p2": [("v", "a")], "p3": [("v", "b")]},
                 False,
+                "v",
                 id="one_column_of_two_files",
             ),
             # p1's raw read of vb is also what b_v is computed from.
             pytest.param(
                 {"p1": [("vb", "b"), ("b_v", None)], "p2": [("a_v", None), ("b_v", None)]},
                 True,
+                "vb",
                 id="raw_read_below_another_input",
             ),
         ],
@@ -1426,6 +1642,7 @@ class TestMissingLinksError:
         monkeypatch: pytest.MonkeyPatch,
         reads: dict[str, list[tuple[str, str | None]]],
         joins_sides: bool,
+        column: str,
     ) -> None:
         paths = {"a": str(tmp_path / "a.csv"), "b": str(tmp_path / "b.csv")}
         write_csv(Path(paths["a"]), {"id": [1, 2], "v": [1, 2], "wa": [1, 2], "va": [1, 2]})
@@ -1450,7 +1667,7 @@ class TestMissingLinksError:
             )
         groups = {SharedHeaderSideA, SharedHeaderSideB, SharedHeaderConsumer, CsvFG}
 
-        with pytest.raises(ValueError, match="SharedHeaderConsumer"):
+        with pytest.raises(ValueError) as exc_info:
             mloda.prepare(
                 list(resolved),
                 compute_frameworks=[PandasDataFrame],
@@ -1458,3 +1675,109 @@ class TestMissingLinksError:
                 data_access_collection=DataAccessCollection(files=set(paths.values())),
                 plugin_collector=PluginCollector.enabled_feature_groups(groups),
             )
+
+        message = str(exc_info.value)
+        for fragment in ["SharedHeaderConsumer", "CsvFG", "read each file through its own feature group"]:
+            assert fragment in message
+        assert re.search(rf"\b{column}\b", message)
+
+    def test_row_replacing_consumer_reading_one_column_of_two_files_runs(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        paths = {"a": str(tmp_path / "a.csv"), "b": str(tmp_path / "b.csv")}
+        write_csv(Path(paths["a"]), {"id": [1, 2], "v": [1, 2], "wa": [1, 2]})
+        write_csv(Path(paths["b"]), {"id": [1, 2], "v": [11, 12], "wb": [11, 12]})
+        reads: dict[str, list[tuple[str, str | None]]] = {
+            "p1": [("wa", paths["a"]), ("wb", paths["b"])],
+            "p2": [("v", paths["a"])],
+            "p3": [("v", paths["b"])],
+        }
+        monkeypatch.setattr(SharedHeaderConsumer, "reads", reads)
+        monkeypatch.setattr(SharedHeaderConsumer, "calls", [])
+        link = Link.inner(
+            JoinSpec(CsvFG, "id"),
+            JoinSpec(CsvFG, "id"),
+            left_discriminator={"CsvFG": paths["a"]},
+            right_discriminator={"CsvFG": paths["b"]},
+        )
+
+        results = mloda.run_all(
+            list(reads),
+            compute_frameworks=[PandasDataFrame],
+            links={link},
+            data_access_collection=DataAccessCollection(files=set(paths.values())),
+            plugin_collector=PluginCollector.enabled_feature_groups({SharedHeaderConsumer, CsvFG}),
+        )
+
+        values = {name: sorted(frame[name].tolist()) for frame in results for name in frame.columns}
+        assert values == {"p1": [12, 14], "p2": [1, 2], "p3": [11, 12]}
+
+    @pytest.mark.parametrize("reverse", [False, True], ids=["in_order", "reversed"])
+    def test_consumer_reading_joined_sides_and_another_raw_column_of_one_file_keeps_all_rows(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reverse: bool
+    ) -> None:
+        paths = {"a": str(tmp_path / "a.csv"), "b": str(tmp_path / "b.csv")}
+        write_csv(Path(paths["a"]), {"id": [1, 2], "va": [1, 2]})
+        # b has a row the join with a drops; reading wb alone keeps it.
+        write_csv(Path(paths["b"]), {"id": [1, 2, 3], "vb": [11, 12, 13], "wb": [21, 22, 23]})
+        monkeypatch.setattr(SharedHeaderSideA, "path", paths["a"])
+        monkeypatch.setattr(SharedHeaderSideB, "path", paths["b"])
+        reads: dict[str, list[tuple[str, str | None]]] = {
+            "p1": [("a_v", None), ("b_v", None)],
+            "p2": [("wb", paths["b"])],
+        }
+        monkeypatch.setattr(SharedHeaderConsumer, "reads", reads)
+        monkeypatch.setattr(SharedHeaderConsumer, "replaces", False)
+
+        def calculate(cls: type[SharedHeaderConsumer], data: Any, features: FeatureSet) -> Any:
+            names = [str(name) for name in features.get_all_names()]
+            return data.assign(**{name: data[[column for column, _ in cls.reads[name]]].sum(axis=1) for name in names})
+
+        monkeypatch.setattr(SharedHeaderConsumer, "calculate_feature", classmethod(calculate))
+
+        results = mloda.run_all(
+            list(reads)[::-1] if reverse else list(reads),
+            compute_frameworks=[PandasDataFrame],
+            links={Link.left(JoinSpec(SharedHeaderSideA, "a_k"), JoinSpec(SharedHeaderSideB, "b_k"))},
+            data_access_collection=DataAccessCollection(files=set(paths.values())),
+            plugin_collector=PluginCollector.enabled_feature_groups(
+                {SharedHeaderSideA, SharedHeaderSideB, SharedHeaderConsumer, CsvFG}
+            ),
+        )
+
+        values = {name: sorted(frame[name].tolist()) for frame in results for name in reads if name in frame.columns}
+        assert values == {"p1": [12, 14], "p2": [21, 22, 23]}
+
+    def test_members_without_inputs_are_one_source_for_their_siblings(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(OwnRootsReader, "calls", [])
+
+        results = mloda.run_all(
+            ["own_d1", "own_d2"],
+            compute_frameworks=[PyArrowTable],
+            plugin_collector=PluginCollector.enabled_feature_groups({OwnRootsReader}),
+        )
+
+        values = {name: table[name].to_pylist() for table in results for name in table.column_names}
+        assert values == {"own_d1": [2, 3, 4], "own_d2": [11, 21, 31]}
+        assert OwnRootsReader.calls == [["own_r1", "own_r2"], ["own_d1", "own_d2"]]
+
+    @pytest.mark.parametrize("reverse", [False, True], ids=["in_order", "reversed"])
+    def test_feature_without_inputs_next_to_a_split_runs_once(
+        self, monkeypatch: pytest.MonkeyPatch, reverse: bool
+    ) -> None:
+        monkeypatch.setattr(BesideSplitConsumer, "calls", [])
+        requests: list[Feature | str] = ["beside_x", "beside_y", "beside_none"]
+
+        results = mloda.run_all(
+            requests[::-1] if reverse else requests,
+            compute_frameworks=[PyArrowTable],
+            plugin_collector=PluginCollector.enabled_feature_groups(
+                {BesideSplitSourceA, BesideSplitSourceB, BesideSplitConsumer}
+            ),
+        )
+
+        values = {name: table[name].to_pylist() for table in results for name in table.column_names}
+        assert values == {"beside_x": [1, 2, 3], "beside_y": [10, 20, 30], "beside_none": [7, 7, 7]}
+        calls = BesideSplitConsumer.calls
+        assert len(calls) == 2
+        assert sum(call.count("beside_none") for call in calls) == 1

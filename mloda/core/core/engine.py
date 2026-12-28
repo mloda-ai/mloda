@@ -142,6 +142,8 @@ class Engine:
         self.transformer = ComputeFrameworkTransformer()
         self.framework_positions: Mapping[type[ComputeFramework], int] = framework_preference or {}
         self.filter_ties: list[tuple[UUID, UUID]] = []
+        # (host uuid, link key or index feature uuid) pairs.
+        self.key_ties: list[tuple[UUID, UUID]] = []
         self.variant_blocks: dict[UUID, dict[type[ComputeFramework], tuple[Divergence, ...]]] = {}
         self.connection_dropped: dict[UUID, frozenset[type[ComputeFramework]]] = {}
         self.connection_reasons: dict[UUID, dict[type[ComputeFramework], str]] = {}
@@ -407,6 +409,8 @@ class Engine:
             self.implementations,
             self.data_access_collection,
             input_feature_columns=self.input_feature_columns,
+            filter_ties=self.filter_ties,
+            key_ties=self.key_ties,
         )
         execution_planner.create_execution_plan(
             planned_queue,
@@ -561,6 +565,7 @@ class Engine:
         # Stash the declared pre-default options: dependency declaration and child inheritance observe
         # them; intake materialization canonicalizes default-equivalent twins.
         declared_options = feature.options
+        own_uuid = feature.uuid
         added = self.add_feature_to_collection(
             feature_group_class,
             feature,
@@ -586,7 +591,12 @@ class Engine:
                 refuse_unread_pointer_credentials(feature_group_class, declared_options)
 
         if self.global_filter:
-            self._add_filter_feature(feature_group_class, feature_group, feature, features)
+            # A request merged into an injected twin hosts its filters under its own uuid, as any duplicate does.
+            host = feature
+            if feature.uuid != own_uuid:
+                host = copy(feature)
+                host.uuid = own_uuid
+            self._add_filter_feature(feature_group_class, feature_group, host, features)
 
         if feature_group.index_columns():
             self._add_index_feature(feature_group_class, feature_group, feature, features)
@@ -978,6 +988,8 @@ class Engine:
             self._set_feature_name(new_index_feature, feature_group, part)
         new_index_feature.link_key_only = link is not None
         self.add_feature_to_collection(feature_group_class, new_index_feature, child_uuid, True)
+        survivor = self._surviving_feature(feature_group_class, new_index_feature)
+        self.key_ties.append((feature.uuid, survivor.uuid))
         if feature.uuid in self.variant_blocks:
             self.variant_blocks[new_index_feature.uuid] = self.variant_blocks[feature.uuid]
         if feature.uuid in self.connection_dropped:
@@ -1017,14 +1029,7 @@ class Engine:
                     raise ValueError(f"Matched filter on {feature.name} is not declared in the global filter.")
                 if declared.filter_feature.compute_frameworks:
                     feature = self._narrow_host_to_pin(feature_group_class, feature, match.filter_feature)
-                survivor = self._find_existing_feature(
-                    match.filter_feature,
-                    self.feature_group_collection[feature_group_class],
-                    allow_untyped_input=True,
-                    group_class=feature_group_class,
-                )
-                if survivor is None:
-                    raise ValueError(f"Filter feature {match.filter_feature.name} is missing from its group.")
+                survivor = self._surviving_feature(feature_group_class, match.filter_feature)
                 if features.child_uuid is not None:
                     # The twin carries its host's options, so the keys delivered to the host reach it too.
                     twin_pair = (features.child_uuid, survivor.uuid)
@@ -1040,6 +1045,18 @@ class Engine:
 
             # After the loop, so the recorded filters are the renamed ones.
             self.global_filter.record_probe(feature_group_class, feature.name, feature.uuid, matched_filters)
+
+    def _surviving_feature(self, feature_group_class: type[FeatureGroup], feature: Feature) -> Feature:
+        """The collected feature that an injected feature was added as or merged into."""
+        survivor = self._find_existing_feature(
+            feature,
+            self.feature_group_collection[feature_group_class],
+            allow_untyped_input=True,
+            group_class=feature_group_class,
+        )
+        if survivor is None:
+            raise ValueError(f"Injected feature {feature.name} is missing from its group.")
+        return survivor
 
     def _narrow_host_to_pin(
         self, feature_group_class: type[FeatureGroup], host: Feature, filter_feature: Feature
@@ -1385,8 +1402,8 @@ class Engine:
             self.global_filter.probes.pop((group_class, host.name, host.uuid), None)
 
     def _remap_filter_ties(self, final: Callable[[UUID], UUID]) -> None:
-        ties = [(final(a), final(b)) for a, b in self.filter_ties]
-        self.filter_ties = list(dict.fromkeys(ties))
+        self.filter_ties = list(dict.fromkeys((final(a), final(b)) for a, b in self.filter_ties))
+        self.key_ties = list(dict.fromkeys((final(a), final(b)) for a, b in self.key_ties))
 
     def _merge_domain_twins(self) -> None:
         """Stamps a group's domain onto its domain-less twins; twins equal but for child options fold into one."""
@@ -1842,7 +1859,9 @@ class Engine:
             existing_feature.absorb_result_index_columns(feature)
             for name, keys in feature.consumer_attributions:
                 existing_feature.add_consumer_attribution(name, keys)
+            first_request = False
             if not (if_index_feature or engine_injected):
+                first_request = existing_feature.uuid not in self._declared_options_by_uuid
                 # The first request to reach an engine-injected index or filter twin becomes its declaration.
                 self._declared_options_by_uuid.setdefault(existing_feature.uuid, declared_options)
                 if child_uuid is not None:
@@ -1853,9 +1872,14 @@ class Engine:
             if feature.initial_requested_data and not existing_feature.initial_requested_data:
                 existing_feature.initial_requested_data = True
 
-            # An index twin is never a graph parent: wiring only repeat intakes made its position order-dependent.
-            if child_uuid and not if_index_feature:
+            # Injected twins are never graph parents: wiring only repeat intakes made their position order-dependent.
+            if child_uuid and not (if_index_feature or engine_injected):
                 self._update_feature_link_parents(child_uuid, feature.uuid, existing_feature.uuid)
+
+            # An injected twin has unresolved inputs: its first request resolves them under the surviving uuid.
+            if first_request:
+                feature.uuid = existing_feature.uuid
+                return True
 
         return False
 

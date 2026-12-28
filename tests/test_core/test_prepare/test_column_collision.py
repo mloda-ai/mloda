@@ -693,9 +693,8 @@ def test_a_domain_pair_is_one_feature(shape: str, explicit_first: bool) -> None:
     ("name", "fragment"),
     [
         ("twin_dx", r"No feature groups found for feature name: 'twin_dsrc'.*Requested domain: 'default_domain'"),
-        ("twin_pc", r"DomainPSource.*DomainSSource"),
     ],
-    ids=["input_only_in_another_domain", "inputs_in_different_groups"],
+    ids=["input_only_in_another_domain"],
 )
 @pytest.mark.parametrize("explicit_first", [True, False], ids=["explicit_first", "plain_first"])
 def test_an_unresolvable_domain_twin_is_refused(name: str, fragment: str, explicit_first: bool) -> None:
@@ -707,6 +706,20 @@ def test_an_unresolvable_domain_twin_is_refused(name: str, fragment: str, explic
         mloda.prepare(**request)
 
     assert groups.CALLS == []
+
+
+@pytest.mark.parametrize("explicit_first", [True, False], ids=["explicit_first", "plain_first"])
+def test_domain_twins_reading_from_two_groups_compute_apart(explicit_first: bool) -> None:
+    explicit = _domain_twin("twin_pc", "a", "default_domain")
+    plain = twin("twin_pc", "a")
+    request = _request([explicit, plain] if explicit_first else [plain, explicit], [PyArrowTable])
+    request.pop("links")
+    features = request.pop("features")
+
+    results = mloda.run_all(features, **request)
+
+    assert [groups.read_column(result, "twin_pc") for result in results] == [groups.expected("a")] * 2
+    assert groups.CALLS == ["twin_pin", "twin_pin"]
 
 
 def _column_of(results: list[Any], name: str) -> list[Any]:

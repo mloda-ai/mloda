@@ -389,6 +389,7 @@ def _stamp_upstream_writers(steps: Sequence[FeatureGroupStep], graph: Graph, fma
 def resolve_column_collisions(steps: Sequence[Any], graph: Graph) -> None:
     """Refuse artifact and data type collisions, fork forkable writers onto own frames, refuse the other ones."""
     fmap = build_frame_map(steps, graph)
+    passed_over = False
     fg_steps = [s for s in steps if isinstance(s, FeatureGroupStep)]
     _stamp_upstream_writers(fg_steps, graph, fmap)
     _raise_on_artifact_twins(fg_steps, graph, fmap)
@@ -401,11 +402,30 @@ def resolve_column_collisions(steps: Sequence[Any], graph: Graph) -> None:
         writing = [s for s in collision.steps if not _only_injected_key(s, collision.feature, graph, fmap)]
         if len({s.feature_group for s in writing}) < 2 or _safely_ordered(writing, collision.feature, steps, graph):
             for twins in pairs:
-                _resolve_twins(collision, twins, steps, graph, fmap)
+                passed_over |= _resolve_twins(collision, twins, steps, graph, fmap)
         else:
             for twins in pairs:
                 _raise_on_data_types(collision, twins, graph, fmap)
             _separate_groups(collision, writing, steps, graph, fmap)
+    if passed_over:
+        _raise_on_shared_context_twins(steps, graph)
+
+
+def _raise_on_shared_context_twins(steps: Sequence[Any], graph: Graph) -> None:
+    """Refuse copies of one feature that differ in context, read different inputs and share a frame after the forks."""
+    fmap = build_frame_map(steps, graph)
+    for collision in fmap.collisions():
+        by_group: dict[Any, list[FeatureGroupStep]] = defaultdict(list)
+        for step in collision.steps:
+            if not step.own_frame:
+                by_group[(step.feature_group, step.compute_framework)].append(step)
+        for twins in by_group.values():
+            features = _writers(twins, collision)
+            group_keys, context_keys = _differing_keys(features)
+            inputs = {frozenset(fmap.direct_parents(f.uuid)) for f in features}
+            if len(twins) > 1 and context_keys and not group_keys and len(inputs) > 1:
+                detail = _context_detail(context_keys, collision.name, twins[0].compute_framework.get_class_name())
+                raise _error(twins, collision.feature, collision.name, graph, fmap, "context", detail, features)
 
 
 def _separate_groups(
@@ -428,7 +448,8 @@ def _separate_groups(
 
 def _resolve_twins(
     collision: Collision, twins: list[FeatureGroupStep], steps: Sequence[Any], graph: Graph, fmap: FrameMap
-) -> None:
+) -> bool:
+    """Fork or refuse the twins; True when they are left to the check after every fork."""
     _raise_on_data_types(collision, twins, graph, fmap)
     features = _writers(twins, collision)
     group_keys, context_keys = _differing_keys(features)
@@ -437,11 +458,13 @@ def _resolve_twins(
             *(t.features.grouping_split_keys for t in twins), *(f.options.split_context_keys for f in features)
         )
         if not split.intersection(context_keys) and len({t.compute_framework for t in twins}) == 1:
-            return  # the engine refuses same-framework plain context twins (_reject_twins_sharing_a_frame)
+            # _raise_on_shared_context_twins refuses the ones that still share a frame once every fork is made.
+            return True
     remedy = _REMEDY if group_keys else _CONTEXT_REMEDY if context_keys else _FRAMEWORK_REMEDY
     detail = _fork_writers(_shape(twins, collision.feature, steps, graph, fmap, remedy), twins)
     if detail is not None:
         raise _error(twins, collision.feature, collision.name, graph, fmap, "options", detail, features)
+    return False
 
 
 class _Stamper:

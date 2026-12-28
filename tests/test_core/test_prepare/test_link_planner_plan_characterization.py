@@ -221,6 +221,10 @@ class LinkPlanPairRight(FeatureGroup):
     pass
 
 
+class LinkPlanPairLeftChild(LinkPlanPairLeft):
+    pass
+
+
 class LinkPlanPairChild(FeatureGroup):
     pass
 
@@ -607,6 +611,43 @@ def test_multiple_cross_group_pairings_are_rejected_as_ambiguous() -> None:
     message = str(excinfo.value)
     assert "more than one solution for the join" in message
     assert "links and feature group configuration" in message
+    child_group = f"LinkPlanPairChild ({LinkPlanPairChild.__module__})"
+    assert f"\nConsumer: feature 'link_plan_pair_child' of '{child_group}'\n" in message
+    assert f"\nLink: {planned.link}\n" in message
+    inputs = [f"link_plan_pair_{side}_payload" for side in ("left", "right", "second_right")]
+    assert message.endswith(f"\nInputs: {inputs}")
+
+
+@pytest.mark.parametrize("both_named", [False, True], ids=["one_side_names_the_group", "both_sides_name_it"])
+def test_a_discriminator_link_keeps_two_calls_sharing_a_source_apart_only_if_both_sides_name_them(
+    both_named: bool,
+) -> None:
+    calls_group = LinkPlanPairLeftChild if both_named else LinkPlanPairLeft
+    right_cfw = PyArrowTable if both_named else PandasDataFrame
+    link = Link.inner(
+        JoinSpec(LinkPlanPairLeft, PAIR_LEFT_INDEX),
+        JoinSpec(LinkPlanPairLeftChild if both_named else LinkPlanPairRight, PAIR_RIGHT_INDEX),
+        left_discriminator={"role": "x"},
+        right_discriminator={"role": "y"} if both_named else None,
+    )
+    root = _feature("link_plan_pair_root", PyArrowTable)
+    left = _feature("link_plan_pair_left_payload", PyArrowTable, options={"role": "x"})
+    other_left = _feature("link_plan_pair_other_left_payload", PyArrowTable, options={"role": "y"})
+    right = _feature("link_plan_pair_right_payload", PandasDataFrame, PAIR_RIGHT_INDEX)
+    child = _feature("link_plan_pair_child", PyArrowTable)
+    planned = _plan(link, left, right, child, calls_group, LinkPlanPairRight, LinkPlanPairChild)
+    planned.graph.add_node(root.uuid, NodeProperties(root, LinkPlanSelfSource))
+    planned.graph.add_node(other_left.uuid, NodeProperties(other_left, calls_group))
+    planned.graph.parent_to_children_mapping[child.uuid] |= {root.uuid, other_left.uuid}
+    planned.plan.feature_set_collections += [{root.uuid}, {other_left.uuid}]
+    planned.plan._edge_parents = {left.uuid: {root.uuid}, other_left.uuid: {root.uuid}}
+
+    sides = planned.plan.case_link_fw_is_equal_to_children_fw(
+        (link, PyArrowTable, right_cfw), child.uuid, planned.graph
+    )
+
+    one_side = ({left.uuid, other_left.uuid}, {right.uuid})
+    assert sides == (({left.uuid}, {other_left.uuid}) if both_named else one_side)
 
 
 def test_an_orientation_without_a_valid_pairing_plans_no_joinstep() -> None:

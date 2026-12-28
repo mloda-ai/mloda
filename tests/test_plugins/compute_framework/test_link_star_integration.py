@@ -8,8 +8,10 @@ exercise the joins the engine actually performs and assert on concrete joined
 cell values.
 """
 
-from typing import Any
+import re
+from typing import Any, ClassVar
 
+import pandas as pd
 import pyarrow as pa
 import pyarrow.compute as pc
 import pytest
@@ -743,23 +745,147 @@ class TestTwoConsumersReadingDifferentSpokes:
 _PARTIAL_AND_FULL_COLUMNS = {"PartialStarSum": ["hr_a", "hr_b"], "FullStarSum": ["hr_a", "hr_b", "hr_c"]}
 
 
-class PartialAndFullStarSums(FeatureGroup):
-    """One group serving a feature that reads part of the star and one that reads all of it."""
+class StarSums(FeatureGroup):
+    """Each feature in `columns` sums its inputs, a missing value as 0; `replaces` also drops the smallest row."""
+
+    columns: ClassVar[dict[str, list[str]]] = {}
+    framework: ClassVar[type[ComputeFramework]] = PyArrowTable
+    replaces: ClassVar[bool] = False
+    keys: ClassVar[list[Index] | None] = None
 
     @classmethod
     def feature_names_supported(cls) -> set[str]:
-        return set(_PARTIAL_AND_FULL_COLUMNS)
+        return set(cls.columns)
+
+    @classmethod
+    def replaces_rows(cls) -> bool:
+        return cls.replaces
+
+    @classmethod
+    def index_columns(cls) -> list[Index] | None:
+        return cls.keys
 
     def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
-        return {Feature(c) for c in _PARTIAL_AND_FULL_COLUMNS[str(feature_name)]}
+        return {Feature(c) for c in self.columns[str(feature_name)]}
 
     @classmethod
     def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
-        for name in features.get_all_names():
-            total = pc.fill_null(data[_PARTIAL_AND_FULL_COLUMNS[name][0]], 0)
-            for column in _PARTIAL_AND_FULL_COLUMNS[name][1:]:
-                total = pc.add(total, pc.fill_null(data[column], 0))
-            data = data.append_column(name, total)
+        pandas = isinstance(data, pd.DataFrame)
+        table = pa.Table.from_pandas(data, preserve_index=False) if pandas else data
+        names = list(features.get_all_names())
+        for name in names:
+            total = pc.fill_null(table[cls.columns[name][0]], 0)
+            for column in cls.columns[name][1:]:
+                total = pc.add(total, pc.fill_null(table[column], 0))
+            table = table.append_column(name, total)
+        if cls.replaces:
+            kept = table[min(names)]
+            table = table.select(names).filter(pc.greater(kept, pc.min(kept)))
+        return table.to_pandas() if pandas else table
+
+    @classmethod
+    def compute_framework_rule(cls) -> set[type[ComputeFramework]]:
+        return {cls.framework}
+
+
+class PartialAndFullStarSums(StarSums):
+    """One group serving a feature that reads part of the star and one that reads all of it."""
+
+    columns = _PARTIAL_AND_FULL_COLUMNS
+
+
+class StarSumsG(StarSums):
+    """Columns are set per test."""
+
+
+class StarSumsH(StarSums):
+    """A second group, columns set per test."""
+
+
+class StarSumsI(StarSums):
+    """A third group, columns set per test."""
+
+
+def _partial_and_full_run(hub_right: bool, mode: ParallelizationMode, flight_server: Any = None) -> None:
+    groups: set[type[FeatureGroup]] = {HubRightA, HubRightB, HubRightCArrow, PartialAndFullStarSums}
+    results = mloda.run_all(
+        [Feature(name=name) for name in _PARTIAL_AND_FULL_COLUMNS],
+        links=_star_links(HubRightCArrow, hub_right),
+        compute_frameworks=[PyArrowTable],
+        parallelization_modes={mode},
+        plugin_collector=PluginCollector.enabled_feature_groups(groups),
+        flight_server=flight_server,
+    )
+
+    assert _rows(results, "PartialStarSum") == _X_EXPECTED
+    assert _rows(results, "FullStarSum") == _HUB_RIGHT_INNER_EXPECTED
+
+
+class LatePlannedDoubled(FeatureGroup):
+    """hr_b times 100, one level below the root."""
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"late_doubled"}
+
+    def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
+        return {Feature("hr_b")}
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        return data.append_column("late_doubled", pc.multiply(data["hr_b"], 100))
+
+    @classmethod
+    def compute_framework_rule(cls) -> set[type[ComputeFramework]]:
+        return {PyArrowTable}
+
+
+class LatePlannedRows(FeatureGroup):
+    """Keeps the rows above 1500 and returns them as late_x and late_y."""
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"late_x", "late_y"}
+
+    @classmethod
+    def replaces_rows(cls) -> bool:
+        return True
+
+    def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
+        return {Feature("late_doubled")}
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        kept = data.filter(pc.greater(data["late_doubled"], 1500))["late_doubled"]
+        columns = {"late_x": kept, "late_y": pc.add(kept, 1)}
+        return pa.table({name: columns[name] for name in features.get_all_names()})
+
+    @classmethod
+    def compute_framework_rule(cls) -> set[type[ComputeFramework]]:
+        return {PyArrowTable}
+
+
+_EARLY_AND_LATE_INPUTS = {"reads_root": "hr_a", "reads_late_x": "late_x", "reads_late_y": "late_y"}
+
+
+class EarlyAndLateReader(FeatureGroup):
+    """reads_root sits one level below the roots, the other two below a row-replacing group."""
+
+    calls: ClassVar[list[list[str]]] = []
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return set(_EARLY_AND_LATE_INPUTS)
+
+    def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
+        return {Feature(_EARLY_AND_LATE_INPUTS[str(feature_name)])}
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        names = sorted(str(name) for name in features.get_all_names())
+        cls.calls.append(names)
+        for name in names:
+            data = data.append_column(name, data[_EARLY_AND_LATE_INPUTS[name]])
         return data
 
     @classmethod
@@ -906,21 +1032,586 @@ PairReadsAPandas2 = _sum_group("PairReadsAPandas2", ("hr_b", "HubRightAPandas2")
 FullReadsB3 = _sum_group("FullReadsB3", ("HubRightB3", "hr_c", "hr_a"))
 
 
-class TestAConsumerReadingPartOfAStar:
-    @pytest.mark.parametrize("hub_right", [True, False], ids=_ORIENTATION_IDS)
-    def test_one_step_serving_a_partial_and_a_full_star_feature_is_rejected(self, hub_right: bool) -> None:
-        groups: set[type[FeatureGroup]] = {HubRightA, HubRightB, HubRightCArrow, PartialAndFullStarSums}
+_KEYED_INPUTS = {"idx": ["hr_a"], "keyed_a": ["hr_a"], "keyed_ab": ["hr_a", "hr_b"]}
 
-        with pytest.raises(
-            ValueError, match=r"(?s)PartialAndFullStarSums.*HubRightB|HubRightB.*PartialAndFullStarSums"
-        ):
-            mloda.run_all(
-                [Feature(name=name) for name in _PARTIAL_AND_FULL_COLUMNS],
-                links=_star_links(HubRightCArrow, hub_right),
-                compute_frameworks=[PyArrowTable],
-                parallelization_modes={ParallelizationMode.SYNC},
-                plugin_collector=PluginCollector.enabled_feature_groups(groups),
+
+class KeyedSides(FeatureGroup):
+    """keyed_a reads one side, keyed_ab a join; idx is the group's own link key."""
+
+    calls: ClassVar[list[list[str]]] = []
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return set(_KEYED_INPUTS)
+
+    @classmethod
+    def index_columns(cls) -> list[Index] | None:
+        return [HUB_RIGHT_INDEX]
+
+    def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
+        return {Feature(column) for column in _KEYED_INPUTS[str(feature_name)]}
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        names = sorted(str(name) for name in features.get_all_names())
+        cls.calls.append(names)
+        columns = {}
+        for name in names:
+            if name != "idx":
+                total = data[_KEYED_INPUTS[name][0]]
+                for column in _KEYED_INPUTS[name][1:]:
+                    total = pc.add(total, data[column])
+                columns[name] = total
+        if cls.replaces_rows():
+            return pa.table({name: data["idx"] if name == "idx" else columns[name] for name in names})
+        for name, values in columns.items():
+            data = data.append_column(name, values)
+        return data
+
+    @classmethod
+    def compute_framework_rule(cls) -> set[type[ComputeFramework]]:
+        return {PyArrowTable}
+
+
+class KeyedSidesReplacing(KeyedSides):
+    @classmethod
+    def replaces_rows(cls) -> bool:
+        return True
+
+
+class KeyedReader(FeatureGroup):
+    """Sums its inputs over the join of KeyedSides with hr_c."""
+
+    inputs: ClassVar[tuple[str, ...]] = ()
+
+    def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
+        return {Feature(name) for name in self.inputs}
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        total = data[cls.inputs[0]]
+        for column in cls.inputs[1:]:
+            total = pc.add(total, data[column])
+        return data.append_column(cls.get_class_name(), total)
+
+    @classmethod
+    def compute_framework_rule(cls) -> set[type[ComputeFramework]]:
+        return {PyArrowTable}
+
+
+_JOIN_COPY_SUMS = {"sum_abc": ["hr_b", "hr_a", "hr_c"], "sum_ab": ["hr_a", "hr_b"]}
+
+
+class JoinCopySums(StarSums):
+    """Static columns: a worker process does not see patched ones."""
+
+    columns = _JOIN_COPY_SUMS
+
+
+class JoinCopyReader(StarSums):
+    """Reads sum_ab from another group."""
+
+    columns = {"reads_sum_ab": ["sum_ab"]}
+
+
+def _hub_links(factory: Any, chain: bool = False) -> set[Link]:
+    """Links A-B and A-C, or A-B and B-C for a chain."""
+    a, b, c = (JoinSpec(g, HUB_RIGHT_INDEX) for g in (HubRightA, HubRightB, HubRightCArrow))
+    return {factory(a, b), factory(b if chain else a, c)}
+
+
+def _star_sums_request(
+    monkeypatch: pytest.MonkeyPatch,
+    g: dict[str, list[str]],
+    h: dict[str, list[str]],
+    requested: list[str],
+    links: set[Link],
+) -> dict[str, Any]:
+    """Arguments of a request over StarSumsG and StarSumsH with these columns."""
+    monkeypatch.setattr(StarSumsG, "columns", g)
+    monkeypatch.setattr(StarSumsH, "columns", h)
+    groups: set[type[FeatureGroup]] = {HubRightA, HubRightB, HubRightCArrow, StarSumsG, StarSumsH}
+    return {
+        "features": [Feature(name=name) for name in requested],
+        "links": links,
+        "compute_frameworks": [PyArrowTable],
+        "plugin_collector": PluginCollector.enabled_feature_groups(groups),
+    }
+
+
+_ABC = ["hr_a", "hr_b", "hr_c"]
+# join: (sum_abc, {reader inputs beside sum_ab: reader})
+_JOIN_COPY_EXPECTED: dict[str, tuple[list[int], dict[int, list[int]]]] = {
+    "inner": ([29, 41], {0: [11, 22, 33], 1: [12, 24, 36]}),
+    "left": ([11, 13, 29, 41], {0: [4, 11, 22, 33], 1: [8, 12, 24, 36]}),
+}
+
+
+# Pairwise joins keep different ids: AB {1, 2, 4}, AC {1, 2, 6}, BC {1, 2, 3}, all three {1, 2}.
+_XY_IDS = {"a": [1, 2, 4, 6], "b": [4, 3, 2, 1, 5], "c": [3, 2, 1, 7, 6]}
+# Column value is id times this, so a sum shows which columns and which rows went in.
+_XY_SCALE = {"ax": 1, "ay": 10, "bx": 100, "by": 1000, "cx": 10000, "cy": 100000}
+
+
+class XyRoot(DataCreatorFeatureGroup):
+    """A source with its own key and two columns."""
+
+    side: ClassVar[str] = ""
+    framework: ClassVar[type[ComputeFramework]] = PandasDataFrame
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {f"id_{cls.side}", f"{cls.side}x", f"{cls.side}y"} if cls.side else set()
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        ids = _XY_IDS[cls.side]
+        columns = {name: [i * _XY_SCALE[name] for i in ids] for name in (f"{cls.side}x", f"{cls.side}y")}
+        return {f"id_{cls.side}": ids, **columns}
+
+    @classmethod
+    def compute_framework_rule(cls) -> set[type[ComputeFramework]]:
+        return {cls.framework}
+
+
+class XyA(XyRoot):
+    side = "a"
+
+
+class XyB(XyRoot):
+    side = "b"
+
+
+class XyC(XyRoot):
+    side = "c"
+    framework = PyArrowTable
+
+
+_XY_KEYS: dict[type[FeatureGroup], str] = {XyA: "id_a", XyB: "id_b", XyC: "id_c", StarSumsG: "p_k"}
+
+
+def _xy_links(*links: tuple[Any, type[FeatureGroup], type[FeatureGroup]]) -> set[Link]:
+    return {factory(JoinSpec(left, _XY_KEYS[left]), JoinSpec(right, _XY_KEYS[right])) for factory, left, right in links}
+
+
+def _xy_request(
+    monkeypatch: pytest.MonkeyPatch,
+    setup: dict[type[StarSums], dict[str, Any]],
+    links: set[Link],
+    requested: list[str],
+    c_framework: type[ComputeFramework],
+) -> dict[str, Any]:
+    """Arguments of a request over the Xy roots; groups are on Pandas unless their setup says otherwise."""
+    monkeypatch.setattr(XyC, "framework", c_framework)
+    for group, attributes in setup.items():
+        for name, value in ({"framework": PandasDataFrame} | attributes).items():
+            monkeypatch.setattr(group, name, value)
+    return {
+        "features": [Feature(name=name) for name in requested],
+        "links": links,
+        "compute_frameworks": [PandasDataFrame, PyArrowTable],
+        "plugin_collector": PluginCollector.enabled_feature_groups({XyA, XyB, XyC, *setup}),
+    }
+
+
+_AC_BC = _xy_links((Link.inner, XyA, XyC), (Link.inner, XyB, XyC))
+_AB_AC = _xy_links((Link.inner, XyA, XyB), (Link.inner, XyA, XyC))
+_ABC_P = {"p0": ["ay", "by", "cx"], "p1": ["by", "cx", "cy"]}
+
+
+class XyPandasSums(StarSums):
+    """Static columns: a worker process does not see patched ones."""
+
+    columns = {"p0": ["ax"], "p1": ["ax", "bx"]}
+    framework = PandasDataFrame
+
+
+class XyArrowReader(StarSums):
+    """Reads both calls of XyPandasSums on PyArrow."""
+
+    columns = {"q0": ["p0", "p1"]}
+
+
+class TestAConsumerReadingPartOfAStar:
+    @pytest.mark.parametrize("extra", [[], ["hr_a"]], ids=["parent_only", "parent_and_root"])
+    @pytest.mark.parametrize("other_group", [False, True], ids=["same_group", "other_group"])
+    @pytest.mark.parametrize("factory", [Link.inner, Link.left], ids=["inner", "left"])
+    def test_a_reader_of_a_feature_on_its_own_join_copy_computes(
+        self, factory: Any, other_group: bool, extra: list[str], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        reader = {"reads_sum_ab": ["sum_ab", *extra]}
+        request = _star_sums_request(
+            monkeypatch,
+            _JOIN_COPY_SUMS if other_group else _JOIN_COPY_SUMS | reader,
+            reader if other_group else {},
+            ["reads_sum_ab", "sum_abc"],
+            _hub_links(factory),
+        )
+
+        results = mloda.run_all(**request)
+
+        full, readers = _JOIN_COPY_EXPECTED[factory.__name__]
+        assert _rows(results, "sum_abc") == full
+        assert _rows(results, "reads_sum_ab") == readers[len(extra)]
+
+    @pytest.mark.timeout(60)
+    def test_a_reader_of_a_feature_on_its_own_join_copy_computes_with_multiprocessing(self, flight_server: Any) -> None:
+        results = mloda.run_all(
+            [Feature(name="reads_sum_ab"), Feature(name="sum_abc")],
+            links=_hub_links(Link.inner),
+            compute_frameworks=[PyArrowTable],
+            parallelization_modes={ParallelizationMode.MULTIPROCESSING},
+            plugin_collector=PluginCollector.enabled_feature_groups(
+                {HubRightA, HubRightB, HubRightCArrow, JoinCopySums, JoinCopyReader}
+            ),
+            flight_server=flight_server,
+        )
+
+        full, readers = _JOIN_COPY_EXPECTED["inner"]
+        assert _rows(results, "sum_abc") == full
+        assert _rows(results, "reads_sum_ab") == readers[0]
+
+    @pytest.mark.parametrize(
+        "factory, g, h, requested, expected",
+        [
+            pytest.param(
+                Link.outer,
+                {"sum_ab": ["hr_a", "hr_b"], "only_b": ["hr_b"], "c_on_b": ["hr_c", "only_b"]},
+                {},
+                ["c_on_b", "only_b", "sum_ab"],
+                {
+                    "sum_ab": [4, 11, 22, 33, 50, 60],
+                    "only_b": [10, 20, 30, 50, 60],
+                    "c_on_b": [9, 10, 10, 27, 38, 50, 60],
+                },
+                id="outer_chain",
+            ),
+            pytest.param(
+                Link.inner,
+                {"only_b": ["hr_b"], "c_on_b": ["hr_c", "only_b"]},
+                {"b_a_c": ["only_b", "hr_a", "hr_c"]},
+                ["b_a_c", "c_on_b"],
+                {"b_a_c": [29, 41], "c_on_b": [27, 38]},
+                id="copy_feeding_another_join",
+            ),
+        ],
+    )
+    def test_a_join_copy_is_taken_after_the_columns_its_readers_need(
+        self,
+        factory: Any,
+        g: dict[str, list[str]],
+        h: dict[str, list[str]],
+        requested: list[str],
+        expected: dict[str, list[int]],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        request = _star_sums_request(monkeypatch, g, h, requested, _hub_links(factory, chain=True))
+
+        results = mloda.run_all(**request)
+
+        assert {name: _rows(results, name) for name in expected} == expected
+
+    @pytest.mark.parametrize("other_group", [False, True], ids=["same_group", "other_group"])
+    @pytest.mark.parametrize(
+        "chain, x, y",
+        [
+            pytest.param(False, ["hr_a", "hr_b"], _ABC, id="nested_star"),
+            pytest.param(True, ["hr_a", "hr_b"], ["hr_b", "hr_c"], id="chain"),
+        ],
+    )
+    def test_a_reader_of_two_calls_on_different_joins_is_refused_until_their_inputs_match(
+        self, chain: bool, x: list[str], y: list[str], other_group: bool, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        def request(sum_x: list[str], sum_y: list[str]) -> dict[str, Any]:
+            g = {"sum_x": sum_x, "sum_y": sum_y}
+            reader = {"reads_xy": ["sum_x", "sum_y"]}
+            return _star_sums_request(
+                monkeypatch,
+                g if other_group else g | reader,
+                reader if other_group else {},
+                ["reads_xy"],
+                _hub_links(Link.inner, chain),
             )
+
+        with pytest.raises(ValueError) as excinfo:
+            mloda.prepare(**request(x, y))
+
+        message = str(excinfo.value)
+        reader_group = StarSumsH if other_group else StarSumsG
+        groups = (reader_group, StarSumsG, HubRightA, HubRightB, HubRightCArrow)
+        for name in ("reads_xy", "sum_x", "sum_y", *(group.get_class_name() for group in groups)):
+            assert re.search(rf"\b{name}\b", message), name
+        assert re.search(r"declare the same inputs on both features", message)
+
+        results = mloda.run_all(**request(_ABC, _ABC))
+
+        assert _rows(results, "reads_xy") == [58, 82]
+
+    @pytest.mark.parametrize("reverse", [False, True], ids=["in_order", "reversed"])
+    @pytest.mark.parametrize(
+        "setup, links, c_framework, expected",
+        [
+            pytest.param(
+                {StarSumsG: {"columns": _ABC_P}},
+                _AC_BC,
+                PandasDataFrame,
+                {"p0": [11010, 22020], "p1": [111000, 222000, 333000]},
+                id="one_link_for_two_calls",
+            ),
+            pytest.param(
+                {
+                    StarSumsG: {"columns": {"p0": ["bx"], "p2": ["ax", "bx", "cy"]}},
+                    StarSumsH: {"columns": {"q0": ["cy", "p0", "p2"]}},
+                    StarSumsI: {"columns": {"s1": ["ax", "cx", "cy"]}},
+                },
+                _xy_links((Link.inner, XyC, XyA), (Link.inner, XyB, XyA)),
+                PandasDataFrame,
+                {"q0": [200201, 400402], "s1": [110001, 220002, 660006]},
+                id="reader_moves_to_its_parents_copy",
+            ),
+            pytest.param(
+                {StarSumsG: {"columns": _ABC_P}, StarSumsH: {"columns": {"q0": ["p1"]}, "replaces": True}},
+                _AC_BC,
+                PandasDataFrame,
+                {"p0": [11010, 22020], "q0": [222000, 333000]},
+                id="replacing_reader",
+            ),
+            pytest.param(
+                {StarSumsG: {"columns": {"p0": ["ay", "cx"], "p1": ["ay", "bx"]}}},
+                _AB_AC,
+                PyArrowTable,
+                {"p0": [10010, 20020, 60060], "p1": [110, 220, 440]},
+                id="mixed_frameworks",
+            ),
+            pytest.param(
+                {
+                    StarSumsG: {"columns": XyPandasSums.columns},
+                    StarSumsH: {"columns": XyArrowReader.columns, "framework": PyArrowTable},
+                },
+                _AB_AC,
+                PyArrowTable,
+                {"q0": [102, 204, 408]},
+                id="reader_on_another_framework",
+            ),
+            pytest.param(
+                {
+                    StarSumsG: {"columns": XyPandasSums.columns},
+                    StarSumsH: {"columns": XyArrowReader.columns, "framework": PyArrowTable},
+                },
+                _AB_AC,
+                PyArrowTable,
+                {"q0": [102, 204, 408], "p0": [1, 2, 4, 6], "p1": [101, 202, 404]},
+                id="reader_on_another_framework_and_its_inputs",
+            ),
+        ],
+    )
+    def test_calls_on_different_joins_keep_their_own_rows(
+        self,
+        setup: dict[type[StarSums], dict[str, Any]],
+        links: set[Link],
+        c_framework: type[ComputeFramework],
+        expected: dict[str, list[int]],
+        reverse: bool,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        requested = list(expected)[::-1] if reverse else list(expected)
+
+        results = mloda.run_all(**_xy_request(monkeypatch, setup, links, requested, c_framework))
+
+        assert {name: _rows(results, name) for name in expected} == expected
+
+    @pytest.mark.parametrize("reverse", [False, True], ids=["in_order", "reversed"])
+    def test_a_side_on_its_own_table_is_read_before_the_join_that_uses_it(
+        self, reverse: bool, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        setup: dict[type[StarSums], dict[str, Any]] = {
+            StarSumsG: {
+                "columns": {"p0": ["by", "cx"], "p_k": ["id_c"]},
+                "replaces": True,
+                "keys": [Index(("p_k",))],
+            },
+            StarSumsH: {"columns": {"q0": ["bx", "p0"], "q1": ["p0"]}},
+        }
+        links = _xy_links((Link.left, XyB, StarSumsG), (Link.inner, XyB, XyC))
+        requested = ["q1", "q0"] if reverse else ["q0", "q1"]
+
+        results = mloda.run_all(**_xy_request(monkeypatch, setup, links, requested, PandasDataFrame))
+
+        # P drops the row of id 1, and q1 reads P alone.
+        assert _rows(results, "q1") == [22000, 33000]
+
+    @pytest.mark.timeout(60)
+    def test_a_reader_on_another_framework_computes_with_multiprocessing(self, flight_server: Any) -> None:
+        results = mloda.run_all(
+            [Feature(name=name) for name in ("q0", "p0", "p1")],
+            links=_AB_AC,
+            compute_frameworks=[PandasDataFrame, PyArrowTable],
+            parallelization_modes={ParallelizationMode.MULTIPROCESSING},
+            plugin_collector=PluginCollector.enabled_feature_groups({XyA, XyB, XyC, XyPandasSums, XyArrowReader}),
+            flight_server=flight_server,
+        )
+
+        assert _rows(results, "q0") == [102, 204, 408]
+        assert _rows(results, "p0") == [1, 2, 4, 6]
+        assert _rows(results, "p1") == [101, 202, 404]
+
+    def test_a_reader_on_another_framework_of_two_calls_on_different_joins_is_refused(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        setup: dict[type[StarSums], dict[str, Any]] = {
+            StarSumsG: {"columns": {"p0": ["ax", "bx"], "p1": ["ax", "cx"]}},
+            StarSumsH: {"columns": XyArrowReader.columns, "framework": PyArrowTable},
+        }
+
+        with pytest.raises(ValueError) as excinfo:
+            mloda.prepare(**_xy_request(monkeypatch, setup, _AB_AC, ["q0"], PyArrowTable))
+
+        message = str(excinfo.value)
+        groups = (StarSumsG, StarSumsH, XyA, XyB, XyC)
+        for name in ("q0", "p0", "p1", *(group.get_class_name() for group in groups)):
+            assert re.search(rf"\b{name}\b", message), name
+        assert re.search(r"declare the same inputs on both features", message)
+
+    @pytest.mark.parametrize("mode", [ParallelizationMode.SYNC, ParallelizationMode.THREADING])
+    @pytest.mark.parametrize("hub_right", [True, False], ids=_ORIENTATION_IDS)
+    def test_a_partial_and_a_full_star_feature_of_one_group_each_get_their_own_rows(
+        self, hub_right: bool, mode: ParallelizationMode
+    ) -> None:
+        repeats = _THREADING_REPEATS if mode == ParallelizationMode.THREADING else 1
+        for _ in range(repeats):
+            _partial_and_full_run(hub_right, mode)
+
+    @pytest.mark.timeout(60)
+    @pytest.mark.parametrize("hub_right", [True, False], ids=_ORIENTATION_IDS)
+    def test_a_partial_and_a_full_star_feature_of_one_group_each_get_their_own_rows_with_multiprocessing(
+        self, hub_right: bool, flight_server: Any
+    ) -> None:
+        _partial_and_full_run(hub_right, ParallelizationMode.MULTIPROCESSING, flight_server)
+
+    @pytest.mark.parametrize("reverse", [False, True], ids=["in_order", "reversed"])
+    def test_a_group_planned_before_one_of_its_sources_still_splits(
+        self, monkeypatch: pytest.MonkeyPatch, reverse: bool
+    ) -> None:
+        monkeypatch.setattr(EarlyAndLateReader, "calls", [])
+        groups: set[type[FeatureGroup]] = {HubRightA, HubRightB, LatePlannedDoubled, LatePlannedRows}
+        names = list(_EARLY_AND_LATE_INPUTS)
+
+        results = mloda.run_all(
+            [Feature(name=name) for name in (names[::-1] if reverse else names)],
+            compute_frameworks=[PyArrowTable],
+            plugin_collector=PluginCollector.enabled_feature_groups({*groups, EarlyAndLateReader}),
+        )
+
+        assert sorted(EarlyAndLateReader.calls) == [["reads_late_x", "reads_late_y"], ["reads_root"]]
+        assert _rows(results, "reads_root") == [1, 2, 3, 4]
+        assert _rows(results, "reads_late_x") == [2000, 3000, 5000, 6000]
+        assert _rows(results, "reads_late_y") == [2001, 3001, 5001, 6001]
+
+    @pytest.mark.parametrize("reverse", [False, True], ids=["in_order", "reversed"])
+    @pytest.mark.parametrize("key_requested", [False, True], ids=["key_injected", "key_requested"])
+    @pytest.mark.parametrize(
+        "group, inputs, expected",
+        [
+            # The two calls of an appending group are one join side.
+            pytest.param(KeyedSides, ("keyed_a", "keyed_ab", "hr_c"), [31, 44], id="appending_reads_both_calls"),
+            # keyed_ab is computed by the second call, which has to return the key of the join.
+            pytest.param(KeyedSidesReplacing, ("keyed_ab", "hr_c"), [29, 41], id="replacing_reads_second_call"),
+        ],
+    )
+    def test_a_link_naming_a_group_that_runs_in_two_calls(
+        self,
+        group: type[KeyedSides],
+        inputs: tuple[str, ...],
+        expected: list[int],
+        key_requested: bool,
+        reverse: bool,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.setattr(KeyedSides, "calls", [])
+        monkeypatch.setattr(KeyedReader, "inputs", inputs)
+        links = {
+            Link.inner(JoinSpec(HubRightA, HUB_RIGHT_INDEX), JoinSpec(HubRightB, HUB_RIGHT_INDEX)),
+            Link.inner(JoinSpec(group, HUB_RIGHT_INDEX), JoinSpec(HubRightCArrow, HUB_RIGHT_INDEX)),
+        }
+        names = [KeyedReader.get_class_name(), "keyed_a", "keyed_ab"] + (["idx"] if key_requested else [])
+
+        results = mloda.run_all(
+            [Feature(name=name) for name in (names[::-1] if reverse else names)],
+            links=links,
+            compute_frameworks=[PyArrowTable],
+            plugin_collector=PluginCollector.enabled_feature_groups(
+                {HubRightA, HubRightB, HubRightCArrow, group, KeyedReader}
+            ),
+        )
+
+        assert sorted(KeyedSides.calls) == [["idx", "keyed_a"], ["idx", "keyed_ab"]]
+        assert _rows(results, KeyedReader.get_class_name()) == expected
+        assert _rows(results, "keyed_a") == [1, 2, 3, 4]
+        assert _rows(results, "keyed_ab") == [11, 22, 33]
+        if key_requested:
+            assert _rows(results, "idx") == ["w", "x", "y", "z"]
+
+    @pytest.mark.parametrize("group", [KeyedSides, KeyedSidesReplacing], ids=["appending", "replacing"])
+    def test_a_requested_link_key_is_not_copied_into_a_call_without_its_sources(
+        self, group: type[KeyedSides], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # The key reads hr_a, which the call of keyed_b does not have.
+        monkeypatch.setitem(_KEYED_INPUTS, "keyed_b", ["hr_b"])
+        monkeypatch.setattr(KeyedSides, "calls", [])
+        monkeypatch.setattr(KeyedReader, "inputs", ("keyed_a", "hr_c"))
+        links = {
+            Link.inner(JoinSpec(HubRightA, HUB_RIGHT_INDEX), JoinSpec(HubRightB, HUB_RIGHT_INDEX)),
+            Link.inner(JoinSpec(group, HUB_RIGHT_INDEX), JoinSpec(HubRightCArrow, HUB_RIGHT_INDEX)),
+        }
+
+        results = mloda.run_all(
+            [Feature(name=name) for name in (KeyedReader.get_class_name(), "keyed_a", "keyed_b", "idx")],
+            links=links,
+            compute_frameworks=[PyArrowTable],
+            plugin_collector=PluginCollector.enabled_feature_groups(
+                {HubRightA, HubRightB, HubRightCArrow, group, KeyedReader}
+            ),
+        )
+
+        assert sorted(KeyedSides.calls) == [["idx", "keyed_a"], ["keyed_b"]]
+        assert _rows(results, KeyedReader.get_class_name()) == [9, 11, 13]
+        assert _rows(results, "keyed_b") == [10, 20, 30, 50, 60]
+        assert _rows(results, "idx") == ["w", "x", "y", "z"]
+
+    @pytest.mark.parametrize("linked_role", ["x", "y"], ids=["link_names_keyed_a", "link_names_keyed_ab"])
+    def test_a_discriminator_link_on_one_of_two_calls_sharing_a_source_computes(
+        self, linked_role: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        roles = {"keyed_a": "x", "keyed_ab": "y"}
+
+        def feature(name: str) -> Feature:
+            return Feature(name, Options(context={"role": roles[name]}) if name in roles else None)
+
+        def input_features(self: KeyedReader, options: Options, feature_name: FeatureName) -> set[Feature]:
+            return {feature(name) for name in self.inputs}
+
+        monkeypatch.setattr(KeyedSides, "calls", [])
+        monkeypatch.setattr(KeyedReader, "inputs", ("keyed_a", "keyed_ab", "hr_c"))
+        monkeypatch.setattr(KeyedReader, "input_features", input_features)
+        links = {
+            Link.inner(JoinSpec(HubRightA, HUB_RIGHT_INDEX), JoinSpec(HubRightB, HUB_RIGHT_INDEX)),
+            Link.inner(
+                JoinSpec(KeyedSides, HUB_RIGHT_INDEX),
+                JoinSpec(HubRightCArrow, HUB_RIGHT_INDEX),
+                left_discriminator={"role": linked_role},
+            ),
+        }
+
+        results = mloda.run_all(
+            [Feature(name=KeyedReader.get_class_name()), feature("keyed_a"), feature("keyed_ab")],
+            links=links,
+            compute_frameworks=[PyArrowTable],
+            plugin_collector=PluginCollector.enabled_feature_groups(
+                {HubRightA, HubRightB, HubRightCArrow, KeyedSides, KeyedReader}
+            ),
+        )
+
+        assert _rows(results, KeyedReader.get_class_name()) == [31, 44]
 
     @pytest.mark.parametrize("mode", [ParallelizationMode.SYNC, ParallelizationMode.THREADING])
     @pytest.mark.parametrize("hub_right", [True, False], ids=_ORIENTATION_IDS)

@@ -2874,6 +2874,99 @@ def test_a_left_or_right_join_keeping_two_members_of_one_link_side_with_differen
     )
 
 
+_HUB_ROWS = {
+    "hub": {"x": 1, "y": 2, "z": 3, "w": 4},
+    "a": {"x": 10, "y": 20, "z": 30, "v": 90},
+    "b": {"y": 200, "z": 300, "w": 400, "u": 900},
+    "c": {"x": 1000, "y": 2000, "z": 3000, "t": 9000},
+}
+# PyArrow based.
+HubSpokeReader = _remedy_null_safe_consumer("HubSpokeReader", SecondCfw, ("hs_hub", "hs_a", "hs_b", "hs_c"))
+
+
+def _hub_group(name: str, role: str, framework: type[ComputeFramework]) -> type[FeatureGroup]:
+    return _star_group(name, f"hs_{role}", _HUB_ROWS[role], framework)
+
+
+def _hub_and_spokes(
+    names: tuple[str, str, str, str], frameworks: tuple[type[ComputeFramework], ...]
+) -> list[type[FeatureGroup]]:
+    return [_hub_group(name, role, framework) for name, role, framework in zip(names, _HUB_ROWS, frameworks)]
+
+
+def _hub_prepare(groups: list[type[FeatureGroup]], links: set[Link]) -> Any:
+    return mloda.prepare(
+        [HubSpokeReader.get_class_name()],
+        links=links,
+        compute_frameworks=_ALL_FRAMEWORKS,
+        parallelization_modes={ParallelizationMode.SYNC},
+        plugin_collector=PluginCollector.enabled_feature_groups({*groups, HubSpokeReader}),
+    )
+
+
+def _hub_star_links(groups: list[type[FeatureGroup]]) -> set[Link]:
+    return Link.star(*groups, index_column="mlg_idx")
+
+
+def _hub_mixed_links(groups: list[type[FeatureGroup]]) -> set[Link]:
+    hub, a, b, c = (JoinSpec(group, MLG_INDEX) for group in groups)
+    return {Link.inner(a, hub), Link.inner(hub, b), Link.inner(hub, c)}
+
+
+_TWO_COPY_STAR = _hub_and_spokes(
+    ("TwoCopyHub", "TwoCopySpokeA", "TwoCopySpokeB", "TwoCopySpokeC"),
+    (PandasDataFrame, SecondCfw, SecondCfw, ThirdCfw),
+)
+_MIXED_FRAMEWORKS = (PandasDataFrame, ThirdCfw, ThirdCfw, SecondCfw)
+_MIXED_HUB_FIRST = _hub_and_spokes(("MixedAHub", "MixedMSpokeA", "MixedMSpokeB", "MixedMSpokeC"), _MIXED_FRAMEWORKS)
+_MIXED_HUB_LAST = _hub_and_spokes(("MixedZHub", "MixedNSpokeA", "MixedNSpokeB", "MixedNSpokeC"), _MIXED_FRAMEWORKS)
+
+
+@pytest.mark.parametrize(
+    "groups, link_factory",
+    [
+        pytest.param(_TWO_COPY_STAR, _hub_star_links, id="star"),
+        pytest.param(_MIXED_HUB_FIRST, _hub_mixed_links, id="mixed_links_hub_name_first"),
+        pytest.param(_MIXED_HUB_LAST, _hub_mixed_links, id="mixed_links_hub_name_last"),
+    ],
+)
+def test_a_hub_copied_into_two_spoke_frames_is_refused_at_plan_time(
+    groups: list[type[FeatureGroup]],
+    link_factory: Callable[[list[type[FeatureGroup]]], set[Link]],
+) -> None:
+    with pytest.raises(ValueError, match="is read as the join source") as exc_info:
+        _hub_prepare(groups, link_factory(groups))
+
+    message = str(exc_info.value)
+    hub, *spokes = (group.get_class_name() for group in groups)
+    assert hub in message
+    assert sum(spoke in message for spoke in spokes) == 2  # the two competing destinations
+
+
+_LONE_SPOKE_FRAMEWORKS = (PandasDataFrame, SecondCfw, ThirdCfw, ThirdCfw)
+_LONE_SPOKE_FIRST = _hub_and_spokes(
+    ("LoneFirstHub", "LoneFirstASpoke", "LoneFirstMSpokeB", "LoneFirstMSpokeC"), _LONE_SPOKE_FRAMEWORKS
+)
+_LONE_SPOKE_LAST = _hub_and_spokes(
+    ("LoneLastHub", "LoneLastZSpoke", "LoneLastMSpokeB", "LoneLastMSpokeC"), _LONE_SPOKE_FRAMEWORKS
+)
+
+
+@pytest.mark.parametrize(
+    "groups",
+    [
+        pytest.param(_LONE_SPOKE_FIRST, id="lone_spoke_name_first"),
+        pytest.param(_LONE_SPOKE_LAST, id="lone_spoke_name_last"),
+    ],
+)
+def test_a_star_with_one_spoke_apart_returns_its_inner_rows_whatever_the_class_names(
+    groups: list[type[FeatureGroup]],
+) -> None:
+    results = _hub_prepare(groups, _hub_star_links(groups)).run()
+
+    assert _side_path_values(results, HubSpokeReader) == [[2222, 3333]]
+
+
 def _below_list(column: Any) -> list[Any]:
     return list(column.to_pylist() if hasattr(column, "to_pylist") else column.tolist())
 

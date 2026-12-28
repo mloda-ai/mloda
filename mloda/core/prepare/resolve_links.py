@@ -192,6 +192,8 @@ class LinkTrekker:
         self.order = OrderedDict((node, self.order[node]) for node in result)
 
     def order_links_by_frameworks(self) -> None:
+        # A call after an inversion must not keep edges of the old orientation.
+        self.order = OrderedDict()
         sorted_data = self._sorted_data()
         for trekker, uuids in sorted_data:
             link = trekker[0]

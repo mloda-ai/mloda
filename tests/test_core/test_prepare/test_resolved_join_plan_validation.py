@@ -245,13 +245,44 @@ def test_the_unrelated_writeback_fixture_writes_into_the_shared_parent_for_a_dif
     )
 
 
-def test_raise_on_orphaned_join_source_still_raises_despite_an_unrelated_writeback() -> None:
-    """An unrelated join writing back into the shared parent for a different consumer must not
-    silence the check for the pair that actually shares a consumer and never reunites."""
+def _with_replaced_writeback(built: BuiltWithUnrelatedWriteback, **changes: Any) -> ResolvedJoinPlan:
+    records = built.plan.resolved_join_plan.records
+    return ResolvedJoinPlan(
+        tuple(replace(r, **changes) if built.source_uuid in r.destination_uuids else r for r in records)
+    )
+
+
+def _one_copy_uuid(built: BuiltWithUnrelatedWriteback) -> frozenset[UUID]:
+    """One of the two copies the orphaned joins write into."""
+    for record in built.plan.resolved_join_plan.records:
+        if built.source_uuid in record.source_uuids:
+            return frozenset(list(record.destination_uuids)[:1])
+    raise AssertionError("no join reads the shared parent")
+
+
+@pytest.mark.parametrize("same_consumer", [False, True], ids=["other_consumer", "same_consumer_third_group"])
+def test_raise_on_orphaned_join_source_still_raises_despite_an_unrelated_writeback(same_consumer: bool) -> None:
+    """A write-back reading a copy for another consumer, or a third group for the same one, does not reunite."""
+    built = _build_orphaned_source_plan_with_unrelated_writeback()
+    if same_consumer:
+        plan = _with_replaced_writeback(built, consumers=frozenset({built.consumer_uuid}))
+    else:
+        plan = _with_replaced_writeback(built, source_uuids=_one_copy_uuid(built))
+
+    with pytest.raises(ValueError, match="is read as the join source") as excinfo:
+        raise_on_orphaned_join_source(plan)
+
+    assert "brings either copy back" in str(excinfo.value)
+
+
+def test_raise_on_orphaned_join_source_accepts_a_writeback_reading_one_of_the_copies() -> None:
     built = _build_orphaned_source_plan_with_unrelated_writeback()
 
-    with pytest.raises(ValueError, match="is read as the join source"):
-        raise_on_orphaned_join_source(built.plan.resolved_join_plan)
+    plan = _with_replaced_writeback(
+        built, consumers=frozenset({built.consumer_uuid}), source_uuids=_one_copy_uuid(built)
+    )
+
+    raise_on_orphaned_join_source(plan)
 
 
 def test_raise_on_orphaned_join_source_accepts_a_plan_with_no_records() -> None:

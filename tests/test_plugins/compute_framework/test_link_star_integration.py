@@ -1552,8 +1552,9 @@ class TestAConsumerReadingPartOfAStar:
             assert _rows(results, "idx") == ["w", "x", "y", "z"]
 
     @pytest.mark.parametrize("group", [KeyedSides, KeyedSidesReplacing], ids=["appending", "replacing"])
+    @pytest.mark.parametrize("key_requested", [True, False], ids=["key_requested", "key_injected"])
     def test_a_requested_link_key_is_not_copied_into_a_call_without_its_sources(
-        self, group: type[KeyedSides], monkeypatch: pytest.MonkeyPatch
+        self, group: type[KeyedSides], key_requested: bool, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         # The key reads hr_a, which the call of keyed_b does not have.
         monkeypatch.setitem(_KEYED_INPUTS, "keyed_b", ["hr_b"])
@@ -1564,8 +1565,10 @@ class TestAConsumerReadingPartOfAStar:
             Link.inner(JoinSpec(group, HUB_RIGHT_INDEX), JoinSpec(HubRightCArrow, HUB_RIGHT_INDEX)),
         }
 
+        names = [KeyedReader.get_class_name(), "keyed_a", "keyed_b"] + (["idx"] if key_requested else [])
+
         results = mloda.run_all(
-            [Feature(name=name) for name in (KeyedReader.get_class_name(), "keyed_a", "keyed_b", "idx")],
+            [Feature(name=name) for name in names],
             links=links,
             compute_frameworks=[PyArrowTable],
             plugin_collector=PluginCollector.enabled_feature_groups(
@@ -1576,7 +1579,8 @@ class TestAConsumerReadingPartOfAStar:
         assert sorted(KeyedSides.calls) == [["idx", "keyed_a"], ["keyed_b"]]
         assert _rows(results, KeyedReader.get_class_name()) == [9, 11, 13]
         assert _rows(results, "keyed_b") == [10, 20, 30, 50, 60]
-        assert _rows(results, "idx") == ["w", "x", "y", "z"]
+        if key_requested:
+            assert _rows(results, "idx") == ["w", "x", "y", "z"]
 
     @pytest.mark.parametrize("linked_role", ["x", "y"], ids=["link_names_keyed_a", "link_names_keyed_ab"])
     def test_a_discriminator_link_on_one_of_two_calls_sharing_a_source_computes(

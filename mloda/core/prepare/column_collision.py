@@ -423,6 +423,8 @@ def _raise_on_shared_context_twins(steps: Sequence[Any], graph: Graph) -> None:
             features = _writers(twins, collision)
             group_keys, context_keys = _differing_keys(features)
             inputs = {frozenset(fmap.direct_parents(f.uuid)) for f in features}
+            if all(f.link_key_only for f in features):
+                continue
             if len(twins) > 1 and context_keys and not group_keys and len(inputs) > 1:
                 detail = _context_detail(context_keys, collision.name, twins[0].compute_framework.get_class_name())
                 raise _error(twins, collision.feature, collision.name, graph, fmap, "context", detail, features)

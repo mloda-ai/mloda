@@ -1176,6 +1176,36 @@ class ExecutionPlan:
                     if len(calls) > 1:
                         self._handed_out.add(feature.uuid)
         calls[0].members.extend(loose.values())
+        self._raise_on_unreachable_made_key(calls, siblings_only, by_uuid, members, nodes)
+
+    def _raise_on_unreachable_made_key(
+        self,
+        calls: list[_SourceCall],
+        siblings_only: list[bool],
+        by_uuid: Mapping[UUID, Feature],
+        members: Mapping[UUID, Feature],
+        nodes: dict[UUID, NodeProperties],
+    ) -> None:
+        """Refuse a made link key that no call holds with a feature needing it: the join would read a raw column."""
+        for key in sorted((f for u, f in members.items() if f.link_key_only), key=_member_order):
+            hosts = {u for u in by_uuid if key.uuid in self._link_keys.get(u, ())}
+            needing: list[Feature] = []
+            for call, reads_siblings in zip(calls, siblings_only):
+                held_hosts = [f for f in call.members if f.uuid in hosts]
+                if held_hosts and any(f.name == key.name for f in call.members):
+                    break
+                # A call reading the group's own key already has the made column.
+                if not reads_siblings and str(key.name) not in call.own_inputs:
+                    needing.extend(held_hosts)
+            else:
+                if needing:
+                    group = nodes[key.uuid].feature_group_class.get_class_name()
+                    host = min(needing, key=_member_order)
+                    raise ValueError(
+                        f"{group} makes the link key '{key.name}' from other sources than '{host.name}', which is "
+                        f"joined on it, so no call can hold both. Make the key and the feature from the same "
+                        f"sources, or put the key in its own feature group."
+                    )
 
     def _copy_member(self, feature: Feature, nodes: dict[UUID, NodeProperties]) -> Feature:
         """An unrequested copy of a filter column or key for one more call."""

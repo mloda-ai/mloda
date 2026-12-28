@@ -1572,7 +1572,7 @@ _PIN_COST_ORDERS = list(permutations(("pin_sales", "pin_cost", "pinned_cost")))
 )
 @pytest.mark.parametrize("scoped", [False, True], ids=["plain", "group"])
 def test_pinning_a_repeated_request_keeps_sibling_rows_filtered(order: tuple[str, ...], scoped: bool) -> None:
-    requests = {
+    variants = {
         "pinned": Feature("pin_region", compute_framework="PandasDataFrame"),
         "other_options": Feature("pin_region", options=Options(group={"k": 1})),
         "pinned_cost": Feature("pin_cost", compute_framework="PandasDataFrame"),
@@ -1582,7 +1582,7 @@ def test_pinning_a_repeated_request_keeps_sibling_rows_filtered(order: tuple[str
     global_filter.add_filter(column, "equal", {"value": "S"})
 
     results = mloda.run_all(
-        [requests.get(name, name) for name in order],
+        [variants.get(name, name) for name in order],
         compute_frameworks=[PandasDataFrame, PyArrowTable],
         plugin_collector=PluginCollector.enabled_feature_groups({PinnedFilterOrders}),
         global_filter=global_filter,

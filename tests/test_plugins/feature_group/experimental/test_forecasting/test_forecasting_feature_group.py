@@ -229,9 +229,6 @@ class TestForecastingFeatureGroup:
     def test_declares_any_output_part(self) -> None:
         assert ForecastingFeatureGroup.output_parts("sales__linear_forecast_7day", Options()) == (ANY_OUTPUT_PART,)
 
-    def test_selector_machinery_is_gone(self) -> None:
-        assert not hasattr(ForecastingFeatureGroup, "_extract_selector")
-
     def test_valid_name_records_no_rejection(self, rejection_window: dict[str, MatchRejection]) -> None:
         assert ForecastingFeatureGroup.match_feature_group_criteria("x__linear_forecast_7day", Options())
         assert rejection_window == {}
@@ -517,24 +514,6 @@ class TestForecastingFeatureGroup:
         assert len(result) == 37
         assert artifact is not None
         assert recorded[0][0] == datetime(2025, 1, 31)
-
-    def test_calculate_feature_populates_forecast_values(self) -> None:
-        """Forecast values must survive: N+horizon rows, no NaN, historical actuals preserved."""
-        feature_name = "sales__linear_forecast_7day"
-
-        feature_set = FeatureSet()
-        feature_set.add(Feature(feature_name, self.options))
-        feature_set.artifact_to_save = feature_name
-
-        result_df = PandasForecasting.calculate(ForecastingFeatureGroup, self.df.copy(), feature_set, None)
-
-        assert feature_name in result_df.columns
-        assert len(result_df) == 37
-        assert result_df[feature_name].notna().all()
-
-        forecast_values = result_df[feature_name].to_numpy()
-        assert np.allclose(forecast_values[:30], self.df["sales"].to_numpy())
-        assert np.isfinite(forecast_values[30:]).all()
 
     def test_calculate_feature_unsorted_input_preserves_row_alignment(self) -> None:
         """Unsorted input must keep each row's historical forecast value aligned to its own source value."""

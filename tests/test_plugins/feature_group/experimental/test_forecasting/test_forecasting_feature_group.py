@@ -1407,6 +1407,33 @@ class TestForecastingFeatureGroup:
 
         assert np.allclose(result[self.FEATURE_NAME].to_numpy(), expected[self.FEATURE_NAME].to_numpy())
 
+    @pytest.mark.parametrize("algorithm", ["linear", "knn"])
+    @pytest.mark.parametrize("name", ["month", "year", "hour", "is_weekend", "month_sin"])
+    def test_a_source_named_like_a_generated_feature_forecasts_the_same(self, name: str, algorithm: str) -> None:
+        df = _noisy_history(start=datetime(2024, 12, 10))
+        expected, _ = PandasForecasting._perform_forecasting(df, algorithm, 5, "day", "sales", "time_filter", None)
+
+        renamed = df.rename(columns={"sales": name})
+        result, _ = PandasForecasting._perform_forecasting(renamed, algorithm, 5, "day", name, "time_filter", None)
+
+        np.testing.assert_allclose(result.to_numpy(), expected.to_numpy())
+
+    @pytest.mark.parametrize("algorithm", ["linear", "knn"])
+    @pytest.mark.parametrize("name", ["month", "year", "hour", "is_weekend", "month_sin", "sales_lag_1"])
+    def test_a_time_column_named_like_a_generated_feature_forecasts_the_same(self, name: str, algorithm: str) -> None:
+        """A lost feature may leave the forecast unchanged, so the feature names are compared too."""
+        df = _noisy_history(start=datetime(2024, 12, 10))
+        expected, neutral = PandasForecasting._perform_forecasting(
+            df, algorithm, 5, "day", "sales", "time_filter", None
+        )
+
+        renamed = df.rename(columns={"time_filter": name})
+        result, artifact = PandasForecasting._perform_forecasting(renamed, algorithm, 5, "day", "sales", name, None)
+
+        assert neutral is not None and artifact is not None
+        assert artifact["feature_names"] == neutral["feature_names"]
+        np.testing.assert_allclose(result.to_numpy(), expected.to_numpy())
+
     def test_all_sources_missing_raises_with_available_columns(self) -> None:
         error = assert_core_rejects_missing_input(
             PandasForecasting,

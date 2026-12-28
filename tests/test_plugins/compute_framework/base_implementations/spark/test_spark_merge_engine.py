@@ -63,6 +63,23 @@ class TestSparkMergeEngine:
             (4.0, 3.0, None, 3),
         ]
 
+    def test_merge_shared_key_of_differing_types_beside_a_differing_key(self, spark_session: Any) -> None:
+        """A right-only row of an outer join fills a self-paired key from the right across int and string."""
+        left = spark_session.createDataFrame([(1, 1), (2, 1)], "a int, g int")
+        right = spark_session.createDataFrame([(1, "1"), (2, "2")], "c int, g string")
+        link = make_merge_link(JoinType.OUTER, Index(("a", "g")), Index(("c", "g")))
+
+        result = SparkMergeEngine(spark_session).merge(left, right, link)
+
+        rows = sorted(
+            (row.asDict() for row in result.collect()), key=lambda row: (row["a"] is None, row["a"] or row["c"])
+        )
+        assert [(row["a"], str(row["g"]), row["c"]) for row in rows] == [
+            (1, "1", 1),
+            (2, "1", None),
+            (None, "2", 2),
+        ]
+
     def test_merge_equal_indexes_with_a_repeated_name(self, spark_session: Any) -> None:
         left = spark_session.createDataFrame([(1, 10), (2, 20)], "k bigint, lv bigint")
         right = spark_session.createDataFrame([(1, 30), (3, 40)], "k bigint, rv bigint")

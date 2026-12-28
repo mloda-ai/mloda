@@ -219,6 +219,7 @@ class SparkMergeEngine(BaseMergeEngine):
         joined = left.join(right, reduce(lambda a, b: a & b, pairs), join_type)
 
         right_key_at = {right_names[j]: j for j in right_keys}
+        joined_pairs = set(zip(left_keys, right_keys))
         columns = []
         for i, name in enumerate(left_names):
             column = F.col(f"_mloda_l{i}")
@@ -226,7 +227,10 @@ class SparkMergeEngine(BaseMergeEngine):
                 j = right_key_at[name]
                 if join_type == "right":
                     column = F.col(f"_mloda_r{j}")
-                elif join_type == "outer" and self._can_coalesce(left.schema[i].dataType, right.schema[j].dataType):
+                elif join_type == "outer" and (
+                    # A joined pair's types are already compared by the predicate.
+                    (i, j) in joined_pairs or self._can_coalesce(left.schema[i].dataType, right.schema[j].dataType)
+                ):
                     column = F.coalesce(column, F.col(f"_mloda_r{j}"))
             columns.append(column.alias(name))
         columns += [

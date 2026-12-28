@@ -4,6 +4,7 @@ Tests for the ForecastingFeatureGroup.
 
 import json
 import re
+from decimal import Decimal
 
 import pandas as pd
 import numpy as np
@@ -71,13 +72,13 @@ def _forecast_once(df: pd.DataFrame, unit: str = "day", confidence: bool = False
     return PandasForecasting._perform_forecasting(df, "linear", 7, unit, "sales", "time_filter", None)
 
 
-def _noisy_history(rows: int = 40) -> pd.DataFrame:
+def _noisy_history(rows: int = 40, start: datetime = datetime(2025, 1, 1)) -> pd.DataFrame:
     """Daily AR(1) series around 100."""
     noise = np.random.default_rng(0).normal(0.0, 5.0, rows)
     values = [100.0]
     for i in range(1, rows):
         values.append(100.0 + 0.7 * (values[-1] - 100.0) + float(noise[i]))
-    times = [datetime(2025, 1, 1) + timedelta(days=i) for i in range(rows)]
+    times = [start + timedelta(days=i) for i in range(rows)]
     return pd.DataFrame({"time_filter": times, "sales": values})
 
 
@@ -98,7 +99,7 @@ def _lag_one_artifact(df: pd.DataFrame, model: Any) -> dict[str, Any]:
         "last_trained_timestamp": df["time_filter"].iloc[-1],
         "feature_names": ["sales_lag_1"],
         "lag_features": [1],
-        "std_error": 1.0,
+        "held_out_error": 1.0,
     }
 
 
@@ -322,6 +323,7 @@ class TestForecastingFeatureGroup:
             assert "scaler" in artifact
             assert "last_trained_timestamp" in artifact
             assert "feature_names" in artifact
+            assert (artifact["held_out_error"] is None) == (algorithm in ("randomforest", "gbr"))
 
             # Check that the result contains forecasts for the future
             assert len(result) == 33  # 30 original points + 3 forecast points
@@ -760,6 +762,7 @@ class TestForecastingFeatureGroup:
     def test_bounds_never_narrow_while_the_one_step_error_shrinks(self) -> None:
         df = self.df.copy()
         artifact = _lag_one_artifact(df, _HalvingModel())
+        del artifact["held_out_error"]
 
         result, lower, upper, _ = PandasForecasting._perform_forecasting_with_confidence(
             df, "gbr", 5, "day", "sales", "time_filter", artifact
@@ -783,7 +786,7 @@ class TestForecastingFeatureGroup:
             "last_trained_timestamp",
             "feature_names",
             "lag_features",
-            "std_error",
+            "held_out_error",
         }
         forecasts = result.to_numpy()[len(df) :]
         width = (upper - lower).to_numpy()[len(df) :]
@@ -791,14 +794,114 @@ class TestForecastingFeatureGroup:
             future = [df["time_filter"].iloc[-1] + timedelta(days=i) for i in range(1, 6)]
             _, inputs = PandasForecasting._forecast_steps(artifact, df, future, "sales", "time_filter")
             one_step = 1.96 * np.std([tree.predict(inputs[:1])[0] for tree in artifact["model"].estimators_])
+            assert artifact["held_out_error"] is None
         elif algorithm == "gbr":
             one_step = 0.1 * abs(forecasts[0])
+            assert artifact["held_out_error"] is None
         else:
-            one_step = 1.96 * artifact["std_error"]
+            one_step = 1.96 * artifact["held_out_error"]
         assert one_step > 0
         np.testing.assert_allclose(width[0], 2 * one_step)
         assert np.all(np.diff(width) >= -1e-9)
         assert width[-1] > width[0]
+
+    @pytest.mark.parametrize("algorithm", ["linear", "ridge", "lasso", "svr", "knn"])
+    def test_one_step_error_comes_from_rows_not_trained_on(self, algorithm: str) -> None:
+        df = _noisy_history(15)
+
+        _, lower, upper, artifact = PandasForecasting._perform_forecasting_with_confidence(
+            df, algorithm, 1, "day", "sales", "time_filter", None
+        )
+
+        assert artifact is not None
+        X, y = PandasForecasting._create_features(df, "sales", "time_filter", artifact["lag_features"])
+        training_error = np.std(y.to_numpy() - artifact["model"].predict(artifact["scaler"].transform(X)))
+        assert artifact["held_out_error"] > training_error
+        assert artifact["held_out_error"] > 1
+        np.testing.assert_allclose((upper - lower).to_numpy()[len(df)] / 2, 1.96 * artifact["held_out_error"])
+
+    @pytest.mark.parametrize(
+        ("algorithm", "stored"),
+        [
+            ("linear", {}),
+            ("linear", {"std_error": 1.0}),
+            ("linear", {"held_out_error": None}),
+            ("ridge", {}),
+            ("lasso", {}),
+            ("svr", {}),
+            ("knn", {}),
+        ],
+        ids=["linear", "linear_old_std_error", "linear_none", "ridge", "lasso", "svr", "knn"],
+    )
+    def test_bounds_refuse_an_artifact_without_the_one_step_error(
+        self, algorithm: str, stored: dict[str, float | None]
+    ) -> None:
+        artifact = _lag_one_artifact(self.df, _ColumnModel())
+        del artifact["held_out_error"]
+        artifact.update(stored)
+
+        with pytest.raises(ValueError) as exc_info:
+            PandasForecasting._perform_forecasting_with_confidence(
+                self.df, algorithm, 3, "day", "sales", "time_filter", artifact
+            )
+        message = str(exc_info.value)
+        assert algorithm in message
+        assert "sales" in message
+        assert re.search(r"[Tt]rain\b.*\bagain", message)
+
+        result, _ = PandasForecasting._perform_forecasting(
+            self.df, algorithm, 3, "day", "sales", "time_filter", artifact
+        )
+        assert np.isfinite(result.to_numpy()).all()
+
+    @pytest.mark.parametrize(("algorithm", "rows"), [("linear", 2), ("knn", 2), ("knn", 3), ("knn", 6)])
+    def test_short_histories_need_two_training_rows_for_bounds(self, algorithm: str, rows: int) -> None:
+        df = _noisy_history(rows)
+
+        result, artifact = PandasForecasting._perform_forecasting(df, algorithm, 3, "day", "sales", "time_filter", None)
+
+        assert np.isfinite(result.to_numpy()).all()
+        assert artifact is not None
+        if rows > 2:
+            assert artifact["held_out_error"] is not None
+            return
+        assert artifact["held_out_error"] is None
+        with pytest.raises(ValueError, match=r"[Tt]rain\b.*\bagain") as exc_info:
+            PandasForecasting._perform_forecasting_with_confidence(
+                df, algorithm, 3, "day", "sales", "time_filter", None
+            )
+        assert algorithm in str(exc_info.value)
+        assert "sales" in str(exc_info.value)
+
+    def test_held_out_error_of_a_history_crossing_new_year_stays_near_the_noise(self) -> None:
+        df = _noisy_history(400, datetime(2023, 12, 1))
+
+        _, artifact = PandasForecasting._perform_forecasting(df, "linear", 3, "day", "sales", "time_filter", None)
+
+        assert artifact is not None
+        assert artifact["held_out_error"] < 10
+
+    def test_knn_forecasts_a_decimal_column(self) -> None:
+        df = _noisy_history()
+        df["sales"] = pd.Series([Decimal(f"{value:.2f}") for value in df["sales"]], dtype=object)
+
+        result, artifact = PandasForecasting._perform_forecasting(df, "knn", 3, "day", "sales", "time_filter", None)
+
+        assert np.isfinite(result.to_numpy()).all()
+        assert artifact is not None
+        assert artifact["held_out_error"] is not None
+
+    def test_constant_history_has_a_zero_error_and_bounds_on_the_forecast(self) -> None:
+        df = self.df.assign(sales=100.0)
+
+        result, lower, upper, artifact = PandasForecasting._perform_forecasting_with_confidence(
+            df, "linear", 3, "day", "sales", "time_filter", None
+        )
+
+        assert artifact is not None
+        np.testing.assert_allclose(artifact["held_out_error"], 0.0, atol=1e-6)
+        np.testing.assert_allclose(lower.to_numpy(), result.to_numpy(), atol=1e-6)
+        np.testing.assert_allclose(upper.to_numpy(), result.to_numpy(), atol=1e-6)
 
     def test_bounds_of_a_shorter_horizon_match_the_longer_one(self) -> None:
         df = _noisy_history()
@@ -1073,18 +1176,21 @@ class TestForecastingFeatureGroup:
         assert f"{self.FEATURE_NAME}~0" in result.columns
         assert self.FEATURE_NAME not in result.columns
 
-    @pytest.mark.parametrize("output_confidence_intervals", [False, True])
-    def test_expanded_source_artifact_round_trip(self, output_confidence_intervals: bool) -> None:
+    @pytest.mark.parametrize(("saved_with", "loaded_with"), [(False, False), (True, True), (False, True)])
+    def test_expanded_source_artifact_round_trip(self, saved_with: bool, loaded_with: bool) -> None:
         """A nested multi-column artifact serializes, loads and reproduces the forecasts."""
+        self.df = _noisy_history(30)
         df = self._expanded_df(["2", "10"])
-        trained, serialized = self._save_artifact(df, output_confidence_intervals)
+        trained, serialized = self._save_artifact(df, saved_with)
+        if loaded_with != saved_with:
+            trained, _ = self._save_artifact(df, loaded_with)
 
-        loaded = self._calculate(df, self._load_feature_set(serialized, output_confidence_intervals))
+        loaded = self._calculate(df, self._load_feature_set(serialized, loaded_with))
 
         for suffix in ("2", "10"):
             column = f"{self.FEATURE_NAME}~{suffix}"
             columns = [column]
-            if output_confidence_intervals:
+            if loaded_with:
                 columns += [f"{column}~lower", f"{column}~upper"]
             for name in columns:
                 assert np.allclose(trained[name].to_numpy(), loaded[name].to_numpy())

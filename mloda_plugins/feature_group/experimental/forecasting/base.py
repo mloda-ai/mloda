@@ -118,15 +118,17 @@ class ForecastingFeatureGroup(TimeReferenceMixin, FeatureChainParserMixin, Opera
     - The reference column must be an instant, a wall time or a date (years 0001 to 9999)
     - Consecutive rows of the whole history must be one time unit apart (within 25%), also with a loaded model;
       business-day rows with a `day` unit and naive local hourly rows across a DST change are rejected
-    - Confidence bounds widen with the step and never narrow. The 95% is nominal: they start from the training error
-      (tree spread for randomforest, 10% of the forecast for gbr) and can be too narrow on short histories. A linear,
-      ridge, lasso, svr or knn model saved without confidence intervals has no stored error and gives zero-width bounds
+    - Confidence bounds widen with the step and never narrow. The 95% is nominal: they start from the error on held-out
+      training rows (tree spread for randomforest, 10% of the forecast for gbr), can be too narrow on short or
+      trending histories, and for linear very wide when the history has about as many rows as regressors (about 20).
+      A linear, ridge, lasso, svr or knn model saved without a held-out error is refused for bounds and must be trained
+      again
     - By default, the feature group will use DefaultOptionKeys.reference_time (default: "reference_time")
     - You can specify a custom time column by setting the reference_time option in the feature group options
     - The `time_rule` group option (a mapping of `TimeRule` knobs) sets how horizon steps are computed
     """
 
-    CONTRACT_VERSION = 4
+    CONTRACT_VERSION = 5
 
     # Option keys for forecasting configuration
     ALGORITHM = "algorithm"

@@ -1553,7 +1553,7 @@ class TestAConsumerReadingPartOfAStar:
 
     @pytest.mark.parametrize("group", [KeyedSides, KeyedSidesReplacing], ids=["appending", "replacing"])
     @pytest.mark.parametrize("key_requested", [True, False], ids=["key_requested", "key_injected"])
-    def test_a_requested_link_key_is_not_copied_into_a_call_without_its_sources(
+    def test_a_link_key_is_not_copied_into_a_call_without_its_sources(
         self, group: type[KeyedSides], key_requested: bool, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         # The key reads hr_a, which the call of keyed_b does not have.

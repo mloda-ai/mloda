@@ -626,7 +626,6 @@ class Engine:
         depth: int,
         path: tuple[str, ...],
     ) -> None:
-        """Resolve the inputs the group declares for a collected feature."""
         self._cascade_keys_at_resolution[feature.uuid] = feature.options.cascade_context_keys
         input_names = self._handle_input_features_recursion(
             feature_group_class,
@@ -653,7 +652,6 @@ class Engine:
                 self._plan_inputs(group, key, options, 0, path)
 
     def _makes_link_key(self, group: type[FeatureGroup], name: FeatureName, options: Options) -> bool:
-        """Whether the group matches the key and declares inputs for it."""
         # Aborts are contained too: a group that cannot be asked for the key takes it from its source.
         return safe_field(
             lambda: (

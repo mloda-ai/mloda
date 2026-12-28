@@ -7,13 +7,31 @@ from typing import Any, ClassVar
 import pandas as pd
 import pytest
 
-from mloda.provider import ComputeFramework, DataCreatorFeatureGroup, FeatureGroup, FeatureSet
-from mloda.user import DataAccessCollection, Feature, Index, JoinSpec, Link, Options, PluginCollector, mloda
+from mloda.provider import ComputeFramework, DataCreatorFeatureGroup, FeatureGroup, FeatureSet, PropertySpec
+from mloda.user import (
+    ColumnCollisionError,
+    DataAccessCollection,
+    Feature,
+    Index,
+    JoinSpec,
+    Link,
+    Options,
+    PluginCollector,
+    mloda,
+)
 from mloda_plugins.compute_framework.base_implementations.pandas.dataframe import PandasDataFrame
 import mloda_plugins.feature_group.experimental.aggregated_feature_group.pandas  # noqa: F401
 from mloda_plugins.feature_group.experimental.aggregated_feature_group.base import AggregatedFeatureGroup
 from mloda_plugins.feature_group.input_data.file_formats.csv_fg import CsvFG
 from tests.mixins.reader_feature_groups.format_file_writers import write_csv
+from tests.test_plugins.compute_framework.test_link_star_integration import (
+    HUB_RIGHT_INDEX,
+    HubRightA,
+    HubRightB,
+    HubRightCArrow,
+    KeyedReader,
+    KeyedSides,
+)
 
 CALLS: list[tuple[str, tuple[str, ...]]] = []
 
@@ -98,8 +116,6 @@ def _derived(
 
 
 def _reader(name: str, output: str, inputs: Callable[[], tuple[Feature, Feature]]) -> type[FeatureGroup]:
-    """A group adding its two inputs."""
-
     def input_features(self: Any, options: Options, feature_name: Any) -> set[Feature]:
         return set(inputs())
 
@@ -187,8 +203,6 @@ LkmChainIndexed = _chain("LkmChainIndexed", [Index(("lkm_ckey",))])
 
 
 class LkmChainReader(FeatureGroup):
-    """Sums lkm_xpop at the set level with lkm_rarea."""
-
     level: ClassVar[int] = 0
 
     @classmethod
@@ -226,7 +240,7 @@ LkmConfigHost = _reader(
     ),
 )
 LkmNameHost = _sum_of("LkmNameHost", "lkm_name_total", "lkm_pop__sum_aggr", "lkm_rarea")
-# Every id has the maximum 3, so each of the 3 rows meets each of the 3 right rows.
+# Every id gets the same maximum, so each row meets every right row.
 _TOTALS = [16, 16, 16, 26, 26, 26, 36, 36, 36]
 
 LkmMissingInput = _derived("LkmMissingInput", {"lkm_mkey": ("lkm_absent", _keep), "lkm_mpop": ("lkm_pop", _hundred)})
@@ -367,22 +381,18 @@ def test_a_group_that_does_not_make_the_key_takes_it_from_its_source(group: type
     assert _rows(results, "lkm_hand_density") == _DENSITY
 
 
-def test_a_config_host_with_a_name_bound_key_joins_with_a_whole_table_source() -> None:
+@pytest.mark.parametrize(
+    "source, host, name",
+    [(LkmIdWhole, LkmConfigHost, "lkm_config_total"), (LkmIdExact, LkmNameHost, "lkm_name_total")],
+    ids=["config_host_whole_table_source", "name_bound_host_exact_source"],
+)
+def test_a_name_bound_key_joins(source: type[FeatureGroup], host: type[FeatureGroup], name: str) -> None:
     links = {_link(AggregatedFeatureGroup, "lkm_id__max_aggr", LkmSix, "lkm_six")}
-    groups: set[type[FeatureGroup]] = {LkmIdWhole, AggregatedFeatureGroup, LkmSix, LkmConfigHost}
+    groups: set[type[FeatureGroup]] = {source, AggregatedFeatureGroup, LkmSix, host}
 
-    results = mloda.run_all(**_request(["lkm_config_total"], links, groups))
+    results = mloda.run_all(**_request([name], links, groups))
 
-    assert _rows(results, "lkm_config_total") == _TOTALS
-
-
-def test_a_name_bound_host_and_key_join_with_an_exact_source() -> None:
-    links = {_link(AggregatedFeatureGroup, "lkm_id__max_aggr", LkmSix, "lkm_six")}
-    groups: set[type[FeatureGroup]] = {LkmIdExact, AggregatedFeatureGroup, LkmSix, LkmNameHost}
-
-    results = mloda.run_all(**_request(["lkm_name_total"], links, groups))
-
-    assert _rows(results, "lkm_name_total") == _TOTALS
+    assert _rows(results, name) == _TOTALS
 
 
 def test_a_key_input_that_no_group_provides_fails_planning() -> None:
@@ -407,7 +417,7 @@ def test_a_key_and_a_value_from_different_sources_fail_planning() -> None:
         mloda.prepare(**_request(["lkm_two_density"], links, groups))
 
     message = str(error.value)
-    for name in ("LkmTwoSources", "lkm_tcode", "lkm_tpop"):
+    for name in ("LkmTwoSources", "lkm_tcode", "lkm_tpop", "no call can hold both"):
         assert name in message
 
 
@@ -426,8 +436,6 @@ def _tagged(name: str, tag: str) -> Feature:
 
 
 def _tag_reader() -> type[FeatureGroup]:
-    """A group adding two differently tagged columns and the area."""
-
     def input_features(self: Any, options: Options, feature_name: Any) -> set[Feature]:
         return {_tagged("lkm_tag_hundred", "a"), _tagged("lkm_tag_one", "b"), Feature("lkm_area")}
 
@@ -454,3 +462,192 @@ def test_features_with_different_context_values_join_over_one_made_key() -> None
     results = mloda.run_all(**_request(["lkm_tag_density"], links, groups))
 
     assert _rows(results, "lkm_tag_density") == [111, 222, 333]
+
+
+# Two keys made from different sources; the joined value reads only the second key, on a group that replaces rows.
+LkmSiblingValue = _derived(
+    "LkmSiblingValue",
+    {
+        "lkm_sib_code": ("lkm_raw_code", _clean),
+        "lkm_sib_land": ("lkm_raw_land", _clean),
+        "lkm_sib_hundred": ("lkm_sib_land", lambda column: column.map({"DE": 100, "FR": 200, "IT": 300})),
+    },
+)
+LkmSibling = _fg("LkmSibling", LkmSiblingValue, replaces_rows=classmethod(lambda cls: True))
+
+
+def test_a_joined_feature_reading_only_a_sibling_plans_next_to_a_made_key() -> None:
+    links = {
+        _link(LkmSibling, "lkm_sib_code", LkmCountryExact, "lkm_code"),
+        _link(LkmSibling, "lkm_sib_land", LkmRight, "lkm_rcode"),
+    }
+    groups = {LkmCityExact, LkmLandExact, LkmCountryExact, LkmRight, LkmSibling}
+
+    results = mloda.run_all(**_request(["lkm_sib_hundred"], links, groups))
+
+    assert _rows(results, "lkm_sib_hundred") == [100, 200, 300]
+
+
+def _stacked() -> type[FeatureGroup]:
+    """lkm_second spells a default on lkm_first; declaring from it would give an input nobody provides."""
+    base = _derived(
+        "LkmStackedColumns",
+        {
+            "lkm_first": ("lkm_raw_code", _clean),
+            "lkm_second": ("lkm_first", _keep),
+            "lkm_stacked_pop": ("lkm_pop", _hundred),
+        },
+    )
+
+    def input_features(self: Any, options: Options, feature_name: Any) -> set[Feature]:
+        if str(feature_name) == "lkm_second":
+            return {Feature("lkm_first", Options(context={"lkm_spelled": "no"}))}
+        extra = {Feature("lkm_ghost")} if options.get("lkm_spelled") else set()
+        return set(base.input_features(self, options, feature_name) or set()) | extra
+
+    return _fg(
+        "LkmStacked",
+        base,
+        PROPERTY_MAPPING={"lkm_spelled": PropertySpec("Spelled.", context=True, default="no")},
+        index_columns=classmethod(lambda cls: [Index(("lkm_first",)), Index(("lkm_second",))]),
+        input_features=input_features,
+    )
+
+
+LkmStacked = _stacked()
+
+
+def _stacked_reader() -> type[FeatureGroup]:
+    def input_features(self: Any, options: Options, feature_name: Any) -> set[Feature]:
+        return {Feature("lkm_stacked_pop"), Feature("lkm_area"), Feature("lkm_rarea")}
+
+    def calculate_feature(cls: Any, data: Any, features: FeatureSet) -> Any:
+        data["lkm_stacked_density"] = data["lkm_stacked_pop"] + data["lkm_area"] + data["lkm_rarea"]
+        return data
+
+    return _fg(
+        "LkmStackedDensity",
+        FeatureGroup,
+        feature_names_supported=classmethod(lambda cls: {"lkm_stacked_density"}),
+        input_features=input_features,
+        calculate_feature=classmethod(calculate_feature),
+    )
+
+
+LkmStackedDensity = _stacked_reader()
+
+
+def test_a_made_key_that_is_an_input_of_another_made_key_is_planned_once(caplog: pytest.LogCaptureFixture) -> None:
+    links = {
+        _link(LkmStacked, "lkm_first", LkmCountryExact, "lkm_code"),
+        _link(LkmStacked, "lkm_second", LkmRight, "lkm_rcode"),
+    }
+    groups = {LkmCityExact, LkmCountryExact, LkmRight, LkmStacked, LkmStackedDensity}
+
+    results = mloda.run_all(**_request(["lkm_stacked_density"], links, groups))
+
+    assert _rows(results, "lkm_stacked_density") == [120, 240, 360]
+    assert sorted(CALLS) == [
+        ("LkmCityExact", ("lkm_pop", "lkm_raw_code")),
+        ("LkmCountryExact", ("lkm_area", "lkm_code")),
+        ("LkmRight", ("lkm_rarea", "lkm_rcode")),
+    ]
+    assert "requested twice" not in caplog.text
+
+
+def _unjoined() -> type[FeatureGroup]:
+    base = _derived("LkmUnjoinedColumns", {"lkm_ukey": ("lkm_absent", _keep), "lkm_upop": ("lkm_pop", _hundred)})
+
+    def calculate_feature(cls: Any, data: Any, features: FeatureSet) -> Any:
+        data["lkm_upop"] = data["lkm_pop"] * 100
+        return data
+
+    return _fg(
+        "LkmUnjoined",
+        base,
+        index_columns=classmethod(lambda cls: [Index(("lkm_ukey",))]),
+        calculate_feature=classmethod(calculate_feature),
+    )
+
+
+LkmUnjoined = _unjoined()
+
+
+@pytest.mark.parametrize("make_link", [Link.append, Link.union], ids=["append", "union"])
+def test_a_link_without_key_matching_does_not_plan_the_key_inputs(make_link: Callable[..., Link]) -> None:
+    links = {make_link(JoinSpec(LkmUnjoined, "lkm_ukey"), JoinSpec(LkmRight, "lkm_rcode"))}
+    groups = {LkmCityExact, LkmUnjoined, LkmRight}
+
+    results = mloda.run_all(**_request(["lkm_upop"], links, groups))
+
+    assert _rows(results, "lkm_upop") == [100, 200, 300]
+
+
+MODES: list[tuple[str, Any]] = []
+
+
+def _moded() -> type[FeatureGroup]:
+    base = _derived(
+        "LkmModedColumns", {"lkm_moded_code": ("lkm_raw_code", _clean), "lkm_moded_pop": ("lkm_pop", _hundred)}
+    )
+
+    def input_features(self: Any, options: Options, feature_name: Any) -> set[Feature]:
+        MODES.append((str(feature_name), options.get("lkm_mode")))
+        return set(base.input_features(self, options, feature_name) or set())
+
+    return _fg(
+        "LkmModed",
+        base,
+        PROPERTY_MAPPING={"lkm_mode": PropertySpec("Mode.", context=False, default="plain")},
+        input_features=input_features,
+    )
+
+
+LkmModed = _moded()
+LkmModedDensity = _sum_of("LkmModedDensity", "lkm_moded_density", "lkm_moded_pop", "lkm_area")
+
+
+def test_the_inputs_of_a_made_key_get_the_declared_options_without_defaults() -> None:
+    MODES.clear()
+    links = {_link(LkmModed, "lkm_moded_code", LkmCountryExact, "lkm_code")}
+    groups = {LkmCityExact, LkmCountryExact, LkmModed, LkmModedDensity}
+
+    results = mloda.run_all(**_request(["lkm_moded_density"], links, groups))
+
+    assert _rows(results, "lkm_moded_density") == _DENSITY
+    assert sorted(set(MODES)) == [("lkm_moded_code", None), ("lkm_moded_pop", None)]
+
+
+# The link names one of two calls that share a source, so its key copy and the requested one differ in context.
+@pytest.mark.parametrize("requested", [["y"], ["x", "y"]], ids=["one_copy_requested", "both_copies_requested"])
+def test_a_requested_copy_of_a_made_key_with_differing_context_collides(
+    requested: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def role(name: str, value: str) -> Feature:
+        return Feature(name, Options(context={"role": value}))
+
+    def input_features(self: KeyedReader, options: Options, feature_name: Any) -> set[Feature]:
+        return {role("keyed_a", "x"), role("keyed_ab", "y"), Feature("hr_c")}
+
+    monkeypatch.setattr(KeyedReader, "inputs", ("keyed_a", "keyed_ab", "hr_c"))
+    monkeypatch.setattr(KeyedReader, "input_features", input_features)
+    links = {
+        Link.inner(JoinSpec(HubRightA, HUB_RIGHT_INDEX), JoinSpec(HubRightB, HUB_RIGHT_INDEX)),
+        Link.inner(
+            JoinSpec(KeyedSides, HUB_RIGHT_INDEX),
+            JoinSpec(HubRightCArrow, HUB_RIGHT_INDEX),
+            left_discriminator={"role": "x"},
+        ),
+    }
+    names: list[Feature | str] = [KeyedReader.get_class_name(), role("keyed_a", "x"), role("keyed_ab", "y")]
+    names += [role("idx", value) for value in requested]
+
+    with pytest.raises(ColumnCollisionError):
+        mloda.prepare(
+            names,
+            links=links,
+            compute_frameworks=["PyArrowTable"],
+            plugin_collector=PluginCollector.enabled_feature_groups(
+                {HubRightA, HubRightB, HubRightCArrow, KeyedSides, KeyedReader}
+            ),
+        )

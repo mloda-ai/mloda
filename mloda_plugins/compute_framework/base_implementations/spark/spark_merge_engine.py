@@ -122,6 +122,8 @@ class SparkMergeEngine(BaseMergeEngine):
                 conditions.append(F.col(f"{prefix}{rt}") > F.col(lt))
 
         tolerance = asof_config.tolerance
+        if tolerance is not None and self._classify(left_data, lt) is None:
+            tolerance = None  # A NullType column matches nothing.
         right_time = F.col(f"{prefix}{rt}")
         if isinstance(tolerance, timedelta):
             left_sem = self._classify(left_data, lt)

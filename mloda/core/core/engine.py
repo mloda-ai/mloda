@@ -63,6 +63,7 @@ from mloda.core.prepare.identify_feature_group import resolve_or_raise
 from mloda.core.prepare.input_chain import (
     EnvironmentKey,
     declared_inputs,
+    input_features_collection,
     input_resolution_scope,
     normalize_input_name,
     resolution_environment,
@@ -648,18 +649,28 @@ class Engine:
             if uuid in self.resolved_input_feature_names:
                 continue
             key = next(f for f in self.feature_group_collection[group] if f.uuid == uuid)
-            if self._makes_link_key(group, key.name, options):
+            if self._makes_link_key(group, key, options):
                 self._plan_inputs(group, key, options, 0, path)
 
-    def _makes_link_key(self, group: type[FeatureGroup], name: FeatureName, options: Options) -> bool:
-        # Aborts are contained too: a group that cannot be asked for the key takes it from its source.
-        return safe_field(
-            lambda: (
-                call_match_hook(group, name, options._fork(), self.data_access_collection, resolve_parts=True).matched
-                and bool(declared_inputs(self._input_environment(), group, options._fork(), name))
-            ),
-            False,
-        )
+    def _makes_link_key(self, group: type[FeatureGroup], key: Feature, options: Options) -> bool:
+        """Whether the group claims the key and each of its declared inputs resolves; commits nothing."""
+
+        def makes() -> bool:
+            hook = call_match_hook(group, key.name, options._fork(), self.data_access_collection, resolve_parts=True)
+            if not hook.matched:
+                return False
+            probe = key.copy_for_plan()
+            probe.options = options._fork()
+            entries = declared_inputs(self._input_environment(), group, probe.options, key.name)
+            for entry in input_features_collection(group, entries, probe) if entries else ():
+                entry.options.lock_own_keys()
+                entry.resolving_consumer = group.get_class_name()
+                entry.resolving_path = (str(key.name),)
+                self._resolve_input_candidate(entry, self.links, 1)
+            return bool(entries)
+
+        # Contained on purpose, aborts too: such a key comes from the source as before.
+        return safe_field(makes, False)
 
     def _set_feature_name(
         self, feature: Feature, feature_group: FeatureGroup, output_part: tuple[str, str] | None
@@ -1189,6 +1200,7 @@ class Engine:
 
     def _reject_twins_sharing_a_frame(self) -> None:
         """Rejects same-named plain context copies sharing one frame; split-key differences go to the planner."""
+        read = {parent for parents in self.feature_link_parents.values() for parent in parents}
         for group_class, collection in sorted(
             self.feature_group_collection.items(), key=lambda item: format_feature_group_class(item[0])
         ):
@@ -1199,12 +1211,7 @@ class Engine:
                 buckets[str(member.name)].append(member)
             for name, bucket in sorted(buckets.items()):
                 # A root copy must be requested: a consumer may push context onto a root it does not read.
-                # A made link key exists once per host context; such copies are not compared.
-                members = [
-                    m
-                    for m in bucket
-                    if not m.link_key_only and (self.feature_link_parents.get(m.uuid) or m.initial_requested_data)
-                ]
+                members = [m for m in bucket if self.feature_link_parents.get(m.uuid) or m.initial_requested_data]
                 if len(members) < 2:
                     continue
                 members.sort(
@@ -1226,6 +1233,9 @@ class Engine:
                     parents = self.feature_link_parents.get(a.uuid)
                     framework = a.get_compute_framework()
                     for b in members[i + 1 :]:
+                        # Copies nobody requests or reads (a made link key per host context) are not compared.
+                        if not any(m.initial_requested_data or m.uuid in read for m in (a, b)):
+                            continue
                         if not (
                             parents == self.feature_link_parents.get(b.uuid)
                             and framework is b.get_compute_framework()

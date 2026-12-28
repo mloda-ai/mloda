@@ -1187,7 +1187,9 @@ class ExecutionPlan:
         nodes: dict[UUID, NodeProperties],
     ) -> None:
         """Refuse a made link key that no call holds with a feature needing it: the join would read a raw column."""
-        for key in sorted((f for u, f in members.items() if f.link_key_only), key=_member_order):
+        targets = {u for host in by_uuid for u in self._link_keys.get(host, ())}
+        unrequested = (f for u, f in members.items() if u in targets and not f.initial_requested_data)
+        for key in sorted(unrequested, key=_member_order):
             hosts = {u for u in by_uuid if key.uuid in self._link_keys.get(u, ())}
             needing: list[Feature] = []
             for call, reads_siblings in zip(calls, siblings_only):
@@ -1202,8 +1204,8 @@ class ExecutionPlan:
                     group = nodes[key.uuid].feature_group_class.get_class_name()
                     host = min(needing, key=_member_order)
                     raise ValueError(
-                        f"{group} makes the link key '{key.name}' from other sources than '{host.name}', which is "
-                        f"joined on it, so no call can hold both. Make the key and the feature from the same "
+                        f"{group} makes the link key '{key.name}' from other sources than '{host.name}', which a "
+                        f"link joins on it, so no call can hold both. Make the key and the feature from the same "
                         f"sources, or put the key in its own feature group."
                     )
 

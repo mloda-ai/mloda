@@ -23,7 +23,7 @@ from mloda.core.abstract_plugins.components.feature import Feature
 from mloda.core.abstract_plugins.components.feature_name import FeatureName
 from mloda.core.abstract_plugins.components.match_rejection import CoreDeclineCode, record_match_rejection
 from mloda.core.abstract_plugins.components.options import Options
-from mloda.core.abstract_plugins.components.property_spec import PropertySpec
+from mloda.core.abstract_plugins.components.property_spec import PropertySpec, property_spec
 from mloda.core.abstract_plugins.components.utils import escalate_match_abort
 from mloda.core.abstract_plugins.compute_framework import ComputeFramework
 from mloda.core.abstract_plugins.feature_group import FeatureGroup
@@ -769,6 +769,31 @@ def test_selecting_key_already_in_base_options_is_a_setup_failure() -> None:
     result = check_subclass_scope(sub, parent, SELECTING)
     assert not result.passed
     assert all(f.startswith("setup:") for f in result.failures), result.failures
+
+
+def test_selecting_key_with_a_parent_default_is_checked_normally() -> None:
+    parent = make_parent(property_mapping={"variant": property_spec("Variant.", default="base")})
+    result = check_subclass_scope(_gated_subclass(parent, "variant"), parent, SELECTING)
+    assert result.failures == (), result.failures
+
+
+def test_optional_probes_place_a_runtime_key_in_context_only() -> None:
+    seen: list[tuple[dict[str, Any], dict[str, Any]]] = []
+    mapping = {"rt_factor": property_spec("Factor.", default=2, runtime=True)}
+
+    class RecordingParent(make_parent(property_mapping=mapping)):  # type: ignore[misc]
+        @classmethod
+        def match_feature_group_criteria(
+            cls, feature_name: Any, options: Options, data_access_collection: Any = None
+        ) -> bool:
+            seen.append((dict(options.group), dict(options.context)))
+            return super().match_feature_group_criteria(feature_name, options, data_access_collection)  # type: ignore[no-any-return]
+
+    result = check_subclass_scope(_gated_subclass(RecordingParent, "variant"), RecordingParent, SELECTING)
+    assert result.failures == (), result.failures
+    assert not any("rt_factor" in group for group, _ in seen), seen
+    assert {context.get("rt_factor") for _, context in seen} == {None, 2}, seen
+    assert ({}, {}) in seen, seen
 
 
 def test_parent_without_names_needs_explicit_requests() -> None:

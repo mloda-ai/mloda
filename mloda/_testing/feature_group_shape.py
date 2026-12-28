@@ -94,6 +94,7 @@ def _name_bound_keys(cls: type[FeatureGroup], name: str) -> frozenset[str] | Non
 
 
 def _base_options(cls: type[FeatureGroup], bound_keys: Mapping[str, frozenset[str]] = {}) -> Options | None:
+    """Required keys only, as the engine passes no declared default at resolution."""
     mapping = _mapping(cls)
     runtime = runtime_parameter_keys(cls)
     group: dict[str, Any] = {}
@@ -106,7 +107,7 @@ def _base_options(cls: type[FeatureGroup], bound_keys: Mapping[str, frozenset[st
         if value is None:
             return None
         (context if key in runtime else group)[key] = value
-    return cls.options_with_defaults(Options(group=group, context=context), dict.fromkeys(bound), fill_bindings=False)
+    return Options(group=group, context=context)
 
 
 def _without_key(options: Options, key: str) -> Options:
@@ -117,9 +118,12 @@ def _without_key(options: Options, key: str) -> Options:
 
 
 def _with_value(cls: type[FeatureGroup], options: Options, key: str, value: Any) -> Options:
-    """Options with key set to value, in context for a runtime or context-held key, else in group."""
+    """Sets key in context if runtime, or if not in group and context-held or declared context=True; else group."""
     placed = {key: value}
-    in_context = key in runtime_parameter_keys(cls) or key in options.context
+    spec = _mapping(cls).get(key)
+    in_context = key in runtime_parameter_keys(cls) or (
+        key not in options.group and (key in options.context or (spec is not None and spec.context))
+    )
     return Options(
         group={**{k: v for k, v in options.group.items() if k != key}, **({} if in_context else placed)},
         context={**{k: v for k, v in options.context.items() if k != key}, **(placed if in_context else {})},
@@ -1383,6 +1387,8 @@ def check_feature_group_shape(
 
     Declarations are checked too: a non-empty str version() and a set-or-None compute_framework_rule().
 
+    Without base_options only required keys are set: as in the engine, matching, routing, output_parts and
+    input_features see no declared default, while the run and the type rule do.
     A raising matcher is a non-match; an escalated match abort is a failure with its text.
     With require_run, a rule exclusion, a missing serving Implementation or a route block is a failure instead of a note.
     Secret checks cover declarations, not call sites: a secret under an undeclared benign key goes unseen;

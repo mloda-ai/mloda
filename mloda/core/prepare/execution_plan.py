@@ -229,6 +229,7 @@ class ExecutionPlan:
         self._handed_out: set[UUID] = set()
         # Members of a split option group, by one uuid standing for that group.
         self._split_group_of: dict[UUID, UUID] = {}
+        # The links each feature reads itself, by their uuid.
         self._links_of: dict[UUID, set[UUID]] = {}
         self.reader_indexes = reader_indexes or {}
 
@@ -301,7 +302,7 @@ class ExecutionPlan:
         self._edge_parents = edge_parents(graph)
 
         child_links = self.invert_link_trekker(link_trekker)
-        self._links_of = {u: {l[0].uuid for l in links} for u, links in child_links.items()}
+        self._links_of = {u: {link_fw[0].uuid for link_fw in link_fws} for u, link_fws in child_links.items()}
         pre_execution_plan = self.add_feature_group_step(
             queue, graph.parent_to_children_mapping, child_links, graph.get_nodes()
         )
@@ -347,6 +348,7 @@ class ExecutionPlan:
         self._copy_origin = {}
         self._handed_out = set()
         self._split_group_of = {}
+        self._links_of = {}
         self.data_access_collection = None
         self.resolved_input_feature_names = None
         self.input_feature_columns = None
@@ -987,7 +989,7 @@ class ExecutionPlan:
         parent_to_children_mapping: dict[UUID, set[UUID]],
         nodes: dict[UUID, NodeProperties],
     ) -> list[set[Feature]]:
-        """Bucket features so that one call holds only features reading the same sources."""
+        """Bucket features so that one call holds only features reading the same sources through the same links."""
         by_uuid = {f.uuid: f for f in features}
         members = {uuid: f for uuid, f in by_uuid.items() if self._edge_parents.get(uuid)}
         if len(members) < 2:
@@ -1018,7 +1020,7 @@ class ExecutionPlan:
         calls: list[_SourceCall] = []
         calls_of: dict[frozenset[Any], list[_SourceCall]] = defaultdict(list)
 
-        links = set().union(*self._links_of.values())
+        all_links: set[UUID] = set().union(*self._links_of.values())
 
         def sources(uuid: UUID) -> frozenset[Any]:
             return self._row_sources(edges[uuid], nodes, call_of) | self._links_read(uuid, nodes)
@@ -1030,7 +1032,7 @@ class ExecutionPlan:
                 if nodes[parent].feature_group_class is nodes[feature.uuid].feature_group_class:
                     own_inputs[str(nodes[parent].feature.name)].add(parent)
             # A feature that joins a call for its filter column may read fewer links than that call.
-            fitting = calls_of[needed] if may_open else [c for c in calls if needed <= c.sources <= needed | links]
+            fitting = calls_of[needed] if may_open else [c for c in calls if needed <= c.sources <= needed | all_links]
             call = next((c for c in fitting if c.takes(feature, inputs, own_inputs)), None)
             if call is None:
                 if not may_open:
@@ -4778,7 +4780,7 @@ Available join types:
         data type or allowed frameworks (_merge_same_framework_groups), except artifact groups, overlapping
         written columns (a name, or a shared part of it), same-named features differing in context, filtered or read
         by differing same-named features (in that merge only), or differing filters. It then splits each group by the
-        sources its features read (_split_by_sources). choose_compute_frameworks uses the groups as returned.
+        sources and links its features read (_split_by_sources). choose_compute_frameworks uses the groups as returned.
 
         Features with data_type=None are "lenient" - they join existing groups
         with matching base properties (options + compute_frameworks).

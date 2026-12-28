@@ -370,7 +370,7 @@ A feature between a join side and the feature consuming the join runs on that si
 
 If one feature group produces a Link side and also reads that Link's merged frame, batching can make the side wait on its own join. `mloda.prepare` then names the group and recommends splitting the side feature and the join reader into separate feature groups. For example, keep `g1` in the group named by the Link and put a feature reading `g1` and the other side's columns in a separate reader group. The diagnostic requires an actual dependency cycle, including any intervening framework hops; a class used only as a side with a separate reader remains valid. It is also raised when the group runs in several calls under one set of options, one on the side and another reading the merged frame.
 
-When features of one group need different joins, mloda calls the group once per set of joined sources, and each call returns its own frame. Only features that read the same sources share a call. `mloda.prepare` raises a `ValueError` for a feature that reads two results computed on different joins, naming the joins of each input. Declare the same inputs on both, so they share one call.
+When features of one group need different joins, mloda calls the group once per set of joined sources, and each call returns its own frame. Only features that read the same sources through the same links share a call. `mloda.prepare` raises a `ValueError` for a feature that reads two results computed on different joins, naming the joins of each input. Declare the same inputs on both, so they share one call.
 
 #### Which link a reader gets
 
@@ -386,10 +386,10 @@ So two readers can join the same two groups on different columns, and a reader o
 
 When several links between two different feature groups fit, planning stops with a `ValueError`. Declare the intended link on one input of the reader, or set `index=` on its inputs.
 
-Limits:
+Limits, where planning stops with an error:
 
--   Planning stops with an error when one pair of groups has links of different join types, two `RIGHT` links, or links declared in opposite directions (`APPEND` and `UNION` may run in opposite directions).
--   A reader that writes its own link on top of a reader with another link for the same pair is not refused at planning. The run fails with a `MissingInputFeatureError`.
+-   One pair of groups has links of different join types, two `RIGHT` links, or links declared in opposite directions (`APPEND` and `UNION` may run in opposite directions).
+-   A reader writes its own link on top of a reader with another link for the same pair. The `ValueError` names both inputs.
 
 #### Columns both sides return
 

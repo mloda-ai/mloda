@@ -496,11 +496,16 @@ class RjTwoOutputs(FeatureGroup):
         return {str(name): rows for name in features.get_all_names()}
 
 
-@pytest.mark.parametrize("reverse", [False, True], ids=["a_first", "b_first"])
-def test_two_outputs_of_one_feature_group_with_a_link_each(reverse: bool) -> None:
-    got = _run(_ordered(["rj_two_a", "rj_two_b"], reverse), {RjLeft, RjRight, RjTwoOutputs}, None, PANDAS)
+@pytest.mark.parametrize(
+    "requests",
+    [["rj_two_a"], ["rj_two_b"], ["rj_two_a", "rj_two_b"], ["rj_two_b", "rj_two_a"]],
+    ids=["a_alone", "b_alone", "a_first", "b_first"],
+)
+def test_two_outputs_of_one_feature_group_with_a_link_each(requests: list[str]) -> None:
+    got = _run(requests, {RjLeft, RjRight, RjTwoOutputs}, None, PANDAS)
 
-    assert got == {"rj_two_a": _A_ROWS, "rj_two_b": _B_ROWS}
+    expected = {"rj_two_a": _A_ROWS, "rj_two_b": _B_ROWS}
+    assert got == {name: expected[name] for name in requests}
 
 
 _SUB_ON_B = Link.inner(JoinSpec(RjLeftSub, "rj_b"), JoinSpec(RjRight, "rj_rb"))
@@ -578,6 +583,24 @@ RjOnTopOfBoth = _reader("RjOnTopOfBoth", _LV_RV, _In("RjOnA"), _In("RjOnB"), _In
 def test_reader_on_top_of_readers_with_different_links_raises() -> None:
     with pytest.raises(ValueError, match=_AMBIGUOUS):
         _run(["RjOnTopOfBoth"], {RjLeft, RjRight, RjOnA, RjOnB, RjOnTopOfBoth}, None, PANDAS)
+
+
+RjOnBOverOnA = _reader("RjOnBOverOnA", _LV_RV, _In("RjOnA"), _In("rj_lv", link=_LB), _In("rj_rv"))
+_NAMES_BOTH_READERS = r"(?s)(?=.*\bRjOnA\b)(?=.*\bRjOnBOverOnA\b)"
+
+
+@pytest.mark.parametrize(
+    "requests",
+    [["RjOnBOverOnA"], ["RjOnBOverOnA", "RjOnA"], ["RjOnA", "RjOnBOverOnA"]],
+    ids=["top_alone", "top_first", "top_last"],
+)
+def test_own_link_on_top_of_a_reader_with_another_link_raises(requests: list[str]) -> None:
+    with pytest.raises(ValueError, match=_NAMES_BOTH_READERS):
+        mloda.prepare(
+            [Feature(name) for name in requests],
+            compute_frameworks=[PANDAS],
+            plugin_collector=PluginCollector.enabled_feature_groups({RjLeft, RjRight, RjOnA, RjOnBOverOnA}),
+        )
 
 
 @pytest.mark.timeout(60)

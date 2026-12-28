@@ -208,6 +208,7 @@ class ExecutionPlan:
         input_feature_columns: dict[UUID, tuple[str, ...]] | None = None,
         filter_ties: Collection[tuple[UUID, UUID]] = (),
         key_ties: Collection[tuple[UUID, UUID]] = (),
+        reader_indexes: Mapping[UUID, Mapping[UUID, Index]] | None = None,
     ) -> None:
         self.implementations = () if implementations is None else implementations
         # Read only while building; cleared afterwards so the plan never holds a connection.
@@ -228,6 +229,9 @@ class ExecutionPlan:
         self._handed_out: set[UUID] = set()
         # Members of a split option group, by one uuid standing for that group.
         self._split_group_of: dict[UUID, UUID] = {}
+        # The links each feature reads itself, by their uuid.
+        self._links_of: dict[UUID, set[UUID]] = {}
+        self.reader_indexes = reader_indexes or {}
 
         # Helper variable
         self.feature_set_collections: list[set[UUID]] = []
@@ -298,6 +302,7 @@ class ExecutionPlan:
         self._edge_parents = edge_parents(graph)
 
         child_links = self.invert_link_trekker(link_trekker)
+        self._links_of = {u: {link_fw[0].uuid for link_fw in link_fws} for u, link_fws in child_links.items()}
         pre_execution_plan = self.add_feature_group_step(
             queue, graph.parent_to_children_mapping, child_links, graph.get_nodes()
         )
@@ -343,6 +348,7 @@ class ExecutionPlan:
         self._copy_origin = {}
         self._handed_out = set()
         self._split_group_of = {}
+        self._links_of = {}
         self.data_access_collection = None
         self.resolved_input_feature_names = None
         self.input_feature_columns = None
@@ -734,6 +740,7 @@ class ExecutionPlan:
     ) -> list[JoinStep | FeatureGroupStep]:
         fw_execution_plan: list[JoinStep | FeatureGroupStep] = []
         child_links = self.invert_link_trekker(link_trekker)
+        pre_execution_plan = self._stacks_before_keyed_links(pre_execution_plan, link_trekker)
 
         owning_steps = self._owning_steps(pre_execution_plan)
         decided: dict[UUID, dict[LinkFrameworkTrekker, list[JoinDecision]]] = {}
@@ -788,6 +795,30 @@ class ExecutionPlan:
             }
             if refused:
                 raise ValueError(_join_cycle_error(min(refused)))
+
+    @staticmethod
+    def _stacks_before_keyed_links(
+        plan: list[LinkFrameworkTrekker | FeatureGroupStep], link_trekker: LinkTrekker
+    ) -> list[LinkFrameworkTrekker | FeatureGroupStep]:
+        """Move each stack before the first keyed link it shares a reader with; another reader may have queued that one."""
+        stacking = (JoinType.APPEND, JoinType.UNION)
+        ordered: list[LinkFrameworkTrekker | FeatureGroupStep] = []
+        for entry in plan:
+            position = len(ordered)
+            if isinstance(entry, tuple) and entry[0].jointype in stacking:
+                readers = link_trekker.data.get(entry, set())
+                position = next(
+                    (
+                        i
+                        for i, other in enumerate(ordered)
+                        if isinstance(other, tuple)
+                        and other[0].jointype not in stacking
+                        and readers & link_trekker.data.get(other, set())
+                    ),
+                    position,
+                )
+            ordered.insert(position, entry)
+        return ordered
 
     def expand_link_tokens(
         self, fw_execution_plan: list[JoinStep | FeatureGroupStep], link_trekker: LinkTrekker, graph: Graph
@@ -958,7 +989,7 @@ class ExecutionPlan:
         parent_to_children_mapping: dict[UUID, set[UUID]],
         nodes: dict[UUID, NodeProperties],
     ) -> list[set[Feature]]:
-        """Bucket features so that one call holds only features reading the same sources."""
+        """Bucket features so that one call holds only features reading the same sources through the same links."""
         by_uuid = {f.uuid: f for f in features}
         members = {uuid: f for uuid, f in by_uuid.items() if self._edge_parents.get(uuid)}
         if len(members) < 2:
@@ -989,8 +1020,10 @@ class ExecutionPlan:
         calls: list[_SourceCall] = []
         calls_of: dict[frozenset[Any], list[_SourceCall]] = defaultdict(list)
 
+        all_links: set[UUID] = set().union(*self._links_of.values())
+
         def sources(uuid: UUID) -> frozenset[Any]:
-            return self._row_sources(edges[uuid], nodes, call_of)
+            return self._row_sources(edges[uuid], nodes, call_of) | self._links_read(uuid, nodes)
 
         def place(feature: Feature, needed: frozenset[Any], foreign: list[UUID], may_open: bool) -> None:
             inputs = self._input_steps([feature.uuid, *foreign], members, nodes)
@@ -998,7 +1031,9 @@ class ExecutionPlan:
             for parent in edges[feature.uuid]:
                 if nodes[parent].feature_group_class is nodes[feature.uuid].feature_group_class:
                     own_inputs[str(nodes[parent].feature.name)].add(parent)
-            call = next((c for c in calls_of[needed] if c.takes(feature, inputs, own_inputs)), None)
+            # A feature that joins a call for its filter column may read fewer links than that call.
+            fitting = calls_of[needed] if may_open else [c for c in calls if needed <= c.sources <= needed | all_links]
+            call = next((c for c in fitting if c.takes(feature, inputs, own_inputs)), None)
             if call is None:
                 if not may_open:
                     raise ValueError(self._unfiltered_call_error(feature, foreign, nodes))
@@ -1028,6 +1063,20 @@ class ExecutionPlan:
         for feature, needed, foreign in later:
             place(feature, needed, foreign, False)
         return calls
+
+    def _links_read(self, uuid: UUID, nodes: dict[UUID, NodeProperties]) -> set[UUID]:
+        """The links whose joined rows the feature takes, its own and those of the steps on its way up."""
+        found: set[UUID] = set()
+        seen: set[UUID] = set()
+        todo = [uuid]
+        while todo:
+            read = todo.pop()
+            if read in seen:
+                continue
+            seen.add(read)
+            found |= self._links_of.get(read, set())
+            todo += [p for p in self._edge_parents.get(read, ()) if not nodes[p].feature_group_class.replaces_rows()]
+        return found
 
     def _row_sources(
         self, uuids: Iterable[UUID], nodes: dict[UUID, NodeProperties], call_of: Mapping[UUID, int] | None = None
@@ -1657,7 +1706,8 @@ Available join types:
         2) We use the mapping to update the required_uuids of the join step
         """
 
-        map_destination_framework_uuid_to_link_uuid: dict[UUID, set[UUID]] = defaultdict(set)
+        stacks_into: dict[UUID, set[UUID]] = defaultdict(set)
+        consumers_by_token = {r.token: r.consumers for r in self.planned_records}
 
         # Map the destination framework uuid to the link uuid
         for fw in fw_execution_plan:
@@ -1669,9 +1719,7 @@ Available join types:
                             f"destination_framework_uuids={fw.destination_framework_uuids}, link={fw.link}",
                         )
                     )
-                map_destination_framework_uuid_to_link_uuid[next(iter(fw.destination_framework_uuids))].add(
-                    fw.link.uuid
-                )
+                stacks_into[next(iter(fw.destination_framework_uuids))].add(fw.uuid)
 
         # Use the mapping to update the required_uuids of the join step
         for fw in fw_execution_plan:
@@ -1684,10 +1732,12 @@ Available join types:
                         )
                     )
 
-                source_framework_uuid = next(iter(fw.source_framework_uuids))
-                required = map_destination_framework_uuid_to_link_uuid.get(source_framework_uuid)
-                if required is not None:
-                    fw.required_uuids.update(required)
+                mine = consumers_by_token.get(fw.uuid)
+                fw.required_uuids |= {
+                    token
+                    for token in stacks_into.get(next(iter(fw.source_framework_uuids)), ())
+                    if mine is None or mine & consumers_by_token.get(token, mine)
+                }
 
         return fw_execution_plan
 
@@ -1833,8 +1883,71 @@ Available join types:
         """Whether the parent is served by a matching join whose merged frame ep reads."""
         return js.serves(ep.compute_framework, parent_uuid, ep.required_uuids)
 
+    @staticmethod
+    def _consumer_groups(
+        joins: Sequence[JoinStep],
+        consumers_by_token: Mapping[UUID, frozenset[UUID]],
+        side_steps: Callable[[JoinStep], frozenset[UUID]],
+        graph: Graph,
+    ) -> dict[UUID, int]:
+        """Group number per join: joins sharing a consumer, or where a consumer of one builds on the other's."""
+        sides_joined_for: dict[UUID, set[frozenset[UUID]]] = defaultdict(set)
+        for join in joins:
+            for consumer in consumers_by_token[join.uuid]:
+                sides_joined_for[consumer].add(side_steps(join))
+
+        grouped_by: dict[UUID, frozenset[UUID]] = {}
+        for join in joins:
+            own = consumers_by_token[join.uuid]
+            below = set().union(*(graph.parent_to_children_mapping.get(c, set()) for c in own))
+            built_on = below & sides_joined_for.keys()
+            # A reader below that has its own join of the same sides stays apart.
+            joined_again = any(side_steps(join) in sides_joined_for[c] for c in built_on)
+            grouped_by[join.uuid] = own if joined_again else own | built_on
+
+        groups = JoinStepCollection.groups_sharing_consumers(joins, grouped_by)
+        return {join.uuid: number for number, group in enumerate(groups) for join in group}
+
+    def _order_group_readers_first(
+        self,
+        execution_plan: Sequence[JoinStep | FeatureGroupStep],
+        joins: Sequence[JoinStep],
+        consumers_by_token: Mapping[UUID, frozenset[UUID]],
+        group_of: Mapping[UUID, int],
+        joins_on_frame: Mapping[UUID, Sequence[JoinStep]],
+        frames_of: Callable[[set[UUID]], set[UUID]],
+        graph: Graph,
+    ) -> None:
+        """A reader of one join of a group reads the frame before another join of the group changes it."""
+        steps_by_uuid: dict[UUID, Step] = {ep.uuid: ep for ep in execution_plan}
+        producer_of = {token: ep.uuid for ep in execution_plan for token in ep.get_uuids()}
+        groups_read: dict[UUID, set[int]] = defaultdict(set)
+        for join in joins:
+            for consumer in consumers_by_token[join.uuid]:
+                groups_read[consumer].add(group_of[join.uuid])
+
+        for step in execution_plan:
+            if not isinstance(step, FeatureGroupStep):
+                continue
+            own = step.get_uuids()
+            reads = own.union(*(graph.parent_to_children_mapping.get(u, set()) for u in own))
+            groups = set().union(*(groups_read.get(u, set()) for u in reads))
+            if not groups:
+                continue
+            on_frames = {j.uuid: j for f in frames_of(step.required_uuids) for j in joins_on_frame.get(f, ())}
+            for join in on_frames.values():
+                if (
+                    group_of.get(join.uuid) in groups
+                    and join.destination_framework is step.compute_framework
+                    and reads.isdisjoint(consumers_by_token[join.uuid])
+                    and not self._step_waits_for(step.uuid, join.uuid, steps_by_uuid, producer_of)
+                ):
+                    join.required_uuids |= own
+
     def add_tfs(
-        self, execution_plan: list[JoinStep | FeatureGroupStep], graph: Graph
+        self,
+        execution_plan: list[JoinStep | FeatureGroupStep],
+        graph: Graph,
     ) -> list[TransformFrameworkStep | JoinStep | FeatureGroupStep]:
         new_execution_plan: list[TransformFrameworkStep | JoinStep | FeatureGroupStep] = []
 
@@ -1922,33 +2035,36 @@ Available join types:
         # Joins of unrelated consumer groups touching one frame must not redirect or merge into it in place.
         consumers_by_token = {r.token: r.consumers for r in self.planned_records}
         planned_joins = [ep for ep in execution_plan if isinstance(ep, JoinStep) and ep.uuid in consumers_by_token]
-        group_of = {
-            j.uuid: index
-            for index, group in enumerate(
-                JoinStepCollection.groups_sharing_consumers(planned_joins, consumers_by_token)
-            )
-            for j in group
-        }
+
+        def side_steps(j: JoinStep) -> frozenset[UUID]:
+            return frozenset(owning_step_of.get(u, u) for u in j.destination_framework_uuids | j.source_framework_uuids)
+
+        group_of = self._consumer_groups(planned_joins, consumers_by_token, side_steps, graph)
 
         # A join read through one own-frame step merges into that frame.
         join_frames = build_frame_map(execution_plan, graph)
         own_join_owner = {j.uuid: owner for j in planned_joins if (owner := join_frames.own_join_frame(j)) is not None}
 
-        def join_kind(j: JoinStep) -> tuple[UUID, frozenset[UUID], frozenset[UUID]]:
-            """The link and the steps on both sides; consumers may read different columns of one side."""
-            destination, source = (
-                frozenset(owning_step_of.get(u, u) for u in side)
-                for side in (j.destination_framework_uuids, j.source_framework_uuids)
-            )
-            return j.link.uuid, destination, source
-
-        twin_count = Counter(join_kind(j) for j in planned_joins)
+        twin_count: dict[frozenset[UUID], int] = defaultdict(int)
+        for j in planned_joins:
+            twin_count[side_steps(j)] += 1
 
         def own_consumers(j: JoinStep) -> frozenset[UUID] | None:
-            """The consumers a join may redirect: its split part, or its record's when a twin join shares its sides."""
-            if j.split_consumers is not None or twin_count[join_kind(j)] < 2:
-                return j.split_consumers
-            return consumers_by_token[j.uuid]
+            """The readers a join may redirect if others share its sides: its own, and what builds on them."""
+            own = j.split_consumers
+            if own is None:
+                if twin_count[side_steps(j)] < 2:
+                    return None
+                own = consumers_by_token[j.uuid]
+            # A reader with a join on one of these sides is not redirected with this one.
+            rivals = set().union(
+                *(consumers_by_token[k.uuid] for k in planned_joins if not side_steps(k).isdisjoint(side_steps(j)))
+            )
+            return own | {
+                child
+                for child, above in graph.parent_to_children_mapping.items()
+                if child not in rivals and not own.isdisjoint(above)
+            }
 
         def frames_of(uuids: set[UUID]) -> set[UUID]:
             return root_frames_of(
@@ -2024,8 +2140,6 @@ Available join types:
             read_frames = frames_of(step.required_uuids)
             hopped_joins: list[JoinStep] = []
             for js in {j.uuid: j for frame in read_frames for j in joins_on_frame.get(frame, ())}.values():
-                if js.link.jointype in (JoinType.APPEND, JoinType.UNION):
-                    continue
                 if read_frames & destination_frames[js.uuid] and read_frames & (
                     side_frames[js.uuid] - destination_frames[js.uuid]
                 ):
@@ -2070,10 +2184,14 @@ Available join types:
                     js.required_uuids |= own
                     need_to_upload_collector |= own
 
+        self._order_group_readers_first(
+            execution_plan, planned_joins, consumers_by_token, group_of, joins_on_frame, frames_of, graph
+        )
+
         group_touched: dict[int, set[UUID]] = defaultdict(set)
         chain_errors: dict[int, tuple[Step, frozenset[UUID], frozenset[UUID]]] = {}
         for js in planned_joins:
-            if js.uuid not in group_of or js.link.jointype in (JoinType.APPEND, JoinType.UNION):
+            if js.uuid not in group_of:
                 continue
             touched: set[UUID] = set()
             rival_of: dict[UUID, JoinStep] = {}
@@ -2110,7 +2228,7 @@ Available join types:
         chain_of: dict[UUID, int] = {}
         for js in planned_joins:
             chain_id = group_of.get(js.uuid)
-            if chain_id not in chain_errors or js.link.jointype in (JoinType.APPEND, JoinType.UNION):
+            if chain_id not in chain_errors:
                 continue
             if (
                 js.carriers
@@ -2121,6 +2239,9 @@ Available join types:
                 raise ValueError(self._shared_frame_error(graph, *chain_errors[chain_id]))
             js.shared_source = js.shared_destination = False
             chain_of[js.uuid] = chain_id
+        for js in planned_joins:  # the chain orders its own joins
+            if js.uuid in chain_of and js.link.jointype in (JoinType.APPEND, JoinType.UNION):
+                js.required_uuids -= {u for u, chain_id in chain_of.items() if chain_id == chain_of[js.uuid]}
         chain_hops: dict[int, dict[UUID, TransformFrameworkStep]] = defaultdict(dict)
         last_writer: dict[UUID, UUID] = {}
         routed_joins: set[UUID] = set()
@@ -3249,17 +3370,12 @@ Available join types:
         self, link: Link, children: set[UUID], child_links: Mapping[UUID, set[LinkFrameworkTrekker]]
     ) -> list[set[UUID]]:
         """Group children by the links of their star; children computed by one step stay in one part."""
-        if link.jointype in (JoinType.APPEND, JoinType.UNION):
-            return [children]
         step_index = self._feature_set_index()
         stars: dict[UUID, set[UUID]] = {}
         for child in sorted(children):
             by_group: dict[type[FeatureGroup], list[Link]] = defaultdict(list)
             for other in (link, *(t[0] for t in child_links.get(child, ()))):
-                if other is link or (
-                    other.jointype not in (JoinType.APPEND, JoinType.UNION)
-                    and other.left_feature_group is not other.right_feature_group
-                ):
+                if other is link or other.left_feature_group is not other.right_feature_group:
                     by_group[other.left_feature_group].append(other)
                     by_group[other.right_feature_group].append(other)
             star: set[UUID] = {link.uuid}
@@ -3543,7 +3659,9 @@ Available join types:
         append_sides: AppendOrUnionSides | None = None
         side = JoinSide.RIGHT if swap_sides else JoinSide.LEFT
         if link.jointype in (JoinType.APPEND, JoinType.UNION):
-            append_sides = self.resolve_append_or_union_sides(link, link_fw, required_uuids, graph, pre_execution_plan)
+            append_sides = self.resolve_append_or_union_sides(
+                link, link_fw, required_uuids, graph, pre_execution_plan, children_uuids
+            )
             destination_framework = append_sides.destination_framework
             source_framework = append_sides.source_framework
             side = JoinSide.LEFT
@@ -3668,13 +3786,9 @@ Available join types:
         """Phase 2: build the record and JoinStep a decision describes; no side or framework choice here."""
         link = decision.link_fw[0]
         side = decision.destination_side
-        sides = decision.append_sides
-        join_step_required_uuids: set[UUID]
-        if sides is not None:
-            # Append/union gates only on its own two feature uuids, not on the general required_uuids.
-            join_step_required_uuids = {sides.left_uuid, sides.right_uuid}
-        else:
-            join_step_required_uuids = set(decision.parent_uuids | decision.order_uuids)
+        join_step_required_uuids = set(decision.parent_uuids)
+        if decision.append_sides is None:
+            join_step_required_uuids |= decision.order_uuids
         left_uuids, right_uuids, destination_uuids, source_uuids = self._join_side_uuids(decision)
         self._validate_join_step_uuids(link, set(destination_uuids), set(source_uuids))
 
@@ -3807,6 +3921,7 @@ Available join types:
         required_uuids: set[UUID],
         graph: Graph,
         pre_execution_plan: list[LinkFrameworkTrekker | FeatureGroupStep],
+        readers: Collection[UUID],
     ) -> AppendOrUnionSides:
         """Resolve the left/right feature uuids and frameworks for an APPEND or UNION link; neither
         inverts, so the resolved sides stay in declared order."""
@@ -3819,6 +3934,7 @@ Available join types:
         left_feature_uuid = None
         right_feature_uuid = None
         destination_framework, source_framework = link_fw[1], link_fw[2]
+        below: set[UUID] = set().union(*(graph.parent_to_children_mapping.get(r, set()) for r in readers))
 
         # Identify the left and right feature UUIDs
         for uuid in required_uuids:
@@ -3829,19 +3945,17 @@ Available join types:
             # Get the feature, its index and feature groups
             feature = graph.get_nodes()[uuid].feature
             feature_feature_group = self.find_fg_per_uuid(pre_execution_plan, uuid)
-            feature_index = feature.index
-            if feature_index is None:
-                continue
+            feature_indexes = self._stacking_indexes(uuid, (readers, below), graph)
 
             # Match the left index and feature group
-            if left_index == feature_index and feature_feature_group == left_feature_group:
+            if left_index in feature_indexes and feature_feature_group == left_feature_group:
                 if left_feature_uuid is not None:
                     raise ValueError(f"Are the indexes for append or union set double? {left_index}")
                 destination_framework = feature.get_compute_framework()
                 left_feature_uuid = uuid
 
             # Match the right index and feature group
-            if right_index == feature_index and feature_feature_group == right_feature_group:
+            if right_index in feature_indexes and feature_feature_group == right_feature_group:
                 if right_feature_uuid is not None:
                     raise ValueError(f"Are the indexes for append or union set double? {right_index}")
                 right_feature_uuid = uuid
@@ -3860,6 +3974,16 @@ Available join types:
             raise ValueError(self._append_or_union_orientation_error(link, "right", link_fw[2], source_framework))
 
         return AppendOrUnionSides(destination_framework, source_framework, left_feature_uuid, right_feature_uuid)
+
+    def _stacking_indexes(self, uuid: UUID, tiers: tuple[Collection[UUID], ...], graph: Graph) -> set[Index]:
+        """The index= the first tier of readers wrote on a feature, else the one the feature holds."""
+        # An input that several readers share holds the index= of the first one only.
+        for readers in tiers:
+            written = {self.reader_indexes[r][uuid] for r in readers if uuid in self.reader_indexes.get(r, {})}
+            if written:
+                return written
+        index = graph.get_nodes()[uuid].feature.index
+        return set() if index is None else {index}
 
     def reduce_children_to_one_level(self, children_uuids: set[UUID], graph: Graph) -> set[UUID]:
         """
@@ -4656,7 +4780,7 @@ Available join types:
         data type or allowed frameworks (_merge_same_framework_groups), except artifact groups, overlapping
         written columns (a name, or a shared part of it), same-named features differing in context, filtered or read
         by differing same-named features (in that merge only), or differing filters. It then splits each group by the
-        sources its features read (_split_by_sources). choose_compute_frameworks uses the groups as returned.
+        sources and links its features read (_split_by_sources). choose_compute_frameworks uses the groups as returned.
 
         Features with data_type=None are "lenient" - they join existing groups
         with matching base properties (options + compute_frameworks).

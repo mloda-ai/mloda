@@ -1,10 +1,13 @@
 import logging
 from collections import OrderedDict, defaultdict
+from collections.abc import Callable, Collection, Mapping
+from dataclasses import dataclass, field
 from typing import Any
 from uuid import UUID
 
 from mloda.core.abstract_plugins.compute_framework import ComputeFramework
 from mloda.core.prepare.graph.graph import Graph
+from mloda.core.abstract_plugins.components.index.index import Index
 from mloda.core.abstract_plugins.components.link import JoinType, Link
 from mloda.core.abstract_plugins.components.utils import is_nominal_subclass
 from mloda.core.prepare.stable_text import stable_text
@@ -25,7 +28,9 @@ def inheritance_distance(child: type, parent: type) -> int:
 def trekker_content_key(trekker: LinkFrameworkTrekker) -> tuple[str, ...]:
     """Sort key built from what a link declares, so it is equal across interpreters."""
     link, left_framework, right_framework = trekker
+    stack = link.jointype in (JoinType.APPEND, JoinType.UNION)  # runs before a keyed join of the same reader
     return (
+        "0" if stack else "1",
         link.jointype.value,
         f"{link.left_feature_group.__module__}:{link.left_feature_group.__qualname__}",
         f"{link.right_feature_group.__module__}:{link.right_feature_group.__qualname__}",
@@ -233,9 +238,23 @@ class LinkTrekker:
         ResolveLinkValidator.validate_data_consistency(self.data, self.data_ordered)
 
 
+@dataclass(frozen=True)
+class ReaderJoins:
+    """The links and indexes one consumer wrote on its own inputs."""
+
+    links: list[Link] = field(default_factory=list)
+    indexes: dict[UUID, Index] = field(default_factory=dict)
+
+
 class ResolveLinks:
-    def __init__(self, graph: Graph, links: set[Link] | None = None) -> None:
+    def __init__(
+        self,
+        graph: Graph,
+        links: set[Link] | None = None,
+        reader_joins: Mapping[UUID, ReaderJoins] | None = None,
+    ) -> None:
         self.graph = graph
+        self.reader_joins = reader_joins or {}
         self.links = links
         self.link_trekker = LinkTrekker()
         self.occurrences: list[tuple[Link, UUID, UUID, UUID]] = []
@@ -352,37 +371,78 @@ class ResolveLinks:
         if not self.links:
             return
 
+        nodes = self.graph.get_nodes()
+        key_columns = {c for link in self.links for index in (link.left_index, link.right_index) for c in index.index}
         for child, parents in self.graph.parent_to_children_mapping.items():
             pairs = self._link_candidate_pairs(child, parents)
             if not pairs:
                 continue
 
-            # A Link pinned on any one of the child's parent features governs the
-            # whole join for that feature-group pair, including the (by-key) index
-            # pair that carries no pin of its own.
-            pinned_links: list[Link] = []
-            for p in parents:
-                node = self.graph.get_nodes()[p]
-                if node.feature is not None and node.feature.link is not None:
-                    pinned_links.append(node.feature.link)
-
+            joins = self.reader_joins.get(child, ReaderJoins())
+            inherited = [link for p in parents for link in self.reader_joins.get(p, ReaderJoins()).links]
+            tiers = [set(joins.links), set(inherited), self.links]
+            chosen = {p: self._chosen_index(child, p, parents) for p in parents}
+            key_inputs = {p for p in parents if str(nodes[p].feature.name) in key_columns}
             for parent_in, parent_out in pairs:
-                r_left = self.graph.get_nodes()[parent_in]
-                r_right = self.graph.get_nodes()[parent_out]
-                left_fg = r_left.feature_group_class
-                right_fg = r_right.feature_group_class
+                left, right = nodes[parent_in], nodes[parent_out]
 
-                # Two-pass matching: exact match first, then polymorphic
+                def fits(link: Link, a: UUID = parent_in, b: UUID = parent_out) -> bool:
+                    return self._fits(link, a, b, key_inputs)
+
+                # The first tier with a link that fits the pair in either direction decides it.
+                claiming = (tier for tier in tiers if any(fits(x) or fits(x, parent_out, parent_in) for x in tier))
                 matched_links = self._find_matching_links(
-                    left_fg,
-                    right_fg,
-                    r_right.feature,
-                    left_feature=r_left.feature,
-                    pinned_links=pinned_links,
+                    left.feature_group_class,
+                    right.feature_group_class,
+                    links=next(claiming, self.links),
+                    left_index=chosen[parent_in],
+                    right_index=chosen[parent_out],
+                    fits=fits,
+                    reader=nodes[child].feature_group_class.__name__,
                 )
 
                 for matched_link in matched_links:
                     self.occurrences.append((matched_link, parent_in, parent_out, child))
+
+    def _chosen_index(self, reader: UUID, uuid: UUID, inputs: set[UUID]) -> Index | None:
+        """The one index= written on an input, else on its group's other inputs, by the reader or one it builds on."""
+        nodes = self.graph.get_nodes()
+        group = nodes[uuid].feature_group_class
+        for readers in ({reader}, inputs):
+            written = [
+                (u, i) for r in readers if r in self.reader_joins for u, i in self.reader_joins[r].indexes.items()
+            ]
+            for members in ({uuid}, {u for u in inputs if nodes[u].feature_group_class is group}):
+                found = {index.index: index for u, index in written if u in members}
+                if found:
+                    return next(iter(found.values())) if len(found) == 1 else None
+        return None
+
+    def _fits(self, link: Link, left: UUID, right: UUID, inputs: set[UUID]) -> bool:
+        """Whether the link can join the pair: no discriminator excludes a side, and no key names another member of it."""
+        nodes = self.graph.get_nodes()
+        left_fg, right_fg = nodes[left].feature_group_class, nodes[right].feature_group_class
+        if not link.matches(left_fg, right_fg) or not self._select_most_specific_links([link], left_fg, right_fg):
+            return False
+        for uuid, group, index, discriminator in (
+            (left, link.left_feature_group, link.left_index, link.left_discriminator),
+            (right, link.right_feature_group, link.right_index, link.right_discriminator),
+        ):
+            node = nodes[uuid]
+            if discriminator is not None and not Link.matches_discriminator(discriminator, node.feature.options):
+                return False
+            for other in (nodes[u] for u in inputs):
+                if (
+                    is_nominal_subclass(other.feature_group_class, group)
+                    and (
+                        other.feature_group_class is not node.feature_group_class
+                        or other.feature.options != node.feature.options
+                    )
+                    and other.feature.name in index.index
+                    and node.feature.name not in index.index  # a key both request singles out neither
+                ):
+                    return False
+        return True
 
     def _link_candidate_pairs(self, child: UUID, parents: set[UUID]) -> list[tuple[UUID, UUID]]:
         """Ordered parent pairs that may carry a link: direct parent pairs plus pairs sharing no closure."""
@@ -427,70 +487,40 @@ class ResolveLinks:
         self,
         left_fg: type,
         right_fg: type,
-        right_feature: Any = None,
-        left_feature: Any = None,
-        pinned_links: list[Link] | None = None,
+        links: Collection[Link] | None = None,
+        left_index: Index | None = None,
+        right_index: Index | None = None,
+        fits: Callable[[Link], bool] = lambda link: True,
+        reader: str = "the feature group that reads both",
     ) -> list[Link]:
-        """Find all matching links using two-pass matching: exact first, then polymorphic.
-
-        Returns all exact matches if any exist, otherwise returns the most specific
-        polymorphic matches (closest in inheritance hierarchy).
-        """
-        if self.links is None:
+        """Exact matches, else the closest polymorphic ones; several that fit one pair of groups are refused."""
+        links = self.links if links is None else links
+        if not links:
             return []
+        matches = [link for link in links if link.matches_exact(left_fg, right_fg)]
+        if not matches:
+            polymorphic = [link for link in links if link.matches_polymorphic(left_fg, right_fg)]
+            matches = self._select_most_specific_links(polymorphic, left_fg, right_fg)
+        if right_index is not None:
+            matches = [link for link in matches if link.right_index == right_index] or matches
+        if left_index is not None:
+            matches = [link for link in matches if link.left_index == left_index] or matches
 
-        # Pass 1: Collect all exact matches
-        exact_matches = [link for link in self.links if link.matches_exact(left_fg, right_fg)]
-        if exact_matches:
-            candidates = exact_matches
-            if len(candidates) > 1:
-                # Narrow by right_index (preserve existing behavior).
-                if right_feature is not None:
-                    index_filtered = [
-                        link
-                        for link in candidates
-                        if right_feature.index is not None and link.right_index == right_feature.index
-                    ]
-                    if index_filtered:
-                        candidates = index_filtered
-
-                # Narrow by a Link pinned on either joining feature, or on any of
-                # the child's sibling parent features (a pin on one joining feature
-                # governs the whole feature-group-pair join).
-                pins = [
-                    f.link
-                    for f in (left_feature, right_feature)
-                    if f is not None and getattr(f, "link", None) is not None
-                ]
-                if pinned_links:
-                    pins.extend(pinned_links)
-                if pins:
-                    pinned = [link for link in candidates if any(link == p for p in pins)]
-                    if pinned:
-                        candidates = pinned
-
-                # Fail loud on residual ASOF ambiguity.
-                # Only the multi-ASOF case raises here: a residual mix of one ASOF + one
-                # non-ASOF candidate is intentionally NOT raised, since non-ASOF ambiguity is
-                # handled by the existing downstream join-type validation (preserves prior behavior).
-                if len(candidates) > 1:
-                    asof_candidates = [link for link in candidates if link.jointype == JoinType.ASOF]
-                    if len(asof_candidates) > 1:
-                        raise ValueError(
-                            f"Ambiguous ASOF links for ({left_fg.__name__}, {right_fg.__name__}): "
-                            f"{len(asof_candidates)} ASOF links share the same join key and cannot be "
-                            "auto-selected. Pin the intended link on the joining feature via "
-                            "Feature(..., link=<the Link>)."
-                        )
-            return candidates
-
-        # Pass 2: If no exact matches, find most specific polymorphic matches
-        polymorphic_matches = [link for link in self.links if link.matches_polymorphic(left_fg, right_fg)]
-        if not polymorphic_matches:
-            return []
-
-        # Find the most specific match (smallest inheritance distance)
-        return self._select_most_specific_links(polymorphic_matches, left_fg, right_fg)
+        # Fitting only settles rivals: a pair that no link fits keeps what matched.
+        rivals = [link for link in matches if fits(link)]
+        if left_fg is right_fg:  # stacks and self-joins may chain several links over one class
+            rivals = [link for link in rivals if link.jointype == JoinType.ASOF]
+        else:
+            matches = rivals or matches
+        if len(rivals) > 1:
+            names = "; ".join(
+                sorted(f"{x.jointype.value} on {x.left_index.index} = {x.right_index.index}" for x in rivals)
+            )
+            raise ValueError(
+                f"Ambiguous links for ({left_fg.__name__}, {right_fg.__name__}): {names}. Declare the intended one on "
+                f"one input of {reader}: Feature(..., link=<the Link>)."
+            )
+        return matches
 
     def _inheritance_distance(self, child: type, parent: type) -> int:
         return inheritance_distance(child, parent)

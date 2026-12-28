@@ -45,6 +45,7 @@ from mloda.core.core.step.feature_group_step import FeatureGroupStep
 from mloda.core.prepare.execution_plan import ExecutionPlan
 from mloda.core.prepare.graph.build_graph import BuildGraph
 from mloda.core.prepare.resolve_graph import ResolveGraph
+from mloda.core.prepare.resolve_links import ReaderJoins
 from mloda.core.abstract_plugins.implementation import (
     accessible_implementations,
     applying_divergences,
@@ -178,6 +179,8 @@ class Engine:
         # get links
         LinkValidator.validate_links(links)
         self.links = set(links) if links is not None else None
+        # The links each consumer declares on its own inputs; an input is shared, so its own link is the first reader's.
+        self.declared_joins: dict[UUID, list[tuple[UUID, Link | None, Index | None]]] = {}
 
         self.data_access_collection = data_access_collection
         self.column_ordering = column_ordering
@@ -365,6 +368,7 @@ class Engine:
                 graph, self.implementations, variant_blocks=self.variant_blocks
             ).resolve()
 
+        reader_joins = self._reader_joins()
         # resolve graph into a queue
         resolver = ResolveGraph(
             graph,
@@ -378,6 +382,7 @@ class Engine:
             implementations=self.implementations,
             handle_of=self._resolve_handle,
             connection_reasons=self.connection_reasons,
+            reader_joins=reader_joins,
         )
         resolver.create_initial_queue()
 
@@ -411,6 +416,7 @@ class Engine:
             input_feature_columns=self.input_feature_columns,
             filter_ties=self.filter_ties,
             key_ties=self.key_ties,
+            reader_indexes={reader: joins.indexes for reader, joins in reader_joins.items()},
         )
         execution_planner.create_execution_plan(
             planned_queue,
@@ -419,6 +425,25 @@ class Engine:
             resolver.resolver_compute_framework.get_declared_frameworks(),
         )
         return execution_planner
+
+    def _reader_joins(self) -> dict[UUID, ReaderJoins]:
+        """What each planned consumer wrote on its inputs, under the uuids of the features that survived merging."""
+
+        def final(uid: UUID) -> UUID:
+            while (survivor := self._intake_survivors.get(uid, uid)) != uid:
+                uid = survivor
+            return uid
+
+        joins: dict[UUID, ReaderJoins] = {}
+        for reader, inputs in self.declared_joins.items():
+            joins.setdefault(
+                final(reader),
+                ReaderJoins(
+                    links=[link for _, link, _ in inputs if link is not None],
+                    indexes={final(uid): index for uid, _, index in inputs if index is not None},
+                ),
+            )
+        return joins
 
     def setup_features_recursion(
         self,
@@ -873,40 +898,28 @@ class Engine:
         if self.links is None:
             return
 
-        feature_name_str = feature.name
-
+        # A feature that is a key itself gets no other key, except of a link its consumer chose for it.
+        is_key = False
+        sides = []
         for link in self.links:
             if link.jointype in (JoinType.APPEND, JoinType.UNION):
                 continue
             left, right = self._link_sides(link, feature_group_class, feature)
-            if left and feature_name_str in link.left_index.index:
-                return
-            if right and feature_name_str in link.right_index.index:
-                return
+            for matched, index, discriminator in (
+                (left, link.left_index, link.left_discriminator),
+                (right, link.right_index, link.right_discriminator),
+            ):
+                if matched and feature.name in index.index:
+                    is_key = True
+                elif matched:
+                    sides.append((link, index, self._link_may_raise(link, feature, discriminator, left != right)))
 
-        for link in self.links:
-            if link.jointype in (JoinType.APPEND, JoinType.UNION):
-                continue
-            left, right = self._link_sides(link, feature_group_class, feature)
-            if left:
+        chosen = {f.link for f in features.collection}
+        read = {str(f.name) for f in features.collection}
+        for link, index, may_raise in sides:
+            if not is_key or index == feature.index or (link in chosen and not read.issuperset(index.index)):
                 self._create_and_add_index_feature(
-                    feature_group_class,
-                    feature_group,
-                    feature,
-                    features.child_uuid,
-                    link.left_index,
-                    link,
-                    self._link_may_raise(link, feature, link.left_discriminator, left != right),
-                )
-            if right:
-                self._create_and_add_index_feature(
-                    feature_group_class,
-                    feature_group,
-                    feature,
-                    features.child_uuid,
-                    link.right_index,
-                    link,
-                    self._link_may_raise(link, feature, link.right_discriminator, left != right),
+                    feature_group_class, feature_group, feature, features.child_uuid, index, link, may_raise
                 )
 
     def _process_index_feature(
@@ -1699,6 +1712,8 @@ class Engine:
         existing.options.union_own_keys(host.options)
         existing.options.explicit_split_context_keys |= host.options.explicit_split_context_keys
         existing.absorb_parts(host)
+        if existing.index is None:
+            existing.index = host.index
         if not host.link_key_only:
             existing.link_key_only = False
         existing.absorb_result_index_columns(host)
@@ -1854,6 +1869,8 @@ class Engine:
             existing_feature.options.union_own_keys(feature.options)
             existing_feature.options.explicit_split_context_keys |= feature.options.explicit_split_context_keys
             existing_feature.absorb_parts(feature)
+            if existing_feature.index is None:
+                existing_feature.index = feature.index
             if not feature.link_key_only:
                 existing_feature.link_key_only = False
             existing_feature.absorb_result_index_columns(feature)
@@ -2075,6 +2092,7 @@ class Engine:
         if features.child_uuid is None:
             raise ValueError(f"Features {features} has no parent uuid although it should have one.")
         self.feature_link_parents[features.child_uuid] = features.parent_uuids
+        self.declared_joins[features.child_uuid] = [(f.uuid, f.link, f.index) for f in features.collection]
         self.setup_features_recursion(
             features, requested=False, depth=depth + 1, consumer=consumer_name, path=(*path, str(feature_name))
         )

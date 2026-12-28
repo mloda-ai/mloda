@@ -7,7 +7,7 @@ from mloda.core.abstract_plugins.implementation import Implementation
 from mloda.core.prepare.choose_compute_frameworks import ChooseComputeFrameworks
 from mloda.core.prepare.graph.graph import Graph
 from mloda.core.prepare.resolve_compute_frameworks import ResolveComputeFrameworks
-from mloda.core.prepare.resolve_links import LinkFrameworkTrekker, ResolveLinks
+from mloda.core.prepare.resolve_links import LinkFrameworkTrekker, ReaderJoins, ResolveLinks
 from mloda.core.abstract_plugins.feature_group import FeatureGroup
 from mloda.core.abstract_plugins.components.feature import Feature
 from mloda.core.abstract_plugins.components.link import Link
@@ -32,6 +32,7 @@ class ResolveGraph:
         implementations: Iterable[type[Implementation[Any]]] | None = None,
         handle_of: Callable[[type[ComputeFramework], Any], tuple[str | None, bool]] | None = None,
         connection_reasons: Mapping[UUID, Mapping[type[ComputeFramework], str]] | None = None,
+        reader_joins: Mapping[UUID, ReaderJoins] | None = None,
     ):
         self.implementations = implementations
         self.pin_frameworks = pin_frameworks or {}
@@ -45,7 +46,7 @@ class ResolveGraph:
         self.positions: Mapping[type[ComputeFramework], int] = positions or {}
         self.nodes_per_feature_group: dict[type[FeatureGroup], set[Feature]] = {}
         self.resolver_compute_framework = ResolveComputeFrameworks()
-        self.resolver_links = ResolveLinks(self.graph, links)
+        self.resolver_links = ResolveLinks(self.graph, links, reader_joins)
 
     def create_initial_queue(self) -> None:
         self.graph.iterate_nodes_and_edges()

@@ -1,29 +1,15 @@
-"""RED-phase tests for ASOF link disambiguation in the link resolver.
+"""Link disambiguation in ``ResolveLinks``: several links that fit one pair of groups must raise.
 
-Two ASOF links between the SAME (left_fg, right_fg) pair that share the same
-by-key index but differ only in ``asof_config`` (e.g. direction) are both kept
-in the ``links`` set (``Link.__eq__``/``__hash__`` include ``asof_config``).
-
-Today ``ResolveLinks._find_matching_links`` narrows exact matches only by
-``right_feature.index``; when both candidates share the same right index it
-returns BOTH, causing a silent double-join. The target behavior is:
-
-  * a Link pinned on a joining Feature (``feature.link``) disambiguates by ==,
-  * if MORE THAN ONE ASOF link still remains after index + pinned narrowing,
-    raise a clear ``ValueError`` telling the user to pin the intended link,
-  * non-ASOF behavior is unchanged.
-
-PART A exercises ``_find_matching_links`` directly (fast, no multiprocessing).
-PART B drives the real path through ``mloda.run_all`` with the link pinned on
-the LEFT feature, as in production.
+PART A calls ``_find_matching_links`` directly, PART B runs ``mloda.run_all`` with the link on the left input.
 """
 
-from typing import Any
+from typing import Any, Literal
 
 import pytest
 
 from mloda.core.abstract_plugins.components.link import Link
 from mloda.core.prepare.graph.graph import Graph
+from mloda.core.prepare.graph.properties import NodeProperties
 from mloda.core.prepare.resolve_links import ResolveLinks
 from mloda.provider import DataCreatorFeatureGroup
 from mloda.provider import FeatureGroup
@@ -46,7 +32,7 @@ from mloda_plugins.compute_framework.base_implementations.pandas.dataframe impor
 
 
 # ============================================================================
-# Mock feature groups (mirror tests/test_core/test_setup/test_asof_link.py)
+# Mock feature groups
 # ============================================================================
 class AsofFGa(FeatureGroup):
     """Mock left feature group with a single by-key index column 'k'."""
@@ -68,6 +54,14 @@ class AsofFGb(FeatureGroup):
     @classmethod
     def index_columns(cls) -> list[Index] | None:
         return [Index(("k",))]
+
+
+class AsofFGaSubOne(AsofFGa):
+    """First subclass of the mock left feature group."""
+
+
+class AsofFGaSubTwo(AsofFGa):
+    """Second subclass of the mock left feature group."""
 
 
 def _link_backward() -> Link:
@@ -93,107 +87,116 @@ def _link_forward() -> Link:
 # ============================================================================
 # PART A - unit tests on ResolveLinks._find_matching_links
 # ============================================================================
-class TestAsofLinkDisambiguationUnit:
+class TestLinkDisambiguationUnit:
     def test_unpinned_ambiguous_raises(self) -> None:
-        """Two ASOF links (same pair, same right index, differing direction) with no
-        pin must FAIL LOUD.
+        """Two ASOF links over the same pair and right index, differing in direction, must raise."""
+        resolver = ResolveLinks(Graph(), {_link_backward(), _link_forward()})
 
-        RED today: ``_find_matching_links`` returns BOTH links and does NOT raise.
-        """
+        with pytest.raises(ValueError, match="link="):
+            resolver._find_matching_links(AsofFGa, AsofFGb, right_index=Index(("k",)))
+
+    @pytest.mark.parametrize("right_index", [Index(("k",)), None], ids=["with_index", "without_index"])
+    def test_given_link_selects_one(self, right_index: Index | None) -> None:
+        """Only the passed links are considered, not every link of the resolver."""
         l_back = _link_backward()
-        l_fwd = _link_forward()
-        resolver = ResolveLinks(Graph(), {l_back, l_fwd})
+        resolver = ResolveLinks(Graph(), {l_back, _link_forward()})
 
-        right_feature = Feature("rv", index=Index(("k",)))
-
-        with pytest.raises(ValueError):
-            resolver._find_matching_links(AsofFGa, AsofFGb, right_feature)
-
-    def test_pin_on_right_feature_selects_one(self) -> None:
-        """A Link pinned on the right feature (equal to, but a distinct object from,
-        the backward link) must narrow the result to exactly that link.
-
-        RED today: index narrowing keeps both links; the pin is ignored.
-        """
-        l_back = _link_backward()
-        l_fwd = _link_forward()
-        resolver = ResolveLinks(Graph(), {l_back, l_fwd})
-
-        right_feature = Feature("rv", link=_link_backward(), index=Index(("k",)))
-
-        matched = resolver._find_matching_links(AsofFGa, AsofFGb, right_feature)
-
-        assert len(matched) == 1
-        assert matched[0] == l_back
-        assert matched[0] != l_fwd
-
-    def test_single_asof_link_still_returns_it(self) -> None:
-        """The common case (exactly one ASOF link) must keep working: no raise.
-
-        Regression guard. Likely GREEN today; guards against an over-broad raise
-        being introduced in the Green phase.
-        """
-        l_back = _link_backward()
-        resolver = ResolveLinks(Graph(), {l_back})
-
-        right_feature = Feature("rv", index=Index(("k",)))
-
-        matched = resolver._find_matching_links(AsofFGa, AsofFGb, right_feature)
+        matched = resolver._find_matching_links(AsofFGa, AsofFGb, links={_link_backward()}, right_index=right_index)
 
         assert matched == [l_back]
 
-    def test_sibling_pin_selects_one(self) -> None:
-        """A pin carried on a sibling parent feature (``pinned_links``) governs the
-        whole feature-group-pair join, including an index pair that carries no pin
-        of its own.
-
-        This is the production case: the pin lives on the joining value feature, but
-        the (by-key) index pair is also evaluated and must honor the same pin.
-        """
+    def test_single_asof_link_still_returns_it(self) -> None:
         l_back = _link_backward()
-        l_fwd = _link_forward()
-        resolver = ResolveLinks(Graph(), {l_back, l_fwd})
+        resolver = ResolveLinks(Graph(), {l_back})
 
-        # The index feature itself carries no pin; the pin arrives via pinned_links.
-        right_feature = Feature("rv", index=Index(("k",)))
+        matched = resolver._find_matching_links(AsofFGa, AsofFGb, right_index=Index(("k",)))
 
-        matched = resolver._find_matching_links(AsofFGa, AsofFGb, right_feature, pinned_links=[_link_backward()])
+        assert matched == [l_back]
 
-        assert len(matched) == 1
-        assert matched[0] == l_back
-        assert matched[0] != l_fwd
-
-    def test_conflicting_sibling_pins_raise(self) -> None:
-        """Two DIFFERENT ASOF links pinned by different sibling parents cannot be
-        auto-selected: the fail-loud raise must still fire (no silent double-join).
-        """
-        l_back = _link_backward()
-        l_fwd = _link_forward()
-        resolver = ResolveLinks(Graph(), {l_back, l_fwd})
-
-        right_feature = Feature("rv", index=Index(("k",)))
-
-        with pytest.raises(ValueError):
-            resolver._find_matching_links(
-                AsofFGa, AsofFGb, right_feature, pinned_links=[_link_backward(), _link_forward()]
-            )
-
-    def test_non_asof_multiple_exact_unaffected(self) -> None:
-        """Two NON-asof links for the same pair (kept distinct via differing right
-        index) must both be returned without raising.
-
-        Documents that the new raise is ASOF-scoped. GREEN today and must stay
-        green after the Green phase. ``right_feature=None`` skips index narrowing,
-        so both inner links survive to the return.
-        """
+    def test_several_inner_links_raise(self) -> None:
         l_inner_k = Link.inner(JoinSpec(AsofFGa, "k"), JoinSpec(AsofFGb, "k"))
-        l_inner_k2 = Link.inner(JoinSpec(AsofFGa, "k"), JoinSpec(AsofFGb, "k2"))
+        l_inner_k2 = Link.inner(JoinSpec(AsofFGa, "k2"), JoinSpec(AsofFGb, "k2"))
         resolver = ResolveLinks(Graph(), {l_inner_k, l_inner_k2})
 
-        matched = resolver._find_matching_links(AsofFGa, AsofFGb, None)
+        with pytest.raises(ValueError, match="link="):
+            resolver._find_matching_links(AsofFGa, AsofFGb)
+
+    def test_several_links_over_one_class_do_not_raise(self) -> None:
+        """Index chains over one class are legitimate."""
+        l_inner_k = Link.inner(JoinSpec(AsofFGa, "k"), JoinSpec(AsofFGa, "k2"))
+        l_inner_k2 = Link.inner(JoinSpec(AsofFGa, "k2"), JoinSpec(AsofFGa, "k3"))
+        resolver = ResolveLinks(Graph(), {l_inner_k, l_inner_k2})
+
+        matched = resolver._find_matching_links(AsofFGa, AsofFGa)
 
         assert len(matched) == 2
         assert set(matched) == {l_inner_k, l_inner_k2}
+
+    def test_two_asof_links_over_one_class_raise(self) -> None:
+        directions: tuple[Literal["backward", "forward"], ...] = ("backward", "forward")
+        links = {
+            Link.asof(
+                JoinSpec(AsofFGa, "k"),
+                JoinSpec(AsofFGa, "k"),
+                left_time_column="t",
+                right_time_column="t",
+                direction=direction,
+            )
+            for direction in directions
+        }
+        resolver = ResolveLinks(Graph(), links)
+
+        with pytest.raises(ValueError, match="link="):
+            resolver._find_matching_links(AsofFGa, AsofFGa)
+
+    def test_option_variants_that_both_request_the_key_both_fit(self) -> None:
+        link = Link.inner(JoinSpec(AsofFGa, "k"), JoinSpec(AsofFGb, "k"))
+        nodes: list[tuple[Feature, type[FeatureGroup]]] = [
+            (Feature("lv"), AsofFGa),
+            (Feature("k", options={"variant": 1}), AsofFGb),
+            (Feature("k", options={"variant": 2}), AsofFGb),
+        ]
+        graph = Graph()
+        for feature, feature_group in nodes:
+            graph.add_node(feature.uuid, NodeProperties(feature, feature_group))
+        left, one, two = (feature.uuid for feature, _ in nodes)
+        resolver = ResolveLinks(graph, {link})
+
+        assert resolver._fits(link, left, one, {left, one, two})
+        assert resolver._fits(link, left, two, {left, one, two})
+
+    @pytest.mark.parametrize(
+        "other_right_key, right_index",
+        [("k2", None), ("k", Index(("k",)))],
+        ids=["left_index_only", "same_right_key"],
+    )
+    def test_left_index_selects_one(self, other_right_key: str, right_index: Index | None) -> None:
+        first = Link.inner(JoinSpec(AsofFGa, "k"), JoinSpec(AsofFGb, "k"))
+        second = Link.inner(JoinSpec(AsofFGa, "k2"), JoinSpec(AsofFGb, other_right_key))
+        resolver = ResolveLinks(Graph(), {first, second})
+
+        for link, column in ((first, "k"), (second, "k2")):
+            matched = resolver._find_matching_links(
+                AsofFGa, AsofFGb, left_index=Index((column,)), right_index=right_index
+            )
+
+            assert matched == [link]
+
+    def test_base_class_self_join_does_not_fit_two_subclasses(self) -> None:
+        link = Link.inner(JoinSpec(AsofFGa, "k"), JoinSpec(AsofFGa, "k2"))
+        nodes: list[tuple[Feature, type[FeatureGroup]]] = [
+            (Feature("k"), AsofFGaSubOne),
+            (Feature("k2", options={"side": "same"}), AsofFGaSubOne),
+            (Feature("k2"), AsofFGaSubTwo),
+        ]
+        graph = Graph()
+        for feature, feature_group in nodes:
+            graph.add_node(feature.uuid, NodeProperties(feature, feature_group))
+        left, same, other = (feature.uuid for feature, _ in nodes)
+        resolver = ResolveLinks(graph, {link})
+
+        assert resolver._fits(link, left, same, {left, same})
+        assert not resolver._fits(link, left, other, {left, other})
 
 
 # ============================================================================
@@ -324,19 +327,9 @@ def _run_joined(joined_fg: type[FeatureGroup], flight_server: Any) -> list[str]:
 
 class TestAsofLinkDisambiguationRunAll:
     def test_pinned_backward_selects_backward(self, flight_server: Any) -> None:
-        """Pinning the backward link on the left feature must yield backward rows.
-
-        RED today: both ASOF links are registered (the left-feature pin is ignored
-        by the resolver call site), so the join double-registers / mis-joins rather
-        than honoring the pin.
-        """
+        """Pinning the backward link on the left feature must yield backward rows."""
         assert _run_joined(DisambigBackwardJoinedFeature, flight_server) == _EXPECTED_BACKWARD
 
     def test_pinned_forward_selects_forward(self, flight_server: Any) -> None:
-        """Pinning the forward link on the left feature must yield forward rows
-        (distinct from backward), proving the pin actually controls selection.
-
-        RED today: the forward pin is ignored; the default-backward double-join can
-        never produce the forward rows.
-        """
+        """Pinning the forward link on the left feature must yield forward rows."""
         assert _run_joined(DisambigForwardJoinedFeature, flight_server) == _EXPECTED_FORWARD

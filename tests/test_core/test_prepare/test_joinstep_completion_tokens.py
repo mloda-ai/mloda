@@ -20,6 +20,7 @@ from mloda.core.prepare.execution_plan import ExecutionPlan
 from mloda.core.prepare.graph.graph import Graph
 from mloda.core.prepare.graph.properties import NodeProperties
 from mloda.core.prepare.resolve_links import LinkTrekker
+from mloda.core.prepare.resolved_join import JoinSide, ResolvedJoin, ResolvedJoinSide
 from mloda.provider import DataCreatorFeatureGroup
 from mloda.provider import ComputeFramework
 from mloda.provider import FeatureGroup
@@ -355,8 +356,38 @@ def test_add_joinstep_never_makes_a_joinstep_wait_for_itself() -> None:
     )
 
 
-def test_a_chained_append_joinstep_waits_for_the_joinstep_of_the_link_it_was_handed() -> None:
-    """Hand built JoinSteps stand in for the join planner's output: the head appends what the tail first completed."""
+def _record(step: JoinStep, consumer: UUID) -> ResolvedJoin:
+    """The record the join planner keeps next to a JoinStep, with its one consumer."""
+    link = step.link
+
+    def side(fg: type[FeatureGroup], index: Index, uuids: set[UUID]) -> ResolvedJoinSide:
+        return ResolvedJoinSide(fg, index, frozenset(uuids), frozenset({PyArrowTable}))
+
+    return ResolvedJoin(
+        link_uuid=link.uuid,
+        jointype=link.jointype,
+        left=side(link.left_feature_group, link.left_index, step.destination_framework_uuids),
+        right=side(link.right_feature_group, link.right_index, step.source_framework_uuids),
+        destination_side=JoinSide.LEFT,
+        destination_uuids=frozenset(step.destination_framework_uuids),
+        source_uuids=frozenset(step.source_framework_uuids),
+        destination_framework=PyArrowTable,
+        source_framework=PyArrowTable,
+        consumers=frozenset({consumer}),
+        depends_on=frozenset(),
+        token=step.uuid,
+    )
+
+
+@pytest.mark.parametrize(
+    "recorded, shared, waits",
+    [(False, False, True), (True, True, True), (True, False, False)],
+    ids=["no_records", "shared_consumer", "own_consumers"],
+)
+def test_a_chained_append_joinstep_waits_for_the_stack_into_its_source(
+    recorded: bool, shared: bool, waits: bool
+) -> None:
+    """Hand built JoinSteps: recorded stacks wait only if they share a consumer."""
     planned = _planned()
     head_link = Link.append(
         JoinSpec(TokenAppendSource, APPEND_HEAD_INDEX), JoinSpec(TokenAppendSource, APPEND_MIDDLE_INDEX)
@@ -365,16 +396,20 @@ def test_a_chained_append_joinstep_waits_for_the_joinstep_of_the_link_it_was_han
         JoinSpec(TokenAppendSource, APPEND_MIDDLE_INDEX), JoinSpec(TokenAppendSource, APPEND_TAIL_INDEX)
     )
     head_uuid, middle_uuid, tail_uuid = uuid4(), uuid4(), uuid4()
-
     head = JoinStep(head_link, PyArrowTable, PyArrowTable, {head_uuid, middle_uuid}, {head_uuid}, {middle_uuid})
     tail = JoinStep(tail_link, PyArrowTable, PyArrowTable, {middle_uuid, tail_uuid}, {middle_uuid}, {tail_uuid})
     planned.pre_execution_plan.extend([head, tail])
-    trek(planned.link_trekker, head_link, (PyArrowTable, PyArrowTable), head_uuid)
-    trek(planned.link_trekker, tail_link, (PyArrowTable, PyArrowTable), middle_uuid)
+    head_consumer = uuid4()
+    tail_consumer = head_consumer if shared else uuid4()
+    trek(planned.link_trekker, head_link, (PyArrowTable, PyArrowTable), head_consumer)
+    trek(planned.link_trekker, tail_link, (PyArrowTable, PyArrowTable), tail_consumer)
+    if recorded:
+        planned.plan.planned_records = [_record(head, head_consumer), _record(tail, tail_consumer)]
 
     _add_joinstep(planned)
 
-    assert tail.uuid in head.required_uuids, f"the chained edge must name the tail JoinStep; got: {head.required_uuids}"
+    assert (tail.uuid in head.required_uuids) is waits, f"unexpected chained edge; got: {head.required_uuids}"
+    assert head.uuid not in tail.required_uuids
     assert tail_link.uuid not in head.required_uuids, "no step may keep waiting on the link uuid"
     assert {head_uuid, middle_uuid} <= head.required_uuids, "the expansion swallowed a parent uuid"
 

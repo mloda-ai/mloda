@@ -1555,25 +1555,34 @@ def test_pinned_and_unpinned_request_share_one_filtered_step(pinned_first: bool)
 
 
 class PinnedFilterOrders(_PlanRoot):
-    NAMES = ("pin_sales", "pin_region")
+    NAMES = ("pin_sales", "pin_region", "pin_cost")
 
     @classmethod
     def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
-        return {"pin_sales": [1, 2, 3], "pin_region": ["N", "S", "S"]}
+        return {"pin_sales": [1, 2, 3], "pin_region": ["N", "S", "S"], "pin_cost": [10, 20, 30]}
 
 
-@pytest.mark.parametrize("order", list(permutations(("pin_sales", "pin_region", "pinned"))))
+_PIN_FILTER_ORDERS = list(permutations(("pin_sales", "pin_region", "pinned")))
+# the repeated column is not the filter column
+_PIN_COST_ORDERS = list(permutations(("pin_sales", "pin_cost", "pinned_cost")))
+
+
+@pytest.mark.parametrize(
+    "order", _PIN_FILTER_ORDERS + [(*order, "other_options") for order in _PIN_FILTER_ORDERS] + _PIN_COST_ORDERS
+)
 @pytest.mark.parametrize("scoped", [False, True], ids=["plain", "group"])
-def test_pinning_a_second_request_for_the_filter_column_keeps_sibling_rows_filtered(
-    order: tuple[str, ...], scoped: bool
-) -> None:
-    pinned = Feature("pin_region", compute_framework="PandasDataFrame")
+def test_pinning_a_repeated_request_keeps_sibling_rows_filtered(order: tuple[str, ...], scoped: bool) -> None:
+    requests = {
+        "pinned": Feature("pin_region", compute_framework="PandasDataFrame"),
+        "other_options": Feature("pin_region", options=Options(group={"k": 1})),
+        "pinned_cost": Feature("pin_cost", compute_framework="PandasDataFrame"),
+    }
     global_filter = GlobalFilter()
     column = Feature("pin_region", feature_group=PinnedFilterOrders) if scoped else "pin_region"
     global_filter.add_filter(column, "equal", {"value": "S"})
 
     results = mloda.run_all(
-        [pinned if name == "pinned" else name for name in order],
+        [requests.get(name, name) for name in order],
         compute_frameworks=[PandasDataFrame, PyArrowTable],
         plugin_collector=PluginCollector.enabled_feature_groups({PinnedFilterOrders}),
         global_filter=global_filter,
@@ -1581,6 +1590,7 @@ def test_pinning_a_second_request_for_the_filter_column_keeps_sibling_rows_filte
 
     frames = [frame.to_pydict() if isinstance(frame, pa.Table) else frame.to_dict(orient="list") for frame in results]
     assert [frame["pin_sales"] for frame in frames if "pin_sales" in frame] == [[2, 3]]
+    assert all(frame["pin_region"] == ["S", "S"] for frame in frames if "pin_region" in frame)
 
 
 class PinnedUnpinnedSharedOtherRootFG(_ConnAwareRoot):

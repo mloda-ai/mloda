@@ -13,6 +13,7 @@ context suites). Only context entries recorded in options.inherited_context_keys
 participate.
 """
 
+import copy
 import itertools
 from collections.abc import Callable
 from typing import Any, cast
@@ -458,15 +459,6 @@ def _case(*features: Feature, **merge_kwargs: Any) -> MergeCase:
     return _group(set(features)), merge_kwargs
 
 
-def _filter_for(*names: str, same: bool = True) -> GlobalFilter:
-    global_filter = GlobalFilter()
-    for name in names:
-        column = "merge_col" if same else f"merge_col_{name}"
-        single_filter = SingleFilter(Feature(column), FilterType.EQUAL, {"value": 1})
-        global_filter.add_filter_to_collection(MergeProbeFG, FeatureName(name), single_filter)
-    return global_filter
-
-
 def _merges_data_types() -> MergeCase:
     return _case(_chosen(Feature("m_a", data_type=DataType.INT32)), _chosen(Feature("m_b", data_type=DataType.INT64)))
 
@@ -481,12 +473,28 @@ def _merges_typed_and_untyped() -> MergeCase:
     )
 
 
-def _merges_identical_filters() -> MergeCase:
+def _filtered(second: Callable[[SingleFilter], SingleFilter] | None = None) -> MergeCase:
+    """m_a holds one declaration, m_b what `second` makes of it, or nothing."""
+    global_filter = GlobalFilter()
+    single_filter = SingleFilter(Feature("merge_col"), FilterType.EQUAL, {"value": 1})
+    global_filter.add_filter_to_collection(MergeProbeFG, FeatureName("m_a"), single_filter)
+    if second is not None:
+        global_filter.add_filter_to_collection(MergeProbeFG, FeatureName("m_b"), second(single_filter))
     return _case(
         _chosen(Feature("m_a", data_type=DataType.INT32)),
         _chosen(Feature("m_b", data_type=DataType.INT64)),
-        global_filter=_filter_for("m_a", "m_b"),
+        global_filter=global_filter,
     )
+
+
+def _merges_identical_filters() -> MergeCase:
+    def from_another_host(single_filter: SingleFilter) -> SingleFilter:
+        # Same uuid, unequal object: a match takes the frameworks its host allows.
+        match = copy.copy(single_filter)
+        match.filter_feature.compute_frameworks = {PyArrowTable}
+        return match
+
+    return _filtered(from_another_host)
 
 
 def _merges_when_can_merge_accepts() -> MergeCase:
@@ -547,11 +555,20 @@ def _keeps_int_and_array_input_data_match() -> MergeCase:
 
 
 def _keeps_differing_filters() -> MergeCase:
-    return _case(
-        _chosen(Feature("m_a", data_type=DataType.INT32)),
-        _chosen(Feature("m_b", data_type=DataType.INT64)),
-        global_filter=_filter_for("m_a"),
-    )
+    return _filtered()
+
+
+def _keeps_one_declaration_on_differing_columns() -> MergeCase:
+    def renamed(single_filter: SingleFilter) -> SingleFilter:
+        match = copy.copy(single_filter)
+        match.filter_feature.name = FeatureName("merge_col_other")
+        return match
+
+    return _filtered(renamed)
+
+
+def _keeps_two_declarations_on_one_column() -> MergeCase:
+    return _filtered(lambda _: SingleFilter(Feature("merge_col"), FilterType.EQUAL, {"value": 2}))
 
 
 def _keeps_when_can_merge_rejects() -> MergeCase:
@@ -621,6 +638,8 @@ def test_merge_same_framework_groups_merges(build: Callable[[], MergeCase], expe
         (_keeps_list_and_array_split_context, [["m_a"], ["m_b"]]),
         (_keeps_int_and_array_input_data_match, [["m_a"], ["m_b"]]),
         (_keeps_differing_filters, [["m_a"], ["m_b"]]),
+        (_keeps_one_declaration_on_differing_columns, [["m_a"], ["m_b"]]),
+        (_keeps_two_declarations_on_one_column, [["m_a"], ["m_b"]]),
         (_keeps_when_can_merge_rejects, [["m_a"], ["m_b"]]),
         (_keeps_disjoint_parts_with_differing_plain_context, [["x"], ["x"]]),
         (_keeps_same_part_two_types, [["x"], ["x"]]),

@@ -123,6 +123,31 @@ class TestSparkMergeEngine:
             (None, None, None, 3),
         ]
 
+    def test_merge_swapped_key_names_of_mixed_numeric_types(self, spark_session: Any) -> None:
+        """A right-only row of an outer join is filled from the right across bigint and double."""
+        left = spark_session.createDataFrame([(1, 1.0, 1), (2, 2.0, 2)], "a bigint, b double, x bigint")
+        right = spark_session.createDataFrame([(2, 2.0, 2), (3, 4.0, 3)], "b bigint, a double, y bigint")
+        link = make_merge_link(JoinType.OUTER, Index(("a", "b")), Index(("b", "a")))
+
+        result = SparkMergeEngine(spark_session).merge(left, right, link)
+
+        assert result.columns == ["a", "b", "x", "y"]
+        assert sorted((tuple(row) for row in result.collect()), key=lambda row: row[3] or 0) == [
+            (1.0, 1.0, 1, None),
+            (2.0, 2.0, 2, 2),
+            (4.0, 3.0, None, 3),
+        ]
+
+    def test_merge_equal_indexes_with_a_repeated_name(self, spark_session: Any) -> None:
+        left = spark_session.createDataFrame([(1, 10), (2, 20)], "k bigint, lv bigint")
+        right = spark_session.createDataFrame([(1, 30), (3, 40)], "k bigint, rv bigint")
+        link = make_merge_link(JoinType.OUTER, Index(("k", "k")), Index(("k", "k")))
+
+        result = SparkMergeEngine(spark_session).merge(left, right, link)
+
+        assert result.columns == ["k", "lv", "rv"]
+        assert sorted(tuple(row) for row in result.collect()) == [(1, 10, 30), (2, 20, None), (3, None, 40)]
+
     @pytest.mark.parametrize(
         ("left_names", "right_names", "right_keys"),
         [

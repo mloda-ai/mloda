@@ -34,6 +34,7 @@ from mloda_plugins.compute_framework.base_implementations.sql.sql_base_relation 
 from mloda_plugins.compute_framework.base_implementations.sql.sql_utils import (
     ensure_append_lengths,
     ensure_distinct_identifiers,
+    fold_identifier,
     quote_ident,
 )
 from mloda_plugins.compute_framework.base_implementations.sql.sql_window import (
@@ -557,19 +558,20 @@ class SqliteRelation(SqlBaseRelation):
         return [arrow_type for arrow_type in resolved_hints if arrow_type is not None]
 
     def _boundary_type(self, column: str) -> pa.DataType | None:
-        """Type of a column carried unchanged from an upstream named select, else None."""
+        """Type of a column carried unchanged from the furthest upstream named select, else None."""
         relation = self
+        origin: SqliteRelation | None = None
         while relation._probe is not None:
             projection, source = relation._probe
             named = ", ".join(quote_ident(c) for c in relation.columns)
             carried = projection == named or _raw_sql_projection_starts_with_star(projection)
             if not carried or column not in source.columns:
                 break
-            # Its type is settled there; a probe failing further down must not change it.
             if source._typed_boundary:
-                return source.types[source.columns.index(column)]
+                origin = source
             relation = source
-        return None
+        # Read only the furthest one: reading a nearer one recurses through every level below it.
+        return None if origin is None else origin.types[origin.columns.index(column)]
 
     def _placeholder_rows(self) -> list[tuple[Any, ...]]:
         """Each probe level pads to `_PROBE_ROWS` rows, so partitioned offsets up to `_PROBE_ROWS - 2` stay typed."""
@@ -670,13 +672,18 @@ class SqliteRelation(SqlBaseRelation):
         sql = f"CREATE TEMP VIEW {quote_ident(new_name)} AS SELECT {projection} FROM {quote_ident(self._table_name)}"  # nosec
         self._connection.execute(sql)
         fallback: list[pa.DataType] | None = None
+        output_columns: list[str] | None = None
         if _raw_sql is None:
             source_types = self._unhinted_types()
             if source_types is not None:
                 type_map = dict(zip(self.columns, source_types, strict=True))
                 if all(c in type_map for c in columns):
                     fallback = [type_map[c] for c in columns]
-        if _raw_sql is not None:
+            # SQLite renames repeated names and pseudo-columns, so only certain names are seeded.
+            distinct = len({fold_identifier(c) for c in columns}) == len(columns)
+            if distinct and all(c in self.columns for c in columns):
+                output_columns = list(columns)
+        else:
             cursor = self._connection.execute(f"SELECT * FROM {quote_ident(new_name)} LIMIT 0")  # nosec
             output_columns = [desc[0] for desc in cursor.description]
             types = self._types_for_raw_sql_projection(projection, output_columns)
@@ -684,6 +691,7 @@ class SqliteRelation(SqlBaseRelation):
             self._connection, new_name, _is_view=True, _types=types, _probe=(projection, self), _fallback_types=fallback
         )
         rel._typed_boundary = _raw_sql is None
+        rel._cached_columns = output_columns
         return rel
 
     def set_alias(self, alias: str) -> "SqliteRelation":
@@ -760,6 +768,7 @@ class SqliteRelation(SqlBaseRelation):
             _fallback_types=self._unhinted_types(),
         )
         rel._typed_boundary = self._typed_boundary
+        rel._cached_columns = list(self.columns)
         return rel
 
     def drop(self) -> None:
@@ -942,9 +951,11 @@ class SqliteRelation(SqlBaseRelation):
         if source_types is not None:
             type_map = dict(zip(self.columns, source_types, strict=True))
             fallback = [type_map[c] for c in columns]
-        return SqliteRelation(
+        rel = SqliteRelation(
             self._connection, new_name, _is_view=True, _types=types, _probe=(projection, self), _fallback_types=fallback
         )
+        rel._cached_columns = list(columns)
+        return rel
 
     def _assert_window_supported(self) -> None:
         _assert_window_supported()

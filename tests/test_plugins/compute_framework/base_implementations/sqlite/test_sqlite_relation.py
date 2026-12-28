@@ -452,7 +452,10 @@ class TestSqliteRelation(SqlRelationWindowSuite):
         types = dict(zip(built.columns, built.types, strict=True))
         assert (types["quad"], types["rn"]) == (pa.int64(), pa.int64())
 
-    def test_chained_named_selects_evaluate_each_feature_only_when_read(self, connection: sqlite3.Connection) -> None:
+    @pytest.mark.parametrize("helper", [False, True], ids=["plain", "all_null_helper"])
+    def test_chained_named_selects_evaluate_each_feature_only_when_read(
+        self, connection: sqlite3.Connection, helper: bool
+    ) -> None:
         calls = 0
 
         def counting(value: int) -> int:
@@ -461,10 +464,17 @@ class TestSqliteRelation(SqlRelationWindowSuite):
             return value
 
         connection.create_function("counting", 1, counting)
-        source = SqliteRelation.from_arrow(connection, pa.table({"value": pa.array([3, 1, 2], pa.int64())}))
+        kept_types = [pa.int64(), pa.string()] if helper else [pa.int64()]
+        kept_values: dict[str, list[int | None]] = {"value": [3, 1, 2]}
+        if helper:
+            kept_values["helper"] = [None, None, None]
         costs: dict[int, int] = {}
 
         for count in (1, 4):
+            # Fresh per count: a type cached on the source would hide the upstream reads.
+            source = SqliteRelation.from_arrow(connection, pa.table({"value": pa.array([3, 1, 2], pa.int64())}))
+            if helper:
+                source = source.select(_raw_sql="*, NULL AS helper").select("value", "helper")
             calls = 0
             built = source
             for i in range(count):
@@ -479,12 +489,32 @@ class TestSqliteRelation(SqlRelationWindowSuite):
             costs[count] = calls
             features = [f"f{i}" for i in range(count)]
 
-            assert types == [pa.int64()] * (count + 1)
+            assert types == kept_types + [pa.int64()] * count
             assert table.schema.types == types
-            assert table.to_pydict() == {"value": [3, 1, 2], **{name: [6, 1, 3] for name in features}}
+            assert table.to_pydict() == {**kept_values, **{name: [6, 1, 3] for name in features}}
 
         assert costs[1] > 0
         assert costs[4] == 4 * costs[1]
+
+    def test_columns_of_named_select_and_order_run_no_sql(self, connection: sqlite3.Connection) -> None:
+        source = SqliteRelation.from_arrow(
+            connection, pa.table({"value": pa.array([1], pa.int64()), "name": pa.array(["a"], pa.string())})
+        )
+        selected = source.select("name", "value")
+        ordered = source.order("value")
+        ordered_select = selected.order("value")
+        statements: list[str] = []
+        connection.set_trace_callback(statements.append)
+
+        columns = [selected.columns, ordered.columns, ordered_select.columns]
+
+        assert statements == []
+        assert columns == [["name", "value"], ["value", "name"], ["name", "value"]]
+
+    def test_select_repeated_name_keeps_suffixed_column(self, connection: sqlite3.Connection) -> None:
+        source = SqliteRelation.from_arrow(connection, pa.table({"a": pa.array([1], pa.int64())}))
+
+        assert source.select("a", "a").columns == ["a", "a:1"]
 
     def test_passthrough_types_survive_row_number_and_order(self, connection: sqlite3.Connection) -> None:
         arrow = pa.table(
@@ -711,8 +741,10 @@ class TestSqliteRelation(SqlRelationWindowSuite):
         connection.execute("CREATE TABLE loose (a, n NUMERIC)")
         connection.executemany("INSERT INTO loose VALUES (1, 1)", [()] * rows)
 
-        arrow = SqliteRelation(connection, "loose").select("a", pseudo).to_arrow_table()
+        selected = SqliteRelation(connection, "loose").select("a", pseudo)
+        arrow = selected.to_arrow_table()
 
+        assert selected.columns == ["a", "rowid"]
         assert (arrow.num_rows, arrow.schema.types[-1]) == (rows, pa.int64())
 
     @pytest.mark.parametrize("rows", [0, 1])
@@ -723,6 +755,7 @@ class TestSqliteRelation(SqlRelationWindowSuite):
         selected = built.select("a", pseudo)
 
         expected = [pa.int64(), pa.int64()]
+        assert selected.columns == ["a", "rowid"]
         assert (selected.types, selected.to_arrow_table().schema.types) == (expected, expected)
 
     @pytest.mark.parametrize("mode", ["join", "append"])
@@ -1079,6 +1112,7 @@ class TestTypeHints:
         connection.set_trace_callback(statements.append)
 
         assert derived.type_hints == [pa.string(), pa.int64(), None]
+        assert derived.select("a", "c").type_hints == [pa.int64(), None]
         assert not [s for s in statements if s.startswith("SELECT *") and "LIMIT 0" not in s]
 
     def test_non_star_raw_projection_reports_none_for_computed_column(self, connection: sqlite3.Connection) -> None:

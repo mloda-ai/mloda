@@ -607,6 +607,23 @@ class TestSqliteTemporalEquiJoin:
         out = SqliteMergeEngine(connection).merge(left, right, link).to_arrow_table()
         assert sorted((r["lv"], r["rv"]) for r in out.to_pylist()) == [(1, 7), (3, 9)]
 
+    def test_multi_index_keeps_type_of_all_null_column_from_named_select(self, connection: sqlite3.Connection) -> None:
+        schema = pa.schema([("k", pa.int64()), ("t", _ZONE_UTC), ("x", pa.int64())])
+        typed = SqliteRelation.from_arrow(
+            connection, pa.table({"k": [1, 2], "t": [_S, _L], "x": [None, None]}, schema=schema)
+        )
+        left = typed.select(_raw_sql="*, x + 1 AS y").select("k", "t", "y")
+        right = SqliteRelation.from_arrow(connection, pa.table({"k": [1], "t": pa.array([_S], _ZONE_UTC), "rv": [7]}))
+        link = make_merge_link(JoinType.INNER, Index(("k", "t")), Index(("k", "t")))
+
+        result = SqliteMergeEngine(connection).merge(left, right, link)
+        types = dict(zip(result.columns, result.types, strict=True))
+        out = result.to_arrow_table()
+
+        assert types["y"] == pa.int64()
+        assert out.schema.field("y").type == pa.int64()
+        assert (out.column("y").to_pylist(), out.column("rv").to_pylist()) == ([None], [7])
+
     def test_null_temporal_key_never_matches(self, connection: sqlite3.Connection) -> None:
         left = self._rel(connection, [None, _S], pa.timestamp("us", tz="+02:00"), "lv", [1, 2])
         right = self._rel(connection, [None, _S], pa.timestamp("us", tz="UTC"), "rv", [8, 9])

@@ -338,6 +338,48 @@ class TestSqliteRelation(SqlRelationWindowSuite):
         assert (types["w"], types["d"]) == (pa.int64(), pa.int64())
         assert (schema.field("w").type, schema.field("d").type) == (pa.int64(), pa.int64())
 
+    @pytest.mark.parametrize("ordered", [False, True], ids=["unordered", "ordered"])
+    @pytest.mark.parametrize("rows", [0, 3], ids=["empty", "all_null"])
+    def test_chained_named_selects_keep_types_without_values(
+        self, connection: sqlite3.Connection, rows: int, ordered: bool
+    ) -> None:
+        def fail_on_value(value: int | None) -> int | None:
+            if value is not None:
+                raise ValueError("value")
+            return value
+
+        connection.create_function("fail_on_value", 1, fail_on_value)
+        built = SqliteRelation.from_arrow(connection, pa.table({"value": pa.array([None] * rows, pa.int64())}))
+        features = [
+            ("LAG(value, 4)", "first"),
+            ("LAG(first, 4)", "second"),
+            ("MAX(fail_on_value(value))", "failing"),
+            ("LAG(first, 1)", "later"),
+        ]
+        for func, alias in features:
+            numbered = built.with_row_number("rn", order_by=[OrderBy("value")])
+            built = numbered.window(func, alias, order_by=[OrderBy("value")]).select(*built.columns, alias)
+            if ordered:
+                built = built.order("value")
+
+        types = dict(zip(built.columns, built.types, strict=True))
+        schema = built.to_arrow_table().schema
+        kept = ["value", "first", "second", "later"]
+
+        assert {name: types[name] for name in kept} == dict.fromkeys(kept, pa.int64())
+        assert {name: schema.field(name).type for name in kept} == dict.fromkeys(kept, pa.int64())
+        assert (types["failing"], schema.field("failing").type) == (pa.string(), pa.string())
+
+    @pytest.mark.parametrize("rows", [0, 3], ids=["empty", "all_null"])
+    def test_raw_sql_rename_does_not_keep_the_replaced_column_type(
+        self, connection: sqlite3.Connection, rows: int
+    ) -> None:
+        table = pa.table({"a": pa.array([None] * rows, pa.int64()), "b": pa.array([None] * rows, pa.string())})
+
+        built = SqliteRelation.from_arrow(connection, table).select("a", "b").select(_raw_sql="b AS a")
+
+        assert (built.types, built.to_arrow_table().schema.types) == ([pa.string()], [pa.string()])
+
     @pytest.mark.parametrize("partition_by", [["region"], ["region", "sub"]])
     def test_offset_window_type_probe_limit_is_pinned(
         self, connection: sqlite3.Connection, partition_by: list[str]
@@ -399,6 +441,7 @@ class TestSqliteRelation(SqlRelationWindowSuite):
         built = (
             source.select(_raw_sql="*, value * 2 AS doubled")
             .select(_raw_sql="*, doubled * 2 AS quad")
+            .select("value", "ts", "quad")
             .with_row_number("rn", order_by=[OrderBy("value")])
             .order("value")
             .order("ts")
@@ -408,6 +451,40 @@ class TestSqliteRelation(SqlRelationWindowSuite):
         assert not [s for s in statements if s.startswith("SELECT *") and "LIMIT 0" not in s]
         types = dict(zip(built.columns, built.types, strict=True))
         assert (types["quad"], types["rn"]) == (pa.int64(), pa.int64())
+
+    def test_chained_named_selects_evaluate_each_feature_only_when_read(self, connection: sqlite3.Connection) -> None:
+        calls = 0
+
+        def counting(value: int) -> int:
+            nonlocal calls
+            calls += 1
+            return value
+
+        connection.create_function("counting", 1, counting)
+        source = SqliteRelation.from_arrow(connection, pa.table({"value": pa.array([3, 1, 2], pa.int64())}))
+        costs: dict[int, int] = {}
+
+        for count in (1, 4):
+            calls = 0
+            built = source
+            for i in range(count):
+                numbered = built.with_row_number("rn", order_by=[OrderBy("value")])
+                windowed = numbered.window("SUM(counting(value))", f"f{i}", order_by=[OrderBy("value")])
+                built = windowed.select(*built.columns, f"f{i}")
+
+            assert calls == 0
+
+            types = built.types
+            table = built.to_arrow_table()
+            costs[count] = calls
+            features = [f"f{i}" for i in range(count)]
+
+            assert types == [pa.int64()] * (count + 1)
+            assert table.schema.types == types
+            assert table.to_pydict() == {"value": [3, 1, 2], **{name: [6, 1, 3] for name in features}}
+
+        assert costs[1] > 0
+        assert costs[4] == 4 * costs[1]
 
     def test_passthrough_types_survive_row_number_and_order(self, connection: sqlite3.Connection) -> None:
         arrow = pa.table(
@@ -637,6 +714,16 @@ class TestSqliteRelation(SqlRelationWindowSuite):
         arrow = SqliteRelation(connection, "loose").select("a", pseudo).to_arrow_table()
 
         assert (arrow.num_rows, arrow.schema.types[-1]) == (rows, pa.int64())
+
+    @pytest.mark.parametrize("rows", [0, 1])
+    @pytest.mark.parametrize("pseudo", ["rowid", "ROWID", "oid"])
+    def test_select_pseudo_column_on_hinted_table(self, connection: sqlite3.Connection, pseudo: str, rows: int) -> None:
+        built = SqliteRelation.from_arrow(connection, pa.table({"a": pa.array([1] * rows, pa.int64())}))
+
+        selected = built.select("a", pseudo)
+
+        expected = [pa.int64(), pa.int64()]
+        assert (selected.types, selected.to_arrow_table().schema.types) == (expected, expected)
 
     @pytest.mark.parametrize("mode", ["join", "append"])
     def test_hinted_columns_mixed_with_unhinted_report_value_types(

@@ -460,6 +460,7 @@ class SqliteRelation(SqlBaseRelation):
     ) -> None:
         self._fallback_types = list(_fallback_types) if _fallback_types is not None else None
         self._probe = _probe
+        self._typed_boundary = False
         self._connection = connection
         self._table_name = table_name
         self._alias: str | None = None
@@ -545,22 +546,41 @@ class SqliteRelation(SqlBaseRelation):
             if any(value is not None for value in values_by_index[idx]):
                 resolved_hints[idx] = _infer_arrow_type_from_values(values_by_index[idx], names[idx])
                 continue
+            boundary_type = self._boundary_type(names[idx])
+            if boundary_type is not None:
+                resolved_hints[idx] = boundary_type
+                continue
             if placeholder_rows is None:
                 placeholder_rows = self._placeholder_rows()
             resolved_hints[idx] = _infer_arrow_type_from_values([row[idx] for row in placeholder_rows], names[idx])
         self._cached_types = resolved_hints
         return [arrow_type for arrow_type in resolved_hints if arrow_type is not None]
 
+    def _boundary_type(self, column: str) -> pa.DataType | None:
+        """Type of a column carried unchanged from an upstream named select, else None."""
+        relation = self
+        while relation._probe is not None:
+            projection, source = relation._probe
+            named = ", ".join(quote_ident(c) for c in relation.columns)
+            carried = projection == named or _raw_sql_projection_starts_with_star(projection)
+            if not carried or column not in source.columns:
+                break
+            # Its type is settled there; a probe failing further down must not change it.
+            if source._typed_boundary:
+                return source.types[source.columns.index(column)]
+            relation = source
+        return None
+
     def _placeholder_rows(self) -> list[tuple[Any, ...]]:
         """Each probe level pads to `_PROBE_ROWS` rows, so partitioned offsets up to `_PROBE_ROWS - 2` stay typed."""
         if self._probe is None:
             hints = self._type_hints_for_current_columns()
-            column_types = hints if hints is not None else self.types
-            pairs = [_placeholder_values(arrow_type) for arrow_type in column_types]
-            first_row = tuple(pair[0] for pair in pairs)
-            return [first_row, tuple(pair[1] for pair in pairs), first_row, first_row]
+            return self._typed_placeholder_rows(hints if hints is not None else self.types)
         projection, source = self._probe
-        source_rows = source._placeholder_rows()
+        # A named select restarts the probe from its own types; probing through it would recurse down the whole chain.
+        source_rows = (
+            source._typed_placeholder_rows(source.types) if source._typed_boundary else source._placeholder_rows()
+        )
         if not source_rows:
             return []
         source_rows = source_rows + [source_rows[0]] * (_PROBE_ROWS - len(source_rows))
@@ -574,14 +594,11 @@ class SqliteRelation(SqlBaseRelation):
         except sqlite3.OperationalError:
             return []
 
-    def _types_for_projection(self, columns: list[str]) -> list[pa.DataType | None] | None:
-        current_type_hints = self._types_for_current_columns()
-        if current_type_hints is None:
-            return None
-        type_map = dict(zip(self.columns, current_type_hints, strict=True))
-        if any(column not in type_map for column in columns):
-            return None
-        return [type_map[column] for column in columns]
+    @staticmethod
+    def _typed_placeholder_rows(column_types: Sequence[pa.DataType | None]) -> list[tuple[Any, ...]]:
+        pairs = [_placeholder_values(arrow_type) for arrow_type in column_types]
+        first_row = tuple(pair[0] for pair in pairs)
+        return [first_row, tuple(pair[1] for pair in pairs), first_row, first_row]
 
     def _types_for_raw_sql_projection(
         self, projection: str, output_columns: list[str]
@@ -647,10 +664,11 @@ class SqliteRelation(SqlBaseRelation):
             types: list[pa.DataType | None] | None = None
         else:
             projection = ", ".join(quote_ident(c) for c in columns)
-            types = self._types_for_projection(list(columns))
+            hints = self._type_hints_for_current_columns()
+            hint_map = dict(zip(self.columns, hints, strict=True)) if hints is not None else {}
+            types = [hint_map[c] for c in columns] if all(c in hint_map for c in columns) else None
         sql = f"CREATE TEMP VIEW {quote_ident(new_name)} AS SELECT {projection} FROM {quote_ident(self._table_name)}"  # nosec
         self._connection.execute(sql)
-        probe: tuple[str, SqliteRelation] | None = None
         fallback: list[pa.DataType] | None = None
         if _raw_sql is None:
             source_types = self._unhinted_types()
@@ -662,10 +680,11 @@ class SqliteRelation(SqlBaseRelation):
             cursor = self._connection.execute(f"SELECT * FROM {quote_ident(new_name)} LIMIT 0")  # nosec
             output_columns = [desc[0] for desc in cursor.description]
             types = self._types_for_raw_sql_projection(projection, output_columns)
-            probe = (projection, self)
-        return SqliteRelation(
-            self._connection, new_name, _is_view=True, _types=types, _probe=probe, _fallback_types=fallback
+        rel = SqliteRelation(
+            self._connection, new_name, _is_view=True, _types=types, _probe=(projection, self), _fallback_types=fallback
         )
+        rel._typed_boundary = _raw_sql is None
+        return rel
 
     def set_alias(self, alias: str) -> "SqliteRelation":
         rel = SqliteRelation(
@@ -732,7 +751,7 @@ class SqliteRelation(SqlBaseRelation):
             f"SELECT * FROM {quote_ident(self._table_name)} ORDER BY {order_clause}"
         )
         self._connection.execute(sql)
-        return SqliteRelation(
+        rel = SqliteRelation(
             self._connection,
             new_name,
             _is_view=True,
@@ -740,6 +759,8 @@ class SqliteRelation(SqlBaseRelation):
             _probe=self._probe,
             _fallback_types=self._unhinted_types(),
         )
+        rel._typed_boundary = self._typed_boundary
+        return rel
 
     def drop(self) -> None:
         """Drop the underlying temp table or view."""

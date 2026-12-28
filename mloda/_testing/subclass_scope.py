@@ -12,6 +12,7 @@ from mloda._testing.feature_group_shape import (
     _base_options,
     _cell_same,
     _first_value,
+    _misplaced_key_problem,
     _name_bound_keys,
     _availability_reason,
     _input_problems,
@@ -379,6 +380,9 @@ def _run(
 ) -> list[str]:
     if not is_nominal_subclass(subclass, parent) or subclass is parent:
         return [f"setup: {subclass.__name__} is not a proper subclass of {parent.__name__}"]
+    misplaced = _misplaced_key_problem(subclass, "selecting", selecting)
+    if misplaced is not None:
+        return [f"setup: {misplaced}"]
     declared = sorted(parent.feature_names_supported())
     names = list(requests) if requests is not None else declared
     if not names:
@@ -481,6 +485,9 @@ def check_sibling_scope(
     failures = _sibling_setup(parent, claimed, names, key, base, requests is not None)
     mapping, unloaded = _mapping(parent, *claimed)
     failures += unloaded
+    misplaced = next(filter(None, (_misplaced_key_problem(s, "base_options", base) for s in claimed)), None)
+    if misplaced is not None:
+        failures.append(f"setup: {misplaced}")
     if failures:
         return CheckResult(check="sibling_scope", subject=parent.__name__, failures=tuple(failures))
     spec = (parent.PROPERTY_MAPPING or {}).get(key)

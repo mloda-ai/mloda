@@ -771,6 +771,35 @@ def test_selecting_key_already_in_base_options_is_a_setup_failure() -> None:
     assert all(f.startswith("setup:") for f in result.failures), result.failures
 
 
+_RUNTIME_VARIANT = property_spec("Variant.", default="base", runtime=True)
+_GROUP_ONLY_VARIANT = property_spec("Variant.", default="base", context=False, group_only=True)
+
+
+@pytest.mark.parametrize(
+    ("spec", "selecting", "refused"),
+    [
+        pytest.param(_RUNTIME_VARIANT, SELECTING, True, id="runtime_in_group"),
+        pytest.param(_RUNTIME_VARIANT, Options(context={"variant": "x"}), False, id="runtime_in_context"),
+        pytest.param(_GROUP_ONLY_VARIANT, Options(context={"variant": "x"}), True, id="group_only_in_context"),
+        pytest.param(_GROUP_ONLY_VARIANT, SELECTING, False, id="group_only_in_group"),
+    ],
+)
+def test_selecting_key_in_the_refused_section_is_a_setup_failure(
+    spec: PropertySpec, selecting: Options, refused: bool
+) -> None:
+    parent = make_parent()
+
+    class DeclaringChild(_gated_subclass(parent, "variant")):  # type: ignore[misc]
+        PROPERTY_MAPPING = {"variant": spec}
+
+    result = check_subclass_scope(DeclaringChild, parent, selecting)
+    if not refused:
+        assert result.failures == (), result.failures
+        return
+    assert not result.passed
+    assert all(f.startswith("setup:") and "'variant'" in f for f in result.failures), result.failures
+
+
 def test_selecting_key_with_a_parent_default_is_checked_normally() -> None:
     parent = make_parent(property_mapping={"variant": property_spec("Variant.", default="base")})
     result = check_subclass_scope(_gated_subclass(parent, "variant"), parent, SELECTING)
@@ -1028,9 +1057,21 @@ def test_allowed_variant_still_compares_through_the_implementation(
     assert not any(n.startswith("values:") for n in result.notes), result.notes
 
 
-def _name_path_pair(default: str | None = None, key: str = "variant", value: str = "x") -> Pair:
+def _name_path_pair(
+    default: str | None = None,
+    key: str = "variant",
+    value: str = "x",
+    parts: tuple[str, ...] | None = None,
+    presence_only: bool = False,
+) -> Pair:
     parent = make_name_path_group(default=default)
-    return parent, _gated_subclass(parent, key, value=value)
+    if parts is not None:
+
+        class PartedParent(parent):  # type: ignore[valid-type, misc]
+            OUTPUT_PARTS = parts
+
+        parent = PartedParent
+    return parent, _gated_subclass(parent, key, value=value, presence_only=presence_only)
 
 
 @pytest.mark.parametrize(
@@ -1047,6 +1088,17 @@ def test_name_path_parent_is_probed_with_the_requested_names_bound(
     parent, sub = _name_path_pair(default, key, value)
     result = check_subclass_scope(sub, parent, selecting, requests=["x__tt_slow"])
     assert result.passed, result.failures
+
+
+@pytest.mark.parametrize("presence_only", [False, True], ids=["well_scoped", "presence_gated"])
+def test_name_path_parent_is_probed_with_a_part_request(presence_only: bool) -> None:
+    parent, sub = _name_path_pair(parts=("p",), presence_only=presence_only)
+    result = check_subclass_scope(sub, parent, SELECTING, requests=["x__tt_slow~p"])
+    if not presence_only:
+        assert result.passed, result.failures
+        return
+    assert not result.passed
+    assert all(f.startswith("steals:") for f in result.failures), result.failures
 
 
 def _aborts_always(feature_name: Any, options: Options) -> bool:
@@ -1272,7 +1324,17 @@ def test_broken_family_fails_only_its_prefix(
 
 
 @pytest.mark.parametrize(
-    "case", ["non_subclass", "no_siblings", "no_values", "no_names", "key_in_base", "aborts", "is_parent"]
+    "case",
+    [
+        "non_subclass",
+        "no_siblings",
+        "no_values",
+        "no_names",
+        "key_in_base",
+        "aborts",
+        "is_parent",
+        "runtime_key_in_group",
+    ],
 )
 def test_sibling_setup_failures(case: str) -> None:
     aborts = _aborts_always if case == "aborts" else None
@@ -1293,12 +1355,25 @@ def test_sibling_setup_failures(case: str) -> None:
         requests = []
     elif case == "key_in_base":
         base = Options(group={"backend": "a"})
+    elif case == "runtime_key_in_group":
+        mapping = {"rt_factor": property_spec("Factor.", default=2, runtime=True)}
+
+        class RuntimeA(first):  # type: ignore[valid-type, misc]
+            PROPERTY_MAPPING = mapping
+
+        class RuntimeB(second):  # type: ignore[valid-type, misc]
+            PROPERTY_MAPPING = mapping
+
+        claims = {RuntimeA: ["a"], RuntimeB: ["b"]}
+        base = Options(group={"rt_factor": 3})
     result = check_sibling_scope(parent, claims, "backend", requests, base_options=base)
     assert not result.passed
     expected = "names:" if case == "no_names" else "setup:"
     assert all(f.startswith(expected) for f in result.failures), result.failures
     if case == "aborts":
         assert any("match aborted" in f for f in result.failures), result.failures
+    if case == "runtime_key_in_group":
+        assert len(result.failures) == 1 and "'rt_factor'" in result.failures[0], result.failures
 
 
 def test_sibling_unloaded_compute_framework_is_a_setup_failure_naming_the_class(

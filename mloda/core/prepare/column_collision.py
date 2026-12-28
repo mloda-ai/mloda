@@ -537,6 +537,15 @@ class _Stamper:
             planned = self._single_uuid(step)
             if planned is not None and planned != step.uuid:
                 step.planned_frame = planned
+                self._look_up_through_listed_member(step)
+
+    def _look_up_through_listed_member(self, step: FeatureGroupStep) -> None:
+        """An own-frame step without hops finds its planned frame only through a member that frame lists."""
+        owner = self.steps_by_uuid.get(step.planned_frame)
+        if not step.own_frame or step.tfs_ids or owner is None or step.features.any_uuid in owner.children_if_root:
+            return
+        if listed := step.get_uuids() & owner.children_if_root:
+            step.features.any_uuid = min(listed)
 
 
 def stamp_planned_frames(pre_tfs: Sequence[Any], final: Sequence[Any], graph: Graph) -> None:

@@ -456,8 +456,8 @@ class PandasForecasting(Implementation[ForecastingFeatureGroup]):
         counters = [name for name in model_artifact["feature_names"] if name in cls.CALENDAR_COUNTERS]
         if algorithm in cls.LINEAR_ALGORITHMS and counters:
             raise ValueError(
-                f"The {algorithm} model for '{source_column}' was saved with the calendar counters {counters}, "
-                "which linear models no longer use. Train the model again."
+                f"The model loaded for '{source_column}' uses the calendar counters {counters}, "
+                f"which {algorithm} models no longer use. Train the model again."
             )
         artifact: dict[str, Any] = model_artifact.copy()
         artifact["last_trained_timestamp"] = last_timestamp

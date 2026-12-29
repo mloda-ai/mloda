@@ -147,6 +147,9 @@ class PandasMergeEngine(BaseMergeEngine):
         for i, (left_col, right_col) in enumerate([*by_pairs, time_pair]):
             left_dtype, right_dtype = left[left_col].dtype, right[right_col].dtype
             is_time = i == len(by_pairs)
+            if both_empty and is_time and left_col == right_col and left_dtype == right_dtype == "float64":
+                restore[left_col] = object
+                continue
             if is_time and not all(pd.api.types.is_numeric_dtype(d) for d in (left_dtype, right_dtype)):
                 continue
             if both_empty and not is_time and (left_dtype != right_dtype or pd.api.types.is_string_dtype(left_dtype)):

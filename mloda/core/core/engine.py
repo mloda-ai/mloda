@@ -1462,7 +1462,21 @@ class Engine:
             )
             collection = self.feature_group_collection[group_class]
             if fold_target is None:
-                self.feature_group_collection[group_class] = {stamped if f is host else f for f in collection}
+                collision = next((f for f in collection if f is not host and f == stamped), None)
+                if collision is None:
+                    self.feature_group_collection[group_class] = {stamped if f is host else f for f in collection}
+                elif self.global_filter is not None and (
+                    self.global_filter.probes.get((group_class, host.name, host.uuid))
+                    and not self.global_filter.probes.get((group_class, collision.name, collision.uuid))
+                ):
+                    replaced = {f for f in collection if f is not host and f is not collision} | {stamped}
+                    self._apply_fold(group_class, replaced, collision, stamped)
+                    applied[collision.uuid] = stamped.uuid
+                    folded = True
+                else:
+                    self._apply_fold(group_class, collection, stamped, collision)
+                    applied[host.uuid] = collision.uuid
+                    folded = True
             else:
                 self._apply_fold(group_class, collection, stamped, fold_target)
                 applied[host.uuid] = fold_target.uuid

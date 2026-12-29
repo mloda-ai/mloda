@@ -4586,19 +4586,14 @@ Available join types:
         if len(self.global_filter.collection.keys()) == 0:
             return
 
-        feature_names = {feature.name for feature in feature_set.features}
+        filters_for = self._filters_for_feature_lookup(feature_group, self.global_filter, self._copy_origin)
         probed_union = self._probed_filters_for_set(feature_group, feature_set)
 
         # One representative per declared filter: enrichment variants of one declaration share
         # its uuid; the resolved column name stays in the key because renames change the predicate.
         representatives: dict[tuple[UUID, str], tuple[tuple[int, str, str], SingleFilter]] = {}
-        for (
-            filtered_feature_group,
-            filtered_feature_name,
-        ), single_filters in self.global_filter.collection.items():
-            if filtered_feature_group != feature_group or filtered_feature_name not in feature_names:
-                continue
-            for single_filter in single_filters:
+        for feature in feature_set.features:
+            for single_filter in filters_for(feature):
                 key = (single_filter.uuid, str(single_filter.filter_feature.name))
                 # A variant this run's features probed outranks stale ones a reused GlobalFilter kept.
                 rank = (0 if single_filter in probed_union else 1, *_filter_options_sort_key(single_filter))
@@ -4612,13 +4607,39 @@ Available join types:
         self._warn_on_unmatched_features(feature_group, feature_set, relevant_filters)
         feature_set.add_filters(relevant_filters)
 
+    @staticmethod
+    def _filters_for_feature_lookup(
+        feature_group: type[FeatureGroup],
+        global_filter: GlobalFilter | None,
+        copy_origin: Mapping[UUID, UUID] | None = None,
+    ) -> Callable[[Feature], Iterable[SingleFilter]]:
+        """Return a lookup yielding a feature's probed filters, or collection filters when unprobed."""
+        if global_filter is None:
+            return lambda _feature: ()
+        probes = global_filter.probes
+        filters_by_name = {
+            name: single_filters
+            for (fg, name), single_filters in global_filter.collection.items()
+            if fg == feature_group
+        }
+
+        def lookup(feature: Feature) -> Iterable[SingleFilter]:
+            feature_uuid = copy_origin.get(feature.uuid, feature.uuid) if copy_origin is not None else feature.uuid
+            probed = probes.get((feature_group, feature.name, feature_uuid))
+            if probed is not None:
+                return probed
+            return filters_by_name.get(feature.name, ())
+
+        return lookup
+
     def _probed_filters_for_set(self, feature_group: type[FeatureGroup], feature_set: FeatureSet) -> set[SingleFilter]:
         """Union of the filters this set's features probed; unprobed features contribute nothing."""
         probed_union: set[SingleFilter] = set()
         if self.global_filter is None:
             return probed_union
         for feature in feature_set.features:
-            probed = self.global_filter.probes.get((feature_group, feature.name, feature.uuid))
+            feature_uuid = self._copy_origin.get(feature.uuid, feature.uuid)
+            probed = self.global_filter.probes.get((feature_group, feature.name, feature_uuid))
             if probed is not None:
                 probed_union |= probed
         return probed_union
@@ -4714,10 +4735,7 @@ Available join types:
         split_keys = declared_split_keys(feature_group) | frozenset(
             key for group in groups.values() for f in group for key in f.options.split_context_keys
         )
-        collection = global_filter.collection if global_filter is not None else {}
-        filters_by_name = {
-            name: single_filters for (fg, name), single_filters in collection.items() if fg == feature_group
-        }
+        filters_for = ExecutionPlan._filters_for_feature_lookup(feature_group, global_filter)
 
         def sort_key(group: set[Feature]) -> tuple[tuple[Any, ...], ...]:
             return tuple(
@@ -4738,7 +4756,7 @@ Available join types:
             if len(chosen) != 1:
                 return None
             rep = next(iter(group))
-            filters = frozenset(single_filter for f in group for single_filter in filters_by_name.get(f.name, ()))
+            filters = frozenset(single_filter for f in group for single_filter in filters_for(f))
             split_context = rep._split_context_hashable(split_keys)
             sig = (next(iter(chosen)), rep.options, split_context, rep._input_data_match_part(), filters)
             # The leading hash makes == follow a dict lookup, which checks hashes first.
@@ -4755,7 +4773,11 @@ Available join types:
                 if (
                     sig is not None
                     and sig == member_sig
-                    and not any(name in filters_by_name or writes_overlap(group, members, str(name)) for name in shared)
+                    and not any(
+                        any(filters_for(f) for f in union if f.name == name)
+                        or writes_overlap(group, members, str(name))
+                        for name in shared
+                    )
                     and all(
                         _deep_equal(a.options.context, b.options.context)
                         for a in group

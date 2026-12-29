@@ -56,52 +56,111 @@ class ResolveComputeFrameworks:
 
         new_planned_queue = []
         link_already_added: set[UUID] = set()
+        deferred: dict[UUID, list[Any]] = defaultdict(list)
+        waiting_on: dict[UUID, set[UUID]] = defaultdict(set)
 
-        issue_collector: dict[UUID, set[tuple[Any]]] = defaultdict(set)
+        def unmet_dependencies(link_uuid: UUID) -> set[UUID]:
+            return {
+                dep
+                for dep, after in orders.items()
+                if link_uuid in after and dep != link_uuid and dep not in link_already_added
+            }
 
-        for pos, p in enumerate(planned_queue):
-            breaker = False
-
-            if isinstance(p, tuple):
-                if isinstance(p[0], Link):
-                    # search for those, which are too early
-                    uuid = p[0].uuid
-                    for k, v in orders.items():
-                        if uuid in v:
-                            if k not in link_already_added:
-                                issue_collector[k].add(p)
-                                breaker = True
-                                break
-                    if breaker:
+        def release_ready(placed_uuid: UUID) -> None:
+            pending = [placed_uuid]
+            while pending:
+                current = pending.pop(0)
+                for dep_uuid in sorted(waiting_on.pop(current, ()), key=str):
+                    if dep_uuid in link_already_added or dep_uuid not in deferred:
                         continue
-                    link_already_added.add(uuid)
+                    remaining_deps = unmet_dependencies(dep_uuid)
+                    if remaining_deps:
+                        for req in remaining_deps:
+                            waiting_on[req].add(dep_uuid)
+                        continue
+                    new_planned_queue.extend(deferred.pop(dep_uuid))
+                    link_already_added.add(dep_uuid)
+                    pending.append(dep_uuid)
+
+        for p in planned_queue:
+            if isinstance(p, tuple) and isinstance(p[0], Link):
+                uuid = p[0].uuid
+                remaining_deps = unmet_dependencies(uuid)
+                if remaining_deps:
+                    deferred[uuid].append(p)
+                    for req in remaining_deps:
+                        waiting_on[req].add(uuid)
+                    continue
+                link_already_added.add(uuid)
+                new_planned_queue.append(p)
+                release_ready(uuid)
+                continue
             new_planned_queue.append(p)
 
-            # look for those, which were too early and check if they can be handeled after adding this link
-            if isinstance(p, tuple):
-                if isinstance(p[0], Link):
-                    # loop over issues
-                    for k, dependent_links in issue_collector.items():
-                        if p[0].uuid == k:
-                            # loop over dependent links of issues
-                            for dep_link in dependent_links:
-                                breaker = False
-                                dep_uuid = dep_link[0].uuid
-
-                                # loop over all orders and check if all dependencies are already added
-                                for k, v in orders.items():
-                                    if dep_uuid in v:
-                                        # if not break
-                                        if k not in link_already_added:
-                                            breaker = True
-                                            break
-
-                                # if all dependencies are there, add the link
-                                if not breaker:
-                                    new_planned_queue.append(dep_link)
-                                    link_already_added.add(dep_uuid)
+        if deferred:
+            self._raise_on_unplaced_links(deferred, orders, link_already_added)
 
         return new_planned_queue
+
+    @staticmethod
+    def _find_link_cycle(waits_for: dict[UUID, set[UUID]]) -> list[UUID] | None:
+        """Return one cycle of link UUIDs from waits_for, or None when acyclic."""
+        state: dict[UUID, int] = {}
+        stack: list[UUID] = []
+        index_in_stack: dict[UUID, int] = {}
+        for start in sorted(waits_for, key=str):
+            if state.get(start, 0) != 0:
+                continue
+            dfs: list[tuple[UUID, list[UUID]]] = [(start, sorted(waits_for.get(start, ()), key=str))]
+            state[start] = 1
+            index_in_stack[start] = len(stack)
+            stack.append(start)
+            while dfs:
+                node, neighbors = dfs[-1]
+                if not neighbors:
+                    dfs.pop()
+                    stack.pop()
+                    index_in_stack.pop(node, None)
+                    state[node] = 2
+                    continue
+                nxt = neighbors.pop(0)
+                if nxt not in waits_for:
+                    continue
+                nxt_state = state.get(nxt, 0)
+                if nxt_state == 1:
+                    return stack[index_in_stack[nxt] :]
+                if nxt_state == 0:
+                    state[nxt] = 1
+                    index_in_stack[nxt] = len(stack)
+                    stack.append(nxt)
+                    dfs.append((nxt, sorted(waits_for.get(nxt, ()), key=str)))
+        return None
+
+    @staticmethod
+    def _raise_on_unplaced_links(
+        deferred: dict[UUID, list[Any]],
+        orders: dict[UUID, set[UUID]],
+        placed: set[UUID],
+    ) -> None:
+        links_by_uuid = {uid: entries[0][0] for uid, entries in deferred.items()}
+        waits_for = {
+            uid: {dep for dep, after in orders.items() if uid in after and dep != uid and dep not in placed}
+            for uid in deferred
+        }
+        cycle = ResolveComputeFrameworks._find_link_cycle(waits_for)
+        if cycle is not None:
+            names = [str(links_by_uuid[uid]) for uid in cycle]
+            chain_text = " -> ".join([*names, names[0]])
+            raise ValueError(f"Links form a circular ordering dependency and cannot be planned: {chain_text}.")
+        details = sorted(
+            f"{links_by_uuid[uid]} waits for {', '.join(sorted(str(links_by_uuid.get(dep, dep)) for dep in deps))}"
+            for uid, deps in waits_for.items()
+        )
+        raise ValueError(
+            "Links could not be placed in the execution plan because their ordering dependencies were not met: "
+            + "; ".join(details)
+            + "."
+        )
 
     @classmethod
     def access_link_by_child_uuid(cls, child_uuid: UUID, link_trekker: LinkTrekker) -> list[LinkFrameworkTrekker]:

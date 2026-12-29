@@ -4454,11 +4454,28 @@ Available join types:
                 for uuids in namesakes
             )
 
+        # A typed filter part must run with its host even when their data types differ.
+        # Independently requested sibling parts keep their own filter scopes.
+        filter_parts: dict[UUID, dict[UUID, Feature]] = defaultdict(dict)
+        if self._filter_columns:
+            parts = {f.uuid: f for f in features if f.parts_only and f.data_type is not None}
+            for host in features:
+                for uuid in self._filter_columns.get(host.uuid, ()):
+                    part = parts.get(uuid)
+                    if (
+                        part is not None
+                        and part.name == host.name
+                        and part.data_type != host.data_type
+                        and not (host.parts_only and part.initial_requested_data)
+                    ):
+                        filter_parts[host.uuid][uuid] = part
+
         features_grouped_by_framework_and_options = self._merge_same_framework_groups(
             feature_group,
             features_grouped_by_framework_and_options,
             self.global_filter,
             None if nodes is None else readers_agree,
+            filter_parts,
         )
         is_root = not any(parent_to_children_mapping.get(feature.uuid) for feature in features)
         split_keys = declared_split_keys(feature_group) | frozenset(
@@ -4496,6 +4513,14 @@ Available join types:
                 # A copy waits for the inputs of the feature it copies.
                 origin_of = {f.uuid: self._copy_origin.get(f.uuid, f.uuid) for f in sub_features}
                 for uuid, origin in origin_of.items():
+                    for part in filter_parts.get(origin, {}).values():
+                        # An untyped request can already carry the same column under a different UUID.
+                        missing = part.requested_parts.difference(
+                            *(f.requested_parts for f in sub_features if f.name == part.name)
+                        )
+                        if missing:
+                            columns = ", ".join(f"{part.name}~{p}" for p in sorted(missing))
+                            raise ValueError(f"Cannot apply the global filter on {columns} in a separate step.")
                     if uuid != origin:
                         inputs = parent_to_children_mapping.get(origin, set())
                         pre_calculated.update(inputs - origin_of.keys() - set(origin_of.values()))
@@ -4702,13 +4727,10 @@ Available join types:
         groups: dict[Any, set[Feature]],
         global_filter: GlobalFilter | None,
         can_merge: Callable[[set[Feature]], bool] | None = None,
+        filter_parts: Mapping[UUID, dict[UUID, Feature]] | None = None,
     ) -> dict[Any, set[Feature]]:
-        """Greedily merge groups on one chosen framework that differ only in data type or allowed frameworks.
-
-        Keeps the first group's key; artifact groups are only sorted, not merged (artifact is keyed by the set).
-        Same-named features block a merge when they write overlapping columns (a name, or a shared part),
-        differ in context options or are targeted by a global filter.
-        """
+        """Merge compatible groups on one chosen framework under the first key, sorting artifacts separately.
+        Same-named writers stay apart on overlap or a global filter except for a host's own filter parts."""
         if len(groups) < 2:
             return groups
         split_keys = declared_split_keys(feature_group) | frozenset(
@@ -4744,6 +4766,16 @@ Available join types:
             # The leading hash makes == follow a dict lookup, which checks hashes first.
             return (hash(sig), sig)
 
+        def shares_filter_parts(name: FeatureName, union: set[Feature]) -> bool:
+            if not filter_parts:
+                return False
+            writers = [f for f in union if f.name == name]
+            parts = [part for f in writers for part in f.requested_parts]
+            if len(parts) != len(set(parts)):
+                return False
+            same = {f.uuid for f in writers}
+            return any(same - {host} <= filter_parts[host].keys() for host in same if host in filter_parts)
+
         has_artifact = feature_group.artifact() is not None
         merged: list[tuple[Any, set[Feature], Any]] = []
         for key, group in sorted(groups.items(), key=lambda item: sort_key(item[1])):
@@ -4755,7 +4787,12 @@ Available join types:
                 if (
                     sig is not None
                     and sig == member_sig
-                    and not any(name in filters_by_name or writes_overlap(group, members, str(name)) for name in shared)
+                    and all(
+                        shares_filter_parts(name, union)
+                        if name in filters_by_name
+                        else not writes_overlap(group, members, str(name))
+                        for name in shared
+                    )
                     and all(
                         _deep_equal(a.options.context, b.options.context)
                         for a in group

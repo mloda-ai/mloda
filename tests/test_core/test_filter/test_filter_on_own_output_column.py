@@ -2,6 +2,7 @@
 
 from typing import Any, ClassVar
 
+import pyarrow as pa
 import pytest
 
 from mloda.provider import (
@@ -16,6 +17,7 @@ from mloda.provider import (
 )
 from mloda.core.filter.filter_engine import BaseFilterEngine
 from mloda.user import (
+    DataType,
     Feature,
     FeatureName,
     Features,
@@ -25,7 +27,9 @@ from mloda.user import (
     SingleFilter,
     ParallelizationMode,
     PluginCollector,
+    mloda,
 )
+from mloda.user.pyarrow import PyArrowTable
 from mloda_plugins.compute_framework.base_implementations.python_dict.python_dict_framework import (
     PythonDictFramework,
 )
@@ -188,6 +192,56 @@ def test_filter_part_differs_from_requested_part(
 
     assert len(result.results) == 1
     assert result.results[0] == {f"{out_base}~{other}": [1]}
+
+
+class FpartSalesByRegion(DataCreatorFeatureGroup):
+    OUTPUT_PARTS = ("region",)
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"fpart__sales"}
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        return pa.table({"fpart__sales": [10, 20, 30], "fpart__sales~region": ["north", "south", "north"]})
+
+
+@pytest.mark.parametrize(
+    "requested_part",
+    [None, Feature.str_of("fpart__sales~region"), Feature("fpart__sales~region")],
+    ids=["filter_only", "also_requested", "requested_untyped"],
+)
+def test_typed_part_filter_narrows_a_differently_typed_whole_without_a_type_rule(
+    requested_part: Feature | None,
+) -> None:
+    requested = [Feature.int64_of("fpart__sales")]
+    if requested_part is not None:
+        requested.append(requested_part)
+    global_filter = GlobalFilter()
+    global_filter.add_filter(Feature.str_of("fpart__sales~region"), "equal", {"value": "north"})
+    results = mloda.run_all(
+        requested,
+        compute_frameworks=[PyArrowTable],
+        plugin_collector=PluginCollector.enabled_feature_groups({FpartSalesByRegion}),
+        global_filter=global_filter,
+    )
+
+    assert results.frame_for("fpart__sales")["fpart__sales"].to_pylist() == [10, 30]
+
+
+def test_typed_part_filter_with_conflicting_context_names_the_unapplied_column() -> None:
+    sales = Feature("fpart__sales", Options(context={"x": 1}), data_type=DataType.INT64)
+    region = Feature("fpart__sales~region", Options(context={"x": 2}), data_type=DataType.STRING)
+    global_filter = GlobalFilter()
+    global_filter.add_filter(region, "equal", {"value": "north"})
+
+    with pytest.raises(ValueError, match="fpart__sales~region"):
+        mloda.run_all(
+            [sales],
+            compute_frameworks=[PyArrowTable],
+            plugin_collector=PluginCollector.enabled_feature_groups({FpartSalesByRegion}),
+            global_filter=global_filter,
+        )
 
 
 class FpartConfigFG(FeatureChainParserMixin, FeatureGroup):

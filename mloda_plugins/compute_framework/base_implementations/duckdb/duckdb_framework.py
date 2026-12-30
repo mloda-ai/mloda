@@ -1,4 +1,4 @@
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 from mloda_plugins.compute_framework.base_implementations.duckdb import duckdb_type_semantics
 from mloda.core.abstract_plugins.components.data_types import DataType
@@ -195,6 +195,10 @@ class DuckDBFramework(ComputeFramework):
     @classmethod
     def _column_list(cls, data: Any) -> Sequence[str]:
         return list(data.columns)
+
+    @staticmethod
+    def _held_name_fold(data: Any) -> Callable[[str], str]:
+        return fold_identifier
 
     def _row_count(self, data: Any) -> int | None:
         """A DuckdbRelation's __len__ runs a COUNT query; never call it for observability."""

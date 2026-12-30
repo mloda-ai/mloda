@@ -1,7 +1,7 @@
 import re
 import sqlite3
 import sys
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 from mloda_plugins.compute_framework.base_implementations.sql import sql_type_semantics
@@ -151,9 +151,13 @@ class SqliteFramework(ComputeFramework):
     def _column_list(cls, data: Any) -> Sequence[str]:
         """SQLite renames a repeated column to `name:N`, which is undone here."""
         names = data.columns
-        present = set(names)
+        present = {fold_identifier(name) for name in names}
         matches = [(name, re.fullmatch(r"(.+):\d+", name)) for name in names]
-        return [match[1] if match and match[1] in present else name for name, match in matches]
+        return [match[1] if match and fold_identifier(match[1]) in present else name for name, match in matches]
+
+    @staticmethod
+    def _held_name_fold(data: Any) -> Callable[[str], str]:
+        return fold_identifier
 
     @classmethod
     def extract_column_names(cls, data: Any) -> set[str]:

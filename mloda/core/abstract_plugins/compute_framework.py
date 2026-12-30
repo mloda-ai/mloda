@@ -600,6 +600,11 @@ class ComputeFramework(ABC):
         """Names of native `data` in order, repeats included; None means no repeat check."""
         return None
 
+    @staticmethod
+    def _held_name_fold(data: Any) -> Callable[[str], str]:
+        """Compare held columns using the frame's identifier rules."""
+        return lambda name: name
+
     @classmethod
     def _is_native_frame(cls, data: Any) -> bool:
         expected = cls.expected_data_framework()
@@ -767,17 +772,26 @@ class ComputeFramework(ABC):
         """Refuse a result holding one of the step's columns more often than its input frame did."""
         if not input_columns:
             return
-        held = Counter(input_columns)
-        for column, count in Counter(self._held_check_names(data)).items():
-            if not 0 < held[column] < count:
+        fold = self._held_name_fold(data)
+        output_columns = self._held_check_names(data)
+        held = Counter(map(fold, input_columns))
+        for key, count in Counter(map(fold, output_columns)).items():
+            if not 0 < held[key] < count:
                 continue
             for name in sorted(str(n) for n in names):
-                if column != name and not column.startswith(f"{name}~"):
+                feature_key = fold(name)
+                if key != feature_key and not key.startswith(f"{feature_key}~"):
                     continue
+                # A projection can put the new column before the one it repeats.
+                added = Counter(output_columns) - Counter(input_columns)
+                column = next(c for c in added if fold(c) == key)
+                existing = next(c for c in input_columns if fold(c) == key)
+                original = "it" if existing == column else f"'{existing}'"
                 group = feature_group.get_class_name()
                 source = (held_by or {}).get(name)
                 raise ColumnCollisionError(
-                    f"Feature group '{group}' added the column '{column}' to its input frame, which already holds it"
+                    f"Feature group '{group}' added the column '{column}' to its input frame, "
+                    f"which already holds {original}"
                     f"{f' ({source})' if source else ''}. Replace the column in the returned frame, or return a dict "
                     "of the group's own columns (this drops the frame's other columns).",
                     feature=name,

@@ -156,6 +156,8 @@ Implementing `_column_list` (column names in order, repeats included) is enough 
 `HeldColumnSuite`. A `ComputeFramework`
 subclass implementing only `extract_column_names` works without that refusal; a subclass
 of a built-in framework inherits its `_column_list`.
+The check matches names exactly by default. DuckDB and SQLite override `_held_name_fold`
+to ignore ASCII case, and Spark follows the session's `spark.sql.caseSensitive` setting.
 
 There is one representational caveat. The schema-bearing frameworks (PyArrow,
 Pandas, Polars, DuckDB, SQLite, Spark, Iceberg) carry their schema as metadata

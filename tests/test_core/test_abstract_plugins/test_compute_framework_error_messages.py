@@ -7,6 +7,7 @@ import pandas as pd
 import pyarrow as pa
 import pytest
 
+from mloda._testing.framework_adapter import DuckDBAdapter, SqliteAdapter
 from mloda.core.abstract_plugins.column_collision_error import ColumnCollisionError
 from mloda.core.abstract_plugins.compute_framework import ComputeFramework
 from mloda.core.abstract_plugins.components.feature import Feature
@@ -170,6 +171,13 @@ class _InsertScore(FeatureGroup):
         return data
 
 
+class _ProjectScore(FeatureGroup):
+    @classmethod
+    def calculate_feature(cls, data: Any, features: Any) -> Any:
+        projection = "*, x * 100 AS score"
+        return data.project(projection) if hasattr(data, "project") else data.select(_raw_sql=projection)
+
+
 class _ConcatAll(FeatureGroup):
     @classmethod
     def calculate_feature(cls, data: Any, features: Any) -> Any:
@@ -266,6 +274,30 @@ def test_a_step_adding_a_column_its_input_holds_is_refused(case: str) -> None:
     assert error.feature_group == group.__name__
     assert error.compute_framework == framework.__name__
     assert f"added the column '{column}' to its input frame, which already holds it." in str(error)
+
+
+@pytest.mark.parametrize("adapter_class", [DuckDBAdapter, SqliteAdapter])
+def test_sql_refuses_a_held_column_with_different_case(adapter_class: type[DuckDBAdapter | SqliteAdapter]) -> None:
+    if adapter_class is DuckDBAdapter:
+        pytest.importorskip("duckdb")
+    with adapter_class() as adapter:
+        data = adapter.from_arrow(pa.table({"Score": [1, 2, 3], "x": [4, 5, 6]}))
+        cfw = _make_cfw(adapter.compute_framework())
+        with pytest.raises(ColumnCollisionError) as raised:
+            cfw.run_calculation(_ProjectScore, _score_set(), location=None, data=data)
+
+    error = raised.value
+    assert error.reason == "held_column"
+    assert error.feature == "score"
+    assert "'Score'" in str(error) and "'score'" in str(error)
+
+
+def test_pandas_keeps_a_held_column_with_different_case() -> None:
+    cfw = _make_cfw(PandasDataFrame)
+    cfw.run_calculation(_InsertScore, _score_set(), location=None, data=_frame().rename(columns={"score": "Score"}))
+
+    assert cfw.data["Score"].tolist() == [1, 2, 3]
+    assert cfw.data["score"].tolist() == [9, 9, 9]
 
 
 # case -> (framework, group, input frame, requested feature)

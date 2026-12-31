@@ -899,27 +899,62 @@ class Engine:
             return
 
         # A feature that is a key itself gets no other key, except of a link its consumer chose for it.
+        # An as-of time column is not a key, so a key-named node still has to ask for it.
         is_key = False
         sides = []
+        key_time_sides = []
         for link in self.links:
             if link.jointype in (JoinType.APPEND, JoinType.UNION):
                 continue
             left, right = self._link_sides(link, feature_group_class, feature)
-            for matched, index, discriminator in (
-                (left, link.left_index, link.left_discriminator),
-                (right, link.right_index, link.right_discriminator),
+            for matched, index, discriminator, asof_time_column in (
+                (left, link.left_index, link.left_discriminator, self._asof_time_column(link, left=True)),
+                (right, link.right_index, link.right_discriminator, self._asof_time_column(link, left=False)),
             ):
                 if matched and feature.name in index.index:
                     is_key = True
+                    if asof_time_column is not None:
+                        key_time_sides.append(
+                            (
+                                link,
+                                self._link_may_raise(link, feature, discriminator, left != right),
+                                asof_time_column,
+                            )
+                        )
                 elif matched:
-                    sides.append((link, index, self._link_may_raise(link, feature, discriminator, left != right)))
+                    sides.append(
+                        (
+                            link,
+                            index,
+                            self._link_may_raise(link, feature, discriminator, left != right),
+                            asof_time_column,
+                        )
+                    )
 
         chosen = {f.link for f in features.collection}
         read = {str(f.name) for f in features.collection}
-        for link, index, may_raise in sides:
+        for link, index, may_raise, asof_time_column in sides:
             if not is_key or index == feature.index or (link in chosen and not read.issuperset(index.index)):
                 self._create_and_add_index_feature(
-                    feature_group_class, feature_group, feature, features.child_uuid, index, link, may_raise
+                    feature_group_class,
+                    feature_group,
+                    feature,
+                    features.child_uuid,
+                    index,
+                    link,
+                    may_raise,
+                    asof_time_column=asof_time_column,
+                )
+        for link, may_raise, asof_time_column in key_time_sides:
+            if asof_time_column not in read:
+                self._create_and_add_index_feature(
+                    feature_group_class,
+                    feature_group,
+                    feature,
+                    features.child_uuid,
+                    Index((asof_time_column,)),
+                    link,
+                    may_raise,
                 )
 
     def _process_index_feature(
@@ -945,6 +980,7 @@ class Engine:
                     index,
                     link,
                     self._link_may_raise(link, feature, link.left_discriminator, left != right),
+                    asof_time_column=self._asof_time_column(link, left=True),
                 )
 
             if right and link.right_index == index:
@@ -956,6 +992,7 @@ class Engine:
                     index,
                     link,
                     self._link_may_raise(link, feature, link.right_discriminator, left != right),
+                    asof_time_column=self._asof_time_column(link, left=False),
                 )
 
     def _index_column_part(
@@ -969,6 +1006,12 @@ class Engine:
             feature_group_class, column, feature.options._fork(), self.data_access_collection, resolve_parts=True
         ).part
 
+    @staticmethod
+    def _asof_time_column(link: Link, left: bool) -> str | None:
+        if link.asof_config is None:
+            return None
+        return link.asof_config.left_time_column if left else link.asof_config.right_time_column
+
     def _create_and_add_index_feature(
         self,
         feature_group_class: type[FeatureGroup],
@@ -979,10 +1022,14 @@ class Engine:
         link: Link | None,
         may_raise: bool = False,
         part: tuple[str, str] | None = None,
+        asof_time_column: str | None = None,
     ) -> None:
-        """Creates and adds a new index feature; a link's key columns are probed through the INPUT_DATA_MATCH gate."""
+        """Creates and adds a feature for every link key column; columns are probed through the INPUT_DATA_MATCH gate."""
+        required_columns = index.index
+        if asof_time_column is not None:
+            required_columns = tuple(dict.fromkeys((*index.index, asof_time_column)))
         if link is not None:
-            for column in index.index:
+            for column in required_columns:
                 outcome = self._probe_has_column(feature_group_class, feature, column, read=may_raise)
                 if outcome is None:
                     break
@@ -995,20 +1042,22 @@ class Engine:
                         f"{feature_group_class.get_class_name()} (link {link}) was refused at INPUT_DATA_MATCH: "
                         f"{outcome.refused}"
                     ) from outcome.error
-        new_index_feature = create_index_feature(index, feature_group, feature)
-        part = part or self._index_column_part(feature_group_class, feature, index.index[0])
-        if part is not None:
-            self._set_feature_name(new_index_feature, feature_group, part)
-        new_index_feature.link_key_only = link is not None
-        self.add_feature_to_collection(feature_group_class, new_index_feature, child_uuid, True)
-        survivor = self._surviving_feature(feature_group_class, new_index_feature)
-        self.key_ties.append((feature.uuid, survivor.uuid))
-        if feature.uuid in self.variant_blocks:
-            self.variant_blocks[new_index_feature.uuid] = self.variant_blocks[feature.uuid]
-        if feature.uuid in self.connection_dropped:
-            self.connection_dropped[new_index_feature.uuid] = self.connection_dropped[feature.uuid]
-        if feature.uuid in self.connection_reasons:
-            self.connection_reasons[new_index_feature.uuid] = self.connection_reasons[feature.uuid]
+        for column in required_columns:
+            new_index_feature = create_index_feature(index, feature_group, feature, column)
+            column_part = part if part is not None and len(required_columns) == 1 else None
+            column_part = column_part or self._index_column_part(feature_group_class, feature, column)
+            if column_part is not None:
+                self._set_feature_name(new_index_feature, feature_group, column_part)
+            new_index_feature.link_key_only = link is not None
+            self.add_feature_to_collection(feature_group_class, new_index_feature, child_uuid, True)
+            survivor = self._surviving_feature(feature_group_class, new_index_feature)
+            self.key_ties.append((feature.uuid, survivor.uuid))
+            if feature.uuid in self.variant_blocks:
+                self.variant_blocks[new_index_feature.uuid] = self.variant_blocks[feature.uuid]
+            if feature.uuid in self.connection_dropped:
+                self.connection_dropped[new_index_feature.uuid] = self.connection_dropped[feature.uuid]
+            if feature.uuid in self.connection_reasons:
+                self.connection_reasons[new_index_feature.uuid] = self.connection_reasons[feature.uuid]
 
     def _add_filter_feature(
         self,

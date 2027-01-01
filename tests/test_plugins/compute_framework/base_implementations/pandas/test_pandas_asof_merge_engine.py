@@ -273,6 +273,24 @@ class TestPandasAsofMergeEngine(AsofMergeEngineSuite):
         assert result[["k", "t", "lv"]].to_dict("list") == {"k": keys, "t": times[:2], "lv": [1, 2]}
         assert result["rv"].isna().all()
 
+    def test_two_empty_dict_sides_keep_object_time_dtype_for_a_later_asof_join(self) -> None:
+        """A shared time column from two empty transformed sides remains joinable against datetimes."""
+        framework = PandasDataFrame(mode=ParallelizationMode.SYNC, children_if_root=frozenset())
+        empty_left = framework.transform({"k": [], "t": [], "empty_left": []}, [])
+        empty_right = framework.transform({"k": [], "t": [], "rv": []}, [])
+        cfg = AsOfJoinConfig(left_time_column="t", right_time_column="t")
+        link = make_merge_link(JoinType.ASOF, Index(("k",)), Index(("k",)), cfg)
+
+        empty_result = PandasMergeEngine().merge(empty_left, empty_right, link)
+
+        assert empty_result["t"].dtype == object
+
+        populated_left = framework.transform({"k": [1], "t": [datetime(2021, 1, 1)], "lv": [1]}, [])
+        result = PandasMergeEngine().merge(populated_left, empty_result, link)
+
+        assert result["lv"].tolist() == [1]
+        assert result["rv"].isna().all()
+
     def test_all_null_object_time_column_with_rows_raises(self) -> None:
         """An all-null object time column with rows still raises, naming the column."""
         left = pd.DataFrame({"k": [1], "lt": pd.Series([None], dtype=object), "lv": [1]})

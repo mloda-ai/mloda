@@ -44,6 +44,12 @@ class SclkIndexedSourceFG(SclkSourceFG):
         return [Index(("sclk_nr",)), Index(("sclk_code",))]
 
 
+class SclkPairIndexedSourceFG(SclkSourceFG):
+    @classmethod
+    def index_columns(cls) -> list[Index] | None:
+        return [Index(("sclk_nr", "sclk_year")), Index(("sclk_code", "sclk_term"))]
+
+
 class SclkOtherFG(DataCreatorFeatureGroup):
     """Distinct class used as the right side of a different-class link."""
 
@@ -113,20 +119,58 @@ def _group_names(engine: Engine, feature_group: type[FeatureGroup], key: str, va
     }
 
 
-def test_same_class_link_injects_only_the_matching_side_key() -> None:
+_SCLK_PAIR_LEFT = ("sclk_nr", "sclk_year")
+_SCLK_PAIR_RIGHT = ("sclk_code", "sclk_term")
+
+
+@pytest.mark.parametrize(
+    "source, left_key, right_key, expected_election, expected_region",
+    [
+        (SclkSourceFG, "sclk_nr", "sclk_code", {"sclk_votes", "sclk_nr"}, {"sclk_pop", "sclk_code"}),
+        (SclkIndexedSourceFG, "sclk_nr", "sclk_code", {"sclk_votes", "sclk_nr"}, {"sclk_pop", "sclk_code"}),
+        (
+            SclkSourceFG,
+            _SCLK_PAIR_LEFT,
+            _SCLK_PAIR_RIGHT,
+            {"sclk_votes", *_SCLK_PAIR_LEFT},
+            {"sclk_pop", *_SCLK_PAIR_RIGHT},
+        ),
+        (
+            SclkPairIndexedSourceFG,
+            _SCLK_PAIR_LEFT,
+            _SCLK_PAIR_RIGHT,
+            {"sclk_votes", *_SCLK_PAIR_LEFT},
+            {"sclk_pop", *_SCLK_PAIR_RIGHT},
+        ),
+    ],
+    ids=["one_column", "one_column_index_columns", "two_columns", "two_columns_index_columns"],
+)
+def test_same_class_link_injects_each_sides_own_columns(
+    source: type[FeatureGroup],
+    left_key: str | tuple[str, ...],
+    right_key: str | tuple[str, ...],
+    expected_election: set[str],
+    expected_region: set[str],
+) -> None:
+    link = Link.inner(
+        JoinSpec(source, left_key),
+        JoinSpec(source, right_key),
+        left_discriminator={"sclk_source": "election"},
+        right_discriminator={"sclk_source": "region"},
+    )
     features = Features(
         [
             Feature("sclk_votes", options={"sclk_source": "election"}),
             Feature("sclk_pop", options={"sclk_source": "region"}),
         ]
     )
-    engine = _build_engine(features, {_link_a()}, {SclkSourceFG})
+    engine = _build_engine(features, {link}, {source})
 
-    election = _group_names(engine, SclkSourceFG, "sclk_source", "election")
-    region = _group_names(engine, SclkSourceFG, "sclk_source", "region")
+    election = _group_names(engine, source, "sclk_source", "election")
+    region = _group_names(engine, source, "sclk_source", "region")
 
-    assert election == {"sclk_votes", "sclk_nr"}
-    assert region == {"sclk_pop", "sclk_code"}
+    assert election == expected_election
+    assert region == expected_region
 
 
 def test_same_class_feature_link_only_injects_both_sides_regardless_of_batch_order() -> None:
@@ -143,22 +187,6 @@ def test_same_class_feature_link_only_injects_both_sides_regardless_of_batch_ord
         assert region == {"sclk_pop", "sclk_code"}
 
 
-def test_same_class_link_with_index_columns_injects_only_the_matching_side_key() -> None:
-    features = Features(
-        [
-            Feature("sclk_votes", options={"sclk_source": "election"}),
-            Feature("sclk_pop", options={"sclk_source": "region"}),
-        ]
-    )
-    engine = _build_engine(features, {_link_b()}, {SclkIndexedSourceFG})
-
-    election = _group_names(engine, SclkIndexedSourceFG, "sclk_source", "election")
-    region = _group_names(engine, SclkIndexedSourceFG, "sclk_source", "region")
-
-    assert election == {"sclk_votes", "sclk_nr"}
-    assert region == {"sclk_pop", "sclk_code"}
-
-
 def test_same_class_feature_link_only_with_index_columns_injects_both_sides_regardless_of_batch_order() -> None:
     for reversed_order in (False, True):
         linked = Feature("sclk_votes", options={"sclk_source": "election"}, link=_link_b())
@@ -171,37 +199,6 @@ def test_same_class_feature_link_only_with_index_columns_injects_both_sides_rega
 
         assert election == {"sclk_votes", "sclk_nr"}
         assert region == {"sclk_pop", "sclk_code"}
-
-
-class SclkPairIndexedSourceFG(SclkSourceFG):
-    """Declares one two-column index per side."""
-
-    @classmethod
-    def index_columns(cls) -> list[Index] | None:
-        return [Index(("sclk_nr", "sclk_year")), Index(("sclk_code", "sclk_term"))]
-
-
-@pytest.mark.parametrize("source", [SclkSourceFG, SclkPairIndexedSourceFG], ids=["no_index_columns", "index_columns"])
-def test_same_class_two_column_link_injects_each_sides_own_columns(source: type[FeatureGroup]) -> None:
-    link = Link.inner(
-        JoinSpec(source, ("sclk_nr", "sclk_year")),
-        JoinSpec(source, ("sclk_code", "sclk_term")),
-        left_discriminator={"sclk_source": "election"},
-        right_discriminator={"sclk_source": "region"},
-    )
-    features = Features(
-        [
-            Feature("sclk_votes", options={"sclk_source": "election"}),
-            Feature("sclk_pop", options={"sclk_source": "region"}),
-        ]
-    )
-    engine = _build_engine(features, {link}, {source})
-
-    election = _group_names(engine, source, "sclk_source", "election")
-    region = _group_names(engine, source, "sclk_source", "region")
-
-    assert election == {"sclk_votes", "sclk_nr", "sclk_year"}
-    assert region == {"sclk_pop", "sclk_code", "sclk_term"}
 
 
 def test_same_class_link_without_discriminators_injects_both_keys_into_both_batches() -> None:

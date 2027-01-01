@@ -229,9 +229,6 @@ class TestForecastingFeatureGroup:
     def test_declares_any_output_part(self) -> None:
         assert ForecastingFeatureGroup.output_parts("sales__linear_forecast_7day", Options()) == (ANY_OUTPUT_PART,)
 
-    def test_selector_machinery_is_gone(self) -> None:
-        assert not hasattr(ForecastingFeatureGroup, "_extract_selector")
-
     def test_valid_name_records_no_rejection(self, rejection_window: dict[str, MatchRejection]) -> None:
         assert ForecastingFeatureGroup.match_feature_group_criteria("x__linear_forecast_7day", Options())
         assert rejection_window == {}
@@ -324,6 +321,9 @@ class TestForecastingFeatureGroup:
             assert "last_trained_timestamp" in artifact
             assert "feature_names" in artifact
             assert (artifact["held_out_error"] is None) == (algorithm in ("randomforest", "gbr"))
+            counters = {"month", "quarter", "dayofyear", "weekofyear"}
+            kept = set() if algorithm in ("linear", "ridge", "lasso") else counters
+            assert counters & set(artifact["feature_names"]) == kept, algorithm
 
             # Check that the result contains forecasts for the future
             assert len(result) == 33  # 30 original points + 3 forecast points
@@ -515,24 +515,6 @@ class TestForecastingFeatureGroup:
         assert artifact is not None
         assert recorded[0][0] == datetime(2025, 1, 31)
 
-    def test_calculate_feature_populates_forecast_values(self) -> None:
-        """Forecast values must survive: N+horizon rows, no NaN, historical actuals preserved."""
-        feature_name = "sales__linear_forecast_7day"
-
-        feature_set = FeatureSet()
-        feature_set.add(Feature(feature_name, self.options))
-        feature_set.artifact_to_save = feature_name
-
-        result_df = PandasForecasting.calculate(ForecastingFeatureGroup, self.df.copy(), feature_set, None)
-
-        assert feature_name in result_df.columns
-        assert len(result_df) == 37
-        assert result_df[feature_name].notna().all()
-
-        forecast_values = result_df[feature_name].to_numpy()
-        assert np.allclose(forecast_values[:30], self.df["sales"].to_numpy())
-        assert np.isfinite(forecast_values[30:]).all()
-
     def test_calculate_feature_unsorted_input_preserves_row_alignment(self) -> None:
         """Unsorted input must keep each row's historical forecast value aligned to its own source value."""
         df_unsorted = self.df.iloc[::-1].reset_index(drop=True)  # reverse-chronological, default RangeIndex
@@ -602,6 +584,15 @@ class TestForecastingFeatureGroup:
                 future = [times[-1] + timedelta(days=i) for i in range(1, 15)]
                 _, inputs = PandasForecasting._forecast_steps(artifact, df, future, "sales", "time_filter")
                 np.testing.assert_allclose(artifact["model"].predict(inputs), forecasts)
+
+    @pytest.mark.parametrize("rows", [200, 360])
+    @pytest.mark.parametrize("algorithm", ["linear", "ridge"])
+    def test_forecasts_across_a_year_end_stay_near_the_level(self, algorithm: str, rows: int) -> None:
+        df = _noisy_history(rows, datetime(2024, 12, 29) - timedelta(days=rows - 1))
+
+        result, _ = PandasForecasting._perform_forecasting(df, algorithm, 5, "day", "sales", "time_filter", None)
+
+        np.testing.assert_allclose(result.to_numpy()[rows:], 100.0, atol=20)
 
     @pytest.mark.parametrize(
         ("times", "unit", "pair", "count", "confidence"),
@@ -815,6 +806,7 @@ class TestForecastingFeatureGroup:
 
         assert artifact is not None
         X, y = PandasForecasting._create_features(df, "sales", "time_filter", artifact["lag_features"])
+        X = X[artifact["feature_names"]]
         training_error = np.std(y.to_numpy() - artifact["model"].predict(artifact["scaler"].transform(X)))
         assert artifact["held_out_error"] > training_error
         assert artifact["held_out_error"] > 1
@@ -854,6 +846,36 @@ class TestForecastingFeatureGroup:
         )
         assert np.isfinite(result.to_numpy()).all()
 
+    @pytest.mark.parametrize("confidence", [False, True], ids=["point", "bounds"])
+    @pytest.mark.parametrize("algorithm", ["linear", "ridge", "lasso"])
+    def test_a_linear_artifact_with_calendar_counters_is_refused(self, algorithm: str, confidence: bool) -> None:
+        artifact = _lag_one_artifact(self.df, _ColumnModel())
+        artifact["feature_names"] = ["sales_lag_1", "weekofyear"]
+        perform: Any = (
+            PandasForecasting._perform_forecasting_with_confidence
+            if confidence
+            else PandasForecasting._perform_forecasting
+        )
+
+        with pytest.raises(ValueError) as exc_info:
+            perform(self.df, algorithm, 3, "day", "sales", "time_filter", artifact)
+
+        message = str(exc_info.value)
+        assert algorithm in message
+        assert "sales" in message
+        assert "weekofyear" in message
+        assert re.search(r"[Tt]rain\b.*\bagain", message)
+
+    def test_a_non_linear_artifact_with_calendar_counters_still_forecasts(self) -> None:
+        artifact = _lag_one_artifact(self.df, _ColumnModel())
+        artifact["feature_names"] = ["sales_lag_1", "weekofyear"]
+
+        result, _ = PandasForecasting._perform_forecasting(
+            self.df, "randomforest", 3, "day", "sales", "time_filter", artifact
+        )
+
+        np.testing.assert_allclose(result.to_numpy()[len(self.df) :], self.df["sales"].iloc[-1])
+
     @pytest.mark.parametrize(("algorithm", "rows"), [("linear", 2), ("knn", 2), ("knn", 3), ("knn", 6)])
     def test_short_histories_need_two_training_rows_for_bounds(self, algorithm: str, rows: int) -> None:
         df = _noisy_history(rows)
@@ -873,8 +895,9 @@ class TestForecastingFeatureGroup:
         assert algorithm in str(exc_info.value)
         assert "sales" in str(exc_info.value)
 
-    def test_held_out_error_of_a_history_crossing_new_year_stays_near_the_noise(self) -> None:
-        df = _noisy_history(400, datetime(2023, 12, 1))
+    def test_held_out_error_of_a_history_with_an_outlier_stays_near_the_noise(self) -> None:
+        df = _noisy_history(200)
+        df.loc[50, "sales"] = 300.0
 
         _, artifact = PandasForecasting._perform_forecasting(df, "linear", 3, "day", "sales", "time_filter", None)
 

@@ -50,6 +50,9 @@ class PandasForecasting(Implementation[ForecastingFeatureGroup]):
     SPACING_TOLERANCE = 0.25
     SIMULATED_PATHS = 100
     SIMULATION_SEED = 42
+    LINEAR_ALGORITHMS = ("linear", "ridge", "lasso")
+    # Near collinear and jumping at the year end, so linear models extrapolate wildly from them
+    CALENDAR_COUNTERS = ["month", "quarter", "dayofyear", "weekofyear"]
 
     @classmethod
     def calculate(
@@ -142,9 +145,7 @@ class PandasForecasting(Implementation[ForecastingFeatureGroup]):
                 df, algorithm, source_feature_name, time_filter_feature, lag_features, last_timestamp
             )
         else:
-            # Update the artifact with the new last timestamp
-            artifact = model_artifact.copy()
-            artifact["last_trained_timestamp"] = last_timestamp
+            artifact = cls._reuse_artifact(model_artifact, algorithm, source_feature_name, last_timestamp)
 
         forecasts, _ = cls._forecast_steps(artifact, df, future_timestamps, source_feature_name, time_filter_feature)
 
@@ -435,6 +436,8 @@ class PandasForecasting(Implementation[ForecastingFeatureGroup]):
     ) -> dict[str, Any]:
         """Train on the sorted history and build the artifact."""
         X, y = cls._create_features(df, source_column, time_filter_feature, lag_features)
+        if algorithm in cls.LINEAR_ALGORITHMS:
+            X = X.drop(columns=cls.CALENDAR_COUNTERS)
         model, scaler = cls._train_model(X, y, algorithm)
         return {
             "model": model,
@@ -444,6 +447,21 @@ class PandasForecasting(Implementation[ForecastingFeatureGroup]):
             "lag_features": lag_features,
             "held_out_error": cls._held_out_error(X, y, algorithm),
         }
+
+    @classmethod
+    def _reuse_artifact(
+        cls, model_artifact: Any, algorithm: str, source_column: str, last_timestamp: datetime | date
+    ) -> dict[str, Any]:
+        """Copy of a loaded artifact with the new last timestamp; refuses a linear model using calendar counters."""
+        counters = [name for name in model_artifact["feature_names"] if name in cls.CALENDAR_COUNTERS]
+        if algorithm in cls.LINEAR_ALGORITHMS and counters:
+            raise ValueError(
+                f"The model loaded for '{source_column}' uses the calendar counters {counters}, "
+                f"which {algorithm} models no longer use. Train the model again."
+            )
+        artifact: dict[str, Any] = model_artifact.copy()
+        artifact["last_trained_timestamp"] = last_timestamp
+        return artifact
 
     @classmethod
     def _held_out_error(cls, X: pd.DataFrame, y: pd.Series, algorithm: str) -> float | None:
@@ -456,7 +474,7 @@ class PandasForecasting(Implementation[ForecastingFeatureGroup]):
             model, scaler = cls._train_model(X.iloc[train], y.iloc[train], algorithm)
             X_test = scaler.transform(X.iloc[test]) if scaler else X.iloc[test]
             errors[test] = np.abs(actual[test] - np.asarray(model.predict(X_test), dtype=float))
-        # linear can miss a lone held-out row, such as a year end, by far
+        # linear can miss a lone held-out row by far
         errors = np.minimum(errors, np.quantile(errors, 0.95))
         return float(np.sqrt(np.mean(errors**2)))
 
@@ -561,9 +579,7 @@ class PandasForecasting(Implementation[ForecastingFeatureGroup]):
                 df, algorithm, source_feature_name, time_filter_feature, lag_features, last_timestamp
             )
         else:
-            # Update the artifact with the new last timestamp
-            artifact = model_artifact.copy()
-            artifact["last_trained_timestamp"] = last_timestamp
+            artifact = cls._reuse_artifact(model_artifact, algorithm, source_feature_name, last_timestamp)
 
         forecasts, model_inputs = cls._forecast_steps(
             artifact, df, future_timestamps, source_feature_name, time_filter_feature

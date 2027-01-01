@@ -135,8 +135,13 @@ class PandasMergeEngine(BaseMergeEngine):
             right_by=by_right,
             **kwargs,
         )
-        lt_out = f"{lt}_x" if lt != rt and lt in right_data.columns else lt
-        rt_out = f"{rt}_y" if lt != rt and rt in left_data.columns else rt
+        # pandas merges a by-key named alike on both sides into one unsuffixed column.
+        shared = {left for left, right in zip(by_left, by_right) if left == right}
+        lt_out = f"{lt}_x" if lt != rt and lt in right_data.columns and lt not in shared else lt
+        rt_out = f"{rt}_y" if lt != rt and rt in left_data.columns and rt not in shared else rt
+        if left_empty and right_empty:
+            # The float64 placeholder was only for pandas; untyped time stays untyped.
+            restore_dtypes.update({lt_out: object, rt_out: object})
         if left_is_date:
             result[lt_out] = pd.Series(left_dates.array, index=result.index)
         if left_empty and right_is_date:

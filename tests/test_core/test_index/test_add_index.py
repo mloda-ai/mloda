@@ -157,3 +157,19 @@ def test_create_index_feature_copies_framework_pin() -> None:
     index_feature = create_index_feature(Index(("id",)), FeatureGroup(), source)
 
     assert index_feature.framework_pinned is True
+
+
+def test_create_index_feature_defaults_to_the_first_index_column() -> None:
+    source = Feature("add_index_default_col")
+
+    index_feature = create_index_feature(Index(("ca", "cb")), FeatureGroup(), source)
+
+    assert str(index_feature.name) == "ca"
+
+
+def test_create_index_feature_can_name_a_later_index_column() -> None:
+    source = Feature("add_index_later_col")
+
+    index_feature = create_index_feature(Index(("ca", "cb")), FeatureGroup(), source, column="cb")
+
+    assert str(index_feature.name) == "cb"

@@ -120,16 +120,19 @@ class ForecastingFeatureGroup(TimeReferenceMixin, FeatureChainParserMixin, Opera
       business-day rows with a `day` unit and naive local hourly rows across a DST change are rejected
     - Confidence bounds widen with the step and never narrow. The 95% is nominal: they start from the error on held-out
       training rows (tree spread for randomforest, 10% of the forecast for gbr), can be too narrow on short or
-      trending histories, and for linear very wide when the history has about as many rows as regressors (up to 17).
+      trending histories, and for linear very wide when the history has about as many rows as regressors (up to 14).
       A linear, ridge, lasso, svr or knn model saved without a held-out error is refused for bounds and must be trained
       again
+    - linear, ridge and lasso follow a straight trend plus daily, weekly and yearly cycles, and do not learn day of
+      month effects such as paydays. The slope extends over the whole horizon, so long horizons on a short flat or
+      seasonal history can drift
     - A linear, ridge or lasso model saved with the raw calendar counters is refused and must be trained again
     - By default, the feature group will use DefaultOptionKeys.reference_time (default: "reference_time")
     - You can specify a custom time column by setting the reference_time option in the feature group options
     - The `time_rule` group option (a mapping of `TimeRule` knobs) sets how horizon steps are computed
     """
 
-    CONTRACT_VERSION = 6
+    CONTRACT_VERSION = 7
 
     # Option keys for forecasting configuration
     ALGORITHM = "algorithm"

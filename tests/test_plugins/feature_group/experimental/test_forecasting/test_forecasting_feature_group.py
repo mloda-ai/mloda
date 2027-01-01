@@ -72,14 +72,31 @@ def _forecast_once(df: pd.DataFrame, unit: str = "day", confidence: bool = False
     return PandasForecasting._perform_forecasting(df, "linear", 7, unit, "sales", "time_filter", None)
 
 
-def _noisy_history(rows: int = 40, start: datetime = datetime(2025, 1, 1)) -> pd.DataFrame:
+def _noisy_history(rows: int = 40) -> pd.DataFrame:
     """Daily AR(1) series around 100."""
     noise = np.random.default_rng(0).normal(0.0, 5.0, rows)
     values = [100.0]
     for i in range(1, rows):
         values.append(100.0 + 0.7 * (values[-1] - 100.0) + float(noise[i]))
-    times = [start + timedelta(days=i) for i in range(rows)]
+    times = [datetime(2025, 1, 1) + timedelta(days=i) for i in range(rows)]
     return pd.DataFrame({"time_filter": times, "sales": values})
+
+
+_LINEAR = ("linear", "ridge", "lasso")
+# (id, rows, freq, unit, end, shape, algorithms)
+_LEVEL_CASES: tuple[tuple[str, int, str, str, str, str, tuple[str, ...]], ...] = (
+    ("daily_year_end_200", 200, "D", "day", "2024-12-29", "flat", ("linear", "ridge")),
+    ("daily_year_end_360", 360, "D", "day", "2024-12-29", "flat", ("linear", "ridge")),
+    ("hourly_year_end", 200, "h", "hour", "2024-12-31 20:00", "trend", _LINEAR),
+    ("hourly_month_end", 200, "h", "hour", "2024-06-30 20:00", "trend", _LINEAR),
+    ("daily_month_end", 200, "D", "day", "2024-06-28", "trend", _LINEAR),
+    ("minute_midnight", 200, "min", "minute", "2024-06-10 23:58", "trend", _LINEAR),
+    ("daily_flat_month_end", 200, "D", "day", "2024-06-28", "flat", ("linear",)),
+    ("minute_flat_midnight", 200, "min", "minute", "2024-06-10 23:58", "flat", ("linear",)),
+    ("hourly_week_end", 100, "h", "hour", "2024-06-16 21:00", "trend", ("linear",)),
+    ("daily_yearly_sine", 800, "D", "day", "2024-06-28", "sine", ("linear",)),
+    ("hourly_daily_sine", 500, "h", "hour", "2024-06-28 20:00", "day_cycle", ("linear",)),
+)
 
 
 class _ColumnModel:
@@ -321,9 +338,11 @@ class TestForecastingFeatureGroup:
             assert "last_trained_timestamp" in artifact
             assert "feature_names" in artifact
             assert (artifact["held_out_error"] is None) == (algorithm in ("randomforest", "gbr"))
-            counters = {"month", "quarter", "dayofyear", "weekofyear"}
-            kept = set() if algorithm in ("linear", "ridge", "lasso") else counters
-            assert counters & set(artifact["feature_names"]) == kept, algorithm
+            counters = {"hour", "dayofweek", "dayofmonth", "year", "month", "quarter", "dayofyear", "weekofyear"}
+            linear = algorithm in ("linear", "ridge", "lasso")
+            names = set(artifact["feature_names"])
+            assert counters & names == (set() if linear else counters), algorithm
+            assert ("seconds_since_epoch" in names) == linear, algorithm
 
             # Check that the result contains forecasts for the future
             assert len(result) == 33  # 30 original points + 3 forecast points
@@ -504,6 +523,32 @@ class TestForecastingFeatureGroup:
 
         assert features["hour"].tolist() == [expected_hour]
 
+    @pytest.mark.parametrize(
+        ("times", "first", "step"),
+        [
+            pytest.param(
+                pd.date_range("2024-03-31 00:00:00.250", periods=8, freq="h", tz="Europe/Berlin"),
+                datetime(2024, 3, 30, 23),
+                3600,
+                id="aware_across_dst",
+            ),
+            pytest.param(
+                pd.Series([datetime(1, 1, 1) + timedelta(days=i) for i in range(8)], dtype="datetime64[us]"),
+                datetime(1, 1, 1),
+                86400,
+                id="naive_year_one",
+            ),
+        ],
+    )
+    def test_seconds_since_epoch_grows_by_equal_steps(self, times: Any, first: datetime, step: int) -> None:
+        features = PandasForecasting._create_time_features(pd.DataFrame({"time_filter": times}), "time_filter")
+
+        start = (first - datetime(1970, 1, 1)) // timedelta(seconds=1)
+        expected = [start + step * i for i in range(8)]
+        assert features["seconds_since_epoch"].tolist() == expected
+        future = PandasForecasting._create_future_features([t.to_pydatetime() for t in times], "time_filter")
+        assert future["seconds_since_epoch"].tolist() == expected
+
     def test_a_nanosecond_column_with_sub_microsecond_digits_forecasts(self, monkeypatch: pytest.MonkeyPatch) -> None:
         recorded = _spy_horizon(monkeypatch)
         times = (pd.date_range("2025-01-01", periods=30, freq="D") + pd.Timedelta(nanoseconds=123)).as_unit("ns")
@@ -585,14 +630,31 @@ class TestForecastingFeatureGroup:
                 _, inputs = PandasForecasting._forecast_steps(artifact, df, future, "sales", "time_filter")
                 np.testing.assert_allclose(artifact["model"].predict(inputs), forecasts)
 
-    @pytest.mark.parametrize("rows", [200, 360])
-    @pytest.mark.parametrize("algorithm", ["linear", "ridge"])
-    def test_forecasts_across_a_year_end_stay_near_the_level(self, algorithm: str, rows: int) -> None:
-        df = _noisy_history(rows, datetime(2024, 12, 29) - timedelta(days=rows - 1))
+    @pytest.mark.parametrize(
+        ("algorithm", "rows", "freq", "unit", "end", "shape"),
+        [
+            pytest.param(algorithm, rows, freq, unit, end, shape, id=f"{name}-{algorithm}")
+            for name, rows, freq, unit, end, shape, algorithms in _LEVEL_CASES
+            for algorithm in algorithms
+        ],
+    )
+    def test_forecasts_across_a_calendar_boundary_follow_the_signal(
+        self, algorithm: str, rows: int, freq: str, unit: str, end: str, shape: str
+    ) -> None:
+        steps = np.arange(rows + 6)
+        signal = {
+            "flat": np.full(rows + 6, 100.0),
+            "trend": 100.0 + 0.3 * steps,
+            "sine": 100.0 + 20.0 * np.sin(2 * np.pi * steps / 365.25),
+            "day_cycle": 100.0 + 20.0 * np.sin(2 * np.pi * steps / 24),
+        }[shape]
+        noise = np.random.default_rng(0).normal(0.0, 5.0, rows)
+        times = pd.date_range(end=end, periods=rows, freq=freq)
+        df = pd.DataFrame({"time_filter": times, "sales": signal[:rows] + noise})
 
-        result, _ = PandasForecasting._perform_forecasting(df, algorithm, 5, "day", "sales", "time_filter", None)
+        result, _ = PandasForecasting._perform_forecasting(df, algorithm, 6, unit, "sales", "time_filter", None)
 
-        np.testing.assert_allclose(result.to_numpy()[rows:], 100.0, atol=20)
+        np.testing.assert_allclose(result.to_numpy()[rows:], signal[rows:], atol=10)
 
     @pytest.mark.parametrize(
         ("times", "unit", "pair", "count", "confidence"),
@@ -847,10 +909,14 @@ class TestForecastingFeatureGroup:
         assert np.isfinite(result.to_numpy()).all()
 
     @pytest.mark.parametrize("confidence", [False, True], ids=["point", "bounds"])
-    @pytest.mark.parametrize("algorithm", ["linear", "ridge", "lasso"])
-    def test_a_linear_artifact_with_calendar_counters_is_refused(self, algorithm: str, confidence: bool) -> None:
+    @pytest.mark.parametrize(
+        ("algorithm", "counter"), [("linear", "weekofyear"), ("ridge", "dayofmonth"), ("lasso", "hour")]
+    )
+    def test_a_linear_artifact_with_calendar_counters_is_refused(
+        self, algorithm: str, counter: str, confidence: bool
+    ) -> None:
         artifact = _lag_one_artifact(self.df, _ColumnModel())
-        artifact["feature_names"] = ["sales_lag_1", "weekofyear"]
+        artifact["feature_names"] = ["sales_lag_1", counter]
         perform: Any = (
             PandasForecasting._perform_forecasting_with_confidence
             if confidence
@@ -863,7 +929,7 @@ class TestForecastingFeatureGroup:
         message = str(exc_info.value)
         assert algorithm in message
         assert "sales" in message
-        assert "weekofyear" in message
+        assert counter in message
         assert re.search(r"[Tt]rain\b.*\bagain", message)
 
     def test_a_non_linear_artifact_with_calendar_counters_still_forecasts(self) -> None:
@@ -1042,11 +1108,6 @@ class TestForecastingFeatureGroup:
         options = Options()
         options.add_to_group(DefaultOptionKeys.reference_time, "custom_time_column")
         assert ForecastingFeatureGroup.get_reference_time_column(options) == "custom_time_column"
-
-        # Test with custom options using DefaultOptionKeys.reference_time.value
-        options = Options()
-        options.add_to_group(DefaultOptionKeys.reference_time, "another_custom_column")
-        assert ForecastingFeatureGroup.get_reference_time_column(options) == "another_custom_column"
 
     def test_get_reference_time_column_invalid_type(self) -> None:
         """Test get_reference_time_column method raises ValueError when option value is not a string."""
@@ -1429,6 +1490,30 @@ class TestForecastingFeatureGroup:
         expected = self._calculate(self.df)
 
         assert np.allclose(result[self.FEATURE_NAME].to_numpy(), expected[self.FEATURE_NAME].to_numpy())
+
+    @pytest.mark.parametrize(
+        ("algorithm", "column", "name"),
+        [
+            ("linear", "sales", "year"),
+            ("knn", "sales", "month"),
+            ("knn", "sales", "seconds_since_epoch"),
+            ("linear", "time_filter", "year"),
+            ("linear", "time_filter", "month"),
+            ("knn", "time_filter", "seconds_since_epoch"),
+        ],
+    )
+    def test_a_column_named_like_a_time_feature_forecasts_the_same(
+        self, algorithm: str, column: str, name: str
+    ) -> None:
+        df = _noisy_history()
+        names = {"sales": "sales", "time_filter": "time_filter", column: name}
+
+        expected, _ = PandasForecasting._perform_forecasting(df, algorithm, 7, "day", "sales", "time_filter", None)
+        result, _ = PandasForecasting._perform_forecasting(
+            df.rename(columns=names), algorithm, 7, "day", names["sales"], names["time_filter"], None
+        )
+
+        np.testing.assert_allclose(result.to_numpy(), expected.to_numpy())
 
     def test_all_sources_missing_raises_with_available_columns(self) -> None:
         error = assert_core_rejects_missing_input(

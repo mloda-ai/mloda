@@ -51,8 +51,8 @@ class PandasForecasting(Implementation[ForecastingFeatureGroup]):
     SIMULATED_PATHS = 100
     SIMULATION_SEED = 42
     LINEAR_ALGORITHMS = ("linear", "ridge", "lasso")
-    # Near collinear and jumping at the year end, so linear models extrapolate wildly from them
-    CALENDAR_COUNTERS = ["month", "quarter", "dayofyear", "weekofyear"]
+    # They carry a trend, then jump back (midnight, month end, year end), so linear models extrapolate wildly
+    CALENDAR_COUNTERS = ["hour", "dayofweek", "dayofmonth", "month", "quarter", "year", "dayofyear", "weekofyear"]
 
     @classmethod
     def calculate(
@@ -277,31 +277,23 @@ class PandasForecasting(Implementation[ForecastingFeatureGroup]):
             A tuple containing (feature_matrix, target_vector)
         """
         # Only the source and time columns are used, so unrelated columns never become regressors
-        df_features = df[[in_features, time_filter_feature]].copy()
+        time_features = cls._create_time_features(df, time_filter_feature)
+        # Built apart from the time features, which may share a name with the source or time column
+        lagged = cls._create_lag_features(df[[in_features]], in_features, lags=lag_features)
+        X = pd.concat([time_features, lagged.drop(columns=in_features)], axis=1)
+        y = df[in_features]
 
-        # Extract target variable
-        y = df_features[in_features]
-
-        # Create time-based features
-        df_features = cls._create_time_features(df_features, time_filter_feature)
-
-        # Create lag features (previous values)
-        df_features = cls._create_lag_features(df_features, in_features, lags=lag_features)
-
-        # Drop rows with NaN values (from lag features)
-        df_features = df_features.dropna()
-        y = y.loc[df_features.index]
+        # Drop rows with a null source or a null lag
+        keep = y.notna() & X.notna().all(axis=1)
+        X, y = X[keep], y[keep]
 
         # Ensure we have at least some data for training
-        if len(df_features) == 0:
+        if len(X) == 0:
             raise ValueError(
                 f"No training data available after creating lag features. "
                 f"Original data size: {len(df)}, lags used: {lag_features}. "
                 f"Consider using a dataset with more samples."
             )
-
-        # Drop the original source feature and time filter feature
-        X = df_features.drop([in_features, time_filter_feature], axis=1)
 
         return X, y
 
@@ -325,35 +317,38 @@ class PandasForecasting(Implementation[ForecastingFeatureGroup]):
             time_filter_feature: The name of the time filter feature
 
         Returns:
-            The DataFrame with additional time-based features
+            A new DataFrame on the index of df holding only the time-based features
         """
-        df = df.copy()
+        features = pd.DataFrame(index=df.index)
 
-        times = cls._wall_clock(to_datetime_series(df[time_filter_feature]))
-        df["hour"] = times.dt.hour
-        df["dayofweek"] = times.dt.dayofweek
-        df["quarter"] = times.dt.quarter
-        df["month"] = times.dt.month
-        df["year"] = times.dt.year
-        df["dayofyear"] = times.dt.dayofyear
-        df["dayofmonth"] = times.dt.day
-        df["weekofyear"] = times.dt.isocalendar().week
+        instants = to_datetime_series(df[time_filter_feature])
+        # Integers of an aware column count from the UTC epoch; microseconds cover years 1 to 9999
+        features["seconds_since_epoch"] = instants.dt.as_unit("us").astype("int64") // 1_000_000
+        times = cls._wall_clock(instants)
+        features["hour"] = times.dt.hour
+        features["dayofweek"] = times.dt.dayofweek
+        features["quarter"] = times.dt.quarter
+        features["month"] = times.dt.month
+        features["year"] = times.dt.year
+        features["dayofyear"] = times.dt.dayofyear
+        features["dayofmonth"] = times.dt.day
+        features["weekofyear"] = times.dt.isocalendar().week
 
         # Create cyclical features for time components
         # This helps the model understand the cyclical nature of time
-        df["hour_sin"] = np.sin(2 * np.pi * df["hour"] / 24.0)
-        df["hour_cos"] = np.cos(2 * np.pi * df["hour"] / 24.0)
-        df["dayofweek_sin"] = np.sin(2 * np.pi * df["dayofweek"] / 7.0)
-        df["dayofweek_cos"] = np.cos(2 * np.pi * df["dayofweek"] / 7.0)
-        df["month_sin"] = np.sin(2 * np.pi * df["month"] / 12.0)
-        df["month_cos"] = np.cos(2 * np.pi * df["month"] / 12.0)
-        df["quarter_sin"] = np.sin(2 * np.pi * df["quarter"] / 4.0)
-        df["quarter_cos"] = np.cos(2 * np.pi * df["quarter"] / 4.0)
+        features["hour_sin"] = np.sin(2 * np.pi * features["hour"] / 24.0)
+        features["hour_cos"] = np.cos(2 * np.pi * features["hour"] / 24.0)
+        features["dayofweek_sin"] = np.sin(2 * np.pi * features["dayofweek"] / 7.0)
+        features["dayofweek_cos"] = np.cos(2 * np.pi * features["dayofweek"] / 7.0)
+        features["month_sin"] = np.sin(2 * np.pi * features["month"] / 12.0)
+        features["month_cos"] = np.cos(2 * np.pi * features["month"] / 12.0)
+        features["quarter_sin"] = np.sin(2 * np.pi * features["quarter"] / 4.0)
+        features["quarter_cos"] = np.cos(2 * np.pi * features["quarter"] / 4.0)
 
         # Is weekend feature
-        df["is_weekend"] = df["dayofweek"].isin([5, 6]).astype(int)
+        features["is_weekend"] = features["dayofweek"].isin([5, 6]).astype(int)
 
-        return df
+        return features
 
     @classmethod
     def _create_lag_features(cls, df: pd.DataFrame, feature_name: str, lags: list[int] = [1, 2, 3]) -> pd.DataFrame:
@@ -375,10 +370,9 @@ class PandasForecasting(Implementation[ForecastingFeatureGroup]):
 
     @classmethod
     def _create_future_features(cls, future_timestamps: list[Any], time_filter_feature: str) -> pd.DataFrame:
-        """Time features of the future steps, without the time column."""
+        """Time features of the future steps."""
         future_df = pd.DataFrame({time_filter_feature: datetime_series(future_timestamps)})
-        future_df = cls._create_time_features(future_df, time_filter_feature)
-        return future_df.drop([time_filter_feature], axis=1)
+        return cls._create_time_features(future_df, time_filter_feature)
 
     @classmethod
     def _forecast_steps(
@@ -438,6 +432,8 @@ class PandasForecasting(Implementation[ForecastingFeatureGroup]):
         X, y = cls._create_features(df, source_column, time_filter_feature, lag_features)
         if algorithm in cls.LINEAR_ALGORITHMS:
             X = X.drop(columns=cls.CALENDAR_COUNTERS)
+        else:
+            X = X.drop(columns="seconds_since_epoch")
         model, scaler = cls._train_model(X, y, algorithm)
         return {
             "model": model,

@@ -95,6 +95,7 @@ _LEVEL_CASES: tuple[tuple[str, int, str, str, str, str, tuple[str, ...]], ...] =
     ("minute_flat_midnight", 200, "min", "minute", "2024-06-10 23:58", "flat", ("linear",)),
     ("hourly_week_end", 100, "h", "hour", "2024-06-16 21:00", "trend", ("linear",)),
     ("daily_yearly_sine", 800, "D", "day", "2024-06-28", "sine", ("linear",)),
+    ("hourly_daily_sine", 500, "h", "hour", "2024-06-28 20:00", "day_cycle", ("linear",)),
 )
 
 
@@ -543,7 +544,10 @@ class TestForecastingFeatureGroup:
         features = PandasForecasting._create_time_features(pd.DataFrame({"time_filter": times}), "time_filter")
 
         start = (first - datetime(1970, 1, 1)) // timedelta(seconds=1)
-        assert features["seconds_since_epoch"].tolist() == [start + step * i for i in range(8)]
+        expected = [start + step * i for i in range(8)]
+        assert features["seconds_since_epoch"].tolist() == expected
+        future = PandasForecasting._create_future_features([t.to_pydatetime() for t in times], "time_filter")
+        assert future["seconds_since_epoch"].tolist() == expected
 
     def test_a_nanosecond_column_with_sub_microsecond_digits_forecasts(self, monkeypatch: pytest.MonkeyPatch) -> None:
         recorded = _spy_horizon(monkeypatch)
@@ -642,6 +646,7 @@ class TestForecastingFeatureGroup:
             "flat": np.full(rows + 6, 100.0),
             "trend": 100.0 + 0.3 * steps,
             "sine": 100.0 + 20.0 * np.sin(2 * np.pi * steps / 365.25),
+            "day_cycle": 100.0 + 20.0 * np.sin(2 * np.pi * steps / 24),
         }[shape]
         noise = np.random.default_rng(0).normal(0.0, 5.0, rows)
         times = pd.date_range(end=end, periods=rows, freq=freq)
@@ -1103,11 +1108,6 @@ class TestForecastingFeatureGroup:
         options = Options()
         options.add_to_group(DefaultOptionKeys.reference_time, "custom_time_column")
         assert ForecastingFeatureGroup.get_reference_time_column(options) == "custom_time_column"
-
-        # Test with custom options using DefaultOptionKeys.reference_time.value
-        options = Options()
-        options.add_to_group(DefaultOptionKeys.reference_time, "another_custom_column")
-        assert ForecastingFeatureGroup.get_reference_time_column(options) == "another_custom_column"
 
     def test_get_reference_time_column_invalid_type(self) -> None:
         """Test get_reference_time_column method raises ValueError when option value is not a string."""

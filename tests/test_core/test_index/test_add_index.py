@@ -145,7 +145,7 @@ def test_create_index_feature_copies_input_data_match() -> None:
     source = Feature("add_index_match_col", compute_framework="PyArrowTable")
     source.input_data_match = (CsvFG, SourceMatch(source="add_index_match_access"))
 
-    index_feature = create_index_feature(Index(("id",)), FeatureGroup(), source)
+    index_feature = create_index_feature("id", FeatureGroup(), source)
 
     assert index_feature.input_data_match == (CsvFG, SourceMatch(source="add_index_match_access"))
 
@@ -154,6 +154,6 @@ def test_create_index_feature_copies_framework_pin() -> None:
     source = Feature("add_index_pin_col", compute_framework="PyArrowTable")
     source.framework_pinned = True
 
-    index_feature = create_index_feature(Index(("id",)), FeatureGroup(), source)
+    index_feature = create_index_feature("id", FeatureGroup(), source)
 
     assert index_feature.framework_pinned is True

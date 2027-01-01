@@ -196,7 +196,7 @@ Available `_on` methods: `inner_on`, `left_on`, `right_on`, `outer_on`, `append_
 
 **Note:** The `_on` methods raise `ValueError` if the feature group doesn't define `index_columns()` or returns an empty list, and `IndexError` if the specified index position is out of range.
 
-**Note:** Explicit `JoinSpec` works regardless of whether the feature group defines `index_columns()`. The engine automatically injects the join columns specified in the `JoinSpec` into that feature group's feature set. The `_on` shorthand requires `index_columns()`.
+**Note:** Explicit `JoinSpec` works regardless of whether the feature group defines `index_columns()`. The engine automatically injects the join columns specified in the `JoinSpec`, and for as-of joins the time columns, into that feature group's feature set. The `_on` shorthand requires `index_columns()`.
 
 #### Star Joins (Link.star)
 
@@ -334,9 +334,9 @@ link = Link.inner(
 
 The balanced inheritance rule ensures that joins only occur between "parallel" subclasses - both sides must be at the same level in the inheritance hierarchy relative to the link definition.
 
-Key injection follows the same subclass rule: a link declared on a base class injects its key column into subclass nodes on that side just as it would the declared class, so a subclass must provide that column even when a more specific link also applies. Discriminators narrow the side only when a class matches both sides. A node whose requested feature is itself one of its links' key columns receives no other key, which keeps batches named after their key column distinguishable. The exception is a key the reading feature group chose: by `link=` on one of its inputs, when it does not already request that key column, or by `index=` on this node.
+Key injection follows the same subclass rule: a link declared on a base class injects its join columns into subclass nodes on that side just as it would the declared class, so a subclass must provide those columns even when a more specific link also applies. Discriminators narrow the side only when a class matches both sides. A node whose requested feature is itself one of its links' key columns gets only the remaining columns of that key and no key of another link, which keeps batches named after their key column distinguishable. The exception is a key the reading feature group chose: by `link=` on one of its inputs, when it does not already request that key column, or by `index=` on this node. `APPEND` and `UNION` links merge without keys, so at most their first key column is injected.
 
-A feature group can compute a join key from its own inputs. If those inputs are available, the computed key wins over the raw source column of the same name, even if you do not request the key; otherwise the key comes from the source as is. The key and the features joined on it must come from the same sources; if they cannot, put the key in its own feature group. Only the first column of a multi-column key is computed this way, so request the other columns too if the group computes them. A key must not depend on a context option that differs between the features joined on it.
+A feature group can compute a join key from its own inputs. If those inputs are available, the computed key wins over the raw source column of the same name, even if you do not request the key; otherwise the key comes from the source as is. The key and the features joined on it must come from the same sources; if they cannot, put the key in its own feature group. A key must not depend on a context option that differs between the features joined on it.
 
 When multiple batches match (e.g. three subclasses all matching a base-class link), the engine picks the links by their keys: `index=` on an input of either side selects the links with that key on its side (`left_index` or `right_index`), and a link whose key column is requested as another batch of that side belongs to that batch. Give each link a key column that identifies its batch. Members that one link cannot tell apart this way are rejected, see below.
 

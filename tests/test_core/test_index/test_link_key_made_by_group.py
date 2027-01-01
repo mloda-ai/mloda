@@ -1,6 +1,7 @@
 """A join can use a link key that a feature group computes from its own inputs."""
 
 from collections.abc import Callable, Mapping
+from datetime import datetime
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -253,7 +254,10 @@ LkmOtherSource = _source(
     {"lkm_i2": [1, 2, 3], "lkm_spop": [1, 2, 3], "lkm_tcode": ["DE", "xx", "yy"]},
     whole=True,
 )
-LkmTwoSources = _derived("LkmTwoSources", {"lkm_tcode": ("lkm_raw", _clean), "lkm_tpop": ("lkm_spop", _hundred)})
+LkmTwoSources = _derived(
+    "LkmTwoSources",
+    {"lkm_tcode": ("lkm_raw", _clean), "lkm_tpop": ("lkm_spop", _hundred), "lkm_tkey": ("lkm_spop", _keep)},
+)
 LkmTwoDensity = _sum_of("LkmTwoDensity", "lkm_two_density", "lkm_tpop", "lkm_rarea")
 
 
@@ -408,10 +412,17 @@ def test_an_unused_link_with_an_unresolvable_key_input_changes_nothing() -> None
     assert _rows(results, "lkm_mpop") == [100, 200, 300]
 
 
-def test_a_key_and_a_value_from_different_sources_fail_planning() -> None:
+@pytest.mark.parametrize(
+    "key, right_key",
+    [(("lkm_tcode",), ("lkm_rcode",)), (("lkm_tkey", "lkm_tcode"), ("lkm_rarea", "lkm_rcode"))],
+    ids=["only_key_column", "second_key_column"],
+)
+def test_a_key_and_a_value_from_different_sources_fail_planning(
+    key: tuple[str, ...], right_key: tuple[str, ...]
+) -> None:
     links = {
         _link(LkmLeftSource, "lkm_i1", LkmOtherSource, "lkm_i2"),
-        _link(LkmTwoSources, "lkm_tcode", LkmRight, "lkm_rcode"),
+        Link.inner(JoinSpec(LkmTwoSources, key), JoinSpec(LkmRight, right_key)),
     }
     groups = {LkmLeftSource, LkmOtherSource, LkmTwoSources, LkmRight, LkmTwoDensity}
 
@@ -711,3 +722,214 @@ def test_a_requested_copy_of_a_made_key_with_differing_context_collides(
                 {HubRightA, HubRightB, HubRightCArrow, KeyedSides, KeyedReader}
             ),
         )
+
+
+# Either column of the two-column key alone matches other rows than both together.
+_PAIR: dict[str, list[Any]] = {"lkm_ca": [1, 1, 2], "lkm_cb": [7, 8, 7], "lkm_cc": [0, 0, 0], "lkm_lv": [1, 2, 3]}
+_PAIR_RIGHT: dict[str, list[Any]] = {"lkm_da": [1, 1, 2], "lkm_db": [7, 8, 7], "lkm_rv": [10, 20, 30]}
+_PAIR_KEY = ("lkm_ca", "lkm_cb")
+_PAIR_RIGHT_KEY = ("lkm_da", "lkm_db")
+_PAIRED = [11, 22, 33]
+LkmPairLeft = _source("LkmPairLeft", _PAIR)
+LkmPairRight = _source("LkmPairRight", _PAIR_RIGHT)
+LkmPairSum = _sum_of("LkmPairSum", "lkm_pair_sum", "lkm_lv", "lkm_rv")
+
+
+def _indexed(name: str, base: type[FeatureGroup], *columns: str) -> type[FeatureGroup]:
+    return _fg(name, base, index_columns=classmethod(lambda cls: [Index(columns)]))
+
+
+def _pair_link(left: type[FeatureGroup], make_link: Callable[..., Link] = Link.inner) -> Link:
+    return make_link(JoinSpec(left, _PAIR_KEY), JoinSpec(LkmPairRight, _PAIR_RIGHT_KEY))
+
+
+LkmPairKeyIndexed = _indexed("LkmPairKeyIndexed", LkmPairLeft, *_PAIR_KEY)
+LkmPairLongIndexed = _indexed("LkmPairLongIndexed", LkmPairLeft, *_PAIR_KEY, "lkm_cc")
+
+
+@pytest.mark.parametrize(
+    "left",
+    [LkmPairLeft, LkmPairKeyIndexed, LkmPairLongIndexed],
+    ids=["no_index_columns", "index_is_the_key", "index_longer_than_the_key"],
+)
+def test_a_two_column_key_joins_on_both_columns(left: type[FeatureGroup]) -> None:
+    results = mloda.run_all(**_request(["lkm_pair_sum"], {_pair_link(left)}, {left, LkmPairRight, LkmPairSum}))
+
+    assert _rows(results, "lkm_pair_sum") == _PAIRED
+
+
+_RAW_PAIR: dict[str, list[Any]] = {"lkm_p1": [" de", "de", "fr "], "lkm_p2": ["x ", " y", "X"], "lkm_ppop": [1, 2, 3]}
+_RAW_PAIR_COLUMNS: dict[str, tuple[str, _Transform]] = {
+    "lkm_p1": ("lkm_p1", _clean),
+    "lkm_p2": ("lkm_p2", _clean),
+    "lkm_plv": ("lkm_ppop", _keep),
+}
+_CLEAN_PAIR: dict[str, list[Any]] = {"lkm_q1": ["DE", "DE", "FR"], "lkm_q2": ["X", "Y", "X"], "lkm_qv": [10, 20, 30]}
+LkmRawPairExact = _source("LkmRawPairExact", _RAW_PAIR)
+LkmRawPairWhole = _source("LkmRawPairWhole", _RAW_PAIR, whole=True)
+LkmCleanPairExact = _source("LkmCleanPairExact", _CLEAN_PAIR)
+LkmCleanPairWhole = _source("LkmCleanPairWhole", _CLEAN_PAIR, whole=True)
+LkmMadePairExact = _derived("LkmMadePairExact", _RAW_PAIR_COLUMNS, scope="LkmRawPairExact")
+LkmMadePairWhole = _derived("LkmMadePairWhole", _RAW_PAIR_COLUMNS, scope="LkmRawPairWhole")
+LkmMadePairSum = _sum_of("LkmMadePairSum", "lkm_made_pair_sum", "lkm_plv", "lkm_qv")
+
+
+@pytest.mark.parametrize("side", ["left", "right"])
+@pytest.mark.parametrize(
+    "source, group, other",
+    [
+        (LkmRawPairExact, LkmMadePairExact, LkmCleanPairExact),
+        (LkmRawPairWhole, LkmMadePairWhole, LkmCleanPairWhole),
+    ],
+    ids=["exact", "whole"],
+)
+def test_two_made_key_columns_join_on_the_computed_values(
+    source: type[FeatureGroup], group: type[FeatureGroup], other: type[FeatureGroup], side: str
+) -> None:
+    made, clean = JoinSpec(group, ("lkm_p1", "lkm_p2")), JoinSpec(other, ("lkm_q1", "lkm_q2"))
+    link = Link.inner(made, clean) if side == "left" else Link.inner(clean, made)
+    groups = {source, group, other, LkmMadePairSum}
+
+    results = mloda.run_all(**_request(["lkm_made_pair_sum"], {link}, groups))
+
+    assert _rows(results, "lkm_made_pair_sum") == _PAIRED
+
+
+LkmFirstKeySum = _sum_of("LkmFirstKeySum", "lkm_first_key_sum", "lkm_ca", "lkm_rv")
+LkmSecondKeySum = _sum_of("LkmSecondKeySum", "lkm_second_key_sum", "lkm_cb", "lkm_rv")
+
+
+@pytest.mark.parametrize(
+    "reader, name, expected",
+    [
+        (LkmFirstKeySum, "lkm_first_key_sum", [11, 21, 32]),
+        (LkmSecondKeySum, "lkm_second_key_sum", [17, 28, 37]),
+    ],
+    ids=["first_column", "second_column"],
+)
+def test_a_side_read_only_for_one_key_column_is_asked_for_the_other(
+    reader: type[FeatureGroup], name: str, expected: list[int]
+) -> None:
+    links = {_pair_link(LkmPairLeft)}
+
+    results = mloda.run_all(**_request([name], links, {LkmPairLeft, LkmPairRight, reader}))
+
+    assert _rows(results, name) == expected
+
+
+@pytest.mark.parametrize("make_link", [Link.append, Link.union], ids=["append", "union"])
+def test_a_link_without_key_matching_asks_no_second_key_column(make_link: Callable[..., Link]) -> None:
+    right = _indexed("LkmPairRightIndexed", LkmPairRight, *_PAIR_RIGHT_KEY)
+    link = make_link(JoinSpec(LkmPairKeyIndexed, _PAIR_KEY), JoinSpec(right, _PAIR_RIGHT_KEY))
+
+    mloda.run_all(**_request(["lkm_lv", "lkm_rv"], {link}, {LkmPairKeyIndexed, right}))
+
+    assert sorted(CALLS) == [("LkmPairLeft", ("lkm_ca", "lkm_lv")), ("LkmPairRight", ("lkm_da", "lkm_rv"))]
+
+
+_ASOF_TIMES = [datetime(2024, 1, day) for day in (2, 4, 6)]
+_ASOF_LEFT: dict[str, list[Any]] = {
+    "lkm_aid": [1, 1, 2],
+    "lkm_at": _ASOF_TIMES,
+    "lkm_alv": [1, 2, 3],
+    "lkm_aother": [1, 2, 3],
+}
+_ASOF_RIGHT: dict[str, list[Any]] = {
+    "lkm_bid": [1, 1, 2],
+    "lkm_bt": [datetime(2024, 1, day) for day in (1, 3, 5)],
+    "lkm_brv": [10, 20, 30],
+}
+LkmAsofLeft = _source("LkmAsofLeft", _ASOF_LEFT)
+LkmAsofRight = _source("LkmAsofRight", _ASOF_RIGHT)
+LkmAsofRaw = _source(
+    "LkmAsofRaw",
+    {"lkm_aid_raw": [1, 1, 2], "lkm_at_raw": [str(time) for time in _ASOF_TIMES], "lkm_alv_raw": [1, 2, 3]},
+)
+LkmAsofMade = _derived(
+    "LkmAsofMade",
+    {
+        "lkm_aid": ("lkm_aid_raw", _keep),
+        "lkm_at": ("lkm_at_raw", pd.to_datetime),
+        "lkm_alv": ("lkm_alv_raw", _keep),
+    },
+)
+LkmAsofSum = _sum_of("LkmAsofSum", "lkm_asof_sum", "lkm_alv", "lkm_brv")
+
+
+def _asof(left: type[FeatureGroup]) -> Link:
+    return Link.asof(
+        JoinSpec(left, "lkm_aid"),
+        JoinSpec(LkmAsofRight, "lkm_bid"),
+        left_time_column="lkm_at",
+        right_time_column="lkm_bt",
+    )
+
+
+@pytest.mark.parametrize(
+    "left, sources",
+    [(LkmAsofLeft, set[type[FeatureGroup]]()), (LkmAsofMade, {LkmAsofRaw})],
+    ids=["source_time_column", "computed_time_column"],
+)
+def test_an_asof_join_asks_for_its_time_columns(left: type[FeatureGroup], sources: set[type[FeatureGroup]]) -> None:
+    groups = {left, LkmAsofRight, LkmAsofSum, *sources}
+
+    results = mloda.run_all(**_request(["lkm_asof_sum"], {_asof(left)}, groups))
+
+    assert _rows(results, "lkm_asof_sum") == _PAIRED
+
+
+LkmAsofOther = _source("LkmAsofOther", {"lkm_oid": [1, 2, 3], "lkm_oval": [5, 6, 7]})
+
+
+def _time_reader() -> type[FeatureGroup]:
+    base = _reader("LkmTimeColumns", "lkm_time_value", lambda: (Feature("lkm_at"), Feature("lkm_oval")))
+
+    def calculate_feature(cls: Any, data: Any, features: FeatureSet) -> Any:
+        data["lkm_time_value"] = data["lkm_oval"]
+        return data
+
+    return _fg("LkmTimeReader", base, calculate_feature=classmethod(calculate_feature))
+
+
+def test_a_requested_asof_time_column_joins_over_another_link() -> None:
+    reader = _time_reader()
+    links = {_asof(LkmAsofLeft), _link(LkmAsofLeft, "lkm_aother", LkmAsofOther, "lkm_oid")}
+    groups = {LkmAsofLeft, LkmAsofRight, LkmAsofOther, reader}
+
+    results = mloda.run_all(**_request(["lkm_time_value"], links, groups))
+
+    assert _rows(results, "lkm_time_value") == [5, 6, 7]
+
+
+def _parted() -> type[FeatureGroup]:
+    """The key is the two output parts of lkm_pk; only the asked parts are returned."""
+
+    def calculate_feature(cls: Any, data: Any, features: FeatureSet) -> Any:
+        columns: dict[str, list[Any]] = {}
+        for feature in features.features:
+            if str(feature.name) == "lkm_pv":
+                columns["lkm_pv"] = _PAIR["lkm_lv"]
+            else:
+                for part in feature.requested_parts:
+                    columns[f"lkm_pk~{part}"] = _PAIR["lkm_ca" if part == "a" else "lkm_cb"]
+        return pd.DataFrame(columns)
+
+    return _fg(
+        "LkmParted",
+        DataCreatorFeatureGroup,
+        feature_names_supported=classmethod(lambda cls: {"lkm_pk", "lkm_pv"}),
+        output_parts=classmethod(lambda cls, name, options: ("a", "b") if name == "lkm_pk" else None),
+        calculate_feature=classmethod(calculate_feature),
+    )
+
+
+LkmParted = _parted()
+LkmPartedSum = _sum_of("LkmPartedSum", "lkm_parted_sum", "lkm_pv", "lkm_rv")
+
+
+def test_a_key_of_two_output_parts_of_one_base_joins() -> None:
+    link = Link.inner(JoinSpec(LkmParted, ("lkm_pk~a", "lkm_pk~b")), JoinSpec(LkmPairRight, _PAIR_RIGHT_KEY))
+
+    results = mloda.run_all(**_request(["lkm_parted_sum"], {link}, {LkmParted, LkmPairRight, LkmPartedSum}))
+
+    assert _rows(results, "lkm_parted_sum") == _PAIRED

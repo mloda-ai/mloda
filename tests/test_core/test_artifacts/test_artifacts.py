@@ -1,11 +1,18 @@
 from typing import Any
 
+import pyarrow as pa
+import pytest
+
 from mloda.provider import BaseArtifact
 from mloda.provider import DataCreatorFeatureGroup
+from mloda.user import DataType
+from mloda.user import GlobalFilter
 from mloda.user import ParallelizationMode
+from mloda.user import PluginCollector
 from mloda.user import Feature
 from mloda.user import Features
 from mloda.provider import FeatureSet
+from mloda_plugins.compute_framework.base_implementations.pyarrow.table import PyArrowTable
 from tests.test_core.test_tooling import MlodaTestRunner, PARALLELIZATION_MODES_ALL
 
 
@@ -56,6 +63,64 @@ class BaseTestArtifactFeature(DataCreatorFeatureGroup):
 
         if cls.load_artifact(features) != "DummyArtifact":
             raise ValueError("Artifact loading failed.")
+
+
+class ArtifactTypedFilterFG(DataCreatorFeatureGroup):
+    """Artifact group whose filter column sorts before the requested column."""
+
+    @staticmethod
+    def artifact() -> type[BaseArtifact] | None:
+        return BaseArtifact
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"artflt_a_column", "artflt_z_host"}
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        if features.artifact_to_save:
+            features.save_artifact = "DummyArtifact"
+        return pa.table({"artflt_a_column": ["A", "B"], "artflt_z_host": [1, 2]})
+
+
+def test_filter_column_of_another_type_does_not_name_the_artifact(flight_server: Any) -> None:
+    global_filter = GlobalFilter()
+    global_filter.add_filter(Feature("artflt_a_column", data_type=DataType.STRING), "equal", {"value": "A"})
+
+    result = MlodaTestRunner.run_api(
+        Features([Feature("artflt_z_host", data_type=DataType.INT64)]),
+        compute_frameworks=[PyArrowTable],
+        parallelization_modes={ParallelizationMode.SYNC},
+        flight_server=flight_server,
+        global_filter=global_filter,
+        plugin_collector=PluginCollector.enabled_feature_groups({ArtifactTypedFilterFG}),
+    )
+
+    assert result.artifacts == {"artflt_z_host": "DummyArtifact"}
+    assert [table.to_pydict() for table in result.results] == [{"artflt_z_host": [1]}]
+
+
+@pytest.mark.parametrize("reverse", [False, True], ids=["host_first", "column_first"])
+def test_requested_host_and_filter_column_both_save_their_artifact(reverse: bool, flight_server: Any) -> None:
+    global_filter = GlobalFilter()
+    global_filter.add_filter(Feature("artflt_a_column", data_type=DataType.STRING), "equal", {"value": "A"})
+    requests = [
+        Feature("artflt_z_host", data_type=DataType.INT64),
+        Feature("artflt_a_column", data_type=DataType.STRING),
+    ]
+
+    result = MlodaTestRunner.run_api(
+        Features(requests[::-1] if reverse else requests),
+        compute_frameworks=[PyArrowTable],
+        parallelization_modes={ParallelizationMode.SYNC},
+        flight_server=flight_server,
+        global_filter=global_filter,
+        plugin_collector=PluginCollector.enabled_feature_groups({ArtifactTypedFilterFG}),
+    )
+
+    assert result.artifacts == {"artflt_z_host": "DummyArtifact", "artflt_a_column": "DummyArtifact"}
+    tables = sorted((table.to_pydict() for table in result.results), key=str)
+    assert tables == [{"artflt_a_column": ["A"]}, {"artflt_z_host": [1, 2]}]
 
 
 @PARALLELIZATION_MODES_ALL

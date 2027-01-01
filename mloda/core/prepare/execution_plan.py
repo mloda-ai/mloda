@@ -72,8 +72,10 @@ from mloda.core.core.step.feature_group_step import FeatureGroupStep
 from mloda.core.core.step.join_step import JoinStep
 from mloda.core.core.step.transform_frame_work_step import TransformFrameworkStep
 from mloda.core.abstract_plugins.feature_group import FeatureGroup, format_feature_group_class
+from mloda.core.filter.filter_engine import BaseFilterEngine
 from mloda.core.abstract_plugins.components.feature import Feature
 from mloda.core.abstract_plugins.components.feature_name import FeatureName
+from mloda.core.abstract_plugins.components.feature_chainer.feature_chain_parser import COLUMN_SEPARATOR
 from mloda.core.abstract_plugins.components.feature_set import (
     FeatureSet,
     eliminates_rows,
@@ -178,6 +180,34 @@ class _SourceCall:
 
 def _member_order(feature: Feature) -> tuple[str, str, str, str]:
     return str(feature.name), str(feature.data_type), stable_text(feature.options), str(feature.uuid)
+
+
+def _holds_column(member: Feature, column: Feature) -> bool:
+    """Whether the member already makes what the filter column or key would."""
+    return (
+        member.name == column.name
+        and column.requested_parts <= member.requested_parts
+        and (column.parts_only or not member.parts_only)
+    )
+
+
+def _column_name(feature: Feature) -> str:
+    """The feature's name as requested, with its output parts."""
+    if not feature.parts_only:
+        return str(feature.name)
+    return ", ".join(f"{feature.name}{COLUMN_SEPARATOR}{part}" for part in sorted(feature.requested_parts))
+
+
+def _group_signature(group: set[Feature], split_keys: frozenset[str], *extra: Any) -> Any:
+    """What groups of one feature group share when only data type or allowed frameworks differ; None if mixed."""
+    chosen = {f.get_compute_framework() for f in group}
+    if len(chosen) != 1:
+        return None
+    rep = next(iter(group))
+    split_context = rep._split_context_hashable(split_keys)
+    sig = (next(iter(chosen)), rep.options, split_context, rep._input_data_match_part(), *extra)
+    # The leading hash makes == follow a dict lookup, which checks hashes first.
+    return (hash(sig), sig)
 
 
 def _tied_by_host(ties: Collection[tuple[UUID, UUID]]) -> dict[UUID, set[UUID]]:
@@ -1156,7 +1186,7 @@ class ExecutionPlan:
             calls[0].members.append(loose.pop(uuid))
 
         for call, reads_siblings in zip(calls, siblings_only):
-            held = {f.name for f in call.members}
+            held = list(call.members)
             for host in sorted(call.members, key=_member_order):
                 wanted = set(self._filter_columns.get(host.uuid, ()))
                 if not reads_siblings:
@@ -1167,9 +1197,9 @@ class ExecutionPlan:
                         or self._row_sources(self._edge_parents[key], nodes, call_of) <= call.sources
                     )
                 for feature in sorted((by_uuid[u] for u in wanted if u in by_uuid), key=_member_order):
-                    if feature.name in held:
+                    if any(_holds_column(member, feature) for member in held):
                         continue
-                    held.add(feature.name)
+                    held.append(feature)
                     if loose.pop(feature.uuid, None) is None:
                         feature = self._copy_member(feature, nodes)
                     call.members.append(feature)
@@ -1215,7 +1245,7 @@ class ExecutionPlan:
         made.uuid = uuid4()
         made.initial_requested_data = False
         nodes[made.uuid] = NodeProperties(made, nodes[feature.uuid].feature_group_class)
-        self._copy_origin[made.uuid] = feature.uuid
+        self._copy_origin[made.uuid] = self._copy_origin.get(feature.uuid, feature.uuid)
         return made
 
     @staticmethod
@@ -4497,6 +4527,16 @@ Available join types:
             key for feature in features for key in feature.options.split_context_keys
         )
         self._option_split_keys[feature_group] = self._option_split_keys.get(feature_group, frozenset()) | split_keys
+        if root_parent_children_mapping is None:
+            root_parent_children_mapping = self.get_parent_children_mapping(parent_to_children_mapping)
+        if nodes is not None and self._filter_columns:
+            features_grouped_by_framework_and_options = self._place_filter_columns(
+                feature_group,
+                features_grouped_by_framework_and_options,
+                split_keys,
+                nodes,
+                root_parent_children_mapping,
+            )
         # Only a root can cause a missing-Links error; a split with ancestors is never the source read directly.
         if is_root:
             split_buckets = self._option_split_buckets.setdefault(feature_group, {})
@@ -4506,9 +4546,6 @@ Available join types:
                 bucket[1].update(feature.uuid for feature in grouped_features)
 
         fg_steps: dict[Any, FeatureGroupStep] = {}
-
-        if root_parent_children_mapping is None:
-            root_parent_children_mapping = self.get_parent_children_mapping(parent_to_children_mapping)
 
         split_groups: list[tuple[Any, int, set[Feature]]] = []
         for f_hash, features in features_grouped_by_framework_and_options.items():
@@ -4605,6 +4642,61 @@ Available join types:
                 fg_steps[(f_hash, bucket_idx, level_idx)] = feature_group_step
         return fg_steps
 
+    def _place_filter_columns(
+        self,
+        feature_group: type[FeatureGroup],
+        groups: dict[Any, set[Feature]],
+        split_keys: frozenset[str],
+        nodes: dict[UUID, NodeProperties],
+        root_parent_children_mapping: dict[UUID, set[UUID]],
+    ) -> dict[Any, set[Feature]]:
+        """Give every group of a host its filter column, unless the column is requested or read itself."""
+        columns = set().union(*self._filter_columns.values())
+        signatures = {key: _group_signature(members, split_keys) for key, members in groups.items()}
+        placed = {key: set(members) for key, members in groups.items()}
+        found = [
+            (key, f)
+            for key, members in groups.items()
+            for f in sorted(members, key=_member_order)
+            if f.uuid in columns and signatures[key] is not None
+        ]
+        for key, column in found:
+            if column.initial_requested_data or column.uuid in root_parent_children_mapping:
+                continue  # It has a result of its own and stays where it is.
+            original_stays = any(
+                column.uuid in self._filter_columns.get(m.uuid, set()) | self._link_keys.get(m.uuid, set())
+                for m in placed[key]
+            )
+            for other in placed:
+                if signatures[other] != signatures[key] or any(_holds_column(m, column) for m in placed[other]):
+                    continue
+                hosts = [m for m in placed[other] if column.uuid in self._filter_columns.get(m.uuid, set())]
+                if not hosts:
+                    continue
+                if original_stays:
+                    made = self._copy_member(column, nodes)
+                    for host in hosts:
+                        self._filter_columns[host.uuid].remove(column.uuid)
+                        self._filter_columns[host.uuid].add(made.uuid)
+                else:
+                    made, original_stays = column, True
+                    placed[key].remove(column)
+                placed[other].add(made)
+                self._handed_out.add(made.uuid)
+
+        # A host whose group holds the column is tied to that member, which a split by sources can hand out.
+        outside = {f.uuid: f for members in groups.values() for f in members if f.uuid in columns}
+        for members in placed.values():
+            ordered = sorted(members, key=_member_order)
+            for host in ordered:
+                tied = self._filter_columns.get(host.uuid, set())
+                for uuid in tied & outside.keys() - {m.uuid for m in members}:
+                    holder = next((m for m in ordered if _holds_column(m, outside[uuid])), None)
+                    if holder is not None:
+                        tied.remove(uuid)
+                        tied.add(holder.uuid)
+        return {key: members for key, members in placed.items() if members}
+
     def add_artifact_to_feature_set(self, feature_group: type[FeatureGroup], feature_set: FeatureSet) -> None:
         if feature_group.artifact() is None:
             return
@@ -4643,6 +4735,23 @@ Available join types:
 
         self._warn_on_unmatched_features(feature_group, feature_set, relevant_filters)
         feature_set.add_filters(relevant_filters)
+        self._warn_on_inapplicable_filters(feature_group, feature_set)
+
+    def _warn_on_inapplicable_filters(self, feature_group: type[FeatureGroup], feature_set: FeatureSet) -> None:
+        """Name the attached filters whose column this step does not carry, so they cannot apply."""
+        if feature_group.final_filters() is False:
+            return
+        applicable = BaseFilterEngine.applicable_filters(feature_set)
+        skipped = sorted({str(f.name) for f in set(feature_set.filters or ()) - set(applicable)})
+        if not skipped:
+            return
+        logger.warning(
+            "The filter(s) on %s do not filter the step with feature(s) %s of %s: the filter column runs in another "
+            "step, because it is requested or read itself with another data type, or its options differ.",
+            ", ".join(f"'{name}'" for name in skipped),
+            ", ".join(f"'{name}'" for name in sorted({_column_name(f) for f in feature_set.features})),
+            format_feature_group_class(feature_group),
+        )
 
     def _probed_filters_for_set(self, feature_group: type[FeatureGroup], feature_set: FeatureSet) -> set[SingleFilter]:
         """Union of the filters this set's features probed; unprobed features contribute nothing."""
@@ -4766,10 +4875,6 @@ Available join types:
             )
 
         def signature(group: set[Feature]) -> Any:
-            chosen = {f.get_compute_framework() for f in group}
-            if len(chosen) != 1:
-                return None
-            rep = next(iter(group))
             # Matches of one declaration share its uuid and differ only in what they took from their host;
             # same key as add_single_filters_to_feature_set.
             filters = frozenset(
@@ -4777,10 +4882,7 @@ Available join types:
                 for f in group
                 for single_filter in filters_by_name.get(f.name, ())
             )
-            split_context = rep._split_context_hashable(split_keys)
-            sig = (next(iter(chosen)), rep.options, split_context, rep._input_data_match_part(), filters)
-            # The leading hash makes == follow a dict lookup, which checks hashes first.
-            return (hash(sig), sig)
+            return _group_signature(group, split_keys, filters)
 
         has_artifact = feature_group.artifact() is not None
         merged: list[tuple[Any, set[Feature], Any]] = []

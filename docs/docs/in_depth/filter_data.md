@@ -276,6 +276,12 @@ when the framework re-applies filters after the calculation (`final_filters`): t
 see the cut rows, the steps beside it keep theirs. A consumer of a filtered step and an unfiltered step
 beside it is refused at plan time. To cut the whole run, filter a root column.
 
+A filter also reaches the features it matches whose data type differs from its column's, for example a typed
+filter on a sibling column or an output part: each of their steps computes the column for itself. A column that is
+also requested, or read by another feature, is not moved or copied. If it then runs in another step, the features
+keep all their rows, and a `WARNING` names the filter and the features of that step (none if the group's
+`final_filters()` is `False`).
+
 `GlobalFilter.probes` records what every probe matched, empty results included, for debugging.
 
 ### A column and the one made from it

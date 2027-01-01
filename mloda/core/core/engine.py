@@ -1452,11 +1452,15 @@ class Engine:
             for consumer in narrow:
                 self._narrow_consumer(owners[consumer.uuid], consumer, survivor)
             collection = self.feature_group_collection[group_class]
-            if survivor.data_type is None and host.data_type is not None:
-                promoted = copy(survivor)
-                promoted.data_type = host.data_type
-                collection = {promoted if f is survivor else f for f in collection}
-                live[promoted.uuid] = survivor = promoted
+            if host.data_type != survivor.data_type:
+                typed, untyped = (survivor, host) if host.data_type is None else (host, survivor)
+                # A type declared for parts only never lands on the own column.
+                merged_type = None if typed.parts_only and not untyped.parts_only else typed.data_type
+                if survivor.data_type != merged_type:
+                    retyped = copy(survivor)
+                    retyped.data_type = merged_type
+                    collection = {retyped if f is survivor else f for f in collection}
+                    live[retyped.uuid] = survivor = retyped
             self._apply_fold(group_class, collection, host, survivor)
             del live[host.uuid]
             applied[host.uuid] = survivor.uuid

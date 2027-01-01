@@ -1719,6 +1719,44 @@ class RuledPartConsumer(FeatureGroup):
         return {PyArrowTable}
 
 
+class UnruledPartProducer(RuledPartProducer):
+    """RuledPartProducer without a type rule."""
+
+    @classmethod
+    def return_data_type_rule(cls, feature: Feature) -> DataType | None:
+        return None
+
+
+class PinnedRegionReader(PlainFlexibleConsumer):
+    """Reads `ruled~region` pinned to PyArrow."""
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"ruled_region_reader_output"}
+
+    def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
+        return {Feature("ruled~region", compute_framework="PyArrowTable")}
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        return _with_column(data, "ruled_region_reader_output", column_values([data], "ruled~region"))
+
+
+class WholeRuledReader(PlainFlexibleConsumer):
+    """Reads the whole `ruled`, on either framework."""
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"ruled_whole_reader_output"}
+
+    def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
+        return {Feature("ruled")}
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        return _with_column(data, "ruled_whole_reader_output", column_values([data], "ruled"))
+
+
 class TypedModeConsumer(PlainFlexibleConsumer):
     """Reads the int64 part in mode 1 and the str part in mode 2, prefixing each value with its mode."""
 
@@ -2070,6 +2108,32 @@ class TestDeclaredOutputParts:
             _run(["ruled", copy.deepcopy(part)], WrongOwnColumnProducer, frameworks=[PyArrowTable])
 
         assert exc_info.value.feature_name == "ruled"
+
+    @pytest.mark.parametrize("reverse", [False, True], ids=["part_first", "whole_first"])
+    def test_folded_part_type_is_not_checked_on_the_own_column(self, reverse: bool) -> None:
+        requests: list[Feature | str] = [
+            Feature.str_of("ruled~region"),
+            "ruled_region_reader_output",
+            "ruled_whole_reader_output",
+        ]
+        if reverse:
+            requests.reverse()
+
+        results = _run(
+            requests,
+            UnruledPartProducer,
+            PinnedRegionReader,
+            WholeRuledReader,
+            frameworks=[PyArrowTable, PythonDictFramework],
+        )
+
+        assert column_values([results.frame_for("ruled_region_reader_output")], "ruled_region_reader_output") == [
+            "A",
+            "B",
+        ]
+        assert column_values([results.frame_for("ruled_whole_reader_output")], "ruled_whole_reader_output") == [1, 2]
+        assert column_values([results.frame_for("ruled~region")], "ruled~region") == ["A", "B"]
+        assert RuledPartProducer.calls == 1
 
 
 class TestSplitOutputPart:

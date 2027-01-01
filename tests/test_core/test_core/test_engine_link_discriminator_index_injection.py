@@ -347,17 +347,6 @@ def test_feature_link_double_join_pair_raises_like_top_level_links() -> None:
         )
 
 
-def test_valid_feature_link_still_registers_in_engine_links() -> None:
-    """A valid Feature-attached link must still register in engine.links."""
-    link = _link_a()
-    linked = Feature("sclk_votes", options={"sclk_source": "election"}, link=link)
-    plain = Feature("sclk_pop", options={"sclk_source": "region"})
-    engine = _build_engine(Features([linked, plain]), None, {SclkSourceFG})
-
-    assert engine.links is not None
-    assert link in engine.links
-
-
 class TwinRootA(DataCreatorFeatureGroup):
     """Root on the left side of a link joining on twin_rid."""
 

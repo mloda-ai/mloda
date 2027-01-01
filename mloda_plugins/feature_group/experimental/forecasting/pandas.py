@@ -51,8 +51,8 @@ class PandasForecasting(Implementation[ForecastingFeatureGroup]):
     SIMULATED_PATHS = 100
     SIMULATION_SEED = 42
     LINEAR_ALGORITHMS = ("linear", "ridge", "lasso")
-    # Near collinear and jumping at the year end, so linear models extrapolate wildly from them
-    CALENDAR_COUNTERS = ["month", "quarter", "dayofyear", "weekofyear"]
+    # They carry a trend, then jump back (midnight, month end, year end), so linear models extrapolate wildly
+    CALENDAR_COUNTERS = ["hour", "dayofweek", "dayofmonth", "month", "quarter", "year", "dayofyear", "weekofyear"]
 
     @classmethod
     def calculate(
@@ -329,7 +329,10 @@ class PandasForecasting(Implementation[ForecastingFeatureGroup]):
         """
         df = df.copy()
 
-        times = cls._wall_clock(to_datetime_series(df[time_filter_feature]))
+        instants = to_datetime_series(df[time_filter_feature])
+        # Integers of an aware column count from the UTC epoch; microseconds cover years 1 to 9999
+        df["seconds_since_epoch"] = instants.dt.as_unit("us").astype("int64") // 1_000_000
+        times = cls._wall_clock(instants)
         df["hour"] = times.dt.hour
         df["dayofweek"] = times.dt.dayofweek
         df["quarter"] = times.dt.quarter
@@ -438,6 +441,8 @@ class PandasForecasting(Implementation[ForecastingFeatureGroup]):
         X, y = cls._create_features(df, source_column, time_filter_feature, lag_features)
         if algorithm in cls.LINEAR_ALGORITHMS:
             X = X.drop(columns=cls.CALENDAR_COUNTERS)
+        else:
+            X = X.drop(columns="seconds_since_epoch")
         model, scaler = cls._train_model(X, y, algorithm)
         return {
             "model": model,

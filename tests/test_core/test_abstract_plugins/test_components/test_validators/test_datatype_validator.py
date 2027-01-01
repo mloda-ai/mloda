@@ -187,6 +187,21 @@ class TestValidateExtendedTypes:
         table = pa.table({"c": pa.array([datetime(2024, 1, 1)], type=pa.timestamp("us", tz="UTC"))})
         DataTypeValidator.validate(FeatureSet([Feature.timestamp_micros_of("c")]), _arrow_resolver(table))
 
+    @pytest.mark.parametrize("strict", [True, False])
+    def test_request_typed_part_column_follows_strictness(self, strict: bool) -> None:
+        table = pa.table({"c~p": pa.array([1, 2], type=pa.int64())})
+        feature = Feature("c", data_type=DataType.INT32)
+        feature.record_part("p")
+        if strict:
+            feature = self._strict(feature)
+        feature_set = FeatureSet([feature])
+        if not strict:
+            DataTypeValidator.validate(feature_set, _arrow_resolver(table))
+            return
+        with pytest.raises(DataTypeMismatchError) as exc_info:
+            DataTypeValidator.validate(feature_set, _arrow_resolver(table))
+        assert exc_info.value.feature_name == "c~p"
+
 
 class TestValidate:
     """Test the validate static method."""

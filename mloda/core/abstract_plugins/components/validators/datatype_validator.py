@@ -91,11 +91,12 @@ class DataTypeValidator:
         from mloda.core.abstract_plugins.components.default_options_key import DefaultOptionKeys
 
         for feature in features.features:
-            if feature.data_type is None:
-                continue
-
-            part_names = [f"{feature.name}~{part}" for part in feature.requested_parts]
-            names = part_names if feature.parts_only else [feature.name, *part_names]
+            checks = [
+                (f"{feature.name}~{part}", declared)
+                for part, declared in sorted(feature.part_types, key=lambda item: (item[0], item[1].name))
+            ]
+            if feature.data_type is not None and not feature.parts_only:
+                checks.insert(0, (str(feature.name), feature.data_type))
 
             strict_mode = False
             if feature.options:
@@ -103,7 +104,7 @@ class DataTypeValidator:
                 strict_mode = strict_value if strict_value is not None else False
 
             compatible = cls._types_compatible if strict_mode else cls._types_loosely_compatible
-            for name in names:
+            for name, declared in checks:
                 actual_type = get_column_data_type(name)
-                if actual_type is not None and not compatible(feature.data_type, actual_type):
-                    raise DataTypeMismatchError(name, feature.data_type, actual_type)
+                if actual_type is not None and not compatible(declared, actual_type):
+                    raise DataTypeMismatchError(name, declared, actual_type)

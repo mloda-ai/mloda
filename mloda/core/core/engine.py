@@ -1073,6 +1073,10 @@ class Engine:
             for match in matched_filters:
                 # The queue twin is named like host resolution; the stored filter keeps the part column name.
                 self._set_feature_name(match.filter_feature, feature_group, match.output_part)
+                declared_type = match.filter_feature.data_type
+                # A part filter takes the type its group's requests carry, so it shares their step.
+                if match.filter_feature.parts_only and match.filter_feature.data_type:
+                    match.filter_feature.data_type = self.set_data_type(match.filter_feature, feature_group_class)
                 stored_name = match.filter_feature.name
                 if match.filter_feature.requested_parts:
                     (part,) = match.filter_feature.requested_parts
@@ -1102,6 +1106,7 @@ class Engine:
                 # The copy keeps the queue twin's uuid on purpose: nothing reads the stored filter feature's uuid.
                 match.filter_feature = match.handle_filter_feature(match.filter_feature)
                 match.filter_feature.name = stored_name
+                match.filter_feature.data_type = declared_type
                 self.global_filter.add_filter_to_collection(feature_group_class, feature.name, match)
 
             # After the loop, so the recorded filters are the renamed ones.
@@ -1447,11 +1452,15 @@ class Engine:
             for consumer in narrow:
                 self._narrow_consumer(owners[consumer.uuid], consumer, survivor)
             collection = self.feature_group_collection[group_class]
-            if survivor.data_type is None and host.data_type is not None:
-                promoted = copy(survivor)
-                promoted.data_type = host.data_type
-                collection = {promoted if f is survivor else f for f in collection}
-                live[promoted.uuid] = survivor = promoted
+            if host.data_type != survivor.data_type:
+                typed, untyped = (survivor, host) if host.data_type is None else (host, survivor)
+                # A type declared for parts only never lands on the own column.
+                merged_type = None if typed.parts_only and not untyped.parts_only else typed.data_type
+                if survivor.data_type != merged_type:
+                    retyped = copy(survivor)
+                    retyped.data_type = merged_type
+                    collection = {retyped if f is survivor else f for f in collection}
+                    live[retyped.uuid] = survivor = retyped
             self._apply_fold(group_class, collection, host, survivor)
             del live[host.uuid]
             applied[host.uuid] = survivor.uuid
@@ -2300,6 +2309,9 @@ class Engine:
             typed = copy(feature)
             typed.options = options
         fg_data_type = feature_group_class.return_data_type_rule(typed)
+        # A part request's type is checked on the part (part_types), never against the rule.
+        if feature.parts_only:
+            return fg_data_type or feature.data_type
         if feature.data_type and fg_data_type:
             if feature.data_type != fg_data_type:
                 raise ValueError(

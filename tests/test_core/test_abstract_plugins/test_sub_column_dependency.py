@@ -1664,6 +1664,99 @@ class TypedPartProducer(DataCreatorFeatureGroup):
         return pa.table({"ptyped~n": [1, 2, 3], "ptyped~s": ["a", "b", "c"]})
 
 
+class RuledPartProducer(DataCreatorFeatureGroup):
+    """Types `ruled` as int64 by rule, writes parts region (str) and score (double); counts calls."""
+
+    OUTPUT_PARTS = ("region", "score")
+    calls = 0
+    own_values: ClassVar[list[Any]] = [1, 2]
+    seen_filter_types: ClassVar[set[tuple[str, DataType | None]]] = set()
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"ruled"}
+
+    @classmethod
+    def return_data_type_rule(cls, feature: Feature) -> DataType | None:
+        return DataType.INT64
+
+    @classmethod
+    def compute_framework_rule(cls) -> set[type[ComputeFramework]]:
+        return {PyArrowTable, PythonDictFramework}
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        RuledPartProducer.calls += 1
+        RuledPartProducer.seen_filter_types.update(
+            (str(f.filter_feature.name), f.filter_feature.data_type) for f in features.filters or ()
+        )
+        return pa.table({"ruled": cls.own_values, "ruled~region": ["A", "B"], "ruled~score": [1.5, 2.5]})
+
+
+class WrongOwnColumnProducer(RuledPartProducer):
+    """Writes a str `ruled` against the int64 rule."""
+
+    own_values: ClassVar[list[Any]] = ["x", "y"]
+
+
+class RuledPartConsumer(FeatureGroup):
+    """Reads `ruled` and its str-typed part region."""
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"ruled_consumer_output"}
+
+    def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
+        return {Feature("ruled"), Feature.str_of("ruled~region")}
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        values = [f"{n}:{r}" for n, r in zip(column_values([data], "ruled"), column_values([data], "ruled~region"))]
+        return _with_column(data, "ruled_consumer_output", values)
+
+    @classmethod
+    def compute_framework_rule(cls) -> set[type[ComputeFramework]]:
+        return {PyArrowTable}
+
+
+class UnruledPartProducer(RuledPartProducer):
+    """RuledPartProducer without a type rule."""
+
+    @classmethod
+    def return_data_type_rule(cls, feature: Feature) -> DataType | None:
+        return None
+
+
+class PinnedRegionReader(PlainFlexibleConsumer):
+    """Reads `ruled~region` pinned to PyArrow."""
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"ruled_region_reader_output"}
+
+    def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
+        return {Feature("ruled~region", compute_framework="PyArrowTable")}
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        return _with_column(data, "ruled_region_reader_output", column_values([data], "ruled~region"))
+
+
+class WholeRuledReader(PlainFlexibleConsumer):
+    """Reads the whole `ruled`, on either framework."""
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"ruled_whole_reader_output"}
+
+    def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
+        return {Feature("ruled")}
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        return _with_column(data, "ruled_whole_reader_output", column_values([data], "ruled"))
+
+
 class TypedModeConsumer(PlainFlexibleConsumer):
     """Reads the int64 part in mode 1 and the str part in mode 2, prefixing each value with its mode."""
 
@@ -1731,6 +1824,8 @@ def _reset_measure_state() -> None:
     ConfigPartProducer.handed = []
     ChainPartAwareProducer.calls = 0
     TwoOutputConsumer.calls = []
+    RuledPartProducer.calls = 0
+    RuledPartProducer.seen_filter_types = set()
 
 
 def _collector(*groups: type[FeatureGroup]) -> PluginCollector:
@@ -1933,15 +2028,112 @@ class TestDeclaredOutputParts:
         with pytest.raises(DataTypeMismatchError):
             _run([Feature.str_of("measure~value")], MeasureProducer)
 
-    def test_part_request_does_not_type_check_the_base_column(self) -> None:
-        results = _run([Feature.str_of("price~currency")], _CurrencyGroup)
+    @pytest.mark.parametrize(
+        ("requests", "expected"),
+        [
+            ([Feature.str_of("price~currency")], {"price~currency"}),
+            ([Feature.int64_of("price"), "price~currency"], {"price", "price~currency"}),
+        ],
+        ids=["typed_part", "typed_whole_untyped_part"],
+    )
+    def test_data_type_is_not_shared_between_base_column_and_part(
+        self, requests: list[Feature | str], expected: set[str]
+    ) -> None:
+        results = _run(copy.deepcopy(requests), _CurrencyGroup)
 
-        assert _columns(results) == {"price~currency"}
+        assert _columns(results) == expected
 
     def test_matching_part_data_types_pass(self) -> None:
         results = _run([Feature.int64_of("measure~value"), Feature.str_of("measure~unit")], MeasureProducer)
 
         assert _columns(results) == {"measure~value", "measure~unit"}
+
+    @pytest.mark.parametrize(
+        "requests",
+        [
+            ["ruled"],
+            ["ruled~region"],
+            ["ruled", "ruled~region"],
+            ["ruled~region", "ruled"],
+            ["ruled", Feature.str_of("ruled~region")],
+            ["ruled~region", Feature.str_of("ruled~region")],
+        ],
+        ids=["whole", "part", "whole_part", "part_whole", "whole_typed_part", "part_typed_part"],
+    )
+    def test_typed_group_serves_whole_and_part_in_one_computation(self, requests: list[Feature | str]) -> None:
+        results = _run(copy.deepcopy(requests), RuledPartProducer, frameworks=[PyArrowTable])
+
+        assert RuledPartProducer.calls == 1
+        names = {str(r.name) if isinstance(r, Feature) else r for r in requests}
+        expected = {"ruled": [1, 2], "ruled~region": ["A", "B"], "ruled~score": [1.5, 2.5]}
+        # A whole request returns its declared parts too.
+        assert _columns(results) == (set(expected) if "ruled" in names else names)
+        for name in names:
+            assert column_values(results, name) == expected[name]
+
+    def test_pinned_whole_and_wide_part_of_a_typed_group_compute_once(self) -> None:
+        features: list[Feature | str] = [Feature("ruled", compute_framework="PyArrowTable"), "ruled~region"]
+
+        results = _run(features, RuledPartProducer, frameworks=[PythonDictFramework, PyArrowTable])
+
+        assert RuledPartProducer.calls == 1
+        assert _columns(results) == {"ruled", "ruled~region", "ruled~score"}
+        assert all(isinstance(frame, pa.Table) for frame in results)
+
+    def test_consumer_reads_a_typed_whole_and_a_differently_typed_part(self) -> None:
+        results = _run(["ruled_consumer_output"], RuledPartProducer, RuledPartConsumer, frameworks=[PyArrowTable])
+
+        assert column_values(results, "ruled_consumer_output") == ["1:A", "2:B"]
+
+    @pytest.mark.parametrize(
+        ("requests", "declared"),
+        [
+            ([Feature.int64_of("ruled~region")], DataType.INT64),
+            (["ruled", Feature.int64_of("ruled~region")], DataType.INT64),
+            (["ruled", Feature.double_of("ruled~region")], DataType.DOUBLE),
+            ([Feature.str_of("ruled~region"), Feature.int64_of("ruled~region")], DataType.INT64),
+        ],
+        ids=["rule_type_alone", "rule_type_with_whole", "other_type_with_whole", "rule_type_with_right_type"],
+    )
+    def test_wrongly_typed_part_is_named(self, requests: list[Feature | str], declared: DataType) -> None:
+        with pytest.raises(DataTypeMismatchError) as exc_info:
+            _run(copy.deepcopy(requests), RuledPartProducer, frameworks=[PyArrowTable])
+
+        assert exc_info.value.feature_name == "ruled~region"
+        assert exc_info.value.declared == declared
+
+    @pytest.mark.parametrize("part", ["ruled~region", Feature.str_of("ruled~region")], ids=["untyped", "typed"])
+    def test_own_column_is_still_checked_beside_a_part(self, part: Feature | str) -> None:
+        with pytest.raises(DataTypeMismatchError) as exc_info:
+            _run(["ruled", copy.deepcopy(part)], WrongOwnColumnProducer, frameworks=[PyArrowTable])
+
+        assert exc_info.value.feature_name == "ruled"
+
+    @pytest.mark.parametrize("reverse", [False, True], ids=["part_first", "whole_first"])
+    def test_folded_part_type_is_not_checked_on_the_own_column(self, reverse: bool) -> None:
+        requests: list[Feature | str] = [
+            Feature.str_of("ruled~region"),
+            "ruled_region_reader_output",
+            "ruled_whole_reader_output",
+        ]
+        if reverse:
+            requests.reverse()
+
+        results = _run(
+            requests,
+            UnruledPartProducer,
+            PinnedRegionReader,
+            WholeRuledReader,
+            frameworks=[PyArrowTable, PythonDictFramework],
+        )
+
+        assert column_values([results.frame_for("ruled_region_reader_output")], "ruled_region_reader_output") == [
+            "A",
+            "B",
+        ]
+        assert column_values([results.frame_for("ruled_whole_reader_output")], "ruled_whole_reader_output") == [1, 2]
+        assert column_values([results.frame_for("ruled~region")], "ruled~region") == ["A", "B"]
+        assert RuledPartProducer.calls == 1
 
 
 class TestSplitOutputPart:
@@ -1987,20 +2179,22 @@ class TestRequestedPartsOnFeature:
     def test_requested_parts_ignored_by_eq_hash_and_survive_pickle(self) -> None:
         import pickle  # nosec B403
 
-        _run(["measure~value"], MeasureProducer)
+        _run([Feature.int64_of("measure~value")], MeasureProducer)
 
         [feature] = MeasureProducer.captured
         plain = copy.copy(feature)
         plain.requested_parts = frozenset()
         plain.result_parts = None
+        plain.part_types = frozenset({("value", DataType.STRING)})
         assert feature == plain
         assert hash(feature) == hash(plain)
         restored = pickle.loads(pickle.dumps(feature))  # nosec B301
         assert restored.requested_parts == feature.requested_parts == frozenset({"value"})
+        assert restored.part_types == feature.part_types == frozenset({("value", DataType.INT64)})
 
     @staticmethod
-    def _feature(part: str | None, initial: bool = True) -> Feature:
-        feature = Feature("measure")
+    def _feature(part: str | None, initial: bool = True, data_type: DataType | None = None) -> Feature:
+        feature = Feature("measure", data_type=data_type)
         feature.initial_requested_data = initial
         feature.record_part(part)
         return feature
@@ -2025,6 +2219,15 @@ class TestRequestedPartsOnFeature:
 
         assert part_first.parts_only is False
         assert whole_first.parts_only is False
+
+    @pytest.mark.parametrize("typed_first", [True, False], ids=["typed-first", "untyped-first"])
+    def test_typed_part_survives_the_union_with_an_untyped_twin(self, typed_first: bool) -> None:
+        typed = self._feature("value", data_type=DataType.STRING)
+        untyped = self._feature("value")
+        first, second = (typed, untyped) if typed_first else (untyped, typed)
+        first.absorb_parts(second)
+
+        assert first.part_types == frozenset({("value", DataType.STRING)})
 
 
 class TestFrameForDeclaredPart:
@@ -2870,3 +3073,50 @@ class TestTypedSiblingParts:
 
         assert column_values([results.frame_for("ptyped~s")], "ptyped~s") == ["a", "b", "c"]
         assert column_values([results.frame_for("ptyped~n")], "ptyped~n") == [2, 3]
+
+    @pytest.mark.parametrize(
+        ("requests", "expected"),
+        [
+            (["ruled"], {"ruled": [1], "ruled~region": ["A"], "ruled~score": [1.5]}),
+            (
+                ["ruled", Feature.str_of("ruled~region")],
+                {"ruled": [1], "ruled~region": ["A"], "ruled~score": [1.5]},
+            ),
+            ([Feature.double_of("ruled~score")], {"ruled~score": [1.5]}),
+        ],
+        ids=["whole", "whole_typed_part", "other_typed_part"],
+    )
+    def test_filter_on_a_typed_part_feature_filters_the_shared_computation(
+        self, requests: list[Feature | str], expected: dict[str, list[Any]]
+    ) -> None:
+        global_filter = GlobalFilter()
+        global_filter.add_filter(Feature.str_of("ruled~region"), "equal", {"value": "A"})
+
+        results = mloda.run_all(
+            copy.deepcopy(requests),
+            compute_frameworks=[PyArrowTable],
+            plugin_collector=_collector(RuledPartProducer),
+            parallelization_modes={ParallelizationMode.SYNC},
+            global_filter=global_filter,
+        )
+
+        assert RuledPartProducer.calls == 1
+        assert _columns(results) == set(expected)
+        for name, values in expected.items():
+            assert column_values(results, name) == values
+        assert RuledPartProducer.seen_filter_types == {("ruled~region", DataType.STRING)}
+
+    def test_wrongly_typed_filter_on_a_part_is_named(self) -> None:
+        global_filter = GlobalFilter()
+        global_filter.add_filter(Feature.int64_of("ruled~region"), "equal", {"value": "A"})
+
+        with pytest.raises(DataTypeMismatchError) as exc_info:
+            mloda.run_all(
+                ["ruled"],
+                compute_frameworks=[PyArrowTable],
+                plugin_collector=_collector(RuledPartProducer),
+                parallelization_modes={ParallelizationMode.SYNC},
+                global_filter=global_filter,
+            )
+
+        assert exc_info.value.feature_name == "ruled~region"

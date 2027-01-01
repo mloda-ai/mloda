@@ -174,3 +174,25 @@ class MySklearnFeatureGroup(FeatureGroup):
             artifact_data = SklearnArtifact.load_sklearn_artifact(features, key)
             fitted_model = artifact_data["fitted_transformer"]
 ```
+
+##### Default folder on a Kubernetes volume
+
+Without `artifact_storage_path`, `SklearnArtifact` stores its files in `$XDG_CACHE_HOME/mloda/sklearn_artifacts`
+(`~/.cache` when the variable is unset). The files are unpickled on load, so on POSIX the folder must belong to the
+current user and be closed to everyone else; otherwise saving and loading raise `PermissionError`.
+
+With `fsGroup` in the pod's `securityContext`, Kubernetes by default changes the permissions of everything on the
+volume at each mount. The first pod creates the folder with mode `0700`, the next one finds it open to the group.
+Either:
+
+- set `fsGroupChangePolicy: OnRootMismatch`, so Kubernetes leaves the folder alone when the root of the volume already
+  matches, and run `chmod 700` once on a folder that was already opened up:
+
+    ```yaml
+    securityContext:
+      fsGroup: 1000
+      fsGroupChangePolicy: OnRootMismatch
+    ```
+
+- or set `artifact_storage_path`, which skips the check. Then make sure yourself that nobody else can write to that
+  folder.

@@ -218,6 +218,57 @@ class TestPandasAsofMergeEngine(AsofMergeEngineSuite):
         assert sorted(result.columns) == sorted([*str_columns, *int_columns, "t"])
         assert [result[c].dtype for c in str_columns] == [keys.dtype] * len(str_columns)
         assert [result[c].dtype for c in int_columns] == ["int64"] * len(int_columns)
+        assert result["t"].dtype == object
+
+    @pytest.mark.parametrize(
+        ("left_names", "right_names", "time_pair", "by", "time_outputs"),
+        [
+            (("k", "lt", "lv"), ("k", "rt", "rv"), ("lt", "rt"), "k", ["lt", "rt"]),
+            (("k", "lt", "rt"), ("k", "rt", "lt"), ("lt", "rt"), "k", ["lt_x", "rt_y"]),
+            (("t", "lv"), ("t", "rv"), ("t", "t"), "t", ["t"]),
+        ],
+        ids=["different_time_names", "suffixed_time_names", "time_is_by_key"],
+    )
+    def test_two_empty_dict_sides_give_object_time_columns(
+        self,
+        left_names: tuple[str, ...],
+        right_names: tuple[str, ...],
+        time_pair: tuple[str, str],
+        by: str,
+        time_outputs: list[str],
+    ) -> None:
+        framework = PandasDataFrame(mode=ParallelizationMode.SYNC, children_if_root=frozenset())
+        left = framework.transform({name: [] for name in left_names}, [])
+        right = framework.transform({name: [] for name in right_names}, [])
+        cfg = AsOfJoinConfig(left_time_column=time_pair[0], right_time_column=time_pair[1])
+
+        result = PandasMergeEngine().merge(left, right, make_merge_link(JoinType.ASOF, Index((by,)), Index((by,)), cfg))
+
+        assert len(result) == 0
+        assert {name: result[name].dtype for name in time_outputs} == dict.fromkeys(time_outputs, object)
+
+    @pytest.mark.parametrize(
+        ("left_dtypes", "right_dtypes", "time_pair"),
+        [
+            ({"t": "object", "lv": "object"}, {"t": "float64", "u": "object"}, ("t", "u")),
+            ({"t": "float64", "u": "object"}, {"t": "object", "rv": "object"}, ("u", "t")),
+        ],
+        ids=["left_time_is_by_key", "right_time_is_by_key"],
+    )
+    def test_two_empty_sides_with_a_shared_by_key_as_one_time_column(
+        self, left_dtypes: dict[str, str], right_dtypes: dict[str, str], time_pair: tuple[str, str]
+    ) -> None:
+        def build(dtypes: dict[str, str]) -> Any:
+            return pd.DataFrame({name: pd.Series([], dtype=dtype) for name, dtype in dtypes.items()})
+
+        cfg = AsOfJoinConfig(left_time_column=time_pair[0], right_time_column=time_pair[1])
+        link = make_merge_link(JoinType.ASOF, Index(("t",)), Index(("t",)), cfg)
+
+        result = PandasMergeEngine().merge(build(left_dtypes), build(right_dtypes), link)
+
+        assert len(result) == 0
+        assert sorted(result.columns) == sorted({*left_dtypes, *right_dtypes})
+        assert {name: result[name].dtype for name in time_pair} == dict.fromkeys(time_pair, object)
 
     @pytest.mark.parametrize(
         ("left_by", "right_by", "key"),
@@ -272,6 +323,24 @@ class TestPandasAsofMergeEngine(AsofMergeEngineSuite):
             return
         assert result[["k", "t", "lv"]].to_dict("list") == {"k": keys, "t": times[:2], "lv": [1, 2]}
         assert result["rv"].isna().all()
+
+    @pytest.mark.parametrize("time", [datetime(2025, 1, 1), 10, date(2025, 1, 1)], ids=["datetime", "int", "date"])
+    def test_joined_empty_dict_sides_join_as_the_right_side(self, time: Any) -> None:
+        """The result of two empty sides, as a right side, keeps the left row with null right values."""
+        framework = PandasDataFrame(mode=ParallelizationMode.SYNC, children_if_root=frozenset())
+        cfg = AsOfJoinConfig(left_time_column="t", right_time_column="t")
+        link = make_merge_link(JoinType.ASOF, Index(("k",)), Index(("k",)), cfg)
+        empty = PandasMergeEngine().merge(
+            framework.transform({"k": [], "t": [], "lv": []}, []),
+            framework.transform({"k": [], "t": [], "rv": []}, []),
+            link,
+        )
+        left = framework.transform({"k": [1], "t": [time], "x": [1]}, [])
+
+        result = PandasMergeEngine().merge(left, empty, link)
+
+        assert result[["k", "t", "x"]].to_dict("list") == {"k": [1], "t": [time], "x": [1]}
+        assert result[["lv", "rv"]].isna().all().all()
 
     def test_all_null_object_time_column_with_rows_raises(self) -> None:
         """An all-null object time column with rows still raises, naming the column."""

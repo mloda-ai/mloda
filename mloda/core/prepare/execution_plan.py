@@ -4738,7 +4738,13 @@ Available join types:
             if len(chosen) != 1:
                 return None
             rep = next(iter(group))
-            filters = frozenset(single_filter for f in group for single_filter in filters_by_name.get(f.name, ()))
+            # Matches of one declaration share its uuid and differ only in what they took from their host;
+            # same key as add_single_filters_to_feature_set.
+            filters = frozenset(
+                (single_filter.uuid, str(single_filter.filter_feature.name))
+                for f in group
+                for single_filter in filters_by_name.get(f.name, ())
+            )
             split_context = rep._split_context_hashable(split_keys)
             sig = (next(iter(chosen)), rep.options, split_context, rep._input_data_match_part(), filters)
             # The leading hash makes == follow a dict lookup, which checks hashes first.

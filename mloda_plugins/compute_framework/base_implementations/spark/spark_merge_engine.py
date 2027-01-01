@@ -24,10 +24,13 @@ from mloda_plugins.compute_framework.base_implementations.sql.sql_utils import (
 try:
     from pyspark.sql import DataFrame, Window
     import pyspark.sql.functions as F
+    from pyspark.sql.types import NullType, NumericType
 except ImportError:
     DataFrame = None
     Window = None
     F = None
+    NullType = None
+    NumericType = None
 
 
 _SQL_TYPES = {ColumnKind.DATE: "DATE", ColumnKind.INSTANT: "TIMESTAMP"}
@@ -201,19 +204,55 @@ class SparkMergeEngine(BaseMergeEngine):
         self, join_type: str, left_data: Any, right_data: Any, left_index: Index, right_index: Index
     ) -> Any:
         """Execute join logic for Spark DataFrames."""
-        if left_index.is_multi_index() or right_index.is_multi_index():
-            raise ValueError(f"MultiIndex is not yet implemented {self.__class__.__name__}")
+        if left_index == right_index:
+            return left_data.join(right_data, list(dict.fromkeys(left_index.index)), join_type)
 
-        # Get the index column names
-        left_idx = left_index.index[0]
-        right_idx = right_index.index[0]
+        fold = spark_name_fold(left_data)
+        left_names, right_names = list(left_data.columns), list(right_data.columns)
+        left_keys = [self._key_position(left_names, key, fold, "left") for key in left_index.index]
+        right_keys = [self._key_position(right_names, key, fold, "right") for key in right_index.index]
 
-        # Handle case where index columns have the same name
-        if left_idx == right_idx:
-            # Join on the same column name
-            join_condition = left_idx
-        else:
-            # Join on different column names
-            join_condition = left_data[left_idx] == right_data[right_idx]
+        # Positional names keep same-lineage, repeated and dotted names unambiguous.
+        left = left_data.toDF(*(f"_mloda_l{i}" for i in range(len(left_names))))
+        right = right_data.toDF(*(f"_mloda_r{i}" for i in range(len(right_names))))
+        pairs = [F.col(f"_mloda_l{i}") == F.col(f"_mloda_r{j}") for i, j in zip(left_keys, right_keys)]
+        joined = left.join(right, reduce(lambda a, b: a & b, pairs), join_type)
 
-        return left_data.join(right_data, join_condition, join_type)
+        right_key_at = {right_names[j]: j for j in right_keys}
+        joined_pairs = set(zip(left_keys, right_keys))
+        columns = []
+        for i, name in enumerate(left_names):
+            column = F.col(f"_mloda_l{i}")
+            if i in left_keys and name in right_key_at:
+                j = right_key_at[name]
+                if join_type == "right":
+                    column = F.col(f"_mloda_r{j}")
+                elif join_type == "outer" and (
+                    # A joined pair's types are already compared by the predicate.
+                    (i, j) in joined_pairs or self._can_coalesce(left.schema[i].dataType, right.schema[j].dataType)
+                ):
+                    column = F.coalesce(column, F.col(f"_mloda_r{j}"))
+            columns.append(column.alias(name))
+        columns += [
+            F.col(f"_mloda_r{j}").alias(name)
+            for j, name in enumerate(right_names)
+            if not (j in right_keys and name in left_names)
+        ]
+        return joined.select(*columns)
+
+    def _key_position(self, names: list[str], key: str, fold: Callable[[str], str], side: str) -> int:
+        """Position of the key column: the exact name, else the single match as Spark resolves names."""
+        matches = [i for i, name in enumerate(names) if name == key]
+        matches = matches or [i for i, name in enumerate(names) if fold(name) == fold(key)]
+        if len(matches) != 1:
+            raise ValueError(f"Cannot join on column '{key}': {len(matches)} columns match it in the {side} data.")
+        return matches[0]
+
+    def _can_coalesce(self, left_type: Any, right_type: Any) -> bool:
+        """Other type mixes would fail the cast under ANSI mode."""
+        return (
+            left_type == right_type
+            or isinstance(left_type, NullType)
+            or isinstance(right_type, NullType)
+            or (isinstance(left_type, NumericType) and isinstance(right_type, NumericType))
+        )

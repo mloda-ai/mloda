@@ -63,6 +63,7 @@ from mloda.core.prepare.identify_feature_group import resolve_or_raise
 from mloda.core.prepare.input_chain import (
     EnvironmentKey,
     declared_inputs,
+    input_features_collection,
     input_resolution_scope,
     normalize_input_name,
     resolution_environment,
@@ -194,8 +195,10 @@ class Engine:
         self._declared_options_by_uuid: dict[UUID, Options] = {}
         # Pre-default key presence per (consumer, input) pair, for context delivery diagnostics only.
         self._configured_option_keys_by_pair: dict[tuple[UUID, UUID], set[str]] = defaultdict(set)
-        # Per feature uuid, _handle_input_features_recursion's result (None: root; injected filter/index: no entry).
+        # Per feature uuid, its input names (None: root; no entry: injected filter or index, unless a made link key).
         self.resolved_input_feature_names: dict[UUID, frozenset[str] | None] = {}
+        # Per link key uuid, (group, host's declared options, host's path), until _plan_made_link_keys sees it.
+        self._unplanned_link_keys: dict[UUID, tuple[type[FeatureGroup], Options, tuple[str, ...]]] = {}
         # Per feature uuid, the sorted columns its declared inputs bind to in the incoming data.
         self.input_feature_columns: dict[UUID, tuple[str, ...]] = {}
         # Per consumer uuid, the names of its inputs declared with forward_group=False.
@@ -346,6 +349,7 @@ class Engine:
         self._snapshots = {}
         with reader_probe_scope(probe_scope):
             self.setup_features_recursion(features)
+            self._plan_made_link_keys()
         self._merge_domain_twins()
         self._fold_into_narrower_twins()
         with reader_probe_scope(probe_scope):
@@ -600,20 +604,7 @@ class Engine:
         )
 
         if added:
-            self._cascade_keys_at_resolution[feature.uuid] = feature.options.cascade_context_keys
-            parent_domain = feature.domain.name if feature.domain else None
-            input_names = self._handle_input_features_recursion(
-                feature_group_class,
-                feature.uuid,
-                declared_options,
-                feature.name,
-                parent_domain=parent_domain,
-                depth=depth,
-                path=feature.resolving_path,
-            )
-            self.resolved_input_feature_names[feature.uuid] = input_names
-            if input_names is None:
-                refuse_unread_pointer_credentials(feature_group_class, declared_options)
+            self._plan_inputs(feature_group_class, feature, declared_options, depth, feature.resolving_path)
 
         if self.global_filter:
             # A request merged into an injected twin hosts its filters under its own uuid, as any duplicate does.
@@ -627,6 +618,59 @@ class Engine:
             self._add_index_feature(feature_group_class, feature_group, feature, features)
         elif self.links:
             self._add_index_feature_from_links(feature_group_class, feature_group, feature, features)
+
+    def _plan_inputs(
+        self,
+        feature_group_class: type[FeatureGroup],
+        feature: Feature,
+        declared_options: Options,
+        depth: int,
+        path: tuple[str, ...],
+    ) -> None:
+        self._cascade_keys_at_resolution[feature.uuid] = feature.options.cascade_context_keys
+        input_names = self._handle_input_features_recursion(
+            feature_group_class,
+            feature.uuid,
+            declared_options,
+            feature.name,
+            parent_domain=feature.domain.name if feature.domain else None,
+            depth=depth,
+            path=path,
+        )
+        self.resolved_input_feature_names[feature.uuid] = input_names
+        if input_names is None:
+            refuse_unread_pointer_credentials(feature_group_class, declared_options)
+
+    def _plan_made_link_keys(self) -> None:
+        """Plan the inputs of link keys their group makes; planning them can add further keys."""
+        while self._unplanned_link_keys:
+            uuid = next(iter(self._unplanned_link_keys))
+            group, options, path = self._unplanned_link_keys.pop(uuid)
+            if uuid in self.resolved_input_feature_names:
+                continue
+            key = next(f for f in self.feature_group_collection[group] if f.uuid == uuid)
+            if self._makes_link_key(group, key, options):
+                self._plan_inputs(group, key, options, 0, path)
+
+    def _makes_link_key(self, group: type[FeatureGroup], key: Feature, options: Options) -> bool:
+        """Whether the group claims the key and each of its declared inputs resolves; commits nothing."""
+
+        def makes() -> bool:
+            hook = call_match_hook(group, key.name, options._fork(), self.data_access_collection, resolve_parts=True)
+            if not hook.matched:
+                return False
+            probe = key.copy_for_plan()
+            probe.options = options._fork()
+            entries = declared_inputs(self._input_environment(), group, probe.options, key.name)
+            for entry in input_features_collection(group, entries, probe) if entries else ():
+                entry.options.lock_own_keys()
+                entry.resolving_consumer = group.get_class_name()
+                entry.resolving_path = (str(key.name),)
+                self._resolve_input_candidate(entry, self.links, 1)
+            return bool(entries)
+
+        # Contained on purpose, aborts too: such a key comes from the source as before.
+        return safe_field(makes, False)
 
     def _set_feature_name(
         self, feature: Feature, feature_group: FeatureGroup, output_part: tuple[str, str] | None
@@ -1003,6 +1047,10 @@ class Engine:
         self.add_feature_to_collection(feature_group_class, new_index_feature, child_uuid, True)
         survivor = self._surviving_feature(feature_group_class, new_index_feature)
         self.key_ties.append((feature.uuid, survivor.uuid))
+        if link is not None and link.jointype not in (JoinType.APPEND, JoinType.UNION):
+            host_uuid = self._intake_survivors.get(feature.uuid, feature.uuid)
+            declared = self._declared_options_by_uuid.get(host_uuid, feature.options)
+            self._unplanned_link_keys.setdefault(survivor.uuid, (feature_group_class, declared, feature.resolving_path))
         if feature.uuid in self.variant_blocks:
             self.variant_blocks[new_index_feature.uuid] = self.variant_blocks[feature.uuid]
         if feature.uuid in self.connection_dropped:
@@ -1152,6 +1200,7 @@ class Engine:
 
     def _reject_twins_sharing_a_frame(self) -> None:
         """Rejects same-named plain context copies sharing one frame; split-key differences go to the planner."""
+        read = {parent for parents in self.feature_link_parents.values() for parent in parents}
         for group_class, collection in sorted(
             self.feature_group_collection.items(), key=lambda item: format_feature_group_class(item[0])
         ):
@@ -1184,6 +1233,9 @@ class Engine:
                     parents = self.feature_link_parents.get(a.uuid)
                     framework = a.get_compute_framework()
                     for b in members[i + 1 :]:
+                        # Copies nobody requests or reads (a made link key per host context) are not compared.
+                        if not any(m.initial_requested_data or m.uuid in read for m in (a, b)):
+                            continue
                         if not (
                             parents == self.feature_link_parents.get(b.uuid)
                             and framework is b.get_compute_framework()
@@ -1878,7 +1930,10 @@ class Engine:
                 existing_feature.add_consumer_attribution(name, keys)
             first_request = False
             if not (if_index_feature or engine_injected):
-                first_request = existing_feature.uuid not in self._declared_options_by_uuid
+                first_request = (
+                    existing_feature.uuid not in self._declared_options_by_uuid
+                    and existing_feature.uuid not in self.resolved_input_feature_names
+                )
                 # The first request to reach an engine-injected index or filter twin becomes its declaration.
                 self._declared_options_by_uuid.setdefault(existing_feature.uuid, declared_options)
                 if child_uuid is not None:
@@ -1893,7 +1948,7 @@ class Engine:
             if child_uuid and not (if_index_feature or engine_injected):
                 self._update_feature_link_parents(child_uuid, feature.uuid, existing_feature.uuid)
 
-            # An injected twin has unresolved inputs: its first request resolves them under the surviving uuid.
+            # An injected twin may have unresolved inputs: its first request resolves them under the surviving uuid.
             if first_request:
                 feature.uuid = existing_feature.uuid
                 return True

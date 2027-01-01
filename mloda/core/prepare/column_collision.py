@@ -423,6 +423,8 @@ def _raise_on_shared_context_twins(steps: Sequence[Any], graph: Graph) -> None:
             features = _writers(twins, collision)
             group_keys, context_keys = _differing_keys(features)
             inputs = {frozenset(fmap.direct_parents(f.uuid)) for f in features}
+            if not any(f.initial_requested_data or graph.adjacency_list.get(f.uuid) for f in features):
+                continue
             if len(twins) > 1 and context_keys and not group_keys and len(inputs) > 1:
                 detail = _context_detail(context_keys, collision.name, twins[0].compute_framework.get_class_name())
                 raise _error(twins, collision.feature, collision.name, graph, fmap, "context", detail, features)
@@ -537,6 +539,15 @@ class _Stamper:
             planned = self._single_uuid(step)
             if planned is not None and planned != step.uuid:
                 step.planned_frame = planned
+                self._look_up_through_listed_member(step)
+
+    def _look_up_through_listed_member(self, step: FeatureGroupStep) -> None:
+        """An own-frame step without hops finds its planned frame only through a member that frame lists."""
+        owner = self.steps_by_uuid.get(step.planned_frame)
+        if not step.own_frame or step.tfs_ids or owner is None or step.features.any_uuid in owner.children_if_root:
+            return
+        if listed := step.get_uuids() & owner.children_if_root:
+            step.features.any_uuid = min(listed)
 
 
 def stamp_planned_frames(pre_tfs: Sequence[Any], final: Sequence[Any], graph: Graph) -> None:

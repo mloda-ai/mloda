@@ -16,10 +16,11 @@ from typing import Any
 from unittest.mock import MagicMock, Mock, patch
 from uuid import UUID, uuid4
 
+import pyarrow as pa
 import pytest
 
-from mloda.user import ParallelizationMode
-from mloda.provider import ComputeFramework
+from mloda.user import Feature, FeatureName, Options, ParallelizationMode
+from mloda.provider import ComputeFramework, DataCreatorFeatureGroup, FeatureGroup, FeatureSet
 from mloda.core.abstract_plugins.hook_context import input_data_load_gate_scope
 from mloda.core.abstract_plugins.function_extender import Extender, ExtenderHook, build_hook_extenders
 from mloda.core.abstract_plugins.components.credential_scrub import registered_secrets_scope
@@ -2596,12 +2597,47 @@ def _capture_stamp_inputs(monkeypatch: pytest.MonkeyPatch) -> list[tuple[Any, ..
     return captured
 
 
+class PfsSource(DataCreatorFeatureGroup):
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"pfs_rid", "pfs_pop"}
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        return pa.table({"pfs_rid": [1, 2, 3], "pfs_pop": [1, 2, 3]})
+
+
+def _pfs_level(name: str, level: int) -> Feature:
+    return Feature(name, Options(context={"n": level}), split_context_keys=["n"])
+
+
+class PfsChain(FeatureGroup):
+    """pfs_key at level n reads pfs_key at level n - 1; pfs_value reads the root."""
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"pfs_key", "pfs_value"}
+
+    def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature]:
+        if str(feature_name) == "pfs_value":
+            return {Feature("pfs_pop")}
+        level = options.get("n") or 0
+        return {_pfs_level("pfs_key", level - 1) if level else Feature("pfs_rid")}
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        for name in sorted(str(f.name) for f in features.features):
+            if name not in data.column_names:
+                data = data.append_column(name, data["pfs_pop" if name == "pfs_value" else "pfs_rid"])
+        return data
+
+
 class TestPlannedFrameStamp:
     """The planner stamps FeatureGroupStep.planned_frame; a run checks it against the frame it resolves to."""
 
     @staticmethod
     def _session() -> Any:
-        from mloda.user import Feature, PluginCollector, mloda
+        from mloda.user import PluginCollector, mloda
         from mloda_plugins.compute_framework.base_implementations.pyarrow.table import PyArrowTable
         from tests.helpers.column_twin_groups import TwinAppend, TwinSource, twin
 
@@ -2855,6 +2891,41 @@ class TestPlannedFrameStamp:
         (root,) = [s for s in steps if s.feature_group is TwinSource]
         assert twin_a.planned_frame == root.uuid
         assert consumer.planned_frame == twin_a.uuid
+
+    def test_an_own_frame_step_looks_its_frame_up_through_a_listed_member(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from mloda.core.prepare import execution_plan
+        from mloda.core.prepare.column_collision import stamp_planned_frames
+        from mloda.user import PluginCollector, mloda
+        from mloda_plugins.compute_framework.base_implementations.pyarrow.table import PyArrowTable
+
+        forced: list[tuple[FeatureGroupStep, FeatureGroupStep]] = []
+
+        def stamp_with_unlisted_member(pre_tfs: Any, final: Any, graph: Any) -> None:
+            steps = [s for s in final if isinstance(s, FeatureGroupStep)]
+            for step in [s for s in steps if s.own_frame]:
+                for owner in steps:
+                    unlisted = step.get_uuids() - owner.children_if_root
+                    if owner is not step and unlisted and unlisted != step.get_uuids():
+                        step.features.any_uuid = min(unlisted)
+                        forced.append((step, owner))
+            stamp_planned_frames(pre_tfs, final, graph)
+
+        monkeypatch.setattr(execution_plan, "stamp_planned_frames", stamp_with_unlisted_member)
+
+        session = mloda.prepare(
+            [_pfs_level("pfs_value", 1), _pfs_level("pfs_key", 1)],
+            compute_frameworks=[PyArrowTable],
+            plugin_collector=PluginCollector.enabled_feature_groups({PfsSource, PfsChain}),
+            parallelization_modes={ParallelizationMode.SYNC},
+        )
+
+        ((step, owner),) = forced
+        assert step.planned_frame == owner.uuid
+        assert step.features.any_uuid in owner.children_if_root
+        columns = {name: table[name].to_pylist() for table in session.run() for name in table.column_names}
+        assert columns == {"pfs_key": [1, 2, 3], "pfs_value": [1, 2, 3]}
 
     def test_a_join_consumer_of_forked_twins_is_stamped_with_the_join_destination_frame(self) -> None:
         from mloda.user import Index, JoinSpec, Link

@@ -1,16 +1,15 @@
 from mloda.core.abstract_plugins.feature_group import FeatureGroup
 from mloda.core.abstract_plugins.components.feature import Feature
-from mloda.core.abstract_plugins.components.index.index import Index
 
 
-def create_index_feature(index: Index, feature_group: FeatureGroup, feature: Feature) -> Feature:
+def create_index_feature(column: str, feature_group: FeatureGroup, feature: Feature) -> Feature:
     if feature.domain:
         domain = feature.domain.name
     else:
         domain = None
 
     new_index_feature = Feature(
-        name=index.index[0],
+        name=column,
         options=feature.options,
         domain=domain,
     )

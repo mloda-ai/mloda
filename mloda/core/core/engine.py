@@ -931,6 +931,16 @@ class Engine:
         matched = bool(discriminator and Link.matches_discriminator(discriminator, feature.options))
         return matched or (one_sided and feature.link == link)
 
+    @staticmethod
+    def _link_columns(link: Link, index: Index, is_left: bool) -> list[str]:
+        """The columns a link needs on one side; APPEND and UNION merge without keys, so they get only the first."""
+        if link.jointype in (JoinType.APPEND, JoinType.UNION):
+            return [index.index[0]]
+        columns = list(index.index)
+        if link.asof_config is not None:
+            columns.append(link.asof_config.left_time_column if is_left else link.asof_config.right_time_column)
+        return list(dict.fromkeys(columns))
+
     def _add_index_feature_from_links(
         self,
         feature_group_class: type[FeatureGroup],
@@ -942,29 +952,34 @@ class Engine:
         if self.links is None:
             return
 
-        # A feature that is a key itself gets no other key, except of a link its consumer chose for it.
+        # A key feature gets the rest of its own key, and another link's only if its consumer chose it.
         is_key = False
         sides = []
         for link in self.links:
             if link.jointype in (JoinType.APPEND, JoinType.UNION):
                 continue
             left, right = self._link_sides(link, feature_group_class, feature)
-            for matched, index, discriminator in (
-                (left, link.left_index, link.left_discriminator),
-                (right, link.right_index, link.right_discriminator),
+            for matched, is_left, index, discriminator in (
+                (left, True, link.left_index, link.left_discriminator),
+                (right, False, link.right_index, link.right_discriminator),
             ):
-                if matched and feature.name in index.index:
-                    is_key = True
-                elif matched:
-                    sides.append((link, index, self._link_may_raise(link, feature, discriminator, left != right)))
+                if not matched:
+                    continue
+                own_key = feature.name in index.index
+                is_key = is_key or own_key
+                columns = [c for c in self._link_columns(link, index, is_left) if not own_key or c != feature.name]
+                may_raise = self._link_may_raise(link, feature, discriminator, left != right)
+                sides.append((link, index, columns, own_key, may_raise))
 
         chosen = {f.link for f in features.collection}
         read = {str(f.name) for f in features.collection}
-        for link, index, may_raise in sides:
-            if not is_key or index == feature.index or (link in chosen and not read.issuperset(index.index)):
-                self._create_and_add_index_feature(
-                    feature_group_class, feature_group, feature, features.child_uuid, index, link, may_raise
-                )
+        for link, index, columns, own_key, may_raise in sides:
+            wanted = own_key or not is_key or index == feature.index
+            if wanted or (link in chosen and not read.issuperset(index.index)):
+                for column in columns:
+                    self._create_and_add_index_feature(
+                        feature_group_class, feature_group, feature, features.child_uuid, column, link, may_raise
+                    )
 
     def _process_index_feature(
         self,
@@ -974,33 +989,24 @@ class Engine:
         features: Features,
         index: Index,
     ) -> None:
-        """Processes the index feature for both left and right links."""
+        """Adds the columns of each link side whose key the declared index holds."""
         if self.links is None:
             return
 
         for link in self.links:
             left, right = self._link_sides(link, feature_group_class, feature)
-            if left and link.left_index == index:
-                self._create_and_add_index_feature(
-                    feature_group_class,
-                    feature_group,
-                    feature,
-                    features.child_uuid,
-                    index,
-                    link,
-                    self._link_may_raise(link, feature, link.left_discriminator, left != right),
-                )
-
-            if right and link.right_index == index:
-                self._create_and_add_index_feature(
-                    feature_group_class,
-                    feature_group,
-                    feature,
-                    features.child_uuid,
-                    index,
-                    link,
-                    self._link_may_raise(link, feature, link.right_discriminator, left != right),
-                )
+            stacks = link.jointype in (JoinType.APPEND, JoinType.UNION)
+            for matched, is_left, link_index, discriminator in (
+                (left, True, link.left_index, link.left_discriminator),
+                (right, False, link.right_index, link.right_discriminator),
+            ):
+                if not matched or not (link_index == index if stacks else link_index.is_a_part_of(index)):
+                    continue
+                may_raise = self._link_may_raise(link, feature, discriminator, left != right)
+                for column in self._link_columns(link, link_index, is_left):
+                    self._create_and_add_index_feature(
+                        feature_group_class, feature_group, feature, features.child_uuid, column, link, may_raise
+                    )
 
     def _index_column_part(
         self, feature_group_class: type[FeatureGroup], feature: Feature, column: str
@@ -1019,17 +1025,15 @@ class Engine:
         feature_group: FeatureGroup,
         feature: Feature,
         child_uuid: UUID | None,
-        index: Index,
+        column: str,
         link: Link | None,
         may_raise: bool = False,
         part: tuple[str, str] | None = None,
     ) -> None:
-        """Creates and adds a new index feature; a link's key columns are probed through the INPUT_DATA_MATCH gate."""
+        """Creates and adds a new index feature; a link's column is probed through the INPUT_DATA_MATCH gate."""
         if link is not None:
-            for column in index.index:
-                outcome = self._probe_has_column(feature_group_class, feature, column, read=may_raise)
-                if outcome is None:
-                    break
+            outcome = self._probe_has_column(feature_group_class, feature, column, read=may_raise)
+            if outcome is not None:
                 if outcome.refused is None:
                     if outcome.result is False:
                         raise ValueError(self._missing_link_column_message(feature_group_class, feature, column, link))
@@ -1039,8 +1043,8 @@ class Engine:
                         f"{feature_group_class.get_class_name()} (link {link}) was refused at INPUT_DATA_MATCH: "
                         f"{outcome.refused}"
                     ) from outcome.error
-        new_index_feature = create_index_feature(index, feature_group, feature)
-        part = part or self._index_column_part(feature_group_class, feature, index.index[0])
+        new_index_feature = create_index_feature(column, feature_group, feature)
+        part = part or self._index_column_part(feature_group_class, feature, column)
         if part is not None:
             self._set_feature_name(new_index_feature, feature_group, part)
         new_index_feature.link_key_only = link is not None
@@ -1750,9 +1754,7 @@ class Engine:
                         f"Feature '{feature.name}' keeps index column '{column}', but no input feature group "
                         f"provides it; the column must be matched by one of the feature's root input feature groups."
                     )
-                self._create_and_add_index_feature(
-                    match[0], match[0](), match[1], None, Index((column,)), None, part=match[2]
-                )
+                self._create_and_add_index_feature(match[0], match[0](), match[1], None, column, None, part=match[2])
 
     def _merge_host_into(self, existing: Feature, host: Feature) -> None:
         """Folds a displaced host into its equal feature, as the duplicate path of add_feature_to_collection does."""

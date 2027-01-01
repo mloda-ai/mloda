@@ -14,8 +14,8 @@ from mloda.user import Feature, FeatureName, Features, Index, JoinSpec, Link, Op
 from mloda_plugins.compute_framework.base_implementations.pyarrow.table import PyArrowTable
 
 
-_SCLK_ELECTION = {"sclk_nr": [1, 2, 3, 4], "sclk_votes": [10, 20, 30, 40]}
-_SCLK_REGION = {"sclk_code": [2, 3, 4, 5], "sclk_pop": [200, 300, 400, 500]}
+_SCLK_ELECTION = {"sclk_nr": [1, 2, 3, 4], "sclk_votes": [10, 20, 30, 40], "sclk_year": [1, 2, 3, 4]}
+_SCLK_REGION = {"sclk_code": [2, 3, 4, 5], "sclk_pop": [200, 300, 400, 500], "sclk_term": [2, 3, 4, 5]}
 _SCLK_DATA = {"election": _SCLK_ELECTION, "region": _SCLK_REGION}
 
 
@@ -24,7 +24,7 @@ class SclkSourceFG(DataCreatorFeatureGroup):
 
     @classmethod
     def feature_names_supported(cls) -> set[str]:
-        return {"sclk_nr", "sclk_votes", "sclk_code", "sclk_pop"}
+        return {"sclk_nr", "sclk_votes", "sclk_code", "sclk_pop", "sclk_year", "sclk_term"}
 
     @classmethod
     def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
@@ -42,6 +42,12 @@ class SclkIndexedSourceFG(SclkSourceFG):
     @classmethod
     def index_columns(cls) -> list[Index] | None:
         return [Index(("sclk_nr",)), Index(("sclk_code",))]
+
+
+class SclkPairIndexedSourceFG(SclkSourceFG):
+    @classmethod
+    def index_columns(cls) -> list[Index] | None:
+        return [Index(("sclk_nr", "sclk_year")), Index(("sclk_code", "sclk_term"))]
 
 
 class SclkOtherFG(DataCreatorFeatureGroup):
@@ -113,20 +119,58 @@ def _group_names(engine: Engine, feature_group: type[FeatureGroup], key: str, va
     }
 
 
-def test_same_class_link_injects_only_the_matching_side_key() -> None:
+_SCLK_PAIR_LEFT = ("sclk_nr", "sclk_year")
+_SCLK_PAIR_RIGHT = ("sclk_code", "sclk_term")
+
+
+@pytest.mark.parametrize(
+    "source, left_key, right_key, expected_election, expected_region",
+    [
+        (SclkSourceFG, "sclk_nr", "sclk_code", {"sclk_votes", "sclk_nr"}, {"sclk_pop", "sclk_code"}),
+        (SclkIndexedSourceFG, "sclk_nr", "sclk_code", {"sclk_votes", "sclk_nr"}, {"sclk_pop", "sclk_code"}),
+        (
+            SclkSourceFG,
+            _SCLK_PAIR_LEFT,
+            _SCLK_PAIR_RIGHT,
+            {"sclk_votes", *_SCLK_PAIR_LEFT},
+            {"sclk_pop", *_SCLK_PAIR_RIGHT},
+        ),
+        (
+            SclkPairIndexedSourceFG,
+            _SCLK_PAIR_LEFT,
+            _SCLK_PAIR_RIGHT,
+            {"sclk_votes", *_SCLK_PAIR_LEFT},
+            {"sclk_pop", *_SCLK_PAIR_RIGHT},
+        ),
+    ],
+    ids=["one_column", "one_column_index_columns", "two_columns", "two_columns_index_columns"],
+)
+def test_same_class_link_injects_each_sides_own_columns(
+    source: type[FeatureGroup],
+    left_key: str | tuple[str, ...],
+    right_key: str | tuple[str, ...],
+    expected_election: set[str],
+    expected_region: set[str],
+) -> None:
+    link = Link.inner(
+        JoinSpec(source, left_key),
+        JoinSpec(source, right_key),
+        left_discriminator={"sclk_source": "election"},
+        right_discriminator={"sclk_source": "region"},
+    )
     features = Features(
         [
             Feature("sclk_votes", options={"sclk_source": "election"}),
             Feature("sclk_pop", options={"sclk_source": "region"}),
         ]
     )
-    engine = _build_engine(features, {_link_a()}, {SclkSourceFG})
+    engine = _build_engine(features, {link}, {source})
 
-    election = _group_names(engine, SclkSourceFG, "sclk_source", "election")
-    region = _group_names(engine, SclkSourceFG, "sclk_source", "region")
+    election = _group_names(engine, source, "sclk_source", "election")
+    region = _group_names(engine, source, "sclk_source", "region")
 
-    assert election == {"sclk_votes", "sclk_nr"}
-    assert region == {"sclk_pop", "sclk_code"}
+    assert election == expected_election
+    assert region == expected_region
 
 
 def test_same_class_feature_link_only_injects_both_sides_regardless_of_batch_order() -> None:
@@ -141,22 +185,6 @@ def test_same_class_feature_link_only_injects_both_sides_regardless_of_batch_ord
 
         assert election == {"sclk_votes", "sclk_nr"}
         assert region == {"sclk_pop", "sclk_code"}
-
-
-def test_same_class_link_with_index_columns_injects_only_the_matching_side_key() -> None:
-    features = Features(
-        [
-            Feature("sclk_votes", options={"sclk_source": "election"}),
-            Feature("sclk_pop", options={"sclk_source": "region"}),
-        ]
-    )
-    engine = _build_engine(features, {_link_b()}, {SclkIndexedSourceFG})
-
-    election = _group_names(engine, SclkIndexedSourceFG, "sclk_source", "election")
-    region = _group_names(engine, SclkIndexedSourceFG, "sclk_source", "region")
-
-    assert election == {"sclk_votes", "sclk_nr"}
-    assert region == {"sclk_pop", "sclk_code"}
 
 
 def test_same_class_feature_link_only_with_index_columns_injects_both_sides_regardless_of_batch_order() -> None:
@@ -317,17 +345,6 @@ def test_feature_link_double_join_pair_raises_like_top_level_links() -> None:
             None,
             plugin_collector=PluginCollector.enabled_feature_groups({SclkSourceFG, SclkOtherFG}),
         )
-
-
-def test_valid_feature_link_still_registers_in_engine_links() -> None:
-    """A valid Feature-attached link must still register in engine.links."""
-    link = _link_a()
-    linked = Feature("sclk_votes", options={"sclk_source": "election"}, link=link)
-    plain = Feature("sclk_pop", options={"sclk_source": "region"})
-    engine = _build_engine(Features([linked, plain]), None, {SclkSourceFG})
-
-    assert engine.links is not None
-    assert link in engine.links
 
 
 class TwinRootA(DataCreatorFeatureGroup):

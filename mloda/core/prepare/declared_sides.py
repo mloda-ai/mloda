@@ -28,7 +28,9 @@ def narrow_by_right_index(link: Link, candidates: Iterable[_T], features: Callab
     exact = [c for c in pool if any(f.index is not None and f.index == link.right_index for f in features(c))]
     if exact:
         return exact
-    return [c for c in pool if any(f.name in link.right_index.index for f in features(c))]
+    key = link.right_index.index
+    # Links may share a later key column, so an injected one identifies no batch.
+    return [c for c in pool if any(f.name in key and (not f.link_key_only or f.name == key[0]) for f in features(c))]
 
 
 def _member_links(link: Link, first: type, second: type) -> str:

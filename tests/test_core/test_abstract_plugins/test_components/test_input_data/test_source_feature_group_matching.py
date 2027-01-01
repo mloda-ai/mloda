@@ -2894,14 +2894,24 @@ _BASE_ONLY_DAC = toy_dac(
 class TestAKeyReadAsAWholeNameIsNotRescuedByItsBase:
     """A key column that resolves whole is probed by its full name only, even when the group declares parts."""
 
-    def test_a_link_key_the_source_lacks_is_in_none_of_the_sources(self) -> None:
+    @pytest.mark.parametrize(
+        ("left_key", "right_key"),
+        [
+            ((f"{_CONN}~s",), ("toyfmt_other_key",)),
+            ((_CONN, f"{_CONN}~s"), ("toyfmt_other_key", "toyfmt_other_val")),
+        ],
+        ids=["only_key_column", "second_key_column"],
+    )
+    def test_a_link_key_the_source_lacks_is_in_none_of_the_sources(
+        self, left_key: tuple[str, ...], right_key: tuple[str, ...]
+    ) -> None:
         link = Link.inner(
-            left=JoinSpec(_AnyPartsOpenFG, Index((f"{_CONN}~s",))),
-            right=JoinSpec(_OtherKeyedFG, Index(("toyfmt_other_key",))),
+            left=JoinSpec(_AnyPartsOpenFG, Index(left_key)),
+            right=JoinSpec(_OtherKeyedFG, Index(right_key)),
             **_LINK_DISCRIMINATORS,
         )
 
-        with pytest.raises(ValueError, match="is in none of the sources"):
+        with pytest.raises(ValueError, match=f"link index column '{_CONN}~s' .* is in none of the sources"):
             mloda.prepare(
                 [Feature("toyfmt_joined_base", feature_group=_JoinedBaseFG)],
                 compute_frameworks=[PyArrowTable],

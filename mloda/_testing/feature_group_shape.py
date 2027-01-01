@@ -45,7 +45,12 @@ from mloda.core.abstract_plugins.components.match_rejection import CoreDeclineCo
 from mloda.core.abstract_plugins.components.input_data.source_feature_group import SourceFeatureGroup
 from mloda.core.abstract_plugins.components.options import Options
 from mloda.core.abstract_plugins.components.parallelization_modes import ParallelizationMode
-from mloda.core.abstract_plugins.components.property_spec import PropertySpec, is_no_default, runtime_parameter_keys
+from mloda.core.abstract_plugins.components.property_spec import (
+    PropertySpec,
+    group_only_keys,
+    is_no_default,
+    runtime_parameter_keys,
+)
 from mloda.core.abstract_plugins.components.utils import is_nominal_subclass, safe_field_with_error
 from mloda.core.abstract_plugins.feature_group import FeatureGroup
 from mloda.core.abstract_plugins.implementation import (
@@ -85,12 +90,22 @@ def _first_value(cls: type[FeatureGroup], key: str, spec: PropertySpec) -> Any:
     return values[0] if values else None
 
 
-def _name_bound_keys(cls: type[FeatureGroup], name: str) -> frozenset[str] | None:
-    """The option keys the name binds on a mixin group that owns it; None otherwise or when resolving raises."""
+def _name_bound_keys(cls: type[FeatureGroup], name: str, options: Options | None = None) -> frozenset[str] | None:
+    """Keys that the name, or its declared part's base, binds on an owning mixin group; else None, also on error."""
+    group = cls  # keeps the FeatureGroup type past the mixin narrowing
     if not is_nominal_subclass(cls, FeatureChainParserMixin):
         return None
-    resolution, _ = safe_field_with_error(lambda: cls.resolve_feature_name(name), None)
-    return frozenset(resolution.bindings) if resolution is not None and resolution.owned else None
+
+    def bound() -> frozenset[str] | None:
+        resolution = cls.resolve_feature_name(name)
+        split = group.split_output_part(name)
+        if not resolution.owned and split is not None:
+            parts = group.output_parts(split[0], options or Options())
+            if parts is not None and (ANY_OUTPUT_PART in parts or split[1] in parts):
+                resolution = cls.resolve_feature_name(split[0])
+        return frozenset(resolution.bindings) if resolution.owned else None
+
+    return safe_field_with_error(bound, None)[0]
 
 
 def _base_options(cls: type[FeatureGroup], bound_keys: Mapping[str, frozenset[str]] = {}) -> Options | None:
@@ -135,13 +150,31 @@ class _Probe(NamedTuple):
     rejection: Any
     aborted: str | None
     written: Any = None
+    part: tuple[str, str] | None = None
 
 
 def _probe(cls: type[FeatureGroup], name: str, options: Options, dac: DataAccessCollection | None = None) -> _Probe:
-    outcome, error = safe_field_with_error(lambda: probe_match_criteria(cls, name, options, dac), None)
+    outcome, error = safe_field_with_error(
+        lambda: probe_match_criteria(cls, name, options, dac, resolve_parts=True), None
+    )
     if outcome is None:
         return _Probe(False, None, error if dac is None or error is None else dac.redact(error))
-    return _Probe(outcome.matched, outcome.rejection, None, outcome.written)
+    return _Probe(outcome.matched, outcome.rejection, None, outcome.written, outcome.part)
+
+
+def _engine_name(
+    cls: type[FeatureGroup], name: str, options: Options, dac: DataAccessCollection | None = None
+) -> tuple[str, str | None]:
+    """(base, part) when the engine reads name as a declared output part, else (name, None)."""
+    if cls.split_output_part(name) is None:
+        return name, None
+    return _probe(cls, name, options._fork(), dac).part or (name, None)
+
+
+def _part_written_bases(cls: type[FeatureGroup], names: list[str], options: Options, columns: set[str]) -> set[str]:
+    """The bases of part requests whose part column is in columns."""
+    split = (_engine_name(cls, name, options) for name in names)
+    return {base for base, part in split if part is not None and f"{base}~{part}" in columns}
 
 
 def _foreign_name(cls: type[FeatureGroup]) -> str:
@@ -198,7 +231,7 @@ def _check_foreign(
             f"foreign: in_features puts a mixin group on its configuration path, so '{name}' was probed without it"
         )
     for label, options in ((base_label, foreign_base), ("an undeclared option", Options(group={undeclared: "1"}))):
-        matched, rejection, aborted, _ = _probe(cls, name, options, dac)
+        matched, rejection, aborted, *_ = _probe(cls, name, options, dac)
         if aborted is not None:
             failures.append(f"foreign: matching '{name}' with {label} aborted: {aborted}")
         elif matched:
@@ -208,13 +241,18 @@ def _check_foreign(
     return failures, notes
 
 
-def _check_inputs(cls: type[FeatureGroup], names: list[str], base: Options) -> list[str]:
+def _check_inputs(
+    cls: type[FeatureGroup], names: list[str], base: Options, dac: DataAccessCollection | None = None
+) -> list[str]:
     failures: list[str] = []
     # A group keeping the default input_features is a root and declares no inputs.
     if cls.input_features is FeatureGroup.input_features:
         return failures
     for name in names:
-        declared, error = safe_field_with_error(lambda: cls.declared_input_features(base, FeatureName(name)), None)
+        engine_name = _engine_name(cls, name, base, dac)[0]
+        declared, error = safe_field_with_error(
+            lambda: cls.declared_input_features(base, FeatureName(engine_name)), None
+        )
         if error is not None:
             failures.append(f"inputs: '{name}' input_features raised: {error}")
             continue
@@ -227,7 +265,7 @@ def _check_inputs(cls: type[FeatureGroup], names: list[str], base: Options) -> l
             input_name = str(feature.name)
             if not input_name:
                 failures.append(f"inputs: '{name}' declares an input with an empty name")
-            elif input_name == name:
+            elif input_name in (name, engine_name):
                 failures.append(f"inputs: '{name}' declares itself as an input")
     return failures
 
@@ -243,12 +281,12 @@ def _check_required(
     failures = []
     notes: list[str] = []
     config_path = _on_config_path(cls, base)
-    owned = {n: _name_bound_keys(cls, n) is not None for n in names}
+    owned = {n: _name_bound_keys(cls, n, base) is not None for n in names}
     for name, key in product(names, _required_keys(cls)):
         if key in bound_keys.get(name, frozenset()):
             continue
         reduced = _without_key(base, key)
-        matched, rejection, aborted, _ = _probe(cls, name, reduced, dac)
+        matched, rejection, aborted, *_ = _probe(cls, name, reduced, dac)
         if aborted is not None:
             failures.append(f"required: matching '{name}' without '{key}' aborted: {aborted}")
         elif matched:
@@ -288,7 +326,7 @@ def _check_strict(
     failures = []
     strict = [(k, v) for k, v in _mapping(cls).items() if v.strict_validation and v.allowed_values]
     for name, (key, _) in product(names, strict):
-        matched, rejection, aborted, _ = _probe(cls, name, _with_value(cls, base, key, _UNKNOWN_VALUE), dac)
+        matched, rejection, aborted, *_ = _probe(cls, name, _with_value(cls, base, key, _UNKNOWN_VALUE), dac)
         if aborted is not None:
             failures.append(f"strict: matching '{name}' with an unknown '{key}' value aborted: {aborted}")
         elif matched:
@@ -485,8 +523,17 @@ def _run(
     def go() -> Any:
         features = FeatureSet()
         features.implementation = _serving_implementation(cls, adapter)
+        requested: dict[str, Feature] = {}
         for name in names:
-            features.add(Feature(name, options=base))
+            engine_name, part = _engine_name(cls, name, base)
+            feature = Feature(engine_name, options=base)
+            feature.record_part(part)
+            if engine_name in requested:
+                requested[engine_name].absorb_parts(feature)
+            else:
+                requested[engine_name] = feature
+        for feature in requested.values():
+            features.add(feature)
         features.runtime_parameters = tuple(sorted(runtime_parameter_keys(cls)))
         features.materialize_option_defaults(cls)
         cfw = adapter.compute_framework()(mode=ParallelizationMode.SYNC, children_if_root=frozenset())
@@ -526,12 +573,23 @@ def _concrete_parts(cls: type[FeatureGroup], name: str, base: Options) -> tuple[
     return None if parts is None or ANY_OUTPUT_PART in parts else tuple(parts)
 
 
+def _run_time_part_bases(cls: type[FeatureGroup], names: list[str], base: Options) -> list[str]:
+    """The bases of part requests whose parts are named at run time."""
+    found = []
+    for name in names:
+        engine_name, part = _engine_name(cls, name, base)
+        if part is not None and _concrete_parts(cls, engine_name, base) is None:
+            found.append(engine_name)
+    return found
+
+
 def _declared_inputs(cls: type[FeatureGroup], names: list[str], base: Options) -> set[str]:
     if cls.input_features is FeatureGroup.input_features:
         return set()
     found: set[str] = set()
     for name in names:
-        declared, _ = safe_field_with_error(lambda: cls.declared_input_features(base, FeatureName(name)), None)
+        engine_name = _engine_name(cls, name, base)[0]
+        declared, _ = safe_field_with_error(lambda: cls.declared_input_features(base, FeatureName(engine_name)), None)
         found |= {str(f.name) for f in declared or ()}
     return found
 
@@ -541,9 +599,7 @@ def _expected_types(cls: type[FeatureGroup], names: list[str], base: Options) ->
 
     def type_rule(name: str) -> DataType | None:
         # The engine renames a part request to its base first.
-        split = cls.split_output_part(name)
-        if split is not None and cls.output_parts(split[0], base) is not None:
-            name = split[0]
+        name = _engine_name(cls, name, base)[0]
         return cls.return_data_type_rule(
             Feature(name, options=cls.options_with_defaults(base, cls.name_bindings(name)))
         )
@@ -567,6 +623,8 @@ def _check_outputs(
     found = _written(adapter, data, result, names)
     columns = {c for c, _, _ in found}
     written = {n for _, n, _ in found}
+    # A base requested next to its part counts as written by the part columns.
+    written |= _part_written_bases(cls, names, base, columns)
     failures = [f"outputs: '{n}' is missing from the result" for n in names if n not in written]
     for name in names:
         if name in columns:
@@ -734,10 +792,12 @@ def _check_zero_rows(
     if adapter.row_count(out) != 0:
         failures.append(f"zero_rows: {adapter.row_count(out)} rows came back for zero input rows")
     run_time = {n for n in names if _concrete_parts(cls, n, base) is None}
+    open_prefixes = tuple(f"{b}~" for b in _run_time_part_bases(cls, names, base))
 
     def named(frame: Any) -> list[str]:
         columns = adapter.column_names(frame)
         hidden = {c for c, n, parts in _compared(columns, names) if parts and n in run_time}
+        hidden |= {c for c in columns if c.startswith(open_prefixes)}
         return sorted(c for c in columns if c not in hidden)
 
     columns = adapter.column_names(result)
@@ -1272,17 +1332,20 @@ def _stale_report(declared: _Declared, columns: list[str], adapter: FrameworkAda
     return f"type: {declared.owner} declares a type divergence ('{reason}') that this run on {framework} does not need"
 
 
-def _group_runtime_key_problem(cls: type[FeatureGroup], label: str, options: Options | None) -> str | None:
-    """Engine intake refuses a runtime key in group; names the first one in options, else None."""
+def _misplaced_key_problem(cls: type[FeatureGroup], label: str, options: Options | None) -> str | None:
+    """Engine intake refuses a runtime key in group and a group-only key in context; names the first, else None."""
     if options is None:
         return None
     key = next((k for k in sorted(runtime_parameter_keys(cls)) if k in options.group), None)
-    if key is None:
-        return None
-    return (
-        f"options: '{key}' is a runtime parameter of {cls.__name__} and must be a context option in {label}, "
-        "not a group option"
-    )
+    if key is not None:
+        return (
+            f"'{key}' is a runtime parameter of {cls.__name__} and must be a context option in {label}, "
+            "not a group option"
+        )
+    key = next((k for k in sorted(group_only_keys(cls)) if k in options.context), None)
+    if key is not None:
+        return f"'{key}' is group-only for {cls.__name__} and must be a group option in {label}, not a context option"
+    return None
 
 
 class _Resolved(NamedTuple):
@@ -1304,12 +1367,13 @@ def _resolve(
     requested = None if requests is None else list(requests)
     if requested is not None and not requested:
         return _Resolved("names: no requests to check", requested, {}, None)
-    runtime_problem = _group_runtime_key_problem(cls, "base_options", base_options) or _group_runtime_key_problem(
+    misplaced = _misplaced_key_problem(cls, "base_options", base_options) or _misplaced_key_problem(
         cls, "twin_options", twin_options
     )
-    if runtime_problem is not None:
-        return _Resolved(runtime_problem, requested, {}, None)
-    bound_keys = {k: v for k, v in ((n, _name_bound_keys(cls, n)) for n in requested or ()) if v is not None}
+    if misplaced is not None:
+        return _Resolved(f"options: {misplaced}", requested, {}, None)
+    named = ((n, _name_bound_keys(cls, n, base_options)) for n in requested or ())
+    bound_keys = {k: v for k, v in named if v is not None}
     if len(set(bound_keys.values())) > 1:
         problem = "names: the requested names bind different option keys; check them in separate calls"
         return _Resolved(problem, requested, bound_keys, None)
@@ -1435,7 +1499,7 @@ def check_feature_group_shape(
     failures = _check_names(cls, names, base, requested is not None, dac)
     foreign_failures, foreign_notes = _check_foreign(cls, base, dac)
     failures += foreign_failures
-    failures += _check_inputs(cls, names, base)
+    failures += _check_inputs(cls, names, base, dac)
     required_failures, required_notes = _check_required(cls, names, base, bound_keys, dac)
     failures += required_failures
     failures += _check_strict(cls, names, base, dac)

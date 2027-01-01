@@ -11,12 +11,15 @@ from mloda._testing.feature_group_shape import (
     _probe,
     _base_options,
     _cell_same,
+    _engine_name,
     _first_value,
+    _misplaced_key_problem,
     _name_bound_keys,
     _availability_reason,
     _input_problems,
     _no_implementation_reason,
     _not_applicable_reason,
+    _part_written_bases,
     _rule_reason,
     _route_block,
     _run as _run_group,
@@ -34,7 +37,7 @@ from mloda.core.abstract_plugins.components.feature import Feature
 from mloda.core.abstract_plugins.components.feature_chainer.feature_chain_parser import FeatureChainParser
 from mloda.core.abstract_plugins.components.options import Options
 from mloda.core.abstract_plugins.components.default_options_key import DefaultOptionKeys
-from mloda.core.abstract_plugins.components.property_spec import PropertySpec
+from mloda.core.abstract_plugins.components.property_spec import PropertySpec, runtime_parameter_keys
 from mloda.core.abstract_plugins.components.utils import is_nominal_subclass, safe_field_with_error
 from mloda.core.abstract_plugins.feature_group import FeatureGroup
 from mloda.core.abstract_plugins.implementation import Implementation
@@ -294,6 +297,7 @@ def _value_failures(
     ]
     written = _written(adapter, data, expected, names)
     wrote = {w[1] for w in written}
+    wrote |= _part_written_bases(parent, names, base, {w[0] for w in written})
     for name in dict.fromkeys(names):
         if name not in wrote:
             failures.append(f"setup: {parent.__name__} wrote no column for '{name}'")
@@ -302,6 +306,9 @@ def _value_failures(
         return failures
 
     def covered(name: str, parts: frozenset[str]) -> bool:
+        engine_name, part = _engine_name(subclass, name, chosen)
+        if part is not None:
+            name, parts = engine_name, frozenset({part})
         subtype = Implementation.canonical_subtype(subclass, name, chosen)
         return any(r.applies_to(subtype, parts) for r in records)
 
@@ -379,6 +386,9 @@ def _run(
 ) -> list[str]:
     if not is_nominal_subclass(subclass, parent) or subclass is parent:
         return [f"setup: {subclass.__name__} is not a proper subclass of {parent.__name__}"]
+    misplaced = _misplaced_key_problem(subclass, "selecting", selecting)
+    if misplaced is not None:
+        return [f"setup: {misplaced}"]
     declared = sorted(parent.feature_names_supported())
     names = list(requests) if requests is not None else declared
     if not names:
@@ -481,10 +491,14 @@ def check_sibling_scope(
     failures = _sibling_setup(parent, claimed, names, key, base, requests is not None)
     mapping, unloaded = _mapping(parent, *claimed)
     failures += unloaded
+    misplaced = next(filter(None, (_misplaced_key_problem(s, "base_options", base) for s in claimed)), None)
+    if misplaced is not None:
+        failures.append(f"setup: {misplaced}")
     if failures:
         return CheckResult(check="sibling_scope", subject=parent.__name__, failures=tuple(failures))
     spec = (parent.PROPERTY_MAPPING or {}).get(key)
-    section = "context" if isinstance(spec, PropertySpec) and spec.context else "group"
+    runtime = any(key in runtime_parameter_keys(s) for s in claimed)
+    section = "context" if runtime or (isinstance(spec, PropertySpec) and spec.context) else "group"
     owners: dict[str, list[type[FeatureGroup]]] = {}
     values: dict[str, Any] = {}
     for sibling, vals in claimed.items():

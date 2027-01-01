@@ -235,7 +235,7 @@ What keeps a subclass out:
 - A compute-framework pin the subclass cannot serve.
 - A [plan lock](../plan-lock.md): a takeover changes the recorded class and fails `check_plan_lock` with `PlanLockMismatchError`.
 
-To test that a subclass takes over only for its own option, call `check_subclass_scope(Sub, Parent, selecting)` (or `assert_subclass_scope`) from `mloda.testing.subclass_scope`. It reports a subclass that steals plain requests or misses its own; it also probes each selecting key with another value, so a subclass gated on the key's presence fails as a steal.
+To test that a subclass takes over only for its own option, call `check_subclass_scope(Sub, Parent, selecting)` (or `assert_subclass_scope`) from `mloda.testing.subclass_scope`. It reports a subclass that steals plain requests or misses its own; it also probes each selecting key with another value, so a subclass gated on the key's presence fails as a steal. Both scope checks report a runtime key in group, or a group-only key in context, as `setup:`.
 
 - A pattern-matching parent needs `requests=`.
 - Pass `input_data=` (a `TypedTestData`, optional `adapter=`) to also compare the subclass's output columns with the parent's:

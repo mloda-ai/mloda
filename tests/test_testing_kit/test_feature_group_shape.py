@@ -1002,7 +1002,15 @@ def test_requests_probe_a_name_path_group(default: str | None, name: str) -> Non
     assert result.passed, result.failures
 
 
-def test_requests_keep_an_unbound_required_key_checked(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize(
+    ("requested", "parts"), [("x__tt_slow", None), ("x__tt_slow~p", ("p",))], ids=["plain", "part"]
+)
+def test_requests_keep_an_unbound_required_key_checked(
+    requested: str, parts: tuple[str, ...] | None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class PartedGroup(make_name_path_group(with_level=True)):  # type: ignore[misc]
+        OUTPUT_PARTS = parts
+
     seen: list[tuple[str, bool, bool]] = []
     real = fgs._probe
 
@@ -1012,9 +1020,9 @@ def test_requests_keep_an_unbound_required_key_checked(monkeypatch: pytest.Monke
         return outcome
 
     monkeypatch.setattr(fgs, "_probe", spy)
-    result = check_feature_group_shape(make_name_path_group(with_level=True), requests=["x__tt_slow"])
+    result = check_feature_group_shape(PartedGroup, requests=[requested])
     assert result.passed, result.failures
-    assert ("x__tt_slow", False, False) in seen
+    assert (requested, False, False) in seen
 
 
 def test_requests_leave_user_base_options_untouched(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1751,12 +1759,13 @@ def test_run_that_raises_without_touching_its_input_reports_the_error() -> None:
 
 
 def make_runtime_group(seen: list[Any], hook: str = "calculate", key: str = "rp_factor") -> type[FeatureGroup]:
-    """A group with runtime key rp_factor and plain key rp_plain that records what one hook reads."""
+    """A group with runtime key rp_factor, plain key rp_plain and group-only key rp_only."""
 
     class RuntimeGroup(FeatureGroup):
         PROPERTY_MAPPING = {
             "rp_factor": property_spec("Factor.", default=2, runtime=True),
             "rp_plain": property_spec("Plain.", default="p"),
+            "rp_only": property_spec("Only.", default="g", context=False, group_only=True),
         }
 
         @classmethod
@@ -1864,20 +1873,31 @@ def test_resolution_hooks_see_no_declared_default_without_base_options(hook: str
     assert result.failures == explicit.failures
 
 
+_RUNTIME_IN_GROUP = (Options(group={"rp_factor": 5}), "'rp_factor' is a runtime parameter")
+_GROUP_ONLY_IN_CONTEXT = (Options(context={"rp_only": "x"}), "'rp_only' is group-only")
+
+
 @pytest.mark.parametrize(
     ("which", "argument", "with_data"),
     [("shape", "base_options", True), ("shape", "twin_options", False), ("result_types", "base_options", True)],
     ids=["base_options", "twin_options_without_input_data", "result_types"],
 )
-def test_a_runtime_key_in_group_fails(which: str, argument: str, with_data: bool) -> None:
-    kwargs: dict[str, Any] = {argument: Options(group={"rp_factor": 5})}
+@pytest.mark.parametrize(
+    ("options", "phrase"), [_RUNTIME_IN_GROUP, _GROUP_ONLY_IN_CONTEXT], ids=["runtime_in_group", "group_only"]
+)
+def test_a_key_in_the_refused_section_fails(
+    which: str, argument: str, with_data: bool, options: Options, phrase: str
+) -> None:
+    kwargs: dict[str, Any] = {argument: options._fork()}
     if with_data:
         kwargs["input_data"] = _toy_data()
     result = _checker(which)(make_runtime_group([]), **kwargs)
-    assert any(
-        f.startswith("options:") and "'rp_factor' is a runtime parameter" in f and argument in f
-        for f in result.failures
-    ), result.failures
+    assert any(f.startswith("options:") and phrase in f and argument in f for f in result.failures), result.failures
+
+
+def test_a_group_only_key_in_group_passes() -> None:
+    result = check_feature_group_shape(make_runtime_group([]), Options(group={"rp_only": "x"}), input_data=_toy_data())
+    assert result.failures == (), result.failures
 
 
 def test_the_kit_places_keys_in_their_section() -> None:
@@ -1909,10 +1929,16 @@ def test_the_kit_places_keys_in_their_section() -> None:
     assert result.failures == (), result.failures
 
 
-def _make_bound_type_group(parts: tuple[str, ...] | None = None) -> type[FeatureGroup]:
+_BoundCall = list[tuple[str, Any, frozenset[str]]]
+
+
+def _make_bound_type_group(
+    parts: tuple[str, ...] | None = None, kind_default: str | None = "a", calls: list[_BoundCall] | None = None
+) -> type[FeatureGroup]:
     """Binds kind from the name; the type rule is INT64 only for the base name with kind "b"."""
     name = "toy_src__shapetype_b"
-    bound = make_name_bound_fg("ShapeTypeRule", __name__, "shapetype", ("kind",), defaults={"kind": "a"})
+    defaults = None if kind_default is None else {"kind": kind_default}
+    bound = make_name_bound_fg("ShapeTypeRule", __name__, "shapetype", ("kind",), defaults=defaults)
 
     class BoundTypeGroup(bound):  # type: ignore[valid-type, misc]
         OUTPUT_PARTS = parts
@@ -1924,9 +1950,88 @@ def _make_bound_type_group(parts: tuple[str, ...] | None = None) -> type[Feature
 
         @classmethod
         def calculate_feature(cls, data: Any, features: Any) -> Any:
-            return _double_into(data, name, "toy_src")
+            """Writes only the part columns of a feature with requested parts, else the plain column."""
+            if calls is not None:
+                calls.append([(str(f.name), f.options.get("kind"), f.requested_parts) for f in features.features])
+            for feature in features.features:
+                columns = [f"{feature.name}~{p}" for p in sorted(feature.requested_parts)] or [str(feature.name)]
+                for column in columns:
+                    data = _double_into(data, column, "toy_src")
+            return data
 
     return BoundTypeGroup
+
+
+_BOUND = "toy_src__shapetype_b"
+
+
+@pytest.mark.parametrize(
+    ("requests", "parts", "kind_default", "expected_parts"),
+    [
+        ([f"{_BOUND}~p"], ("p",), "a", {"p"}),
+        ([f"{_BOUND}~p"], ("p",), None, {"p"}),
+        ([_BOUND, f"{_BOUND}~p"], ("p",), "a", {"p"}),
+        ([f"{_BOUND}~p", f"{_BOUND}~q"], ("p", "q"), "a", {"p", "q"}),
+        ([f"{_BOUND}~p"], ("*",), None, {"p"}),
+    ],
+    ids=["one_part", "required_bound_key", "base_and_part", "two_parts", "run_time_required_key"],
+)
+def test_part_requests_reach_the_group_as_one_base_feature(
+    requests: list[str], parts: tuple[str, ...], kind_default: str | None, expected_parts: set[str]
+) -> None:
+    calls: list[_BoundCall] = []
+    group = _make_bound_type_group(parts, kind_default, calls)
+    result = check_feature_group_shape(group, requests=requests, input_data=_toy_data(), require_run=True)
+    assert result.failures == (), result.failures
+    assert calls
+    assert all(call == [(_BOUND, "b", frozenset(expected_parts))] for call in calls), calls
+
+
+def test_an_undeclared_tilde_name_reaches_the_hooks_whole() -> None:
+    seen: dict[str, set[str]] = {"match": set(), "inputs": set(), "calculate": set()}
+
+    class WholeNameGroup(FeatureGroup):
+        @classmethod
+        def feature_names_supported(cls) -> set[str]:
+            return {"toy_a~y"}
+
+        @classmethod
+        def match_feature_group_criteria(
+            cls, feature_name: Any, options: Options, data_access_collection: Any = None
+        ) -> bool:
+            seen["match"].add(str(feature_name))
+            return super().match_feature_group_criteria(feature_name, options, data_access_collection)
+
+        def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
+            seen["inputs"].add(str(feature_name))
+            return {Feature("toy_src")}
+
+        @classmethod
+        def calculate_feature(cls, data: Any, features: Any) -> Any:
+            seen["calculate"].update(str(f.name) for f in features.features)
+            return _double_into(data, "toy_a~y", "toy_src")
+
+    result = check_feature_group_shape(WholeNameGroup, requests=["toy_a~y"], input_data=_toy_data(), require_run=True)
+    assert result.failures == (), result.failures
+    assert all("toy_a~y" in names and "toy_a" not in names for names in seen.values()), seen
+
+
+def test_an_undeclared_part_request_fails_names() -> None:
+    result = check_feature_group_shape(_make_bound_type_group(("p",)), requests=[f"{_BOUND}~q"])
+    assert any(f.startswith("names:") and f"{_BOUND}~q" in f for f in result.failures), result.failures
+
+
+def test_a_part_request_declaring_its_base_as_input_fails_inputs() -> None:
+    received: set[str] = set()
+
+    class SelfInputGroup(_make_bound_type_group(("p",))):  # type: ignore[misc]
+        def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
+            received.add(str(feature_name))
+            return {Feature(_BOUND)}
+
+    result = check_feature_group_shape(SelfInputGroup, requests=[f"{_BOUND}~p"])
+    assert any(f.startswith("inputs:") and "declares itself as an input" in f for f in result.failures), result.failures
+    assert received == {_BOUND}
 
 
 def test_the_type_rule_sees_the_value_the_name_binds() -> None:
@@ -1935,19 +2040,10 @@ def test_the_type_rule_sees_the_value_the_name_binds() -> None:
     assert result.failures == (), result.failures
 
 
-@pytest.mark.parametrize(
-    ("parts", "requested", "expected"),
-    [
-        (("p",), "toy_src__shapetype_b~p", DataType.INT64),
-        (None, "toy_src__shapetype_b~x", DataType.STRING),
-    ],
-    ids=["declared_part_reads_as_base", "undeclared_part_stays_whole"],
-)
-def test_the_type_rule_reads_a_part_request_like_the_engine(
-    parts: tuple[str, ...] | None, requested: str, expected: DataType
-) -> None:
-    group = _make_bound_type_group(parts)
-    assert fgs._expected_types(group, [requested], Options()) == {requested: expected}
+def test_the_type_rule_reads_an_undeclared_part_name_whole() -> None:
+    requested = f"{_BOUND}~x"
+    group = _make_bound_type_group()
+    assert fgs._expected_types(group, [requested], Options()) == {requested: DataType.STRING}
 
 
 def test_run_reading_a_plain_key_as_runtime_parameter_lists_only_runtime_keys() -> None:
@@ -2572,23 +2668,31 @@ def test_part_writing_run_group_conforms(parts: tuple[str, ...] | None) -> None:
     assert result.failures == (), result.failures
 
 
-@pytest.mark.parametrize("parts", [None, ("*",)])
-def test_run_time_part_count_passes_zero_rows(parts: tuple[str, ...] | None) -> None:
+@pytest.mark.parametrize(
+    ("parts", "requests"),
+    [(None, None), (("*",), None), (("*",), ["rg_out~a"])],
+    ids=["undeclared", "run_time", "run_time_part_request"],
+)
+def test_run_time_part_count_passes_zero_rows(parts: tuple[str, ...] | None, requests: list[str] | None) -> None:
     group = make_run_group("parts_count_dependent", output_parts=parts)
-    result = check_feature_group_shape(group, input_data=_run_data(), adapter=PythonDictAdapter())
+    result = check_feature_group_shape(group, input_data=_run_data(), adapter=PythonDictAdapter(), requests=requests)
     assert result.failures == (), result.failures
 
 
 @pytest.mark.parametrize(
-    ("kind", "prefix", "phrase"),
+    ("kind", "requests", "prefix", "phrase"),
     [
-        ("parts_count_dependent", "zero_rows:", "rg_out~b"),
-        ("parts_never_b", "outputs:", "declared part 'rg_out~b' is missing from the result"),
+        ("parts_count_dependent", None, "zero_rows:", "rg_out~b"),
+        ("parts_never_b", None, "outputs:", "declared part 'rg_out~b' is missing from the result"),
+        ("parts_count_dependent", ["rg_out~a"], "zero_rows:", "column names differ"),
     ],
+    ids=["count_dependent", "never_b", "count_dependent_part_request"],
 )
-def test_concrete_declared_parts_fail_only_their_sub_check(kind: str, prefix: str, phrase: str) -> None:
+def test_concrete_declared_parts_fail_only_their_sub_check(
+    kind: str, requests: list[str] | None, prefix: str, phrase: str
+) -> None:
     group = make_run_group(kind, output_parts=("a", "b"))
-    result = check_feature_group_shape(group, input_data=_run_data(), adapter=PythonDictAdapter())
+    result = check_feature_group_shape(group, input_data=_run_data(), adapter=PythonDictAdapter(), requests=requests)
     assert not result.passed
     assert all(f.startswith(prefix) for f in result.failures), result.failures
     assert any(phrase in f for f in result.failures), result.failures
@@ -2604,6 +2708,12 @@ def test_declared_name_with_tilde_has_no_parts_of_its_own() -> None:
     group = make_run_group("writes_names", output_parts=("a", "b"), names=frozenset({"rg~a", "rg~b"}))
     result = check_feature_group_shape(group, input_data=_run_data(), adapter=PythonDictAdapter())
     assert not any("declared part" in f for f in result.failures), result.failures
+
+
+def test_separate_tilde_name_does_not_count_as_writing_its_prefix() -> None:
+    group = make_run_group("parts_never_b", names=frozenset({"rg_out", "rg_out~a"}))
+    result = check_feature_group_shape(group, input_data=_run_data(), adapter=PythonDictAdapter())
+    assert "outputs: 'rg_out' is missing from the result" in result.failures, result.failures
 
 
 def test_plain_column_without_part_columns_satisfies_concrete_parts() -> None:

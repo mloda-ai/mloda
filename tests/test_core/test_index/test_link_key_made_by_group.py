@@ -64,7 +64,9 @@ def _fg(name: str, base: type[FeatureGroup], **namespace: Any) -> type[FeatureGr
     return type(name, (base,), {**defaults, **namespace})
 
 
-def _source(name: str, table: dict[str, list[Any]], whole: bool = False) -> type[FeatureGroup]:
+def _source(
+    name: str, table: dict[str, list[Any]], whole: bool = False, base: type[FeatureGroup] = DataCreatorFeatureGroup
+) -> type[FeatureGroup]:
     """A root that returns its whole table, or only the asked columns."""
 
     def calculate_feature(cls: Any, data: Any, features: FeatureSet) -> Any:
@@ -74,7 +76,7 @@ def _source(name: str, table: dict[str, list[Any]], whole: bool = False) -> type
 
     return _fg(
         name,
-        DataCreatorFeatureGroup,
+        base,
         feature_names_supported=classmethod(lambda cls: set(table)),
         calculate_feature=classmethod(calculate_feature),
     )
@@ -951,3 +953,36 @@ def test_a_requested_asof_time_column_joins_over_another_link() -> None:
     results = mloda.run_all(**_request(["lkm_time_value"], links, groups))
 
     assert _rows(results, "lkm_time_value") == [5, 6, 7]
+
+
+_HUB: dict[str, list[Any]] = {"lkm_ha": [1, 2], "lkm_hb": [2, 1], "lkm_hy": [7, 8], "lkm_hv": [100, 200]}
+_BATCH_A: dict[str, list[Any]] = {"lkm_ka": [1, 2], "lkm_sy": [7, 8]}
+_BATCH_B: dict[str, list[Any]] = {"lkm_kb": [2, 1], "lkm_sy": [7, 8]}
+LkmHub = _source("LkmHub", _HUB)
+LkmSide = _source("LkmSide", {**_BATCH_A, **_BATCH_B})
+LkmSideBase = _source("LkmSideBase", {"lkm_sy": [7, 8]})
+LkmSideA = _source("LkmSideA", _BATCH_A, base=LkmSideBase)
+LkmSideB = _source("LkmSideB", _BATCH_B, base=LkmSideBase)
+LkmBatches = _reader(
+    "LkmBatches",
+    "lkm_batches",
+    lambda: (Feature("lkm_hv"), Feature("lkm_ka", {"lkm_batch": 1}), Feature("lkm_kb", {"lkm_batch": 2})),
+)
+
+
+@pytest.mark.parametrize(
+    "right_a, right_b, sources",
+    [(LkmSide, LkmSide, {LkmSide}), (LkmSideBase, LkmSideB, {LkmSideA, LkmSideB})],
+    ids=["one_group", "base_and_subclass"],
+)
+def test_batches_named_after_their_first_key_column_share_a_later_one(
+    right_a: type[FeatureGroup], right_b: type[FeatureGroup], sources: set[type[FeatureGroup]]
+) -> None:
+    links = {
+        Link.inner(JoinSpec(LkmHub, ("lkm_ha", "lkm_hy")), JoinSpec(right_a, ("lkm_ka", "lkm_sy"))),
+        Link.inner(JoinSpec(LkmHub, ("lkm_hb", "lkm_hy")), JoinSpec(right_b, ("lkm_kb", "lkm_sy"))),
+    }
+
+    results = mloda.run_all(**_request(["lkm_batches"], links, {LkmHub, LkmBatches, *sources}))
+
+    assert _rows(results, "lkm_batches") == [103, 203]

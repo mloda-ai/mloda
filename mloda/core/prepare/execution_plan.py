@@ -4117,40 +4117,14 @@ Available join types:
             return False
 
         # Secondary disambiguation: use right_index to pick the correct right batch
-        right_index = link_fw[0].right_index
-        if right_index is not None:
-            # First pass: match by feature.index == link.right_index
-            filtered = [
-                (left, r)
-                for left, r in valid_pairs
-                if any(
-                    graph.nodes[u].feature.index is not None and graph.nodes[u].feature.index == right_index
-                    for u in r
-                    if u in graph.nodes
-                )
-            ]
-            if len(filtered) == 1:
-                return filtered[0]
-
-            # Second pass: match by feature name appearing in right_index columns
-            if not filtered:
-                filtered = [
-                    (left, r)
-                    for left, r in valid_pairs
-                    if any(graph.nodes[u].feature.name in right_index.index for u in r if u in graph.nodes)
-                ]
-                if len(filtered) == 1:
-                    return filtered[0]
+        filtered = narrow_by_right_index(
+            link_fw[0], valid_pairs, lambda pair: [graph.nodes[u].feature for u in pair[1] if u in graph.nodes]
+        )
+        if len(filtered) == 1:
+            return filtered[0]
 
         left_sets = [left for left, _ in valid_pairs]
-        right_sets = [right for _, right in valid_pairs]
-        if right_index is not None:
-            right_sets = (
-                narrow_by_right_index(
-                    link_fw[0], right_sets, lambda uuids: [graph.nodes[u].feature for u in uuids if u in graph.nodes]
-                )
-                or right_sets
-            )
+        right_sets = [right for _, right in filtered or valid_pairs]
         for side_sets in (left_sets, right_sets):
             member_classes = sorted(
                 {graph.nodes[u].feature_group_class for uuids in side_sets for u in uuids if u in graph.nodes},

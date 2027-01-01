@@ -72,13 +72,13 @@ def _forecast_once(df: pd.DataFrame, unit: str = "day", confidence: bool = False
     return PandasForecasting._perform_forecasting(df, "linear", 7, unit, "sales", "time_filter", None)
 
 
-def _noisy_history(rows: int = 40, start: datetime = datetime(2025, 1, 1)) -> pd.DataFrame:
+def _noisy_history(rows: int = 40) -> pd.DataFrame:
     """Daily AR(1) series around 100."""
     noise = np.random.default_rng(0).normal(0.0, 5.0, rows)
     values = [100.0]
     for i in range(1, rows):
         values.append(100.0 + 0.7 * (values[-1] - 100.0) + float(noise[i]))
-    times = [start + timedelta(days=i) for i in range(rows)]
+    times = [datetime(2025, 1, 1) + timedelta(days=i) for i in range(rows)]
     return pd.DataFrame({"time_filter": times, "sales": values})
 
 
@@ -1490,6 +1490,30 @@ class TestForecastingFeatureGroup:
         expected = self._calculate(self.df)
 
         assert np.allclose(result[self.FEATURE_NAME].to_numpy(), expected[self.FEATURE_NAME].to_numpy())
+
+    @pytest.mark.parametrize(
+        ("algorithm", "column", "name"),
+        [
+            ("linear", "sales", "year"),
+            ("knn", "sales", "month"),
+            ("knn", "sales", "seconds_since_epoch"),
+            ("linear", "time_filter", "year"),
+            ("linear", "time_filter", "month"),
+            ("knn", "time_filter", "seconds_since_epoch"),
+        ],
+    )
+    def test_a_column_named_like_a_time_feature_forecasts_the_same(
+        self, algorithm: str, column: str, name: str
+    ) -> None:
+        df = _noisy_history()
+        names = {"sales": "sales", "time_filter": "time_filter", column: name}
+
+        expected, _ = PandasForecasting._perform_forecasting(df, algorithm, 7, "day", "sales", "time_filter", None)
+        result, _ = PandasForecasting._perform_forecasting(
+            df.rename(columns=names), algorithm, 7, "day", names["sales"], names["time_filter"], None
+        )
+
+        np.testing.assert_allclose(result.to_numpy(), expected.to_numpy())
 
     def test_all_sources_missing_raises_with_available_columns(self) -> None:
         error = assert_core_rejects_missing_input(

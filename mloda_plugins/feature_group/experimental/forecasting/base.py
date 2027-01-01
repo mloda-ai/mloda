@@ -124,7 +124,8 @@ class ForecastingFeatureGroup(TimeReferenceMixin, FeatureChainParserMixin, Opera
       A linear, ridge, lasso, svr or knn model saved without a held-out error is refused for bounds and must be trained
       again
     - linear, ridge and lasso follow a straight trend plus daily, weekly and yearly cycles, and do not learn day of
-      month effects such as paydays
+      month effects such as paydays. The slope extends over the whole horizon, so long horizons on a short flat or
+      seasonal history can drift
     - A linear, ridge or lasso model saved with the raw calendar counters is refused and must be trained again
     - By default, the feature group will use DefaultOptionKeys.reference_time (default: "reference_time")
     - You can specify a custom time column by setting the reference_time option in the feature group options

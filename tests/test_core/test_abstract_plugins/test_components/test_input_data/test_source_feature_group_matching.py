@@ -56,6 +56,7 @@ from tests.test_core.test_abstract_plugins.test_components.test_input_data.toy_s
     ToySourceSubFG,
     ToyOpenFG,
     ToyOtherSourceFG,
+    ToyPointedCheckedFG,
     ToyRequiredOptionFG,
     column_values,
     foreign_dac,
@@ -2785,6 +2786,142 @@ class TestDeclaredPartsAsKeyColumns:
                 groups={_HiddenPartsCheckedFG, _OtherKeyedFG, _JoinedSFG},
                 links={link},
             )
+
+
+class _PartsPointedCheckedFG(_HidesTildeMixin, _RecordingMixin, ToyPointedCheckedFG):
+    """Pointed-only checked any-parts group whose columns() omits `~` names."""
+
+    OUTPUT_PARTS = (ANY_OUTPUT_PART,)
+
+
+class _DeclaredOrUnlistedCheckedFG(_AnyPartsDeclaredFG):
+    """Claims `_CONN` by its prefix; its checked route cannot list columns. Sorts before `_OtherKeyedFG`."""
+
+    CLAIM_ROUTES = (*ToyDeclaredFG.CLAIM_ROUTES, *ToyPointedCheckedFG.CLAIM_ROUTES)
+
+    @classmethod
+    def columns(cls, match: SourceMatch) -> Collection[str] | None:
+        return None
+
+
+def _point(group: type[SourceFeatureGroup], pointing: str, columns: dict[str, list[Any]]) -> dict[str, Any]:
+    """Feature arguments that point at `group` by feature_group= or by its class-name option key."""
+    if pointing == "option_key":
+        return {"options": {HANDLE_OPTION: "h1", group.get_class_name(): columns}}
+    return {
+        "options": {HANDLE_OPTION: "h1"},
+        "feature_group": group if pointing == "scope" else group.get_class_name(),
+    }
+
+
+@pytest.mark.parametrize("pointing", ["scope", "scope_name", "option_key"])
+class TestKeyColumnsOfAPointedGroup:
+    """Key columns are looked up under the pointer of the feature they belong to, however it points (#3637)."""
+
+    def test_a_kept_literal_key_resolves(self, pointing: str) -> None:
+        columns = {COL: [1, 2], "toyfmt_id": [7, 8]}
+        feature = Feature(
+            COL,
+            index=Index(("toyfmt_id",)),
+            keep_index=True,
+            **_point(ToyPointedCheckedFG, pointing, columns),
+        )
+
+        result = mloda.run_all(
+            [feature],
+            compute_frameworks=[PyArrowTable],
+            plugin_collector=PluginCollector.enabled_feature_groups({ToyPointedCheckedFG}),
+            data_access_collection=toy_dac(h1=columns),
+        )
+
+        assert [table.to_pydict() for table in result] == [columns]
+
+    def test_a_kept_part_key_resolves(self, pointing: str) -> None:
+        _PartsPointedCheckedFG.seen = []
+        feature = Feature(
+            f"{_CONN}~o",
+            index=Index((f"{_CONN}~s",)),
+            keep_index=True,
+            **_point(_PartsPointedCheckedFG, pointing, _LINK_LEFT_COLUMNS),
+        )
+
+        result = mloda.run_all(
+            [feature],
+            compute_frameworks=[PyArrowTable],
+            plugin_collector=PluginCollector.enabled_feature_groups({_PartsPointedCheckedFG}),
+            data_access_collection=_LINK_DAC,
+        )
+
+        assert _PartsPointedCheckedFG.seen == [(_CONN, frozenset({"o", "s"}))]
+        assert set(result[0].column_names) == {f"{_CONN}~o", f"{_CONN}~s"}
+
+    def test_a_link_keyed_on_a_part_joins(self, pointing: str) -> None:
+        pointed = _point(_PartsPointedCheckedFG, pointing, _LINK_LEFT_COLUMNS)
+
+        class _PointedInputJoinedFG(_JoinedFG):
+            LEFT_OPTIONS = pointed["options"]
+            LEFT_SCOPE = pointed.get("feature_group")
+
+        link = Link.inner(
+            left=JoinSpec(_PartsPointedCheckedFG, Index((f"{_CONN}~s",))),
+            right=JoinSpec(_OtherKeyedFG, Index(("toyfmt_other_key",))),
+            **_LINK_DISCRIMINATORS,
+        )
+        results: list[Any] = []
+
+        _load_seen(
+            _PartsPointedCheckedFG,
+            ["toyfmt_joined_o"],
+            False,
+            dac=_LINK_DAC,
+            groups={_PartsPointedCheckedFG, _OtherKeyedFG, _PointedInputJoinedFG},
+            links={link},
+            results=results,
+        )
+
+        assert sorted(results[0]["toyfmt_joined_o"].to_pylist()) == [110, 220, 330]
+
+    def test_a_link_the_request_does_not_use_may_name_a_part_key_the_source_lacks(self, pointing: str) -> None:
+        link = Link.inner(
+            left=JoinSpec(_PartsPointedCheckedFG, Index((f"{_CONN}_unlisted~s",))),
+            right=JoinSpec(_OtherKeyedFG, Index(("toyfmt_other_key",))),
+        )
+
+        result = mloda.run_all(
+            [Feature(f"{_CONN}~o", **_point(_PartsPointedCheckedFG, pointing, _LINK_LEFT_COLUMNS))],
+            compute_frameworks=[PyArrowTable],
+            plugin_collector=PluginCollector.enabled_feature_groups({_PartsPointedCheckedFG, _OtherKeyedFG}),
+            data_access_collection=_LINK_DAC,
+            links={link},
+        )
+
+        assert result[0][f"{_CONN}~o"].to_pylist() == [10, 20, 30]
+
+    @pytest.mark.parametrize("first_root", [_PartsPointedCheckedFG, _DeclaredOrUnlistedCheckedFG])
+    def test_a_root_lacking_the_kept_key_does_not_stop_the_search(
+        self, first_root: type[SourceFeatureGroup], pointing: str
+    ) -> None:
+        pointed = _point(first_root, pointing, _LINK_LEFT_COLUMNS)
+
+        class _PointedInputJoinedFG(_JoinedFG):
+            LEFT_OPTIONS = pointed["options"]
+            LEFT_SCOPE = pointed.get("feature_group")
+
+        link = Link.inner(
+            left=JoinSpec(first_root, Index((f"{_CONN}~s",))),
+            right=JoinSpec(_OtherKeyedFG, Index(("toyfmt_other_key",))),
+            **_LINK_DISCRIMINATORS,
+        )
+
+        result = mloda.run_all(
+            [Feature("toyfmt_joined_o", index=Index(("toyfmt_other_key",)), keep_index=True)],
+            compute_frameworks=[PyArrowTable],
+            plugin_collector=PluginCollector.enabled_feature_groups({first_root, _OtherKeyedFG, _PointedInputJoinedFG}),
+            data_access_collection=_LINK_DAC,
+            links={link},
+        )
+
+        assert sorted(result[0]["toyfmt_other_key"].to_pylist()) == [1, 2, 3]
 
 
 class _UnlistedAnyPartsCheckedFG(_AnyPartsCheckedFG):

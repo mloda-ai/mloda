@@ -1670,6 +1670,7 @@ class RuledPartProducer(DataCreatorFeatureGroup):
     OUTPUT_PARTS = ("region", "score")
     calls = 0
     own_values: ClassVar[list[Any]] = [1, 2]
+    seen_filter_types: ClassVar[set[tuple[str, DataType | None]]] = set()
 
     @classmethod
     def feature_names_supported(cls) -> set[str]:
@@ -1686,6 +1687,9 @@ class RuledPartProducer(DataCreatorFeatureGroup):
     @classmethod
     def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
         RuledPartProducer.calls += 1
+        RuledPartProducer.seen_filter_types.update(
+            (str(f.filter_feature.name), f.filter_feature.data_type) for f in features.filters or ()
+        )
         return pa.table({"ruled": cls.own_values, "ruled~region": ["A", "B"], "ruled~score": [1.5, 2.5]})
 
 
@@ -1783,6 +1787,7 @@ def _reset_measure_state() -> None:
     ChainPartAwareProducer.calls = 0
     TwoOutputConsumer.calls = []
     RuledPartProducer.calls = 0
+    RuledPartProducer.seen_filter_types = set()
 
 
 def _collector(*groups: type[FeatureGroup]) -> PluginCollector:
@@ -1985,10 +1990,20 @@ class TestDeclaredOutputParts:
         with pytest.raises(DataTypeMismatchError):
             _run([Feature.str_of("measure~value")], MeasureProducer)
 
-    def test_part_request_does_not_type_check_the_base_column(self) -> None:
-        results = _run([Feature.str_of("price~currency")], _CurrencyGroup)
+    @pytest.mark.parametrize(
+        ("requests", "expected"),
+        [
+            ([Feature.str_of("price~currency")], {"price~currency"}),
+            ([Feature.int64_of("price"), "price~currency"], {"price", "price~currency"}),
+        ],
+        ids=["typed_part", "typed_whole_untyped_part"],
+    )
+    def test_data_type_is_not_shared_between_base_column_and_part(
+        self, requests: list[Feature | str], expected: set[str]
+    ) -> None:
+        results = _run(copy.deepcopy(requests), _CurrencyGroup)
 
-        assert _columns(results) == {"price~currency"}
+        assert _columns(results) == expected
 
     def test_matching_part_data_types_pass(self) -> None:
         results = _run([Feature.int64_of("measure~value"), Feature.str_of("measure~unit")], MeasureProducer)
@@ -2100,7 +2115,7 @@ class TestRequestedPartsOnFeature:
     def test_requested_parts_ignored_by_eq_hash_and_survive_pickle(self) -> None:
         import pickle  # nosec B403
 
-        _run(["measure~value"], MeasureProducer)
+        _run([Feature.int64_of("measure~value")], MeasureProducer)
 
         [feature] = MeasureProducer.captured
         plain = copy.copy(feature)
@@ -2111,7 +2126,7 @@ class TestRequestedPartsOnFeature:
         assert hash(feature) == hash(plain)
         restored = pickle.loads(pickle.dumps(feature))  # nosec B301
         assert restored.requested_parts == feature.requested_parts == frozenset({"value"})
-        assert restored.part_types == feature.part_types == frozenset()
+        assert restored.part_types == feature.part_types == frozenset({("value", DataType.INT64)})
 
     @staticmethod
     def _feature(part: str | None, initial: bool = True, data_type: DataType | None = None) -> Feature:
@@ -3025,3 +3040,19 @@ class TestTypedSiblingParts:
         assert _columns(results) == set(expected)
         for name, values in expected.items():
             assert column_values(results, name) == values
+        assert RuledPartProducer.seen_filter_types == {("ruled~region", DataType.STRING)}
+
+    def test_wrongly_typed_filter_on_a_part_is_named(self) -> None:
+        global_filter = GlobalFilter()
+        global_filter.add_filter(Feature.int64_of("ruled~region"), "equal", {"value": "A"})
+
+        with pytest.raises(DataTypeMismatchError) as exc_info:
+            mloda.run_all(
+                ["ruled"],
+                compute_frameworks=[PyArrowTable],
+                plugin_collector=_collector(RuledPartProducer),
+                parallelization_modes={ParallelizationMode.SYNC},
+                global_filter=global_filter,
+            )
+
+        assert exc_info.value.feature_name == "ruled~region"

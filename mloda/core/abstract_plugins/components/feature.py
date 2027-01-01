@@ -243,7 +243,7 @@ class Feature:
 
         # Engine-stamped output parts (requested, selected by the initial request, parts-only); not in eq/hash.
         self.requested_parts: frozenset[str] = frozenset()
-        # Types the requests declared for parts; data_type speaks for the own column only.
+        # Types declared on part requests, each checked on its part; data_type is checked on the own column only.
         self.part_types: frozenset[tuple[str, DataType]] = frozenset()
         self.result_parts: frozenset[str] | None = None
         # Engine-stamped: added only as a link's join key; the planner, not the output check, owns its presence.

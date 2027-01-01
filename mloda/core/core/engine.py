@@ -1073,6 +1073,7 @@ class Engine:
             for match in matched_filters:
                 # The queue twin is named like host resolution; the stored filter keeps the part column name.
                 self._set_feature_name(match.filter_feature, feature_group, match.output_part)
+                declared_type = match.filter_feature.data_type
                 # A part filter takes the type its group's requests carry, so it shares their step.
                 if match.filter_feature.parts_only and match.filter_feature.data_type:
                     match.filter_feature.data_type = self.set_data_type(match.filter_feature, feature_group_class)
@@ -1105,6 +1106,7 @@ class Engine:
                 # The copy keeps the queue twin's uuid on purpose: nothing reads the stored filter feature's uuid.
                 match.filter_feature = match.handle_filter_feature(match.filter_feature)
                 match.filter_feature.name = stored_name
+                match.filter_feature.data_type = declared_type
                 self.global_filter.add_filter_to_collection(feature_group_class, feature.name, match)
 
             # After the loop, so the recorded filters are the renamed ones.

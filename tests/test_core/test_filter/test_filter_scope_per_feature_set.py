@@ -16,6 +16,7 @@ from mloda.core.abstract_plugins.feature_group import FeatureGroup
 from mloda.core.prepare.execution_plan import ExecutionPlan
 from mloda.provider import DataCreatorFeatureGroup, property_spec
 from mloda.user import (
+    DataType,
     Feature,
     FeatureName,
     FilterType,
@@ -548,12 +549,17 @@ class FspSplitFG(FeatureGroup):
         return data.assign(**columns)
 
 
-def _run_split_filtered(names: list[str], links: set[Link] | None = None) -> dict[str, list[int]]:
+def _run_split_filtered(
+    names: list[str],
+    links: set[Link] | None = None,
+    request_type: DataType | None = None,
+    filter_type: DataType | None = None,
+) -> dict[str, list[int]]:
     global_filter = GlobalFilter()
-    global_filter.add_filter(Feature(FSP_KEEP), FilterType.EQUAL, {"value": 1})
+    global_filter.add_filter(Feature(FSP_KEEP, data_type=filter_type), FilterType.EQUAL, {"value": 1})
 
     results = mloda.run_all(
-        [Feature(name) for name in names],
+        [Feature(name, data_type=request_type) for name in names],
         links=links,
         compute_frameworks=[PandasDataFrame],
         plugin_collector=PluginCollector.enabled_feature_groups({FspSplitSourceA, FspSplitSourceB, FspSplitFG}),
@@ -567,10 +573,17 @@ def _fsp_split_link() -> set[Link]:
 
 
 @pytest.mark.parametrize("reverse", [False, True], ids=["in_order", "reversed"])
-def test_each_call_of_a_split_group_filters_by_its_own_filter_column(reverse: bool) -> None:
+@pytest.mark.parametrize(
+    "request_type, filter_type",
+    [(None, None), (DataType.INT64, DataType.DOUBLE)],
+    ids=["untyped", "filter_of_another_type"],
+)
+def test_each_call_of_a_split_group_filters_by_its_own_filter_column(
+    reverse: bool, request_type: DataType | None, filter_type: DataType | None
+) -> None:
     names = [FSP_OUT_A, FSP_OUT_B]
 
-    values = _run_split_filtered(names[::-1] if reverse else names)
+    values = _run_split_filtered(names[::-1] if reverse else names, request_type=request_type, filter_type=filter_type)
 
     assert values == {FSP_OUT_A: [1, 3, 4], FSP_OUT_B: [10, 20, 50]}
 
@@ -597,6 +610,141 @@ def test_a_filter_column_that_no_call_of_the_feature_can_make_is_refused(monkeyp
     message = str(exc_info.value)
     for fragment in ["FspSplitFG", FSP_OUT_A, FSP_KEEP, "global filter"]:
         assert fragment in message
+
+
+@pytest.mark.parametrize("reverse", [False, True], ids=["in_order", "reversed"])
+def test_a_split_group_whose_requested_member_holds_the_filter_column_leaves_no_call_unfiltered(
+    monkeypatch: pytest.MonkeyPatch, reverse: bool
+) -> None:
+    monkeypatch.setattr(FspSplitFG, "keep_inputs", ("fsp_a_val",))
+    global_filter = GlobalFilter()
+    global_filter.add_filter(Feature(FSP_KEEP), FilterType.EQUAL, {"value": 1})
+    requests = [
+        Feature(FSP_OUT_A, data_type=DataType.DOUBLE),
+        Feature(FSP_KEEP, data_type=DataType.INT64),
+        Feature(FSP_OUT_B, data_type=DataType.INT64),
+    ]
+
+    # The call of FSP_OUT_B reads the other source, so it cannot make the column and is refused.
+    with pytest.raises(ValueError) as exc_info:
+        mloda.run_all(
+            requests[::-1] if reverse else requests,
+            links=_fsp_split_link(),
+            compute_frameworks=[PandasDataFrame],
+            plugin_collector=PluginCollector.enabled_feature_groups({FspSplitSourceA, FspSplitSourceB, FspSplitFG}),
+            global_filter=global_filter,
+        )
+
+    message = str(exc_info.value)
+    for fragment in ["FspSplitFG", FSP_OUT_B, FSP_KEEP, "global filter"]:
+        assert fragment in message
+
+
+FSP_PART_A = "fsp_part_a_feat"
+FSP_PART_B = "fsp_part_b_feat"
+_FSP_PART_INPUTS = {FSP_PART_A: "fsp_a_val", FSP_PART_B: "fsp_b_val"}
+
+
+class FspSplitPartsFG(FeatureGroup):
+    """Split group with a "flag" part per feature."""
+
+    OUTPUT_PARTS = ("flag",)
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return set(_FSP_PART_INPUTS)
+
+    def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
+        return {Feature(_FSP_PART_INPUTS[str(feature_name)])}
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        columns = {}
+        # A filter column handed to the other call is made from that call's source.
+        source = data["fsp_a_val"] if "fsp_a_val" in data.columns else data["fsp_b_val"]
+        for name in (str(name) for name in features.get_all_names()):
+            base = name.split("~")[0]
+            columns[base] = source
+            columns[f"{base}~flag"] = (~source.isin([2, 30])).astype(int)
+        return data.assign(**columns)
+
+
+@pytest.mark.parametrize("reverse", [False, True], ids=["in_order", "reversed"])
+def test_a_split_group_filtered_on_a_part_of_one_feature_filters_that_features_call(reverse: bool) -> None:
+    names = [FSP_PART_A, FSP_PART_B]
+    global_filter = GlobalFilter()
+    global_filter.add_filter(Feature(f"{FSP_PART_A}~flag"), FilterType.EQUAL, {"value": 1})
+
+    results = mloda.run_all(
+        [Feature(name, data_type=DataType.INT64) for name in (names[::-1] if reverse else names)],
+        compute_frameworks=[PandasDataFrame],
+        plugin_collector=PluginCollector.enabled_feature_groups({FspSplitSourceA, FspSplitSourceB, FspSplitPartsFG}),
+        global_filter=global_filter,
+    )
+
+    values = {name: frame[name].tolist() for frame in results for name in names if name in frame.columns}
+    assert values == {FSP_PART_A: [1, 3, 4], FSP_PART_B: [10, 20, 50]}
+
+
+FSP_COPY_A = "fsp_copy_a_feat"
+FSP_COPY_B = "fsp_copy_b_feat"
+FSP_COPY_KEEP = "fsp_copy_keep_feat"  # the filter column
+_FSP_COPY_INPUTS = {FSP_COPY_A: "fsp_a_val", FSP_COPY_B: "fsp_b_val"}
+
+
+class FspSplitCopyFG(FeatureGroup):
+    """Split group with parts "x" and "y"; the filter column drops the values 2 and 30 of its call's source."""
+
+    OUTPUT_PARTS = ("x", "y")
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {*_FSP_COPY_INPUTS, FSP_COPY_KEEP}
+
+    def input_features(self, options: Options, feature_name: FeatureName) -> set[Feature] | None:
+        column = _FSP_COPY_INPUTS.get(str(feature_name))
+        return None if column is None else {Feature(column)}
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        columns = {}
+        for feature in features.features:
+            name = str(feature.name)
+            if name == FSP_COPY_KEEP:
+                source = data["fsp_a_val"] if "fsp_a_val" in data.columns else data["fsp_b_val"]
+                columns[name] = (~source.isin([2, 30])).astype(int)
+                continue
+            value = data[_FSP_COPY_INPUTS[name]]
+            if not feature.parts_only:
+                columns[name] = value
+            for part in feature.requested_parts:
+                columns[f"{name}~{part}"] = value
+        return data.assign(**columns)
+
+
+@pytest.mark.parametrize("reverse", [False, True], ids=["in_order", "reversed"])
+@pytest.mark.parametrize("filter_type", [None, DataType.DOUBLE], ids=["untyped_filter", "typed_filter"])
+def test_a_typed_group_that_gets_the_filter_column_and_splits_by_sources_filters_every_call(
+    filter_type: DataType | None, reverse: bool
+) -> None:
+    global_filter = GlobalFilter()
+    global_filter.add_filter(Feature(FSP_COPY_KEEP, data_type=filter_type), FilterType.EQUAL, {"value": 1})
+    requests = [
+        Feature(f"{FSP_COPY_A}~x", data_type=DataType.DOUBLE),
+        Feature(f"{FSP_COPY_A}~y", data_type=DataType.INT64),
+        Feature(FSP_COPY_B, data_type=DataType.INT64),
+    ]
+
+    results = mloda.run_all(
+        requests[::-1] if reverse else requests,
+        compute_frameworks=[PandasDataFrame],
+        plugin_collector=PluginCollector.enabled_feature_groups({FspSplitSourceA, FspSplitSourceB, FspSplitCopyFG}),
+        global_filter=global_filter,
+    )
+
+    names = [f"{FSP_COPY_A}~x", f"{FSP_COPY_A}~y", FSP_COPY_B]
+    values = {name: frame[name].tolist() for frame in results for name in names if name in frame.columns}
+    assert values == {names[0]: [1, 3, 4], names[1]: [1, 3, 4], names[2]: [10, 20, 50]}
 
 
 FSP_TARGET = "fsp_target_feat"

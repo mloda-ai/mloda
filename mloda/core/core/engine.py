@@ -433,11 +433,7 @@ class Engine:
     def _reader_joins(self) -> dict[UUID, ReaderJoins]:
         """What each planned consumer wrote on its inputs, under the uuids of the features that survived merging."""
 
-        def final(uid: UUID) -> UUID:
-            while (survivor := self._intake_survivors.get(uid, uid)) != uid:
-                uid = survivor
-            return uid
-
+        final = self._final_uuid
         joins: dict[UUID, ReaderJoins] = {}
         for reader, inputs in self.declared_joins.items():
             joins.setdefault(
@@ -448,6 +444,12 @@ class Engine:
                 ),
             )
         return joins
+
+    def _final_uuid(self, uid: UUID) -> UUID:
+        """The uuid of the feature that survived every merge of this one."""
+        while (survivor := self._intake_survivors.get(uid, uid)) != uid:
+            uid = survivor
+        return uid
 
     def setup_features_recursion(
         self,
@@ -1096,7 +1098,8 @@ class Engine:
                     twin_pair = (features.child_uuid, survivor.uuid)
                     host_keys = self._configured_option_keys_by_pair.get((features.child_uuid, feature.uuid), set())
                     self._configured_option_keys_by_pair[twin_pair] |= host_keys
-                self.filter_ties.append((feature.uuid, survivor.uuid))
+                # A host merged into an injected twin has a uuid that no planned feature carries.
+                self.filter_ties.append((self._final_uuid(feature.uuid), survivor.uuid))
                 # The stored filter needs its own Feature: planner rewrites of the queue twin must not shift its hash.
                 # handle_filter_feature copies via Feature.__copy__, which owns the containers that decide the hash.
                 # The copy keeps the queue twin's uuid on purpose: nothing reads the stored filter feature's uuid.

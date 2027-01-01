@@ -2856,9 +2856,10 @@ class TestTypedSiblingParts:
         values = [column_values([frame], output) for frame in results if output in _frame_column_names(frame)]
         assert sorted(values) == expected
 
-    def test_filter_on_one_typed_part_leaves_its_sibling_rows_alone(self) -> None:
+    @pytest.mark.parametrize("filter_type", [None, DataType.INT64], ids=["untyped_filter", "typed_filter"])
+    def test_filter_on_one_typed_part_leaves_its_sibling_rows_alone(self, filter_type: DataType | None) -> None:
         global_filter = GlobalFilter()
-        global_filter.add_filter("ptyped~n", "min", {"value": 2})
+        global_filter.add_filter(Feature("ptyped~n", data_type=filter_type), "min", {"value": 2})
 
         results = mloda.run_all(
             [Feature.int64_of("ptyped~n"), Feature.str_of("ptyped~s")],

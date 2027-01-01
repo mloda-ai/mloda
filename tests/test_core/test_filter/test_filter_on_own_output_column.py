@@ -1,7 +1,10 @@
 """Regression tests for issue #712: a GlobalFilter on a column that a root FeatureGroup itself outputs."""
 
+import logging
+import re
 from typing import Any, ClassVar
 
+import pyarrow as pa
 import pytest
 
 from mloda.provider import (
@@ -14,8 +17,10 @@ from mloda.provider import (
     DataCreatorFeatureGroup,
     PropertySpec,
 )
+from mloda.core.abstract_plugins.components.validators.datatype_validator import DataTypeMismatchError
 from mloda.core.filter.filter_engine import BaseFilterEngine
 from mloda.user import (
+    DataType,
     Feature,
     FeatureName,
     Features,
@@ -25,7 +30,9 @@ from mloda.user import (
     SingleFilter,
     ParallelizationMode,
     PluginCollector,
+    mloda,
 )
+from mloda_plugins.compute_framework.base_implementations.pyarrow.table import PyArrowTable
 from mloda_plugins.compute_framework.base_implementations.python_dict.python_dict_framework import (
     PythonDictFramework,
 )
@@ -360,3 +367,339 @@ def test_applicable_filters_none_filters_gives_empty() -> None:
     feature_set = FeatureSet([feature])
     feature_set.filters = None
     assert BaseFilterEngine.applicable_filters(feature_set) == []
+
+
+class FpartTypedFG(DataCreatorFeatureGroup):
+    """Typed parts plus plain sibling columns; records the names of each call."""
+
+    OUTPUT_PARTS = ("region", "size", "ratio")
+    calls: ClassVar[list[list[str]]] = []
+
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"fpart__typed", "fpart__typed_sib", "fpart__typed_other"}
+
+    @classmethod
+    def compute_framework_rule(cls) -> set[type[ComputeFramework]]:
+        return {PyArrowTable}
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        cls.calls.append(sorted(str(feature.name) for feature in features.features))
+        return pa.table(
+            {
+                "fpart__typed": [1, 2],
+                "fpart__typed~region": ["A", "B"],
+                "fpart__typed~size": [1, 2],
+                "fpart__typed~ratio": [1.0, 2.0],
+                "fpart__typed_sib": ["A", "B"],
+                "fpart__typed_other": [1.0, 2.0],
+            }
+        )
+
+
+class FpartTypedSelfFilteringFG(FpartTypedFG):
+    """Applies filters itself; records the filtered column names of each call."""
+
+    seen_filters: ClassVar[list[list[str]]] = []
+
+    @classmethod
+    def final_filters(cls) -> bool:
+        return False
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        cls.seen_filters.append(sorted(str(f.filter_feature.name) for f in features.filters or ()))
+        return super().calculate_feature(data, features)
+
+
+class FpartTypedFourRowFG(FpartTypedFG):
+    """Four rows with uncorrelated parts, two of them strings."""
+
+    OUTPUT_PARTS = ("region", "size", "zone")
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        return pa.table(
+            {
+                "fpart__typed": [1, 2, 3, 4],
+                "fpart__typed~region": ["A", "A", "B", "B"],
+                "fpart__typed~size": [1, 0, 1, 0],
+                "fpart__typed~zone": ["A", "B", "A", "B"],
+                "fpart__typed_sib": ["A", "A", "B", "B"],
+                "fpart__typed_other": [1, 0, 1, 0],
+            }
+        )
+
+
+def _run_typed(
+    requests: list[tuple[str, DataType]],
+    filtered: str,
+    filter_type: DataType | None,
+    value: Any = "A",
+    feature_group: type[FpartTypedFG] = FpartTypedFG,
+    more_filters: tuple[tuple[str, DataType, Any], ...] = (),
+) -> list[dict[str, Any]]:
+    FpartTypedFG.calls.clear()
+    global_filter = GlobalFilter()
+    for column, column_type, column_value in ((filtered, filter_type, value), *more_filters):
+        global_filter.add_filter(Feature(column, data_type=column_type), "equal", {"value": column_value})
+    results = mloda.run_all(
+        [Feature(name, data_type=data_type) for name, data_type in requests],
+        compute_frameworks=[PyArrowTable],
+        plugin_collector=PluginCollector.enabled_feature_groups({feature_group}),
+        global_filter=global_filter,
+    )
+    return [table.to_pydict() for table in results]
+
+
+_PLAN_LOGGER = "mloda.core.prepare.execution_plan"
+_TWO_STEP_REQUESTS = [("fpart__typed", DataType.INT64), ("fpart__typed~ratio", DataType.DOUBLE)]
+
+
+def _plan_warnings(caplog: pytest.LogCaptureFixture) -> list[str]:
+    return [r.getMessage() for r in caplog.records if r.name == _PLAN_LOGGER and r.levelno == logging.WARNING]
+
+
+_WHOLE_ROW = {"fpart__typed": [1], "fpart__typed~region": ["A"], "fpart__typed~size": [1], "fpart__typed~ratio": [1.0]}
+_WHOLE_ALL_ROWS = {
+    "fpart__typed": [1, 2],
+    "fpart__typed~region": ["A", "B"],
+    "fpart__typed~size": [1, 2],
+    "fpart__typed~ratio": [1.0, 2.0],
+}
+
+
+@pytest.mark.parametrize(
+    "requests, filtered, expected",
+    [
+        pytest.param(
+            [("fpart__typed", DataType.INT64)],
+            "fpart__typed~region",
+            {"fpart__typed": [1], "fpart__typed~region": ["A"], "fpart__typed~size": [1], "fpart__typed~ratio": [1.0]},
+            id="part_filter_on_whole",
+        ),
+        pytest.param(
+            [("fpart__typed~size", DataType.INT64)],
+            "fpart__typed~region",
+            {"fpart__typed~size": [1]},
+            id="part_filter_on_other_part",
+        ),
+        pytest.param(
+            [("fpart__typed", DataType.INT64)],
+            "fpart__typed_sib",
+            {"fpart__typed": [1], "fpart__typed~region": ["A"], "fpart__typed~size": [1], "fpart__typed~ratio": [1.0]},
+            id="sibling_column_filter",
+        ),
+        pytest.param(
+            [("fpart__typed~size", DataType.INT64), ("fpart__typed_other", DataType.DOUBLE)],
+            "fpart__typed~region",
+            {"fpart__typed~size": [1], "fpart__typed_other": [1.0]},
+            id="two_types_and_names_in_one_step",
+        ),
+        pytest.param(
+            [("fpart__typed", DataType.INT64), ("fpart__typed_sib", DataType.STRING)],
+            "fpart__typed_sib",
+            {**_WHOLE_ROW, "fpart__typed_sib": ["A"]},
+            id="requested_sibling_filter",
+        ),
+        pytest.param(
+            [("fpart__typed_sib", DataType.STRING), ("fpart__typed", DataType.INT64)],
+            "fpart__typed_sib",
+            {**_WHOLE_ROW, "fpart__typed_sib": ["A"]},
+            id="requested_sibling_filter_first",
+        ),
+    ],
+)
+def test_typed_filter_applies_to_requests_of_another_type(
+    requests: list[tuple[str, DataType]],
+    filtered: str,
+    expected: dict[str, list[Any]],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    with caplog.at_level(logging.WARNING, logger=_PLAN_LOGGER):
+        results = _run_typed(requests, filtered, DataType.STRING)
+
+    assert {column: values for table in results for column, values in table.items()} == expected
+    assert len(FpartTypedFG.calls) == 1, f"the filter column must join the call of its hosts: {FpartTypedFG.calls}"
+    assert _plan_warnings(caplog) == []
+
+
+@pytest.mark.parametrize(
+    "requests, filtered, filter_type, expected",
+    [
+        pytest.param(_TWO_STEP_REQUESTS, "fpart__typed_sib", DataType.STRING, _WHOLE_ROW, id="third_type_sibling"),
+        pytest.param(_TWO_STEP_REQUESTS, "fpart__typed~region", DataType.STRING, _WHOLE_ROW, id="third_type_part"),
+        pytest.param(_TWO_STEP_REQUESTS, "fpart__typed_sib", None, _WHOLE_ROW, id="untyped_sibling"),
+        pytest.param(_TWO_STEP_REQUESTS, "fpart__typed~region", None, _WHOLE_ROW, id="untyped_part"),
+        pytest.param(
+            [("fpart__typed", DataType.INT64), ("fpart__typed_sib", DataType.STRING)],
+            "fpart__typed~region",
+            DataType.STRING,
+            {**_WHOLE_ROW, "fpart__typed_sib": ["A"]},
+            id="part_filter_typed_as_the_sibling",
+        ),
+        pytest.param(
+            [("fpart__typed", DataType.INT64), ("fpart__typed_other", DataType.DOUBLE)],
+            "fpart__typed~region",
+            None,
+            {**_WHOLE_ROW, "fpart__typed_other": [1.0]},
+            id="untyped_part_two_names",
+        ),
+    ],
+)
+def test_filter_column_reaches_every_step_of_another_type(
+    requests: list[tuple[str, DataType]],
+    filtered: str,
+    filter_type: DataType | None,
+    expected: dict[str, list[Any]],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    with caplog.at_level(logging.WARNING, logger=_PLAN_LOGGER):
+        results = _run_typed(requests, filtered, filter_type)
+
+    assert len(results) == 2, results
+    assert all(len(values) == 1 for table in results for values in table.values()), f"every step is filtered: {results}"
+    assert {column: values for table in results for column, values in table.items()} == expected
+    assert _plan_warnings(caplog) == []
+
+
+@pytest.mark.parametrize("reverse", [False, True], ids=["whole_first", "column_first"])
+@pytest.mark.parametrize(
+    "feature_group, more_requests, expected",
+    [
+        pytest.param(FpartTypedFG, [], [{"fpart__typed~region": ["A"]}, _WHOLE_ALL_ROWS], id="column_alone"),
+        pytest.param(
+            FpartTypedFourRowFG,
+            [("fpart__typed~zone", DataType.STRING)],
+            [
+                {"fpart__typed~region": ["A", "A"], "fpart__typed~zone": ["A", "B"]},
+                {
+                    "fpart__typed": [1, 2, 3, 4],
+                    "fpart__typed~region": ["A", "A", "B", "B"],
+                    "fpart__typed~size": [1, 0, 1, 0],
+                    "fpart__typed~zone": ["A", "B", "A", "B"],
+                },
+            ],
+            id="column_merged_with_another_part",
+        ),
+    ],
+)
+def test_requested_filter_column_leaves_the_other_type_unfiltered_and_warns(
+    feature_group: type[FpartTypedFG],
+    more_requests: list[tuple[str, DataType]],
+    expected: list[dict[str, Any]],
+    reverse: bool,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    filtered = "fpart__typed~region"
+    requests = [("fpart__typed", DataType.INT64), (filtered, DataType.STRING), *more_requests]
+
+    with caplog.at_level(logging.WARNING, logger=_PLAN_LOGGER):
+        results = _run_typed(
+            requests[::-1] if reverse else requests, filtered, DataType.STRING, feature_group=feature_group
+        )
+
+    assert sorted(results, key=len) == expected
+    warnings = _plan_warnings(caplog)
+    assert len(warnings) == 1, f"one WARNING for the unfiltered host: {warnings}"
+    for name in ("fpart__typed", filtered):
+        assert re.search(rf"(?<![\w~]){re.escape(name)}(?![\w~])", warnings[0]), warnings[0]
+    assert feature_group.__name__ in warnings[0]
+    assert "data type" in warnings[0]
+    assert "fpart__typed~zone" not in warnings[0], "only the filter's own column is named"
+
+
+@pytest.mark.parametrize("reverse", [False, True], ids=["in_order", "reversed"])
+def test_filters_on_two_parts_both_apply_to_the_step_of_the_requested_part(reverse: bool) -> None:
+    requests = [("fpart__typed_other", DataType.INT64), ("fpart__typed~region", DataType.STRING)]
+
+    results = _run_typed(
+        requests[::-1] if reverse else requests,
+        "fpart__typed~size",
+        DataType.INT64,
+        value=1,
+        feature_group=FpartTypedFourRowFG,
+        more_filters=(("fpart__typed~region", DataType.STRING, "A"),),
+    )
+
+    assert sorted(results, key=str) == [{"fpart__typed_other": [1, 1]}, {"fpart__typed~region": ["A"]}]
+
+
+@pytest.mark.parametrize("reverse", [False, True], ids=["in_order", "reversed"])
+@pytest.mark.parametrize(
+    "requests",
+    [
+        pytest.param(
+            [
+                ("fpart__typed~size", None),
+                ("fpart__typed~region", DataType.STRING),
+                ("fpart__typed_other", DataType.INT64),
+            ],
+            id="column_merged_into_a_part",
+        ),
+        pytest.param(
+            [
+                ("fpart__typed~size", DataType.INT64),
+                ("fpart__typed", None),
+                ("fpart__typed_sib", None),
+                ("fpart__typed~region", DataType.STRING),
+            ],
+            id="column_merged_into_the_whole",
+        ),
+    ],
+)
+def test_no_warning_when_every_step_is_filtered(
+    requests: list[tuple[str, DataType | None]], reverse: bool, caplog: pytest.LogCaptureFixture
+) -> None:
+    global_filter = GlobalFilter()
+    global_filter.add_filter("fpart__typed~region", "equal", {"value": "A"})
+
+    with caplog.at_level(logging.WARNING, logger=_PLAN_LOGGER):
+        results = mloda.run_all(
+            [Feature(name, data_type=data_type) for name, data_type in (requests[::-1] if reverse else requests)],
+            compute_frameworks=[PyArrowTable],
+            plugin_collector=PluginCollector.enabled_feature_groups({FpartTypedFourRowFG}),
+            global_filter=global_filter,
+        )
+
+    tables = [table.to_pydict() for table in results]
+    assert {name for name, _ in requests} <= {column for table in tables for column in table}
+    assert all(len(values) == 2 for table in tables for values in table.values()), f"every step is filtered: {tables}"
+    assert _plan_warnings(caplog) == []
+
+
+def test_typed_filter_does_not_warn_when_the_other_step_already_makes_the_column(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    requests = [("fpart__typed", DataType.INT64), ("fpart__typed_other", DataType.DOUBLE)]
+
+    with caplog.at_level(logging.WARNING, logger=_PLAN_LOGGER):
+        results = _run_typed(requests, "fpart__typed_other", DataType.INT64, value=1)
+
+    assert {column: values for table in results for column, values in table.items()} == {
+        "fpart__typed": [1],
+        "fpart__typed~region": ["A"],
+        "fpart__typed~size": [1],
+        "fpart__typed~ratio": [1.0],
+        "fpart__typed_other": [1.0],
+    }
+    assert _plan_warnings(caplog) == []
+
+
+def test_typed_filter_does_not_warn_when_the_group_applies_filters_itself(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    FpartTypedSelfFilteringFG.seen_filters.clear()
+    requests = [("fpart__typed", DataType.INT64), ("fpart__typed~region", DataType.STRING)]
+
+    with caplog.at_level(logging.WARNING, logger=_PLAN_LOGGER):
+        _run_typed(requests, "fpart__typed~region", DataType.STRING, feature_group=FpartTypedSelfFilteringFG)
+
+    assert FpartTypedSelfFilteringFG.seen_filters == [["fpart__typed~region"]] * 2, "every step gets the filter"
+    assert _plan_warnings(caplog) == []
+
+
+def test_wrongly_typed_filter_still_raises() -> None:
+    with pytest.raises(DataTypeMismatchError, match="fpart__typed_sib"):
+        _run_typed([("fpart__typed", DataType.INT64)], "fpart__typed_sib", DataType.INT64)

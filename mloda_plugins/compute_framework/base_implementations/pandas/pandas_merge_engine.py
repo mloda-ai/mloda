@@ -58,11 +58,23 @@ class PandasMergeEngine(BaseMergeEngine):
         return self.join_logic("outer", left_data, right_data, left_index, right_index)
 
     def _merge_append(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
+        if len(left_data) == 0:
+            left_data = self._adopt_dtypes(left_data, right_data)
+        if len(right_data) == 0:
+            right_data = self._adopt_dtypes(right_data, left_data)
         return self.pd_concat()([left_data, right_data], ignore_index=True)
 
     def _merge_union(self, left_data: Any, right_data: Any, left_index: Index, right_index: Index) -> Any:
         combined = self._merge_append(left_data, right_data, left_index, right_index)
         return combined.drop_duplicates()
+
+    @staticmethod
+    def _adopt_dtypes(empty: Any, other: Any) -> Any:
+        """Give the untyped (object) columns of an empty frame the dtypes of the other side."""
+        if not (empty.columns.is_unique and other.columns.is_unique):
+            return empty
+        shared = [name for name in empty.columns if name in other.columns and empty[name].dtype == object]
+        return empty.astype({name: other[name].dtype for name in shared})
 
     def _merge_asof(
         self,

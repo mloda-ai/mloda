@@ -50,12 +50,14 @@ def _checked_time_columns(frame: Any, names: Sequence[str] | None = None) -> Any
     return frame
 
 
-def _with_exact_ints(frame: Any, columns: Mapping[Any, Any]) -> Any:
-    """Set each column of Python ints and None, as a nullable array so no int rounds through float64."""
+def _with_exact_dtypes(frame: Any, columns: Mapping[Any, Any]) -> Any:
+    """Keep empty lists untyped (object), and ints with None nullable so no int rounds through float64."""
     for name, values in columns.items():
         if isinstance(values, (list, tuple)) and name in frame.columns:
             kinds = set(map(type, values))
-            if kinds == {int, type(None)}:
+            if not kinds:
+                frame[name] = frame[name].astype(object)
+            elif kinds == {int, type(None)}:
                 ints = [v for v in values if v is not None]
                 if all(-(2**63) <= v < 2**63 for v in ints):
                     dtype = "Int64"
@@ -153,13 +155,19 @@ class PandasDataFrame(ComputeFramework):
         if any(len(values) != len(data) for values in columns.values()):
             return None
         appended = data.assign(**{name: list(values) for name, values in columns.items()})
-        return _checked_time_columns(_with_exact_ints(appended, columns), list(columns))
+        return _checked_time_columns(_with_exact_dtypes(appended, columns), list(columns))
 
     def _extract_column_dtype(self, data: Any, column_name: str) -> str | None:
         dtype = self._first_column_dtype(data, column_name)
         if dtype is None:
             return None
         return str(dtype)
+
+    def _validate_filter_dtype_compatibility(self, data: Any, single_filter: Any, fg_name: str) -> None:
+        found = self._first_column(data, single_filter.filter_feature.name)
+        if found is not None and pandas_type_semantics.is_untyped(data.iloc[:, found[0]]):
+            return
+        super()._validate_filter_dtype_compatibility(data, single_filter, fg_name)
 
     def _extract_column_data_type(self, data: Any, column_name: str) -> DataType | None:
         found = self._first_column(data, column_name)
@@ -243,7 +251,7 @@ class PandasDataFrame(ComputeFramework):
 
         if isinstance(data, dict):
             """Initial data: Transform dict to table"""
-            return _checked_time_columns(_with_exact_ints(self.pd_dataframe().from_dict(data), data))
+            return _checked_time_columns(_with_exact_dtypes(self.pd_dataframe().from_dict(data), data))
 
         if isinstance(data, self.pd_series()):
             """Added data: Add column to table"""
@@ -262,7 +270,7 @@ class PandasDataFrame(ComputeFramework):
         if isinstance(data, list) and all(isinstance(item, dict) for item in data):
             frame = self.pd_dataframe()(data)
             rows = {name: [row.get(name) for row in data] for name in frame.columns}
-            return _checked_time_columns(_with_exact_ints(frame, rows))
+            return _checked_time_columns(_with_exact_dtypes(frame, rows))
 
         raise ValueError(f"Data {type(data)} is not supported by {self.__class__.__name__}")
 

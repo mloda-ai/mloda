@@ -89,6 +89,31 @@ class TestPandasDataFrameComputeFramework:
         assert str(result["x"].dtype) == "Int64"
         assert result["x"].tolist()[0] == 2**53 + 1
 
+    @pytest.mark.parametrize(
+        "values,dtype",
+        [
+            ([], "object"),
+            ((), "object"),
+            (np.array([], dtype="int64"), "int64"),
+            (pd.Series([], dtype="float64"), "float64"),
+        ],
+        ids=["list", "tuple", "typed_array", "typed_series"],
+    )
+    def test_transform_dict_empty_column_dtype(self, pd_dataframe: PandasDataFrame, values: Any, dtype: str) -> None:
+        column = pd_dataframe.transform({"a": values}, [])["a"]
+
+        assert len(column) == 0
+        assert str(column.dtype) == dtype
+
+    def test_append_columns_empty_list_onto_zero_rows_is_object(self) -> None:
+        pdf = PandasDataFrame(mode=ParallelizationMode.SYNC, children_if_root=frozenset())
+        data = pd.DataFrame({"a": pd.Series([], dtype="int64")})
+
+        result: Any = pdf._append_columns(data, {"x": []})
+
+        assert str(result["x"].dtype) == "object"
+        assert str(result["a"].dtype) == "int64"
+
     def test_transform_arrays(self) -> None:
         data = PandasDataFrame.pd_series()([1, 2, 3])
         _pdDf = PandasDataFrame(mode=ParallelizationMode.SYNC, children_if_root=frozenset())

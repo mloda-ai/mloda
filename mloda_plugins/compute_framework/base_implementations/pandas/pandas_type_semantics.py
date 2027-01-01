@@ -69,6 +69,11 @@ def column_semantics(df: "pd.DataFrame", column: str) -> ColumnSemantics | None:
     return ColumnSemantics(ColumnKind.OTHER)
 
 
+def is_untyped(column: Any) -> bool:
+    """True for an object Series with no non-null value; False for the frame a duplicated label yields."""
+    return column.ndim == 1 and column.dtype == object and bool(column.isna().all())
+
+
 def null_or_nan_mask(series: "pd.Series[Any]") -> Any:
     """Return a NumPy-bool Series flagging null or NaN rows; isna() misses NaN on
     ArrowDtype and nullable Float columns, so a float column's values are checked for NaN too.

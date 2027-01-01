@@ -291,13 +291,33 @@ class TestPandasSklearnPipelineOnZeroInputRows:
         with pytest.raises(ValueError, match=NO_ROWS_MESSAGE):
             PandasSklearnPipeline.calculate(SklearnPipelineFeatureGroup, data, features, None)
 
-    def test_zero_rows_with_a_fitted_non_numeric_pipeline_raise_a_clear_error(self) -> None:
+    @pytest.mark.parametrize(
+        "dtype,message",
+        [
+            ("object", "rejects the all-zero and all-ones probe rows"),
+            ("string", "non-numeric sources"),
+            ("category", "non-numeric sources"),
+        ],
+    )
+    def test_zero_rows_with_a_fitted_non_numeric_pipeline_raise_a_clear_error(self, dtype: str, message: str) -> None:
         sklearn_preprocessing = pytest.importorskip("sklearn.preprocessing")
         fitted = sklearn_preprocessing.OneHotEncoder(sparse_output=False).fit(np.array([["x"], ["y"]], dtype=object))
-        empty = pd.DataFrame({"s": pd.Series([], dtype=object)})
+        empty = pd.DataFrame({"s": pd.Series([], dtype=dtype)})
 
-        with pytest.raises(ValueError, match=r"Cannot .* zero rows"):
+        with pytest.raises(ValueError, match=rf"Cannot .* zero rows.*{message}"):
             PandasSklearnPipeline._apply_pipeline(empty, ["s"], fitted)
+
+    def test_zero_rows_of_untyped_sources_keep_the_fitted_width_and_dtype(self) -> None:
+        sklearn_preprocessing = pytest.importorskip("sklearn.preprocessing")
+        fitted = sklearn_preprocessing.StandardScaler().fit(np.array([[1.0, 10.0], [3.0, 30.0]]))
+        rows = pd.DataFrame({"a": [1.0, 2.0], "b": [10.0, 20.0]})
+        empty = pd.DataFrame({"a": pd.Series([], dtype=object), "b": pd.Series([], dtype=object)})
+
+        expected = PandasSklearnPipeline._apply_pipeline(rows, ["a", "b"], fitted)
+        result = PandasSklearnPipeline._apply_pipeline(empty, ["a", "b"], fitted)
+
+        assert result.shape == (0, expected.shape[1])
+        assert result.dtype == expected.dtype
 
     @pytest.mark.parametrize("dtype", ["float32", "float64"])
     def test_zero_rows_with_a_box_cox_pipeline_keep_the_fitted_width_and_dtype(self, dtype: str) -> None:

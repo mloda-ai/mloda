@@ -10,12 +10,14 @@ import pytest
 
 from mloda.core.core.step.feature_group_step import FeatureGroupStep
 from mloda.core.prepare.column_collision import _listing
-from mloda.provider import ComputeFramework, FeatureGroup, FeatureSet
+from mloda.provider import ComputeFramework, DataCreatorFeatureGroup, FeatureGroup, FeatureSet
 from mloda.core.filter.global_filter import GlobalFilter
 from mloda.user import (
     ColumnCollisionError,
     DataType,
+    Domain,
     Feature,
+    FilterType,
     Index,
     JoinSpec,
     Link,
@@ -1178,3 +1180,43 @@ def test_adding_a_column_the_input_frame_holds_is_refused(case: str, request: py
         in message
     )
     assert "Replace the column in the returned frame, or return a dict of the group's own columns" in message
+
+
+class _DomainFilterShop(DataCreatorFeatureGroup):
+    @classmethod
+    def feature_names_supported(cls) -> set[str]:
+        return {"shop_region", "shop_city"}
+
+    @classmethod
+    def get_domain(cls) -> Domain:
+        return Domain("shop")
+
+    @classmethod
+    def calculate_feature(cls, data: Any, features: FeatureSet) -> Any:
+        all_cols = {"shop_region": ["N", "S"], "shop_city": ["NYC", "LA"]}
+        return {name: all_cols[str(name)] for name in features.get_all_names()}
+
+
+def test_global_filter_on_requested_column_of_domain_group() -> None:
+    global_filter = GlobalFilter()
+    global_filter.add_filter("shop_region", FilterType.EQUAL, {"value": "S"})
+    results = mloda.run_all(
+        ["shop_region"],
+        compute_frameworks=[PandasDataFrame],
+        plugin_collector=PluginCollector.enabled_feature_groups({_DomainFilterShop}),
+        global_filter=global_filter,
+    )
+    assert len(results) == 1
+    assert list(results[0]["shop_region"]) == ["S"]
+
+    global_filter_pair = GlobalFilter()
+    global_filter_pair.add_filter("shop_region", FilterType.EQUAL, {"value": "S"})
+    results_pair = mloda.run_all(
+        ["shop_region", "shop_city"],
+        compute_frameworks=[PandasDataFrame],
+        plugin_collector=PluginCollector.enabled_feature_groups({_DomainFilterShop}),
+        global_filter=global_filter_pair,
+    )
+    assert len(results_pair) == 1
+    assert list(results_pair[0]["shop_region"]) == ["S"]
+    assert list(results_pair[0]["shop_city"]) == ["LA"]

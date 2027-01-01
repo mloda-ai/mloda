@@ -276,32 +276,24 @@ class PandasForecasting(Implementation[ForecastingFeatureGroup]):
         Returns:
             A tuple containing (feature_matrix, target_vector)
         """
-        # Only the source and time columns are used, so unrelated columns never become regressors
-        df_features = df[[in_features, time_filter_feature]].copy()
+        y = df[in_features]
 
-        # Extract target variable
-        y = df_features[in_features]
+        # X never holds the input columns, as their names may equal those of generated features
+        X = cls._create_time_features(df[time_filter_feature])
+        for lag in lag_features:
+            X[f"{in_features}_lag_{lag}"] = y.shift(lag)
 
-        # Create time-based features
-        df_features = cls._create_time_features(df_features, time_filter_feature)
-
-        # Create lag features (previous values)
-        df_features = cls._create_lag_features(df_features, in_features, lags=lag_features)
-
-        # Drop rows with NaN values (from lag features)
-        df_features = df_features.dropna()
-        y = y.loc[df_features.index]
+        # Drop rows with a null source or feature (from lag features)
+        complete = y.notna() & X.notna().all(axis=1)
+        X, y = X[complete], y[complete]
 
         # Ensure we have at least some data for training
-        if len(df_features) == 0:
+        if len(X) == 0:
             raise ValueError(
                 f"No training data available after creating lag features. "
                 f"Original data size: {len(df)}, lags used: {lag_features}. "
                 f"Consider using a dataset with more samples."
             )
-
-        # Drop the original source feature and time filter feature
-        X = df_features.drop([in_features, time_filter_feature], axis=1)
 
         return X, y
 
@@ -316,20 +308,10 @@ class PandasForecasting(Implementation[ForecastingFeatureGroup]):
         return datetime_series(walls, times.index)
 
     @classmethod
-    def _create_time_features(cls, df: pd.DataFrame, time_filter_feature: str) -> pd.DataFrame:
-        """
-        Create time-based features from the datetime column.
-
-        Args:
-            df: The pandas DataFrame
-            time_filter_feature: The name of the time filter feature
-
-        Returns:
-            The DataFrame with additional time-based features
-        """
-        df = df.copy()
-
-        times = cls._wall_clock(to_datetime_series(df[time_filter_feature]))
+    def _create_time_features(cls, time_column: pd.Series) -> pd.DataFrame:
+        """Time-based features of the datetime column, in a new frame with the same index."""
+        times = cls._wall_clock(to_datetime_series(time_column))
+        df = pd.DataFrame(index=times.index)
         df["hour"] = times.dt.hour
         df["dayofweek"] = times.dt.dayofweek
         df["quarter"] = times.dt.quarter
@@ -356,29 +338,9 @@ class PandasForecasting(Implementation[ForecastingFeatureGroup]):
         return df
 
     @classmethod
-    def _create_lag_features(cls, df: pd.DataFrame, feature_name: str, lags: list[int] = [1, 2, 3]) -> pd.DataFrame:
-        """
-        Create lag features (previous values) for the specified feature.
-
-        Args:
-            df: The pandas DataFrame
-            feature_name: The name of the feature to create lags for
-            lags: List of lag periods to create
-
-        Returns:
-            The DataFrame with additional lag features
-        """
-        df = df.copy()
-        for lag in lags:
-            df[f"{feature_name}_lag_{lag}"] = df[feature_name].shift(lag)
-        return df
-
-    @classmethod
     def _create_future_features(cls, future_timestamps: list[Any], time_filter_feature: str) -> pd.DataFrame:
         """Time features of the future steps, without the time column."""
-        future_df = pd.DataFrame({time_filter_feature: datetime_series(future_timestamps)})
-        future_df = cls._create_time_features(future_df, time_filter_feature)
-        return future_df.drop([time_filter_feature], axis=1)
+        return cls._create_time_features(datetime_series(future_timestamps))
 
     @classmethod
     def _forecast_steps(

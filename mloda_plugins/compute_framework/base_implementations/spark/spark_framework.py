@@ -1,4 +1,4 @@
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 from mloda_plugins.compute_framework.base_implementations.spark import spark_type_semantics
 from mloda.core.abstract_plugins.components.data_types import DataType
@@ -150,6 +150,10 @@ class SparkFramework(ComputeFramework):
     @classmethod
     def _column_list(cls, data: Any) -> Sequence[str]:
         return list(data.columns)
+
+    @staticmethod
+    def _held_name_fold(data: Any) -> Callable[[str], str]:
+        return spark_name_fold(data)
 
     def _extract_column_dtype(self, data: Any, column_name: str) -> str | None:
         if column_name in data.columns:

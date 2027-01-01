@@ -48,42 +48,6 @@ class ForecastingModernizationTestDataCreator(ATestDataCreator):
 class TestForecastingModernization:
     """Test the modernized ForecastingFeatureGroup with both string-based and configuration-based features."""
 
-    def test_configuration_based_feature_creation(self) -> None:
-        """Test that configuration-based feature creation works (modern approach)."""
-        # Enable the necessary feature groups
-        plugin_collector = PluginCollector.enabled_feature_groups(
-            {ForecastingModernizationTestDataCreator, ForecastingFeatureGroup}
-        )
-
-        # Create a configuration-based feature
-        feature = Feature(
-            name="forecast_feature",
-            options=Options(
-                group={DefaultOptionKeys.reference_time: "time_filter"},
-                context={
-                    ForecastingFeatureGroup.ALGORITHM: "linear",
-                    ForecastingFeatureGroup.HORIZON: 7,
-                    ForecastingFeatureGroup.TIME_UNIT: "day",
-                    DefaultOptionKeys.in_features: "sales",
-                },
-            ),
-        )
-
-        # Run the mloda
-        api = mloda(
-            [feature],
-            compute_frameworks=[PandasDataFrame],
-            plugin_collector=plugin_collector,
-        )
-
-        results = api.run()
-
-        # Verify that the feature was created successfully
-        assert len(results) == 1
-        # The feature keeps its original name (no automatic name generation)
-        assert "forecast_feature" in results[0].columns
-        assert len(results[0]) > 0  # Should have data
-
     def test_both_approaches_produce_equivalent_results(self) -> None:
         """Test that both string-based and configuration-based approaches produce equivalent functionality."""
         # Enable the necessary feature groups

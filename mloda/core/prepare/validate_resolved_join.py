@@ -25,11 +25,16 @@ def _stays_in_source_framework(record: ResolvedJoin) -> bool:
     return record.destination_framework is record.source_framework
 
 
-def _shared_consumer_writes_back(
-    records: tuple[ResolvedJoin, ...], uuid: UUID, shared_consumers: frozenset[UUID]
+def _shared_consumer_brings_a_copy_back(
+    records: tuple[ResolvedJoin, ...], uuid: UUID, first: ResolvedJoin, second: ResolvedJoin
 ) -> bool:
-    """True iff some record writes uuid back for a consumer the competing pair actually shares."""
-    return any(uuid in record.destination_uuids and record.consumers & shared_consumers for record in records)
+    """True iff a record of a shared consumer writes into uuid and reads one of the two copies."""
+    shared_consumers = first.consumers & second.consumers
+    copies = first.destination_uuids | second.destination_uuids
+    return any(
+        uuid in record.destination_uuids and record.consumers & shared_consumers and record.source_uuids & copies
+        for record in records
+    )
 
 
 def _orphaned_join_source_error(first: ResolvedJoin, second: ResolvedJoin) -> str:
@@ -38,15 +43,16 @@ def _orphaned_join_source_error(first: ResolvedJoin, second: ResolvedJoin) -> st
     first_label = first.destination.feature_group.get_class_name()
     second_label = second.destination.feature_group.get_class_name()
     return (
-        f"{shared_name} is read as the join source by two joins ({first_label} and {second_label}), and neither "
-        f"writes its result back into {shared_name}: the two branches can never reunite, so a consumer needing "
+        f"{shared_name} is read as the join source by two joins ({first_label} and {second_label}), and no join "
+        f"brings either copy back into {shared_name}: the two branches can never reunite, so a consumer needing "
         "both loses one of them.\n"
-        f"Resolution: chain the joins so that one of them writes its result back into {shared_name}."
+        f"Resolution: compute {shared_name} and the consumer on one compute framework, or chain the joins so that "
+        f"one of them writes its result back into {shared_name}."
     )
 
 
 def raise_on_orphaned_join_source(plan: ResolvedJoinPlan) -> None:
-    """Raise when two joins share both a consumer and a source parent that no join writes back into for it."""
+    """Raise when two joins share a consumer and a source parent, and no join brings either copy back into it."""
     readers_of: dict[UUID, list[ResolvedJoin]] = defaultdict(list)
     for record in plan.records:
         for uuid in record.source_uuids:
@@ -56,12 +62,11 @@ def raise_on_orphaned_join_source(plan: ResolvedJoinPlan) -> None:
         if len(readers) < 2:
             continue
         for first, second in combinations(readers, 2):
-            shared_consumers = first.consumers & second.consumers
-            if not shared_consumers:
+            if not first.consumers & second.consumers:
                 continue
             if _stays_in_source_framework(first) and _stays_in_source_framework(second):
                 continue
-            if _shared_consumer_writes_back(plan.records, uuid, shared_consumers):
+            if _shared_consumer_brings_a_copy_back(plan.records, uuid, first, second):
                 continue
             raise ValueError(_orphaned_join_source_error(first, second))
 

@@ -248,6 +248,7 @@ Joins feeding one consumer run in sequence, each on the previous join's frame, s
 -   Fix: keep `B` in every left or right join (`Link.star(B, A, C, index_column=..., jointype="left")`; an inner join beside them is fine), use one join type for all links, or read the joins in separate consumers.
 -   Two members of one link side (see below) count as two such links.
 -   A consumer that skips a join another consumer reads gets its own joins; the plan-time rejection stays for two members of one link side, unless the skipped join is a left, right or asof join keeping the shared group.
+-   An input copied into the frames of two others that never meet again (a star whose consumer runs on the framework of two spokes, but not of the hub) is refused at plan time. Fix: compute the hub and the consumer on one framework.
 
 #### Same-Class Joins with Discriminators
 

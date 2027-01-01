@@ -6,6 +6,7 @@ from uuid import uuid4
 import pytest
 
 from mloda.core.abstract_plugins.components.link import AsOfJoinConfig, JoinType
+from mloda.core.prepare.resolve_compute_frameworks import ResolveComputeFrameworks
 from mloda.core.prepare.resolve_links import LinkTrekker, trekker_content_key
 from mloda._testing.compute_framework.merge_suite import make_merge_link
 from mloda.user import Index
@@ -108,3 +109,31 @@ def test_trekker_content_key_sorts_stacks_before_keyed_joins(stack: JoinType, ke
     keyed_key = trekker_content_key((keyed_link, PandasDataFrame, PandasDataFrame))
 
     assert stack_key < keyed_key
+
+
+@pytest.mark.parametrize("swap", [False, True], ids=["first_second", "second_first"])
+def test_a_link_waiting_for_two_links_is_placed_once_after_both(swap: bool) -> None:
+    waiting, first, second = (
+        (make_merge_link(JoinType.INNER, Index((key,)), Index((key,))), PandasDataFrame, PandasDataFrame)
+        for key in ("waiting", "first", "second")
+    )
+    trekker = LinkTrekker()
+    trekker.order = OrderedDict([(first[0].uuid, {waiting[0].uuid}), (second[0].uuid, {waiting[0].uuid})])
+    earlier = [second, first] if swap else [first, second]
+
+    queue = ResolveComputeFrameworks().order_queue_by_trekker_order([waiting, *earlier], trekker)
+
+    assert queue == [*earlier, waiting]
+
+
+def test_placing_a_link_releases_the_held_links_in_cascade() -> None:
+    first, second, third = (
+        (make_merge_link(JoinType.INNER, Index((key,)), Index((key,))), PandasDataFrame, PandasDataFrame)
+        for key in ("first", "second", "third")
+    )
+    trekker = LinkTrekker()
+    trekker.order = OrderedDict([(first[0].uuid, {second[0].uuid}), (second[0].uuid, {third[0].uuid})])
+
+    queue = ResolveComputeFrameworks().order_queue_by_trekker_order([third, second, first], trekker)
+
+    assert queue == [first, second, third]

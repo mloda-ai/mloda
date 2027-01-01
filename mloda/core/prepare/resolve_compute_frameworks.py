@@ -52,54 +52,30 @@ class ResolveComputeFrameworks:
         return new_planned_queue
 
     def order_queue_by_trekker_order(self, planned_queue: Any, link_trekker: LinkTrekker) -> Any:
-        orders = link_trekker.order
+        new_planned_queue: list[Any] = []
+        placed: set[UUID] = set()
+        held: list[Any] = []
 
-        new_planned_queue = []
-        link_already_added: set[UUID] = set()
+        for p in planned_queue:
+            if not (isinstance(p, tuple) and isinstance(p[0], Link)):
+                new_planned_queue.append(p)
+                continue
 
-        issue_collector: dict[UUID, set[tuple[Any]]] = defaultdict(set)
-
-        for pos, p in enumerate(planned_queue):
-            breaker = False
-
-            if isinstance(p, tuple):
-                if isinstance(p[0], Link):
-                    # search for those, which are too early
-                    uuid = p[0].uuid
-                    for k, v in orders.items():
-                        if uuid in v:
-                            if k not in link_already_added:
-                                issue_collector[k].add(p)
-                                breaker = True
-                                break
-                    if breaker:
-                        continue
-                    link_already_added.add(uuid)
-            new_planned_queue.append(p)
-
-            # look for those, which were too early and check if they can be handeled after adding this link
-            if isinstance(p, tuple):
-                if isinstance(p[0], Link):
-                    # loop over issues
-                    for k, dependent_links in issue_collector.items():
-                        if p[0].uuid == k:
-                            # loop over dependent links of issues
-                            for dep_link in dependent_links:
-                                breaker = False
-                                dep_uuid = dep_link[0].uuid
-
-                                # loop over all orders and check if all dependencies are already added
-                                for k, v in orders.items():
-                                    if dep_uuid in v:
-                                        # if not break
-                                        if k not in link_already_added:
-                                            breaker = True
-                                            break
-
-                                # if all dependencies are there, add the link
-                                if not breaker:
-                                    new_planned_queue.append(dep_link)
-                                    link_already_added.add(dep_uuid)
+            held.append(p)
+            while True:
+                ready = next(
+                    (
+                        h
+                        for h in held
+                        if all(k in placed for k, later in link_trekker.order.items() if h[0].uuid in later)
+                    ),
+                    None,
+                )
+                if ready is None:
+                    break
+                held.remove(ready)
+                new_planned_queue.append(ready)
+                placed.add(ready[0].uuid)
 
         return new_planned_queue
 

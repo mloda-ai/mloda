@@ -279,8 +279,11 @@ class TestPandasCalendarBounds:
     @pytest.mark.parametrize("rule_id", list(_RULES))
     def test_matches_per_row_reference(self, rule_id: str, zone_id: str, resolution: TimeUnit) -> None:
         zone = _ZONES[zone_id]()
+        # dateutil.tz runs the per-row fallback on both sides; striding keeps
+        # every DST gap, repeated hour and month-end error case under the timeout.
+        stride = 3 if zone_id == "dateutil_new_york" else 1
         for start, remainder in _GRID_STARTS:
-            counts = _grid(start, remainder, resolution)
+            counts = _grid(start, remainder, resolution)[::stride]
             for unit in _UNITS:
                 for size in (1, 2):
                     _assert_same_outcome(counts, WindowSpan(size, unit, _RULES[rule_id]), zone, resolution)

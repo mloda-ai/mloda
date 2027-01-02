@@ -161,14 +161,15 @@ class _NameOutcome:
     options: Options
 
 
-def normalize_input_name(
+def _name_outcome(
     environment: EnvironmentKey,
     feature: Feature,
     feature_group: FeatureGroup,
     output_part: tuple[str, str] | None,
     *,
     options_key: Any = None,
-) -> None:
+) -> _NameOutcome:
+    """Shared cached set_feature_name outcome; never mutates the caller's feature."""
     requested = feature.name
     if options_key is None:
         options_key = resolution_key(feature.options)
@@ -177,21 +178,52 @@ def normalize_input_name(
     def compute() -> _NameOutcome:
         options = feature.options._fork()
         name = FeatureName(output_part[0]) if output_part is not None else requested
-        try:
-            name = feature_group.set_feature_name(options, name)
-        except Exception:  # Swallows nothing: adopt the fork's options, then raise live so no failure is cached.
-            feature.options._adopt(options)
-            raise
+        name = feature_group.set_feature_name(options, name)
         part = output_part[1] if output_part is not None else None
         if output_part is None and name != requested and requested.startswith(f"{name}{COLUMN_SEPARATOR}"):
             part = requested[len(name) + 1 :]
         return _NameOutcome(name, part, options)
 
-    outcome = _cached_success(environment, "name", key, compute)
+    return _cached_success(environment, "name", key, compute)
+
+
+def normalize_input_name(
+    environment: EnvironmentKey,
+    feature: Feature,
+    feature_group: FeatureGroup,
+    output_part: tuple[str, str] | None,
+    *,
+    options_key: Any = None,
+) -> None:
+    outcome = _name_outcome(environment, feature, feature_group, output_part, options_key=options_key)
     feature.options._adopt(outcome.options)
     feature.name = outcome.name
     if outcome.part is not None:
         feature.record_part(outcome.part)
+
+
+def renamed_input_name(
+    environment: EnvironmentKey,
+    feature: Feature,
+    feature_group: FeatureGroup,
+    output_part: tuple[str, str] | None,
+    *,
+    options_key: Any = None,
+) -> FeatureName:
+    """The name a planned step makes for a requested name, without mutating the caller's feature."""
+    return _name_outcome(environment, feature, feature_group, output_part, options_key=options_key).name
+
+
+def renamed_input_part(
+    environment: EnvironmentKey,
+    feature: Feature,
+    feature_group: FeatureGroup,
+    output_part: tuple[str, str] | None,
+    *,
+    options_key: Any = None,
+) -> str | None:
+    """The column part a planned step makes for a requested name, without mutating the caller's feature."""
+    return _name_outcome(environment, feature, feature_group, output_part, options_key=options_key).part
 
 
 @dataclass
